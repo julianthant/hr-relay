@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { focusOpened } from "../../lib/opened-focus.js";
 import type { MarkState } from "./assistant-mark-model.js";
 
 let opened: boolean | undefined;
@@ -37,7 +38,7 @@ export function focusAssistantPanel(panel: HTMLElement): void {
     ?? conversation?.querySelector<HTMLElement>('.hub-panel-content > [role="alert"] button:not(:disabled)')
     ?? panel.querySelector<HTMLElement>('button[aria-label="History"]:not(:disabled)')
     ?? panel;
-  target.focus({ preventScroll: true });
+  focusOpened(target);
 }
 
 export function focusAssistant(): void {

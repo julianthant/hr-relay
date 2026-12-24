@@ -4,7 +4,7 @@ import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start
 import type { RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import {
-  FP, OLD, HASH, DIGEST, WORKFLOW, RERUN, PLAN_A, plan, REQUEST, command, SNAPSHOT, NO_WARNING,
+  FP, OLD, HASH, DIGEST, WORKFLOW, RERUN, PLAN_A, plan, REQUEST, SNAPSHOT, NO_WARNING,
   WARNING, gates, at, rerunReady, startEvent, submitting, moved, refusal,
 } from "../../../support/fixtures/dashboard/run-dialog-machine-fixtures.js";
 
@@ -80,17 +80,16 @@ describe("rerun warnings", () => {
     assert.deepEqual(moved(warned({ nextRequest: 4 }), startEvent(), OLD).effects, [{ kind: "check-warnings", request: 4 }]);
   });
 
-  it("consents only when idle, without a saved submission and with every gate open", () => {
+  it("consents only when idle and with every gate open", () => {
     assert.equal(refusal(warned({ activity: submitting() }), startEvent()), "busy");
     assert.equal(refusal(warned({ detached: [submitting()] }), startEvent()), "busy");
-    assert.equal(refusal(warned({ recovery: { state: "retained", command: command(PLAN_A) } }), startEvent()), "blocked");
     assert.equal(refusal(warned(), startEvent({ checksBlocked: true })), "blocked");
     assert.equal(refusal(warned(), startEvent({ rerunInputBlocked: true })), "blocked");
   });
 });
 
 describe("a one-click rerun", () => {
-  const opened = moved(at({ nextRequest: 5 }), { type: "open", recovery: { state: "none" }, rerun: RERUN, unattended: true }).next;
+  const opened = moved(at({ nextRequest: 5 }), { type: "open", rerun: RERUN, unattended: true }).next;
   const loaded = moved(opened, { type: "source-loaded", request: 5, snapshot: SNAPSHOT }).next;
   const reading = moved(loaded, startEvent()).next;
 
