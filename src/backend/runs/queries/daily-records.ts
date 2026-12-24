@@ -42,7 +42,7 @@ function selectDailyRecordRows(population: readonly DailyRecord[], { workflow, o
     .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.queuedAt) - Date.parse(a.queuedAt) || a.id.localeCompare(b.id));
 }
 
-export function checkedDailyRecordsSelection(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
+function checkedRows(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
   population: readonly DailyRecord[]) {
   const { from, to, workflow, outcome, month } = query;
   const selection = DailyRecordsSelectionSchema.parse({ from, to, ...(workflow === undefined ? {} : { workflow }), ...(outcome === undefined ? {} : { outcome }) });
@@ -54,21 +54,36 @@ export function checkedDailyRecordsSelection(source: Pick<SelectionSource, "sour
   return { selection, selectionDigest, rows };
 }
 
+export function checkedDailyRecordsSelection(...args: Parameters<typeof checkedRows>) {
+  const checked = checkedRows(...args);
+  const people = new Set<string>();
+  let restricted = 0, olderFormat = 0, notVerified = 0, identified = 0;
+  for (const row of checked.rows) {
+    if (row.identityRestricted === true) {
+      restricted++;
+      continue;
+    }
+    if (row.unavailableReason === "older-evidence-format") olderFormat++;
+    if (row.unavailableReason === "identity-not-verified") notVerified++;
+    if (row.person !== null) {
+      identified++;
+      people.add(row.person.key);
+    }
+  }
+  const records = checked.rows.length;
+  return { ...checked, totals: { records, distinctPeople: people.size, identified,
+    unidentified: records - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified } };
+}
+
 export function readDailyRecordsSelection(source: SelectionSource, query: DailyRecordsQuery,
   selected: ReturnType<typeof checkedDailyRecordsSelection>, counts: readonly RunCount[]): DailyRecordsWire {
   const { month, offset = 0 } = query;
-  const { selection, selectionDigest, rows } = selected;
-  const people = new Set(rows.flatMap(row => row.identityRestricted === true || row.person === null ? [] : [row.person.key]));
+  const { selection, selectionDigest, rows, totals } = selected;
   const nextOffset = offset + DAILY_RECORDS_PAGE_SIZE;
-  const restricted = rows.filter(row => row.identityRestricted === true).length;
-  const olderFormat = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "older-evidence-format").length;
-  const notVerified = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "identity-not-verified").length;
-  const identified = rows.filter(row => row.identityRestricted !== true && row.person !== null).length;
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: source.today, coverage: source.coverage, selection, selectionDigest, month,
     workflows: worksheets(counts, source), offset,
-    totals: { records: rows.length, distinctPeople: people.size, identified,
-      unidentified: rows.length - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified },
+    totals,
     nextOffset: nextOffset < rows.length ? nextOffset : null,
     rows: rows.slice(offset, nextOffset),
   });
@@ -131,12 +146,12 @@ export function* readDailyRecordsExportRows(deps: ReaderDeps, { selection, scope
   const snapshot = dailyRecordsSnapshot(deps, selection);
   const { from, to, workflow } = selection;
   try {
-    const visible = checkedDailyRecordsSelection(snapshot, selection,
+    const visible = checkedRows(snapshot, selection,
       yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked)).rows;
     if (scope !== "workbook") return exportedRows(deps, visible);
     const workbook = yield* readDailyRecordRows(deps.database,
       { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked);
-    checkedDailyRecordsSelection(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
+    checkedRows(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
     return exportedRows(deps, selectDailyRecordRows(workbook, selection));
   } catch (error) {
     if (error instanceof SectionUnavailableError && error.message === dailyRecordsRangeLimit) {
