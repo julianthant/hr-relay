@@ -132,7 +132,6 @@ const AUDIT_FIXES = "#532";
 type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names";
 
 const showRecords = async (page: Page): Promise<void> => {
-  await page.getByRole("radio", { name: "References" }).press("ArrowRight");
   await page.getByRole("region", { name: "Daily records" }).waitFor();
 };
 
@@ -152,7 +151,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
     title: `Daily records · ${state}`,
     render: () => {
       const server = sheetsStoryServer();
-      return <SpreadsheetsHost clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
+      return <SpreadsheetsHost records clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
         server={{ ...server, client: { ...server.client, dailyRecords: async query => {
         if (state === "loading") return new Promise<never>(() => {});
         if (state === "failed") throw new Error("Synthetic records read refusal");
@@ -176,8 +175,8 @@ const RECORDS = {
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   "long-names": recordsScene("long-names", '[aria-label="Daily record worksheet"]'),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
-  empty: recordsScene("empty", 'text="No retained records yet"'),
-  "no-match": recordsScene("no-match", 'text="No records match this selection."', then(chooseWorkbook, chooseFailed)),
+  empty: recordsScene("empty", 'text="No records yet"'),
+  "no-match": recordsScene("no-match", 'text="No records match these filters"', then(chooseWorkbook, chooseFailed)),
   "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
     await page.getByRole("button", { name: / Dates$/u }).click();
     await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();

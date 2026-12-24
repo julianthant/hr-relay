@@ -2,7 +2,7 @@
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
 stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
@@ -28,6 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records and exports through `client/queries/daily-records-queries.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -322,7 +323,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
-The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time.
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
@@ -723,7 +724,7 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 | Group | Pages |
 | --- | --- |
 | Workspace | `general` General, `account` Account |
-| Data | `spreadsheets` Spreadsheets, `explorer` Explorer, `activity` Analytics |
+| Data | `spreadsheets` Spreadsheets, `records` Records, `explorer` Explorer, `activity` Analytics |
 | Help | `keyboard` Keyboard |
 
 General holds the editable settings that earlier builds split into Display, Performance, Paths, Routes
@@ -849,16 +850,17 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
-Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
+`surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
 
-The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
-saves its initial dates in its own history entry, and opening Records from References starts
+The URL retains the page, workflow, month, dates and result for Back from Logs. Records
+saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)." without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
@@ -873,9 +875,8 @@ export keeps them. An unreadable run failure displays the short run ID and the w
 when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow and result, even from an
-empty day. Exports require an installed dashboard and verify the attachment against the current
-selection digest before saving. Switching back to References retains its open workbook, search and
-filters. OCR Records remains in run review.
+empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
+selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.

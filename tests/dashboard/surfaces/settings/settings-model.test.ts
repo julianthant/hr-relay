@@ -19,7 +19,7 @@ Reflect.set(globalThis, "ResizeObserver", MeasurementFreeResizeObserver);
 
 const APPROVED_NAV: [string, string[]][] = [
   ["Workspace", ["general", "account"]],
-  ["Data", ["spreadsheets", "explorer", "activity"]],
+  ["Data", ["spreadsheets", "records", "explorer", "activity"]],
   ["Help", ["keyboard"]],
 ];
 const navOf = (groups: ReturnType<typeof buildSettingsNav>) => groups.map(group => [group.heading, group.entries.map(entry => entry.id)]);

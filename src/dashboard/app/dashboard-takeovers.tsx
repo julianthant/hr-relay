@@ -11,15 +11,17 @@ import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-stat
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import type { Workspace } from "./workspace-model.js";
-import { settingsArrival } from "./workspace-navigation-model.js";
+import { sectionView, settingsArrival } from "./workspace-navigation-model.js";
 
 const settingsPage = preloadable(() => import("../surfaces/settings/settings.js").then(module => module.SettingsPage));
 const activityReport = preloadable(() => import("../surfaces/activity/activity.js").then(module => module.ActivityReport));
+const dailyRecords = preloadable(() => import("../surfaces/spreadsheets/design/daily-records.js").then(module => module.DailyRecords));
 const workflowExplorer = preloadable(() => import("../surfaces/explorer/explorer.js").then(module => module.WorkflowExplorer));
 const intakeWorkspace = preloadable(() => import("../surfaces/intake/intake.js").then(module => module.IntakeWorkspace));
 const IntakeWorkspace = intakeWorkspace.Component;
 const SettingsPage = settingsPage.Component;
 const ActivityReport = activityReport.Component;
+const DailyRecords = dailyRecords.Component;
 const WorkflowExplorer = workflowExplorer.Component;
 
 type TakeoverProps = Pick<WorkspaceInput, "profile" | "appearance"> & Readonly<{ workspace: Workspace }>;
@@ -44,7 +46,8 @@ function dataSectionOf({ takeover, route }: Workspace): string | undefined {
 }
 
 function dataContentOf(workspace: Workspace, section: string | undefined): ReactNode {
-  const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView: { today }, route, setRoute } = workspace;
+  const { catalog: { composition, workflowCatalog }, commandScope: { client }, dayView: { today }, route, setRoute, navigation: { selectRun } } = workspace;
+  if (section === "records") return <DailyRecords onOpenRun={selectRun} />;
   if (section === "activity") {
     return <ActivityReport client={client} today={today} useReport={composition.useActivityReport} workflowSources={composition.sources} range={route.activity ?? ""}
       onRange={next => setRoute(current => ({ ...current, settings: "activity", activity: next }))} />;
@@ -53,7 +56,7 @@ function dataContentOf(workspace: Workspace, section: string | undefined): React
 }
 
 function sectionRoute({ route, rows }: Workspace, next: string, settingsTarget: string | undefined): AppRouteState {
-  return { ...routeWithoutTakeovers(route), settings: next, settingsTarget,
+  return { ...routeWithoutTakeovers(route), settings: next, settingsTarget, view: sectionView(route, next),
     ...(route.settingsFrom === undefined ? {} : { settingsFrom: route.settingsFrom }),
     ...(next === "activity" ? { activity: "" } : next === "explorer" ? { explore: rows.activeWorkflowId } : {}) };
 }
@@ -104,7 +107,7 @@ function IntakeTakeover({ workspace, sessionId }: { workspace: Workspace; sessio
 export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Readonly<{ children: ReactNode }>) {
   const { workspace } = takeover, { route } = workspace;
   useEffect(() => {
-    for (const page of [settingsPage, activityReport, workflowExplorer, intakeWorkspace]) page.preload().catch((error: unknown) => { window.reportError(error); });
+    for (const page of [settingsPage, dailyRecords, activityReport, workflowExplorer, intakeWorkspace]) page.preload().catch((error: unknown) => { window.reportError(error); });
   }, []);
   if (workspace.pageCovered) return <SettingsTakeover {...takeover} />;
   return workspace.takeover === "intake" && route.intake !== undefined ? <IntakeTakeover workspace={workspace} sessionId={route.intake} /> : children;

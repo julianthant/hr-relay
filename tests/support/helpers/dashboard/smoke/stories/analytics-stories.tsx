@@ -33,7 +33,10 @@ function scene(title: string, input: Scene = {}): Story {
   return { title, render: () => <AnalyticsStoryPage scene={input} />, ready: READY, ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
-const period = (name: string) => async (page: Page): Promise<void> => { await page.locator("label", { hasText: name }).first().click(); };
+const period = (name: string) => async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+};
 const click = (name: string | RegExp, role: "button" | "link" | "radio" | "menuitemradio" = "button") => async (page: Page): Promise<void> => {
   await page.getByRole(role, { name, exact: typeof name === "string" }).first().click();
 };
@@ -57,8 +60,8 @@ const CONTENTS = {
 
 type View = "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
 const PICK = {
-  "range-30d": scene("The last 30 days", { play: period("30d"), story: { ready: 'text="Runs"' } }),
-  "range-90d": scene("The last 90 days", { play: period("90d"), story: { ready: 'text="Runs"' } }),
+  "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
+  "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
   "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose a valid date range."' } }),
   "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[data-analytics-reading] > *' } }),
   "one-workflow": scene("One workflow chosen", { play: then(click("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
