@@ -387,7 +387,7 @@ it("shows every person who waits for the operator, folded and open, behind any n
 it("keeps the reason and the warnings of a group beside its count", async () => {
   const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
   await render([QueueSurfaceWireSchema.parse({ ...failed, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · Expected page not shown");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Expected page not shown · 1 of 2 done · 1 failed");
   const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
   await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");

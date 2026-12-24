@@ -127,6 +127,7 @@ it('keeps every text of a card to one short line without a full stop, and the wh
   assert.deepEqual([failed.line, failed.full], ['Person page not opened', whole]);
   const warned = (first: string) => rowPresentation(surfaceWith({ status: 'partial', warnings: { state: 'present', count: 2, first } }));
   assert.equal(warned('Dates differ').line, '2 warnings: Dates differ');
+  assert.deepEqual([warned('Dates differ. Check them.').line, warned('Dates differ. Check them.').full], ['2 warnings', '2 warnings: Dates differ. Check them.']);
   assert.deepEqual([warned('The dates were not checked in the CRM record.').line, warned('The dates were not checked in the CRM record.').full],
     ['2 warnings', '2 warnings: The dates were not checked in the CRM record.']);
 });

@@ -128,7 +128,11 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
   if (isNeedsDuo(surface)) return [{ card: DUO_TEXT, full: NEEDS_DUO_MEANING }];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
-  if (need !== undefined) return needLine(surface, status, need, outcome);
+  if (need !== undefined) {
+    const people = needLine(surface, status, need, outcome);
+    if (surface.cardLine === undefined || need.person?.runId === surface.runId) return people;
+    return [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
+  }
   if (status === "verifiedDone" || status === "doneWarnings") {
     return [...stated(surface.cardLine ?? outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
   }
