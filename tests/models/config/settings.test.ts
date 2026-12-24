@@ -141,6 +141,7 @@ describe("accepted Settings readback", () => {
       affectedTargets: [{ family: "settings", revision: 2 }], restartRequired: false,
       settingsRevision: 2, settingsFingerprint: accepted.settingsFingerprint });
     assert.equal(ordinaryReadbackState(command, result, accepted), "confirmed");
+    assert.equal(ordinaryReadbackState({ ...command, requestedAt: "2020-01-01T00:00:00.000Z" }, result, accepted), "confirmed");
     assert.equal(ordinaryReadbackState(command, result, fixtureSettingsDocument({ actor: { label: "Later" } }, 3)), "superseded");
     assert.equal(ordinaryReadbackState(command, result, fixtureSettingsDocument({ actor: { label: "Mismatch" } }, 2)), "unresolved");
     assert.equal(ordinaryReadbackState(command, CommandResultSchema.parse({ ...result, commandId: WRITE_ID }), fixtureSettingsDocument({}, 3)), "unresolved");
