@@ -43,9 +43,10 @@ type ServedFacts = readonly AssistantProposalFact[];
 const NO_FACTS: ServedFacts = [];
 
 function FactRows({ facts, columns, below }: { facts: ServedFacts; columns: number; below: boolean }) {
+  const id = useId();
   return <>{facts.map(({ label, value, saves }, row) => <tr key={label} className="ds-table-row reply-fact" data-first={(below && row === 0) || undefined} data-saves={saves}>
-    <th scope="row" className="ds-table-cell ds-table-held">{label}</th>
-    <td className="ds-table-cell" data-align="right" colSpan={Math.max(1, columns - 1)}><span className="reply-fact-value">{value}</span></td>
+    <th scope="row" id={`${id}${String(row)}`} className="ds-table-cell ds-table-held">{label}</th>
+    <td headers={`${id}${String(row)}`} className="ds-table-cell" data-align="right" colSpan={Math.max(1, columns - 1)}><span className="reply-fact-value">{value}</span></td>
   </tr>)}</>;
 }
 

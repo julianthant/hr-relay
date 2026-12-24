@@ -1,5 +1,5 @@
 import type { z } from "zod";
-import type { AssistantInline, AssistantProposalFact, AssistantProposalOptions, AssistantProposalRow } from "../../models/dashboard/assistant.js";
+import type { AssistantInline, AssistantProposalOptions, AssistantProposalRow } from "../../models/dashboard/assistant.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import type { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
 import type { AssistantProposalDraft } from "./plugins/plugin.js";
@@ -64,24 +64,13 @@ function reviewEntries(ports: AssistantTypedProposalPorts, request: StartRequest
 }
 type Review = ReturnType<typeof reviewEntries>;
 
-function rosterFact({ names }: PdfRoster): AssistantProposalFact {
-  const value = names.join(", ");
-  return { label: "Roster", value, line: `Roster · ${value}` };
-}
-
-function filingFact({ onbaseFiling }: PdfReview, dryRun: boolean): AssistantProposalFact {
-  const label = "OnBase filing";
-  if (onbaseFiling !== "file") return { label, value: "Off", line: "Skip OnBase filing." };
-  return dryRun ? { label, value: "Not in a dry run", line: "OnBase filing selected. This dry run will not file to OnBase." } : { label, value: "On", line: "File to OnBase." };
-}
-
 function draftDetails(request: StartRequest, review: Review) {
   const { ports } = review;
   const { descriptor, title, dryRun, pdf, admitted = [] } = request;
   const { skipped, skippedMatches } = review;
   const excluded = [...skipped, ...(pdf?.excluded ?? [])];
   return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
-    ...(pdf === undefined ? {} : { pdfReview: [filingFact(pdf, dryRun), rosterFact(pdf.roster)] }),
+    ...(pdf === undefined ? {} : { pdfReview: { filesToOnbase: pdf.onbaseFiling === "file", roster: pdf.roster.names } }),
     ...(excluded.length === 0 ? {} : { skipped: excluded }),
     ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
       nextCheck();

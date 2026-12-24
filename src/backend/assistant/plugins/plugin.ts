@@ -41,7 +41,7 @@ export type AssistantProposalDraft = Readonly<{
   options: AssistantProposalOptions | null;
   rows: readonly Omit<AssistantProposalRow, "id" | "ordinal">[];
   effect: AssistantProposalFact | null;
-  pdfReview?: readonly AssistantProposalFact[];
+  pdfReview?: Readonly<{ filesToOnbase: boolean; roster: readonly string[] }>;
   skipped?: readonly (readonly AssistantInline[])[];
   preview?: readonly (readonly AssistantInline[])[];
   reply?: readonly AssistantReplyPart[];

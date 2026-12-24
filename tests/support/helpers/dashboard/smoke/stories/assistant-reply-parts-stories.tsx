@@ -83,11 +83,25 @@ const MANY = Array.from({ length: 20 }, (_, index) => [`Sample, Person ${String(
 const LOOKUP: Asked = { label: "Start Person Lookup", items: [["Sample, Avery", "EID", "10101010"]], facts: [READS, ...optionsOf(HIDDEN)] };
 const DRY: Asked = { label: "Start Separations", dryRun: true, items: DOCUMENTS.slice(0, 1), facts: [STOPS, ...optionsOf(HIDDEN)] };
 const OATH: Asked = { label: "Start Oath Signature", items: [["Vega, Morgan", "EID", "20202020"]], facts: [REAL, ...optionsOf(VISIBLE)] };
+const FILED: Asked = { label: "Start Emergency Contact", items: [["Scan_0412.pdf"]], facts: [REAL, ...optionsOf(HIDDEN), ...PDF] };
+const REFUSED = "Over the 120-page limit. Split it and send again.";
+const WIDE = [say({ kind: "bold", text: FILED.label }), list([[{ kind: "value", value: "Scan_0412.pdf" }, plain(" · 3 pages")],
+  [{ kind: "value", value: "Scan_0413_new_hires.pdf" }, plain(` · 121 pages · Skipped: ${REFUSED}`)]]), ...askedParts(FILED).slice(2), say(plain(SAVE))];
+const SKIPPED_STEP = [say({ kind: "bold", text: LOOKUP.label }), list([[{ kind: "value", value: "Rivera, Alex" }, plain(" · Skipped: already queued")]]), say(plain("Every row was skipped."))];
+const SAVE_STEPS = "Reply yes to approve these steps and save.";
+const waiting = (...names: string[]) => ({ kind: "plan", steps: names.map(name => step("waiting-for-yes", plain(name))) });
+const OATH_STEP = { at: 1, label: OATH.label, dryRun: false, facts: OATH.facts };
 const PROPOSED = [...askedParts(LOOKUP), say(plain(START))];
 const LOOKUP_PLAN = { steps: [{ at: 0, label: LOOKUP.label, dryRun: false, facts: LOOKUP.facts }] };
 const PROPOSAL = {
   open: asked("A proposal after the model's own words", [LOOKUP], START, [say(plain("One person matches. I can look them up."))]),
-  "real-save": asked("A proposal that saves for real, with its own options", [{ label: "Start Emergency Contact", items: [["Scan_0412.pdf"]], facts: [REAL, ...optionsOf(HIDDEN), ...PDF] }], SAVE),
+  "real-save": asked("A proposal that saves for real, with its own options", [FILED], SAVE),
+  wide: scene("A proposal with a table wider than the panel", WIDE, undefined,
+    { proposal: { from: 0, state: "open", plan: { steps: [{ at: 0, label: FILED.label, dryRun: false, facts: FILED.facts }], ask: SAVE } } }),
+  "skipped-step": scene("A plan whose second step was skipped whole", [waiting("Oath Signature", "Person Lookup"), ...askedParts(OATH), ...SKIPPED_STEP, say(plain(SAVE_STEPS))], undefined,
+    { proposal: { from: 0, state: "open", plan: { steps: [OATH_STEP], ask: SAVE } } }),
+  mixed: scene("A plan that joins a start that saves with an answer to a save", [waiting("Oath Signature", "Answer the save decision"), ...askedParts(OATH),
+    list([[plain("UCPath shows T01234567 saved 11/28.")]]), say(plain(SAVE_STEPS))], undefined, { proposal: { from: 0, state: "open", plan: { steps: [OATH_STEP] } } }),
   "visible-browser": asked("A proposal that shows its browser", [OATH], SAVE),
   "dry-run": asked("A proposal for a dry run", [DRY], START),
   "dry-run-five": asked("A dry run of five people", [{ ...DRY, items: DOCUMENTS }], START),
@@ -101,7 +115,9 @@ const PROPOSAL = {
   "one-part": scene("A saved worksheet check with its request in one sentence", [
     say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start."))]),
-} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run" | "dry-run-five" | "two-steps" | "older" | "started" | "many-rows", Story>;
+} satisfies Record<ReplyProposal["state"] | ProposalCase, Story>;
+type ProposalCase = "one-part" | "quoted" | "real-save" | "visible-browser" | "wide" | "skipped-step" | "mixed" | "dry-run"
+  | "dry-run-five" | "two-steps" | "older" | "started" | "many-rows";
 
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const MODEL = {

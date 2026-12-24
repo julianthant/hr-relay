@@ -39,6 +39,9 @@ const BROWSER = "Runs in a hidden browser, screenshots off.", SAVES = "Runs for 
 const HIDDEN: AssistantProposalFact[] = [{ label: "Browser", value: "Hidden", line: BROWSER }, { label: "Screenshots", value: "Off", line: BROWSER }];
 const REAL: AssistantProposalFact[] = [{ label: "Saves", value: "Yes", line: SAVES, saves: true }, ...HIDDEN];
 const NOTHING: AssistantProposalFact[] = [{ label: "Saves", value: "Nothing", line: STOPS }, ...HIDDEN];
+const VISIBLE = "Runs in a visible browser, screenshots on.";
+const SHOWN: AssistantProposalFact[] = [REAL[0], { label: "Browser", value: "Visible", line: VISIBLE }, { label: "Screenshots", value: "On", line: VISIBLE }];
+const PAUSES: AssistantProposalFact[] = [{ label: "Changes", value: "This run in the queue", line: "Changes only this run in the queue." }];
 const lines = (...said: readonly string[]) => said.map(line => text(plain(line)));
 
 it("asks only what starts and the yes, and serves every option as a value beside the table", () => {
@@ -52,7 +55,7 @@ it("asks only what starts and the yes, and serves every option as a value beside
 
 it("keeps every sentence of an older proposal that was stored without values", () => {
   const view = draw([text(DRY, bold(LABEL)), LIST, ...lines(BROWSER, STOPS), REQUEST], { ...OPEN, plan: { steps: [step(0, { dryRun: true })] } });
-  assert.deepEqual(notes(view), [`Start a dry run of Emergency Contact for 2 people? ${BROWSER} ${STOPS} ${lineText(REQUEST.kind === "text" ? REQUEST.runs : [])}`]);
+  assert.deepEqual(notes(view), [`Start a dry run of Emergency Contact for 2 people? Saves nothing. ${BROWSER} ${STOPS} ${lineText(REQUEST.kind === "text" ? REQUEST.runs : [])}`]);
   assert.deepEqual(facts(view), [[]]);
 });
 
@@ -72,7 +75,32 @@ it("leaves a step that was skipped whole as it was written", () => {
   const skipped = [text(bold("Start Separations")), LIST, ...lines("Every row was skipped.")];
   const view = draw([text(bold(LABEL)), LIST, ...lines(BROWSER, SAVES), ...skipped, REQUEST], { ...OPEN, plan: { steps: [step(0, { facts: REAL })], ask: "Reply yes to start and save." } });
   assert.deepEqual(view.blocks.slice(-3), skipped);
-  assert.deepEqual(notes(view).slice(0, 2), ["Reply yes to start and save.", "Start Emergency Contact for 2 people?"]);
+  assert.equal(notes(view)[0], "Start Emergency Contact for 2 people? Reply yes to start and save.");
+  assert.deepEqual(facts(view)[0], ["Saves: Yes", "Browser: Hidden", "Screenshots: Off"]);
+  const first = draw([...skipped, text(bold(LABEL)), LIST, ...lines(BROWSER, SAVES), REQUEST], { ...OPEN, plan: { steps: [step(3, { facts: REAL })], ask: "Reply yes to start and save." } });
+  assert.deepEqual(first.blocks.slice(0, 3), skipped);
+  assert.equal(notes(first)[3], "Start Emergency Contact for 2 people? Reply yes to start and save.");
+});
+
+it("asks before the request when a plan of several steps was served without its own request", () => {
+  const evidence = [[plain("UCPath shows T01234567 saved 11/28.")]], ask = "Reply yes to approve these steps and save.";
+  const parts = [text(DRY, bold(LABEL)), LIST, ...lines(BROWSER, STOPS), text(bold(LABEL)), LIST, ...lines(BROWSER, SAVES), { kind: "bullets" as const, items: evidence }, ...lines(ask)];
+  const mixed = draw(parts, { ...OPEN, plan: { steps: [step(0, { dryRun: true, facts: NOTHING }), step(4, { facts: REAL })] } });
+  assert.deepEqual(notes(mixed), [`Start these steps? ${ask}`, "1. Dry run of Emergency Contact for 2 people", "2. Emergency Contact for 2 people", ""]);
+  const older = draw([...parts.slice(0, 8), ...lines("Reply yes to approve these steps.")], { ...OPEN, plan: { steps: [step(0, { dryRun: true }), step(4)] } });
+  assert.deepEqual(notes(older), ["Start these steps? Reply yes to approve these steps.", `1. Dry run of Emergency Contact for 2 people. Saves nothing. ${BROWSER} ${STOPS}`, `2. Emergency Contact for 2 people. ${BROWSER} ${SAVES}`]);
+});
+
+it.each([
+  { name: "a rerun with a visible browser", label: "Rerun Emergency Contact", served: SHOWN, ask: "Reply yes to start and save.",
+    asked: "Rerun Emergency Contact for 2 people? Reply yes to start and save.", closed: "Rerun Emergency Contact for 2 people", values: ["Saves: Yes", "Browser: Visible", "Screenshots: On"] },
+  { name: "a pause", label: "Pause Emergency Contact", served: PAUSES, ask: "Reply yes to make this change.",
+    asked: "Pause Emergency Contact? Reply yes to make this change.", closed: "Pause Emergency Contact", values: ["Changes: This run in the queue"] },
+])("asks for $name, and keeps its values once it closed", ({ label, served, ask, asked, closed, values }) => {
+  const parts = [text(bold(label)), LIST, ...lines(...new Set(served.map(({ line }) => line))), REQUEST], steps = [step(0, { label, facts: served })];
+  const open = draw(parts, { ...OPEN, plan: { steps, ask } }), after = draw(parts, { from: 0, state: "superseded", plan: { steps } });
+  assert.deepEqual([notes(open), facts(open)], [[asked], [values]]);
+  assert.deepEqual([notes(after), facts(after)], [[closed], [values]]);
 });
 
 it("keeps every word of a request that has no title", () => {

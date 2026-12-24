@@ -30,7 +30,7 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-list .reply-fact>td{max-width:none;color:var(--ui-secondary)}
 .reply-list .reply-fact[data-first]>.ds-table-cell{height:44px;padding-top:19px}
 .reply-list .reply-fact[data-saves]>td{color:var(--ui-primary);font-weight:500}
-.reply-fact-value{position:sticky;right:8px;display:inline-block;max-width:264px}
+.reply-fact-value{position:sticky;right:8px;z-index:3;display:inline-block;max-width:264px}
 .reply-list .reply-more-cell{padding-block:0}
 .reply-more{height:32px;padding:0;border:0;background:none;color:var(--ui-secondary);font:inherit;cursor:pointer}
 .reply-more:hover{color:var(--ui-primary)}

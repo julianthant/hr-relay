@@ -80,6 +80,21 @@ it.each([
   assert.equal(host.querySelectorAll("button, a, svg, [data-mark]").length, 0);
 });
 
+it.each([
+  { state: "open", marked: 0 },
+  { state: "superseded", marked: 1 },
+] as const)("shows a visible browser, the filing and the roster of an $state proposal, and names each value by its own row", async ({ state, marked }) => {
+  const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "emergency-contact", submission: {}, reviewed: "a".repeat(64) });
+  const draft = { label: "Start Emergency Contact", dryRun: false, options: { ...OPTIONS, browserMode: "headed" as const }, effect: SAVES,
+    pdfReview: { filesToOnbase: true, roster: ["New hires.xlsx"] }, rows: [{ title: "scan.pdf", display: { kind: "file" as const, fileName: "scan.pdf", formType: "emergency-contact" as const }, operation }] };
+  const plan = { steps: [{ ...proposalStep(draft), at: 0 }], ...(state === "open" ? { ask: "Reply yes to start and save." } : {}) };
+  const { host } = await draw(assistantProposalParts(draft), { proposal: { from: 0, state, plan } });
+  assert.deepEqual(grid(host), [["File"], ["scan.pdf"], ["Saves", "Yes"], ["Browser", "Visible"], ["Screenshots", "On"], ["OnBase filing", "On"], ["Roster", "New hires.xlsx"]]);
+  assert.equal(host.querySelectorAll(".reply-marked").length, marked);
+  const names = [...host.querySelectorAll(".reply-fact > td")].map(cell => document.getElementById(cell.getAttribute("headers") ?? "")?.textContent);
+  assert.deepEqual(names, ["Saves", "Browser", "Screenshots", "OnBase filing", "Roster"]);
+});
+
 it("turns the approved table into links to the started runs, with no second table and no live state", async () => {
   const proposal: ReplyProposal = { from: 0, state: "answered", answer: { messageId: ID, at: AT }, started: { runs: [SESSION as SessionPart], whole: true } };
   const sessions = new Map([[ID, { ...VIEW, workflow: "Separations", label: "Sample Dana" }]]);

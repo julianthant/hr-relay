@@ -59,6 +59,7 @@ function linkRows(table: ReplyTable, request: Request, pool: Pool): { table: Rep
 export type ApprovalBlock = SaidPart | Readonly<{ kind: "table"; table: ReplyTable; facts: readonly AssistantProposalFact[] }> | Readonly<{ kind: "facts"; facts: readonly AssistantProposalFact[] }>;
 type Step = Readonly<{ request: Request; table: ReplyTable | undefined; facts: readonly AssistantProposalFact[]; lines: string[]; rest: SaidPart[] }>;
 
+const SAVES_NOTHING = "Saves nothing.";
 const isTitle = (part: SaidPart) => part.kind === "text" && part.runs.at(-1)?.kind === "bold";
 
 function readSteps(said: readonly SaidPart[], placed: ReadonlyMap<AssistantReplyPart, ServedStep>): { before: SaidPart[]; steps: Step[] } {
@@ -68,7 +69,8 @@ function readSteps(said: readonly SaidPart[], placed: ReadonlyMap<AssistantReply
     const served = placed.get(part), next = said.at(at + 1), step = steps.at(-1), line = plainLine(part);
     if (served !== undefined) {
       own = true;
-      steps.push({ request: requestOf(served), table: next?.kind === "bullets" ? namedTable(next.items, { fallback: "Request" }) : undefined, facts: served.facts ?? [], lines: [], rest: [] });
+      steps.push({ request: requestOf(served), table: next?.kind === "bullets" ? namedTable(next.items, { fallback: "Request" }) : undefined,
+        facts: served.facts ?? [], lines: served.dryRun && served.facts === undefined ? [SAVES_NOTHING] : [], rest: [] });
       return;
     }
     if (step === undefined) {
@@ -111,26 +113,24 @@ function withAsk(before: readonly SaidPart[], ask: string | undefined): readonly
   return question === undefined ? [...before, plainText(ask)] : [...before.slice(0, -1), plainText(`${question} ${ask}`)];
 }
 
-function planLead(before: readonly SaidPart[], ask: string, count: number): SaidPart[] {
-  return [...before, { kind: "text", runs: [{ kind: "bold", text: `Start these ${String(count)} steps?` }, { kind: "plain", text: ` ${ask}` }] }];
+function planLead(ask: string, count: number | undefined): SaidPart {
+  return { kind: "text", runs: [{ kind: "bold", text: count === undefined ? "Start these steps?" : `Start these ${String(count)} steps?` }, { kind: "plain", text: ` ${ask}` }] };
 }
 
-function askedBlocks(before: readonly SaidPart[], steps: readonly Step[], asking: Pick<Asking, "open" | "ask"> & { served: string | undefined }, pool: Pool): ApprovalBlock[] {
+function askedBlocks(before: readonly SaidPart[], steps: readonly Step[], asking: Pick<Asking, "open" | "ask"> & { served: boolean }, pool: Pool): ApprovalBlock[] {
   const { open, ask, served } = asking;
-  if (served !== undefined && steps.length > 1) {
-    const numbered = !before.some(part => part.kind === "bullets" && part.start !== undefined);
-    return [...planLead(before, served, steps.length), ...steps.flatMap((step, index) =>
-      stepBlocks(step, { open, ask: undefined, name: numbered ? `${String(index + 1)}. ` : "" }, pool))];
-  }
-  const single = steps.length === 1 && steps[0].rest.length === 0;
-  return [...withAsk(before, single ? undefined : ask), ...steps.flatMap(step => stepBlocks(step, { open, ask: single ? ask : undefined, name: undefined }, pool))];
+  if (steps.length === 0) return [...withAsk(before, ask)];
+  if (ask === undefined || steps.length === 1) return [...before, ...steps.flatMap(step => stepBlocks(step, { open, ask, name: undefined }, pool))];
+  const numbered = !before.some(part => part.kind === "bullets" && part.start !== undefined);
+  return [...before, planLead(ask, served ? steps.length : undefined), ...steps.flatMap((step, index) =>
+    stepBlocks(step, { open, ask: undefined, name: numbered ? `${String(index + 1)}. ` : "" }, pool))];
 }
 
 export function approvalView({ said, request, placed }: Pick<SplitProposal, "said" | "request" | "placed">, proposal: ReplyProposal, sessions: Sessions | undefined) {
   const open = proposal.state === "open", started = proposal.state === "answered" ? proposal.started : undefined;
   const pool: Pool = { runs: started?.runs ?? [], whole: started?.whole === true, sessions };
   const { before, steps } = readSteps(said, placed), served = open ? proposal.plan?.ask : undefined;
-  const ask = open ? served ?? plainLine(request) : undefined, blocks = askedBlocks(before, steps, { open, ask, served }, pool);
+  const ask = open ? served ?? plainLine(request) : undefined, blocks = askedBlocks(before, steps, { open, ask, served: served !== undefined }, pool);
   if (open && request !== undefined && ask === undefined) blocks.push(request);
   const linked = pool.runs.length < (started?.runs.length ?? 0);
   return { blocks: [...blocks, ...startedTables(pool.runs, sessions).map(table => ({ kind: "table" as const, table, facts: [] }))], linked };
