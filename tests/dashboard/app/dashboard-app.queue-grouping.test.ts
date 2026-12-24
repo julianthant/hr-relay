@@ -85,7 +85,7 @@ it("keeps the list as it is under the pointer when the first run gets the rememb
   const drawn = () => [...document.querySelectorAll<HTMLElement>("[data-queue-band], [data-demo-row-id]")].map(node => node.dataset.queueBand ?? node.dataset.demoRowId);
   const before = drawn();
   const facts = { state: "present" as const, value: [{ label: "Department", value: "Library", groupable: true as const }] };
-  const queueSurfaces = FIXTURE_DAY_WIRE.queueSurfaces.map(row => ({ ...row, facts, rowRevision: row.rowRevision + 1 }));
+  const queueSurfaces = FIXTURE_DAY_WIRE.queueSurfaces.map(row => ({ ...row, facts, rowRevision: row.rowRevision + 1, actions: [] }));
   const next = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, projectionGeneration: FIXTURE_DAY_WIRE.projectionGeneration + 1, queueSurfaces });
   await movePointer(document, "pointerover");
   await act(async () => push?.(next));
