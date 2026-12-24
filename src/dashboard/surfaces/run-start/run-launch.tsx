@@ -12,8 +12,7 @@ export function RunLaunchHost({ controller, ...props }: Omit<ComponentProps<type
   const rerun = rerunSource === undefined ? undefined : { source: rerunSource, inputText: controller.rerunInputText, oneClick: controller.rerunInOneClick };
   return <RunStartDialog {...props} rerun={rerun} open={controller.open} onOpenChange={controller.setOpen} onCloseAutoFocus={controller.closeFocus}
     onApplied={(workflowId, count, runId) => {
-      toast(runLaunchAppliedToast({ label: props.catalog.find(workflow => workflow.id === workflowId)?.label ?? workflowId,
-        count, rerun: rerunSource !== undefined }));
+      toast(runLaunchAppliedToast({ count, rerun: rerunSource !== undefined }));
       props.onApplied?.(workflowId, count, runId);
     }} />;
 }

@@ -22,17 +22,16 @@ const bar = (title: string, data: SessionsViewState, { open = true, operations, 
     {...(operations === undefined ? {} : { operations })} /></StoryFrame>, ...extra });
 
 const TOAST_TITLES = ["Workers added", "Worker removed", "Idle sessions refreshed"] as const;
-const TOAST_LINES = {
-  title: [],
-  described: ["Two workers are starting.", "Morrow, Bea · back to idle.", "Every idle session was checked."],
-  wrapped: ["Two workers are starting on this machine and will show as idle once they are ready to take runs.", "Morrow, Bea · the worker finished its last run and was removed from this machine's sessions.", "Every idle session was checked against the server and the ones that stopped answering were refreshed."],
-} as const satisfies Record<string, readonly string[]>;
-type ToastLines = keyof typeof TOAST_LINES;
-function RaiseToast({ count, lines = "title" }: { count: number; lines?: ToastLines }) {
+const TOAST_NAMES = ["Hiring_tracker_2027-28_for_the_College_of_Letters.xlsx", "Onboarding.xlsx", "Separations_tracker_with_every_campus_unit.xlsx"] as const;
+function RaiseToast({ count, named = false }: { count: number; named?: boolean }) {
   const { toast } = useToasts();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
-  useEffect(() => { if (mounted) TOAST_TITLES.slice(0, count).forEach((title, index) => { const description: string | undefined = TOAST_LINES[lines][index]; toast({ tone: "success", title, ...(description === undefined ? {} : { description }) }); }); }, [mounted, count, lines, toast]);
+  useEffect(() => {
+    if (!mounted) return;
+    if (named) TOAST_NAMES.slice(0, count).forEach(name => { toast({ tone: "danger", sticky: true, title: `${name} is not a supported workbook`, name }); });
+    else TOAST_TITLES.slice(0, count).forEach(title => { toast({ tone: "success", title }); });
+  }, [mounted, count, named, toast]);
   return null;
 }
 
@@ -44,15 +43,16 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-    toast({ tone: "danger", title: "Cancel run: rejected", description: "Morrow, Bea · The run already finished." });
+    toast({ tone: "danger", title: "Could not cancel: the run already finished" });
   }, [mounted, toast]);
   return null;
 }
-const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: '[data-slot="toast-description"]', play: page => page.waitForTimeout(600),
+const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: 'text=/^Could not cancel/', play: page => page.waitForTimeout(600),
   render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
-const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, lines = "title" }: { open?: boolean; count?: number; play?: Story["play"]; lines?: ToastLines } = {}): Story => {
+const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, named = false }: { open?: boolean; count?: number; play?: Story["play"]; named?: boolean } = {}): Story => {
   const base = bar(title, data, { open });
-  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame><RaiseToast count={count} lines={lines} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
+  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame>
+    <RaiseToast count={count} named={named} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
 };
 const ready = (...workers: readonly SessionWorker[]): SessionsViewState => ({ state: "ready", workers });
 
@@ -133,8 +133,8 @@ const TOAST = {
   "one-row": withToast("A result toast over one idle card", ready(QUIET_IDLE[0])),
   several: withToast("A result toast over several cards", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   stack: withToast("Three toasts stacked at rest over the open panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600) }),
-  "stack-described": withToast("Three toasts with a title and one line, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "described" }),
-  "stack-wrapped": withToast("Three toasts whose line wraps, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), lines: "wrapped" }),
+  "stack-named": withToast("Three toasts with a long, a short and a long file name, stacked over the open panel",
+    ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), named: true }),
   "stack-hover": withToast("Three toasts expanded on hover, clear of the panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: async page => { await page.locator('[data-slot="toast"]').first().hover(); await page.waitForTimeout(600); } }),
   "error-stack": errorStack("dark"),
   "error-stack-light": errorStack("light"),

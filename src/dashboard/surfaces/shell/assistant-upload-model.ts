@@ -1,7 +1,7 @@
 import type { useAssistantController } from '../assistant/assistant-controller-model.js';
 import { AssistantFilesRecalled, type CheckedQueue } from '../assistant/assistant-turn-queue-model.js';
 import { FILE_UNREADABLE, FileNotSent } from './assistant-file-model.js';
-import type { AssistantFile } from './assistant-panel-model.js';
+import type { AssistantFile, AssistantFileStage } from './assistant-panel-model.js';
 import type { ComposerValue } from './composer-model.js';
 import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
@@ -10,7 +10,7 @@ type Served = ReturnType<typeof useAssistantController>;
 export type AssistantSendQueue = NonNullable<Served['queue']>;
 export type AssistantUpload = Readonly<{ staged: string[]; sent: readonly AssistantFile[]; gone: readonly File[] }>;
 
-export const SPREADSHEET_NAME = /\.(xlsx?|csv|tsv)$/i;
+const SPREADSHEET_NAME = /\.(xlsx?|csv|tsv)$/i;
 function attachmentType(name: string): { mediaType: AssistantAttachmentMediaType; maxBytes: number } | undefined {
   const extension = /\.([^.]+)$/u.exec(name)?.[1]?.toLowerCase();
   for (const [mediaType, type] of Object.entries(ASSISTANT_ATTACHMENT_TYPES) as [AssistantAttachmentMediaType, typeof ASSISTANT_ATTACHMENT_TYPES[AssistantAttachmentMediaType]][])
@@ -98,4 +98,8 @@ export async function enqueueUpload(queue: AssistantSendQueue, value: ComposerVa
   }
   releaseUploads(value.files);
   return { state: 'queued' };
+}
+
+export function attachedStage(source: File): AssistantFileStage {
+  return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
 }

@@ -192,7 +192,7 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'OCR' }, availableSections: ['logs'], ocrReviewChanges: [{ sourcePage: 2, revision: 4 }] }));
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'OCR' } }));
     assert.match(markup, /Earlier review changes no longer apply/);
-    assert.match(markup, /Review the new values/);
+    assert.match(markup, /Earlier review changes no longer apply/);
   });
 
   it('opens Review records as a dialog over the Logs panel and closes back to Logs', async () => {

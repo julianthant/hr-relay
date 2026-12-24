@@ -1,13 +1,14 @@
 import type { DashboardClientError } from '../client/errors.js';
+import type { ErrorCatalogCode } from '../../models/failures/error-catalog.js';
 import type { WorkbookType } from '../../models/dashboard/workbooks.js';
 import type { WorkbookLibraryAction, WorkbookLibraryActionResult, WorkbookLibraryEntry } from '../../models/dashboard/workbook-library.js';
 import { canonicalJsonStringify } from '../../rules/validation/canonical-json.js';
 import { refreshCatalog } from './spreadsheet-catalog.js';
 import { draftHasUnsavedWork, draftHoldsSave, draftTransition } from './spreadsheet-draft.js';
 import { closeFile, listFiles, openFile } from './spreadsheet-files.js';
-import { draftKey, errorMessage, publishLibrary, refusedRequest, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
+import { draftKey, errorMessage, publishLibrary, refusedRequest, refusedResult, unconfirmedMessage, type SpreadsheetLibrary } from './spreadsheet-library.js';
 
-export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string }>;
+export type LibraryChangeResult = Readonly<{ state: 'confirmed' }> | Readonly<{ state: 'refused' | 'uncertain' | 'recorded'; message: string; code?: ErrorCatalogCode }>;
 
 const DATA_CHANGES: ReadonlySet<WorkbookLibraryAction['change']['kind']> = new Set(['link', 'unlink', 'sync', 'remove', 'rename', 'metadata']);
 const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
@@ -93,9 +94,9 @@ export async function settleLibrary(library: SpreadsheetLibrary, libraryId: stri
 
 function changeRefusal(library: SpreadsheetLibrary, entry: WorkbookLibraryEntry, change: WorkbookLibraryAction['change']): string | undefined {
   const { snapshot, drafts } = library, current = snapshot.catalog.find(candidate => candidate.libraryId === entry.libraryId);
-  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed. Refresh it and review the action again.';
+  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed, try again';
   const draft = drafts.get(draftKey(library, entry.libraryId));
-  return DATA_CHANGES.has(change.kind) && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft)) ? 'Save or close the open draft before changing this spreadsheet.' : undefined;
+  return DATA_CHANGES.has(change.kind) && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft)) ? 'Save or close the open draft first.' : undefined;
 }
 
 async function settleRefusedChange(library: SpreadsheetLibrary, libraryId: string, operationId: string, refusal: DashboardClientError): Promise<LibraryChangeResult> {
@@ -106,7 +107,7 @@ async function settleRefusedChange(library: SpreadsheetLibrary, libraryId: strin
     library.libraryIntents.delete(libraryId);
     showPendingLibraries(library);
     await refreshCatalog(library);
-    return { state: 'refused', message: errorMessage(refusal) };
+    return refusedResult(refusal);
   } catch { return { state: 'uncertain', message: 'Library change not confirmed.' }; }
 }
 
@@ -127,7 +128,7 @@ export async function changeLibrary(library: SpreadsheetLibrary, entry: Workbook
 export async function addLibrary(library: SpreadsheetLibrary, write: () => Promise<unknown>): Promise<LibraryChangeResult> {
   try { await write(); }
   catch (error) {
-    if (refusedRequest(error) && error.code) return { state: 'refused', message: errorMessage(error) };
+    if (refusedRequest(error) && error.code) return refusedResult(error);
     return { state: 'uncertain', message: unconfirmedMessage('The spreadsheet may not have been added. Check the list before trying again.', error) };
   }
   await refreshCatalog(library);

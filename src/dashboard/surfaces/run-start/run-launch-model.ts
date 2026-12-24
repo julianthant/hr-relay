@@ -183,7 +183,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   });
 }
 
-export function runLaunchAppliedToast(input: Readonly<{ label: string; count: number; rerun: boolean }>) {
-  return { tone: "success" as const, title: input.rerun ? "Rerun queued" : "Run started",
-    description: input.rerun ? input.label : `${String(input.count)} ${input.label} ${input.count === 1 ? "run" : "runs"} created.` };
+export function runLaunchAppliedToast({ count, rerun }: Readonly<{ count: number; rerun: boolean }>) {
+  if (rerun) return { tone: "success" as const, title: "Rerun queued" };
+  return { tone: "success" as const, title: count === 1 ? "Run started" : `${String(count)} runs started` };
 }

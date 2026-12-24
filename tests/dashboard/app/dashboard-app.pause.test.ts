@@ -107,7 +107,7 @@ it("shows a refused sample Pause as one toast and leaves the bell count alone", 
     await act(async () => f.reply.resolve(CommandResultSchema.parse({
       state: "rejected", commandId: request.commandId, code: "SAMPLE_RUN_REFUSED", message,
     })));
-    assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
+    assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), ["Sample run: nothing runs"]);
     assert.doesNotMatch(f.host.textContent ?? "", /Could not pause/u);
     assert.equal(bell.getAttribute("aria-label"), previousCount);
   } finally { await f.close(); }

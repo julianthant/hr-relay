@@ -8,7 +8,6 @@ import {
   Field,
   Input,
   MetaLine,
-  Notice,
   SectionLabel,
   Table, TableScroll,
   TBody,
@@ -123,7 +122,7 @@ export function RerunStageView({ session }: { session: IntakeSessionWire }) {
   if (stage.kind === "same-plan") {
     return (
       <section className="flex flex-col gap-[var(--ds-space-cozy)]">
-        <Notice sticky tone="warning" title="Plan already run" description="Rerunning repeats these rows." />
+        <Banner form="row" tone="warning" title="Plan already run; rerunning repeats these rows" />
         <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
           <MetaLine items={[`plan ${shortHash(stage.manifestId)}…`, `made ${formatTime(stage.createdAt)}`]} />
           <IdentifierPopover

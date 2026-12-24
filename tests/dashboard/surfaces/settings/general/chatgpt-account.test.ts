@@ -315,8 +315,8 @@ describe("Assistant connection row", () => {
     assert.doesNotMatch(mounted.textContent ?? "", /restart/u);
     await pick(choice);
     assert.deepEqual(sent, [choice]);
-    assert.match(document.body.textContent ?? "", /Saved Connection/u);
-    assert.equal(document.body.textContent?.includes("Until Relay restarts."), ends);
+    assert.match(document.body.textContent ?? "", ends ? /Connection saved until Relay restarts/u : /Saved Connection/u);
+    assert.equal(document.body.textContent?.includes("until Relay restarts"), ends);
   });
 
   it("puts Disconnect last when the plan offers Connect too", async () => {

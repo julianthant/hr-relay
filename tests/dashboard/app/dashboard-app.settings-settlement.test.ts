@@ -181,7 +181,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await h.stop();
     assert.equal(preferences.snapshot().state, "ready", "the stop ends the wait, not its bound");
     assert.equal(await saving, false);
-    assert.ok(liveToasts().some(node => /Settings weren't saved/u.test(node.textContent ?? "")));
+    assert.ok(liveToasts().some(node => /Settings not saved, the old value is back/u.test(node.textContent ?? "")));
   });
 
   for (const landed of [true, false]) it(`reads a lost credentials save back without resending it (${landed ? "landed" : "not landed"}) and the next save reaches Relay`, async () => {

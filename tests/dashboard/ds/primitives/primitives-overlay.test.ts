@@ -19,7 +19,7 @@ it("keeps error cards until acknowledgment and makes the toast inert during over
     const { toast } = useToasts();
     const [overlay, setOverlay] = useState(false);
     return createElement("div", {},
-      createElement("button", { onClick: () => toast({ tone: "danger", title: "Write parked", description: "Review the saved result." }) }, "Fail"),
+      createElement("button", { onClick: () => toast({ tone: "danger", title: "Could not save the review" }) }, "Fail"),
       createElement("button", { onClick: () => setOverlay(value => !value) }, "Layer"),
       overlay ? createElement(OverlayLayerPresence) : null,
     );
@@ -35,7 +35,7 @@ it("keeps error cards until acknowledgment and makes the toast inert during over
     const viewport = document.querySelector('[data-slot="toast-viewport"]');
     assert.ok(viewport?.classList.contains(dsLayer.toastViewport));
     assert.equal(toast.getAttribute("role"), "alert"); assert.equal(toast.getAttribute("data-ds-toast-state"), "full");
-    assert.match(toast.textContent ?? "", /Write parked.*Review the saved result/);
+    assert.match(toast.textContent ?? "", /^Could not save the review$/);
     await act(async () => vi.advanceTimersByTime(10000));
     assert.equal(toast.hasAttribute("data-ending-style"), false);
     await act(async () => button("Layer").click());
@@ -68,7 +68,6 @@ it("leaves toasts reachable while a focused Select stays closed and makes them i
     await act(async () => [...document.querySelectorAll("button")].find(node => node.textContent === "Notify")?.click());
     const trigger = document.querySelector<HTMLElement>('[aria-label="Sound"]');
     assert.ok(trigger);
-    // Base UI mounts the closed list a tick after the trigger takes focus.
     await act(async () => { trigger.focus(); await new Promise(done => setTimeout(done, 10)); });
     assert.ok(document.querySelector('[data-slot="select-content"]'), "the closed list is mounted");
     assert.equal(inert(), false);

@@ -4,6 +4,7 @@ import { useDashboardClient, useDashboardCommandBinding } from "../../../state/c
 import { useOcrReviewEditor } from "../../../state/review-wiring-adapter.js";
 import type { LogSelection } from "../logs/log-selection-model.js";
 import { Badge, BareButton, Button, Notice, FailureNotice } from "../../../ds/ui.js";
+import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { LogSkeleton } from "../../shared/loading/loading.js";
 import { cn } from "../../../lib/class-names.js";
@@ -31,11 +32,13 @@ function renderNotices(resource: OcrEditor) {
   const recover = resource.check ?? resource.reload, { repairRecordId } = resource;
   return <>
     {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
-    {resource.feedback && <Notice tone="warning" title={resource.feedback} />}
-    {resource.feedback && recover && <Button variant="secondary" className="self-start" onClick={event => {
-      recover();
-      if (repairRecordId !== undefined) refocusRecord(event.currentTarget.parentElement, repairRecordId);
-    }}>{resource.check ? "Check result" : "Discard local changes"}</Button>}
+    {resource.feedback && recover === undefined && <Notice tone="warning" title={toastSentence(resource.feedback, "Could not save the review")} />}
+    {resource.feedback && recover !== undefined && <FailureNotice form="row" sentence={toastSentence(resource.feedback, resource.feedback)} action={{
+      label: resource.check ? "Check result" : "Discard local changes", onClick: event => {
+        const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement ?? null;
+        recover();
+        if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
+      } }} />}
   </>;
 }
 

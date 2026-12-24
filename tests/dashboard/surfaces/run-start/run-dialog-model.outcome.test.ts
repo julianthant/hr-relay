@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
@@ -143,13 +144,16 @@ describe("start and the outcome", () => {
     assert.deepEqual(result.effects, [{ kind: "request-plan", request: 7, planRequest: EXPIRY_REQUEST }]);
   });
 
-  it("another rejection or a conflict closes the dialog", () => {
+  it("another rejection or a conflict keeps the dialog open with its reason and drops the answered command", () => {
     const sent = command(PLAN_A);
     for (const view of [{ view: "rejected", feedback, code: "invalid-state" }, { view: "conflict", feedback }] as const) {
       const result = moved(at({ stage: "Start", shown: shownA, prepared: sent, activity: submitting() }), settled(view));
-      assert.equal(result.next.stage, "Input");
-      assert.equal(result.next.prepared, undefined);
-      assert.deepEqual(result.effects, [{ kind: "feedback" }, { kind: "close-dialog" }]);
+      assert.equal(result.next.stage, "Start");
+      assert.equal(result.next.problem, feedback.text);
+      assert.deepEqual(result.next.activity, { kind: "idle" });
+      assert.equal(result.next.shown, undefined, "a new Start needs a new plan");
+      assert.equal(result.next.prepared, undefined, "the refused command cannot be sent again");
+      assert.deepEqual(result.effects, [{ kind: "feedback" }]);
     }
   });
 
@@ -196,11 +200,12 @@ describe("start and the outcome", () => {
     assert.equal(shownRepeatWarning(warned.next, FP)?.rerun.warningDigest, DIGEST);
   });
 
-  it("a failed re-plan closes with the refusal toast", () => {
+  it("a failed re-plan keeps the dialog open with its reason", () => {
     const result = moved(at({ stage: "Start", activity: { kind: "replanning", request: 7, for: FP, planRequest: EXPIRY_REQUEST } }), { type: "plan-failed", request: 7, message: "down" });
-    assert.equal(result.next.stage, "Input");
+    assert.equal(result.next.stage, "Start");
     assert.deepEqual(result.next.activity, { kind: "idle" });
-    assert.deepEqual(result.effects, [{ kind: "close-dialog" }, { kind: "refusal-toast" }]);
+    assert.equal(result.next.problem, ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text);
+    assert.deepEqual(result.effects, []);
   });
 });
 

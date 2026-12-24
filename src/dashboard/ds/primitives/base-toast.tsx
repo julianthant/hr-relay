@@ -10,7 +10,7 @@ function ToastViewport({ className, ...props }: ToastPrimitive.Viewport.Props) {
     <ToastPrimitive.Viewport
       data-slot="toast-viewport"
       className={cn(
-        "pointer-events-none fixed top-3 left-1/2 w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 outline-none",
+        "pointer-events-none fixed top-3 left-1/2 w-[400px] max-w-[calc(100vw-2rem)] -translate-x-1/2 outline-none",
         dsLayer.toastViewport,
         className
       )}
@@ -61,20 +61,7 @@ function ToastTitle({ className, ...props }: ToastPrimitive.Title.Props) {
   return (
     <ToastPrimitive.Title
       data-slot="toast-title"
-      className={cn("text-[13px] leading-[18px] font-medium break-words", className)}
-      {...props}
-    />
-  )
-}
-
-function ToastDescription({
-  className,
-  ...props
-}: ToastPrimitive.Description.Props) {
-  return (
-    <ToastPrimitive.Description
-      data-slot="toast-description"
-      className={cn("text-xs leading-4 text-muted-foreground break-words", className)}
+      className={cn("m-0 min-w-0 flex-1 text-[13px] leading-[18px] font-medium", className)}
       {...props}
     />
   )
@@ -105,4 +92,4 @@ function ToastIcon({ type }: { type: string | undefined }) {
   )
 }
 
-export { Toast, ToastContent, ToastDescription, ToastIcon, ToastTitle, ToastViewport }
+export { Toast, ToastContent, ToastIcon, ToastTitle, ToastViewport }

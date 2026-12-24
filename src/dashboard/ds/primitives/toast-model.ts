@@ -6,7 +6,8 @@ export interface DsToast {
   id: string;
   tone: DsToastTone;
   title: string;
-  description?: string;
+  description?: never;
+  name?: string;
   duration?: number;
   sticky?: boolean;
   key?: string;
@@ -23,4 +24,17 @@ export function useToasts(): ToastContextValue {
   const ctx = useContext(ToastContext);
   if (!ctx) throw new Error("useToasts() must be used inside <ToastProvider>");
   return ctx;
+}
+
+export const TOAST_SENTENCE_MAX = 45;
+
+export function toastSentence(text: string, fallback: string): string {
+  const sentence = text.replace(/(?<=[.!?])\s.*$/su, "").replace(/\.$/u, "");
+  return sentence.length <= TOAST_SENTENCE_MAX ? sentence : fallback;
+}
+
+export function toastLine(title: string, name: string | undefined): { before: string; shrinks: string; after: string } | undefined {
+  const at = name === undefined ? -1 : title.indexOf(name);
+  if (!name || at < 0) return undefined;
+  return { before: title.slice(0, at), shrinks: name, after: title.slice(at + name.length) };
 }
