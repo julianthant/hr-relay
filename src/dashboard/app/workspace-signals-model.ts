@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { preloadable } from "../lib/preloadable.js";
 import type { DashboardClient } from "../client/index.js";
 import { buildSettingsNav, resolveSettingsSection } from "../surfaces/settings/settings-model.js";
 import { assistantNeeds } from "../surfaces/shell/assistant-launcher-model.js";
 import { preflightAttentionToast } from "./commands/preflight-attention-toast.js";
 import type { ActiveTakeover, AppRouteState } from "./navigation/url-state.js";
+import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { ShowToast } from "./workspace-input.js";
 
 const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object.freeze({ archive: "Archive", activity: "Analytics", explore: "Explorer", intake: "Edit Data" });
@@ -29,6 +30,22 @@ export function useDialogPreload(revealed: boolean): void {
     if (!revealed) return;
     for (const screen of [runLaunchHost, renameRunDialog, setupScreen]) screen.preload().catch((error: unknown) => { window.reportError(error); });
   }, [revealed]);
+}
+
+export function useSetupCode(wanted: boolean): "loading" | "ready" | "failed" {
+  const [settled, setSettled] = useState<"ready" | "failed">();
+  useEffect(() => {
+    if (!wanted) return;
+    const fail = (error: unknown): void => {
+      window.reportError(error);
+      setSettled("failed");
+    };
+    const timer = setTimeout(() => fail(new Error(`Setup code did not load within ${STARTUP_READ_DEADLINE_MS} ms`)), STARTUP_READ_DEADLINE_MS);
+    void setupScreen.preload().then(() => setSettled("ready"), fail).finally(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
+  }, [wanted]);
+  if (setupScreen.ready()) return "ready";
+  return settled === "failed" ? "failed" : "loading";
 }
 
 export function usePreflightAttention(client: DashboardClient, toast: ShowToast): void {

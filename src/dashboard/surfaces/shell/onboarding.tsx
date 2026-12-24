@@ -19,13 +19,13 @@ function duoDescription(port: ServedOnboardingPort, { browser }: DuoWindow): str
   return browser.status === "error" ? "Could not show the setup browser. Reopen it." : "Add your security key";
 }
 
-type SignIn = Readonly<{ step: OnboardingStep; onCancelled: () => void; onDashboard: () => void; problem?: string; signInProblem?: string }>;
+type SignIn = Readonly<{ step: OnboardingStep; onDashboard: () => void; problem?: string; signInProblem?: string }>;
 
 export function SetupScreen({ port, signIn }: { port: ServedOnboardingPort; signIn?: SignIn }) {
   return signIn === undefined ? <OnboardingSetup page="fast" port={port} /> : <Onboarding {...signIn} port={port} />;
 }
 
-export function Onboarding({ step, onCancelled, onDashboard, port, problem, signInProblem }: SignIn & { port: ServedOnboardingPort }) {
+export function Onboarding({ step, onDashboard, port, problem, signInProblem }: SignIn & { port: ServedOnboardingPort }) {
   const draft = port.onboarding;
   const keyAdded = draft?.methods.key.state === "complete";
   const messages = useSignInMessages(problem, signInProblem);
@@ -35,7 +35,7 @@ export function Onboarding({ step, onCancelled, onDashboard, port, problem, sign
   const duo = useDuoWindow(step, port);
   if (draft === undefined || step === "ready" && !keyAdded) return <InaccessibleOnboarding />;
   if (port.refusal !== undefined) return <RefusedOnboarding refusal={port.refusal} />;
-  const page = { port, onCancelled, onDashboard, messages, submission };
+  const page = { port, onDashboard, messages, submission };
   const { cancel, finish } = sessionActions(page, cancellation);
   const StepView = step === "duo" ? DuoStep : ReadyStep;
   return <OnboardingFrame><div className="auth-layout">

@@ -19,7 +19,7 @@ function SignInPage({ scene }: { scene: SignInScene }) {
   return <div data-app-root="" data-demo-theme="dark" className="flex h-screen min-h-[var(--ds-h-desktop-min)] min-w-[var(--ds-w-desktop-min)] flex-col overflow-hidden bg-[color:var(--ds-surface-page)] text-[color:var(--ds-fg)]">
     <TooltipProvider>{scene.setup !== undefined
       ? <OnboardingSetup page={scene.setup} port={port} />
-      : <Onboarding step={scene.step ?? "duo"} onCancelled={noop} onDashboard={noop} port={port} />}</TooltipProvider>
+      : <Onboarding step={scene.step ?? "duo"} onDashboard={noop} port={port} />}</TooltipProvider>
   </div>;
 }
 
