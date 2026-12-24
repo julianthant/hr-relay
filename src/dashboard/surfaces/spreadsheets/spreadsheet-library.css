@@ -22,5 +22,6 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame tbody button { scroll-margin-top: 47px; }
 
 .sv2-row button[aria-pressed=false] { opacity:0; }
+.sv2-row:is(:hover, :focus-within) { --ds-recess-bg:var(--ui-selected); }
 .sv2-row:is(:hover, :focus-within) button[aria-pressed=false] { opacity:1; }
 @media (hover:none) { .sv2-row button[aria-pressed=false] { opacity:1; } }
