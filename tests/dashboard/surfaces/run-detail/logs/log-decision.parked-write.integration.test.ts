@@ -5,7 +5,7 @@ import { afterEach, describe, it } from "vitest";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
 import type { LostSubmit } from "../../../../support/helpers/separations-journey-ucpath.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
@@ -30,6 +30,8 @@ async function runWithLostSubmit(lost: LostSubmit) {
   await relay.show(runId);
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+  const { facts } = await relay.queueRow(runId);
+  assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
 }
 

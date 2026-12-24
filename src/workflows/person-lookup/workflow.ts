@@ -16,7 +16,6 @@ export { PersonLookupCanonicalInput, PersonLookupInput };
 
 export const personLookupIntake = defineIntakeProjection(PersonLookupInput, { emplId: CANONICAL_FIELDS.eid, name: CANONICAL_FIELDS.fullName });
 
-/** One entry grammar for the typed Search mode and the plain input box. */
 const SEARCH_ENTRIES = { split: { kind: "delimited", delimiters: [";", "\n"] }, rules: [{ when: { kind: "pattern", pattern: "eid" }, emit: "emplId" }, { when: { kind: "otherwise" }, emit: "name" }] } satisfies InputParserSpec;
 
 export const personLookupWorkflow = defineWorkflow({
@@ -94,14 +93,20 @@ export const personLookupWorkflow = defineWorkflow({
   },
   details: [
     { key: "active-state", label: "Outcome", source: { kind: "result", fieldPath: "activeStatus.state" }, display: "badge" },
-    { key: "detail-eid", label: "EID", source: { kind: "result", fieldPath: "activeStatus.details.eid" }, display: "text" },
+    { key: "detail-eid", label: "EID", source: { kind: "result", fieldPath: "activeStatus.details.eid" }, display: "eid", queue: { order: 1,
+      from: [{ nodeId: "active-status", fieldPath: "details.eid", provenWhen: { fieldPath: "ucpathSelection", equals: "resolved" } },
+        { nodeId: "search-identity", fieldPath: "selected.emplId" }, { nodeId: "matching", fieldPath: "confirmed", only: "emplId" }] } },
+    { key: "hr-status", label: "HR status", source: { kind: "result", fieldPath: "activeStatus.details.hrStatus" }, display: "text",
+      queue: { order: 2, from: [{ nodeId: "active-status", fieldPath: "details.hrStatus" }, { nodeId: "search-identity", fieldPath: "selected.hrStatus" }], groupable: true,
+        words: { Active: "Active", Inactive: "Inactive", "On Leave": "On leave", "On leave": "On leave", "Leave of Absence": "On leave" } } },
+    { key: "department", label: "Department", source: { kind: "result", fieldPath: "activeStatus.details.department" }, display: "text",
+      queue: { order: 3, from: [{ nodeId: "active-status", fieldPath: "details.department" }, { nodeId: "search-identity", fieldPath: "selected.department" }], groupable: true } },
   ],
   identity: { matchKey: (input) => input.mode === "match" ? ["match", sha256Hex(JSON.stringify([input.lastName.toLowerCase(), input.firstName.toLowerCase(), input.dob, input.ssn]))].join(":") : "emplId" in input ? `eid:${input.emplId}` : `name:${input.name.toLowerCase()}` },
   presentation: { title: personLookupTitle, subtitle: () => "Person Lookup" },
   input: PersonLookupInput,
   intake: personLookupIntake,
   role: defineWorkflowRole({ kind: "composition" }),
-  // The reference check reads the Employee ID the search resolved, so it shows under Search for person.
   rows: [
     { key: "searching", label: "Search for person", members: [{ step: "searching" }, { step: "reference-check" }], target: { step: "searching" } },
     { key: "cross-verify", label: "Cross-check identity", members: [{ step: "cross-verify" }], target: { step: "cross-verify" } },

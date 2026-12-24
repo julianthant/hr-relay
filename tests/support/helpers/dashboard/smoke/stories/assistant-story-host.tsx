@@ -15,7 +15,7 @@ import type { AssistantConversationPort, AssistantFile } from "../../../../../..
 import { ChatGptAccountContext, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { AssistantModelPreferenceView, AssistantTurnQueue } from "../../../../../../src/models/dashboard/assistant.js";
 import { inertDashboardClient } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
-import { assistantAccountPort, assistantChatsPort, assistantStoryClient, type AssistantStoryClientOptions } from "../../../../fixtures/dashboard/assistant-story-fixtures.js";
+import { PROPOSAL_FACTS, assistantAccountPort, assistantChatsPort, assistantStoryClient, type AssistantStoryClientOptions } from "../../../../fixtures/dashboard/assistant-story-fixtures.js";
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
@@ -23,6 +23,8 @@ const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: 
 const CONVERSATION: AssistantConversationPort = { initial: () => ({ id: "story-chat", title: "New chat", files: [] }) };
 const ACTIVE = "00000000-0000-4000-8000-0000000000c1", QUEUED = "00000000-0000-4000-8000-0000000000c2";
 export const CONNECTED: Extract<ChatGptAccountSnapshot, { state: "connected" }> = { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" };
+
+const PROPOSAL_PLAN = { steps: [{ at: 0, label: "Start Person Lookup", dryRun: false, facts: PROPOSAL_FACTS }], ask: "Reply yes to start." };
 
 export interface AssistantHostProps {
   readonly client?: AssistantStoryClientOptions;
@@ -58,7 +60,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
   }, [props.modelChoices, preference]);
   const proposed = props.client?.reply === "proposal" || props.client?.reply === "proposal-many";
   const state = proposed ? { ...served.state, messages: served.state.messages.map(message =>
-    message.parts === undefined ? message : { ...message, proposal: { from: 0, state: "open" as const } }) } : served.state;
+    message.parts === undefined ? message : { ...message, proposal: { from: 0, state: "open" as const, plan: PROPOSAL_PLAN } }) } : served.state;
   const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
   return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}

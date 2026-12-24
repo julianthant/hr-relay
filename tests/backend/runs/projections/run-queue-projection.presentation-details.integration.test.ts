@@ -1,133 +1,137 @@
-import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../../src/models/trust/evidence-identity.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
+import { StatementSync } from "node:sqlite";
+import { afterEach, expect, it, vi } from "vitest";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
+import { recordQueueFacts } from "../../../support/helpers/backend/queue-facts.js";
 import { FICTIONAL_PERSON, seedPersonLookupPresentation } from "../../../support/fixtures/person-lookup-presentation.js";
-import { derivePersonLookupOutcome, resolvePersonLookupIdentity } from "../../../../src/rules/matching/person-lookup.js";
-import { EidSchema } from "../../../../src/rules/identity/ids.js";
 import { PersonLookupInput } from "../../../../src/models/workflows/person-lookup/input.js";
 
 const { world, cleanup } = createRunQueueProjectionTestWorld();
 afterEach(cleanup);
 
-describe("served Person Lookup declared Queue details", () => {
-  it.each(["active", "inactive", "found"] as const)("shows only the EID detail and a separate Outcome badge for %s", async state => {
-    const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
-    const input = state === "found" ? PersonLookupInput.parse({ mode: "match", lastName: "quillan", firstName: "petra", dob: "2/19/2030", crmCheck: true }) : undefined;
-    const { row } = seedPersonLookupPresentation(w, { state, input });
-    const surface = row(); assert.ok(surface);
-    assert.deepEqual(surface.outcome, { label: state === "active" ? "Active" : state === "inactive" ? "Inactive" : "Found", tone: state === "inactive" ? "neutral" : "success" });
-    assert.equal(surface.facts.state, "present");
-    if (surface.facts.state !== "present") return;
-    assert.equal(surface.facts.value.find(fact => fact.label === "EID")?.value, FICTIONAL_PERSON.eid);
-    assert.ok(surface.facts.value.every(fact => fact.value !== "null" && fact.value !== ""));
-    assert.ok(surface.facts.value.every(fact => !["state", "Outcome", "candidateEids", "code", "datesEid", "hdh", "reason", "ucpathSelection"].includes(fact.label)));
-    assert.deepEqual(surface.facts.value, [{ label: "EID", value: FICTIONAL_PERSON.eid }]);
-  });
-});
+const EID = { key: "detail-eid", value: FICTIONAL_PERSON.eid };
+const DEPARTMENT = { key: "department", value: FICTIONAL_PERSON.department };
+const NOTHING_STORED = { state: "absent", reason: "no finished step of this run has recorded a key fact" };
+const lookupWorld = () => world({ descriptors: { resolve: () => personLookupDescriptor } });
 
-it("projects the confirmed Match person's EID from the derived terminal result", async () => {
-  const input = PersonLookupInput.parse({ mode: "match", lastName: "Quillan", firstName: "Petra", dob: "2/19/2030" });
-  const hit = { emplId: EidSchema.parse("10000002"), name: FICTIONAL_PERSON.name };
-  const match = { hits: [hit], confirmed: [hit], dropped: [] };
-  const identity = resolvePersonLookupIdentity({ input, match });
-  const outcome = derivePersonLookupOutcome({ input, identity, match });
-  assert.equal(outcome.details.eid, "10000002");
-  assert.equal(outcome.details.matchedEid, "10000002");
-  const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
-  const { row, run } = seedPersonLookupPresentation(w, { input });
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  const eid = receipt.output.find(fact => fact.id === deriveEvidenceEntryId(receipt.receiptId, "output", "activeStatus.details.eid"));
-  assert.ok(eid?.state === "satisfied" && eid.value.state === "allowed");
-  eid.value.value = outcome.details.eid;
-  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: "10000002" }] });
-  assert.deepEqual(row()?.outcome, { label: "Found", tone: "success" });
-});
-
-it("withholds details without terminal verification and never matches a raw leaf name", async () => {
-  const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
+it.each([
+  ["Active", "Active"],
+  ["Inactive", "Inactive"],
+  ["On Leave", "On leave"],
+])("orders the stored facts and words the HR status %s without opening evidence", async (stored, shown) => {
+  const w = await lookupWorld();
   const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  const eid = receipt.output.find(fact => fact.id === deriveEvidenceEntryId(receipt.receiptId, "output", "activeStatus.details.eid")); assert.ok(eid);
-  eid.id = deriveEvidenceEntryId(receipt.receiptId, "output", "unrelated.eid");
-  assert.equal(row()?.facts.state, "absent");
-  eid.id = deriveEvidenceEntryId(receipt.receiptId, "output", "activeStatus.details.eid");
-  receipt.verification = [];
-  assert.equal(row()?.facts.state, "absent");
+  recordQueueFacts(w, run.envelope.runId, [DEPARTMENT, { key: "hr-status", value: stored }, EID]);
+  const list = vi.spyOn(w.authority.runStateFacts, "list");
+  const checkpoints = vi.spyOn(w.authority, "latestCheckpoint");
+  assert.deepEqual(row()?.facts, { state: "present", value: [
+    { label: "EID", value: FICTIONAL_PERSON.eid },
+    { label: "HR status", value: shown, groupable: true },
+    { label: "Department", value: FICTIONAL_PERSON.department, groupable: true },
+  ] });
+  expect(list).toHaveBeenCalledTimes(1);
+  expect(checkpoints).not.toHaveBeenCalled();
 });
 
-it("requires each displayed output to belong to its exact verification evidence", async () => {
-  const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
-  const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  const eid = deriveEvidenceEntryId(receipt.receiptId, "output", "activeStatus.details.eid");
-  receipt.verification[0].evidence = receipt.verification[0].evidence.filter(ref => ref !== evidenceEntryRef(eid));
-  assert.equal(row()?.facts.state, "absent");
-});
-
-it("omits undeclared mode and termination fields even when their values are retained", async () => {
-  const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
-  const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  for (const field of ["endDate", "terminationReason", "foundInUcpath", "matchedEid", "matchedName"]) {
-    const fact: (typeof receipt.output)[number] | undefined = receipt.output.find(entry => entry.id === deriveEvidenceEntryId(receipt.receiptId, "output", `activeStatus.details.${field}`));
-    assert.ok(fact?.state === "satisfied" && fact.value.state === "allowed");
-    fact.value.value = "not applicable";
+it("reads the same queries for 28 rows whose finished step stored facts as for 28 whose step stored none", async () => {
+  async function readsOf(withFacts: boolean) {
+    const w = await lookupWorld();
+    const rows = Array.from({ length: 28 }, (_row, index) => seedPersonLookupPresentation(w, { seed: 100 + index }));
+    for (const { run } of rows) recordQueueFacts(w, run.envelope.runId, withFacts ? [EID, DEPARTMENT] : []);
+    const all = vi.spyOn(StatementSync.prototype, "all");
+    const get = vi.spyOn(StatementSync.prototype, "get");
+    const list = vi.spyOn(w.authority.runStateFacts, "list");
+    const receipts = vi.spyOn(w.authority, "getReceipt");
+    const checkpoints = vi.spyOn(w.authority, "latestCheckpoint");
+    const surfaces = w.projection.buildDashboardDayWire("2026-08-03").queueSurfaces;
+    const counts = { queries: all.mock.calls.length + get.mock.calls.length, facts: list.mock.calls.length,
+      receipts: receipts.mock.calls.length, checkpoints: checkpoints.mock.calls.length };
+    vi.restoreAllMocks();
+    assert.equal(surfaces.filter(({ facts }) => facts.state === "present").length, withFacts ? 28 : 0);
+    return counts;
   }
-  const facts = row()?.facts; assert.ok(facts?.state === "present");
-  assert.deepEqual(facts.value.map(fact => fact.label), ["EID"]);
-});
-
-it("reads declared node details only from this receipt's verified observation IDs", async () => {
-  const descriptor = { ...personLookupDescriptor, titleProjection: undefined, outcomeProjection: undefined, subtitleProjection: undefined,
-    details: [{ key: "name", label: "Name", source: { nodeId: "active-status", fieldPath: "details.name" }, display: "text" as const }] };
-  const w = await world({ descriptors: { resolve: () => descriptor } });
-  const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  const output = receipt.output.find(fact => fact.id === deriveEvidenceEntryId(receipt.receiptId, "output", "activeStatus.details.name"));
-  assert.ok(output?.state === "satisfied");
-  const observation = { ...output, id: deriveEvidenceEntryId(receipt.receiptId, "observation", "active-status.details.name") };
-  receipt.output = [];
-  receipt.observations.push(observation);
-  receipt.verification.push({ id: deriveEvidenceEntryId(receipt.receiptId, "verification", "node.active-status"),
-    obligation: "node.active-status", mandatory: true, verdict: "verified", evidence: [evidenceEntryRef(observation.id)] });
-  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "Name", value: FICTIONAL_PERSON.name }] });
-  receipt.observations = [];
-  assert.equal(row()?.facts.state, "absent");
-});
-
-it("refuses foreign receipt identity independently of outcome and subtitle projections", async () => {
-  const descriptor = { ...personLookupDescriptor, titleProjection: undefined, outcomeProjection: undefined, subtitleProjection: undefined,
-    details: [{ key: "name", label: "Name", source: { kind: "result" as const, fieldPath: "activeStatus.details.name" }, display: "text" as const }] };
-  const w = await world({ descriptors: { resolve: () => descriptor } });
-  const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  receipt.configFingerprint = run.envelope.contractFingerprint;
-  assert.notEqual(receipt.configFingerprint, run.envelope.configFingerprint);
-  assert.throws(row, /detail-receipt-identity-mismatch/u);
-});
-
-it("withholds DOB and SSN from Match details while keeping only the EID", async () => {
-  const input = PersonLookupInput.parse({ mode: "match", lastName: "Quillan", firstName: "Petra A.", dob: "2/19/2030", ssn: "000112222" });
-  const { row } = seedPersonLookupPresentation(await world({ descriptors: { resolve: () => personLookupDescriptor } }), { input });
-  const surface = row(); assert.ok(surface);
-  assert.doesNotMatch(JSON.stringify(surface.facts), /2\/19\/2030|000112222/u);
-  assert.equal(surface.facts.state, "present");
-  if (surface.facts.state === "present") assert.deepEqual(surface.facts.value, [{ label: "EID", value: FICTIONAL_PERSON.eid }]);
+  const bare = await readsOf(false);
+  assert.ok(bare.queries > 0);
+  assert.deepEqual(await readsOf(true), bare);
+  assert.deepEqual([bare.facts, bare.receipts, bare.checkpoints], [28, 28, 0]);
 });
 
 it.each([
-  { empty: true, missing: false, reason: "this run's evidence receipt records no output fact" },
-  { empty: true, missing: true, reason: "this run's evidence receipt records no output fact" },
-  { empty: false, missing: false, reason: "this workflow declares no detail fields" },
-  { empty: false, missing: true, reason: "this workflow's detail declaration is unavailable" },
-])("explains absent details with empty output $empty and unavailable descriptor $missing", async ({ empty, missing, reason }) => {
-  const descriptor = { ...personLookupDescriptor, titleProjection: undefined, outcomeProjection: undefined,
-    subtitleProjection: undefined, details: [] };
-  const w = await world({ descriptors: { resolve: () => missing ? undefined : descriptor } });
+  ["active", "Active", "success"],
+  ["inactive", "Inactive", "neutral"],
+  ["found", "Found", "success"],
+] as const)("shows the %s Outcome badge beside the stored EID", async (state, label, tone) => {
+  const w = await lookupWorld();
+  const input = state === "found" ? PersonLookupInput.parse({ mode: "match", lastName: "quillan", firstName: "petra", dob: "2/19/2030", crmCheck: true }) : undefined;
+  const { row, run } = seedPersonLookupPresentation(w, { state, input });
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  assert.deepEqual(row()?.outcome, { label, tone });
+  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("serves the row with its facts when a result field is empty", async () => {
+  const w = await lookupWorld();
   const { row, run } = seedPersonLookupPresentation(w);
-  const receipt = w.authority.receipts.get(run.envelope.runId); assert.ok(receipt);
-  if (empty) receipt.output = [];
-  assert.deepEqual(row()?.facts, { state: "absent", reason });
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  const reason = w.authority.receipts.get(run.envelope.runId)?.output.find(({ field }) => field === "reason");
+  assert.ok(reason?.state === "satisfied" && reason.value.state === "allowed");
+  assert.equal(reason.value.value, "");
+  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("refuses a foreign receipt even when the row has stored facts", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w);
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  const receipt = w.authority.receipts.get(run.envelope.runId);
+  assert.ok(receipt);
+  receipt.configFingerprint = run.envelope.contractFingerprint;
+  assert.throws(row, /receipt-identity-mismatch/u);
+});
+
+it("leaves out a status without words and a value no declaration names", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w);
+  recordQueueFacts(w, run.envelope.runId, [EID, { key: "hr-status", value: "A" }, { key: "reason", value: "internal-code" }]);
+  assert.deepEqual(row()?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("shows no fact for a run stored before facts were recorded, even when its receipt holds the values", async () => {
+  const { row } = seedPersonLookupPresentation(await lookupWorld());
+  assert.deepEqual(row()?.facts, NOTHING_STORED);
+  assert.deepEqual(row()?.outcome, { label: "Active", tone: "success" });
+});
+
+it("uses the current attempt's latest facts", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w, { attempt: 2 });
+  recordQueueFacts(w, run.envelope.runId, [EID, DEPARTMENT], 1);
+  assert.deepEqual(row()?.facts, NOTHING_STORED);
+  recordQueueFacts(w, run.envelope.runId, [EID], 2);
+  assert.deepEqual(w.projection.queueSurface(run.envelope.runId)?.facts, { state: "present", value: [{ label: "EID", value: FICTIONAL_PERSON.eid }] });
+});
+
+it("withholds a protected test subject's stored employee ID", async () => {
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w, { protectedInput: true });
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  assert.deepEqual(row()?.facts, { state: "absent", reason: "this run has no key fact the Queue may show" });
+});
+
+it("never shows the date of birth or SSN typed for a Match", async () => {
+  const input = PersonLookupInput.parse({ mode: "match", lastName: "Quillan", firstName: "Petra A.", dob: "2/19/2030", ssn: "000112222" });
+  const w = await lookupWorld();
+  const { row, run } = seedPersonLookupPresentation(w, { input });
+  recordQueueFacts(w, run.envelope.runId, [EID, DEPARTMENT]);
+  const surface = row();
+  assert.equal(surface?.facts.state, "present");
+  assert.doesNotMatch(JSON.stringify(surface?.facts), /2\/19\/2030|000112222/u);
+});
+
+it("explains the facts of a workflow that is no longer registered", async () => {
+  const w = await world({ descriptors: { resolve: () => undefined } });
+  const { row, run } = seedPersonLookupPresentation(w);
+  recordQueueFacts(w, run.envelope.runId, [EID]);
+  assert.deepEqual(row()?.facts, { state: "absent", reason: "this workflow is no longer registered, so it declares no key facts" });
 });

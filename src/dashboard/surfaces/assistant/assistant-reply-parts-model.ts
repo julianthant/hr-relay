@@ -1,4 +1,4 @@
-import type { AssistantReplyPart } from "../../../models/dashboard/assistant.js";
+import type { AssistantProposalPlan, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { lineText, type SessionPart } from "./assistant-table-model.js";
 
 export type SaidPart = Extract<AssistantReplyPart, { kind: "text" | "bullets" }>;
@@ -6,7 +6,7 @@ type PlanPart = Extract<AssistantReplyPart, { kind: "plan" }>;
 type SpokenPart = Exclude<AssistantReplyPart, PlanPart>;
 type ReplyBlock = { readonly kind: "said"; readonly parts: SaidPart[] } | { readonly kind: "runs"; readonly parts: SessionPart[] } | Exclude<SpokenPart, SaidPart | SessionPart>;
 export type StartedRuns = Readonly<{ runs: readonly SessionPart[]; whole: boolean }>;
-export type ReplyProposal = Readonly<{ from: number }> & (Readonly<{ state: "open" | "superseded" }>
+export type ReplyProposal = Readonly<{ from: number; plan?: AssistantProposalPlan | undefined }> & (Readonly<{ state: "open" | "superseded" }>
   | Readonly<{ state: "answered"; answer: Readonly<{ messageId: string; at: string }>; started?: StartedRuns }>);
 
 export function isRefusal(part: SaidPart): boolean {
@@ -32,14 +32,17 @@ function spokenParts(parts: readonly AssistantReplyPart[]): SpokenPart[] {
 
 const planList = (part: PlanPart): SaidPart[] => part.steps.length < 2 ? [] : [{ kind: "bullets", start: 1, items: part.steps.map(step => step.runs) }];
 
-export function splitProposal(parts: readonly AssistantReplyPart[], proposal: ReplyProposal | undefined):
-{ before: readonly SpokenPart[]; said: readonly SaidPart[]; request?: SaidPart } {
-  if (proposal === undefined) return { before: spokenParts(parts), said: [] };
+export type SplitProposal = Readonly<{ before: readonly SpokenPart[]; said: readonly SaidPart[]; request?: SaidPart; placed: ReadonlyMap<AssistantReplyPart, AssistantProposalPlan["steps"][number]> }>;
+
+export function splitProposal(parts: readonly AssistantReplyPart[], proposal: ReplyProposal | undefined): SplitProposal {
+  const placed = new Map((proposal?.plan?.steps ?? []).map(step => [parts[step.at], step]));
+  if (proposal === undefined) return { before: spokenParts(parts), said: [], placed };
   const own = parts.slice(proposal.from), said = own.filter(isSaid), last = said.at(-1);
-  const steps = proposal.state === "open" ? parts.flatMap(part => part.kind === "plan" ? planList(part) : []) : [];
+  const steps = proposal.state === "open"
+    ? parts.flatMap(part => part.kind === "plan" && part.steps.length !== placed.size ? planList(part) : []) : [];
   const before = [...parts.slice(0, proposal.from), ...own.filter(part => !isSaid(part))].filter(isSpoken);
-  if (proposal.state === "open" && said.length === 1 && last?.kind === "text") return { before, said: steps, request: last };
-  return said.length > 1 && last?.kind === "text" ? { before, said: [...steps, ...said.slice(0, -1)], request: last } : { before, said: [...steps, ...said] };
+  if (proposal.state === "open" && said.length === 1 && last?.kind === "text") return { before, said: steps, request: last, placed };
+  return said.length > 1 && last?.kind === "text" ? { before, said: [...steps, ...said.slice(0, -1)], request: last, placed } : { before, said: [...steps, ...said], placed };
 }
 
 function addSaid(held: SaidPart[], part: SaidPart): void {

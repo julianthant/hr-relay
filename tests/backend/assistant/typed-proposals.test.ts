@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, dryRunStopStep, isTypedYes, plannedRowDisplay } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, isTypedYes, plannedRowDisplay } from "../../../src/backend/assistant/typed-proposals.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow/ingress.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import { workflowPlanning } from "../../../src/workflow-kit/workflow.js";
 import type { AssistantProposalDraft, AssistantToolContext } from "../../../src/backend/assistant/plugins/plugin.js";
-import { AssistantAcceptedTurnSchema, AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantAcceptedTurnSchema, AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -247,7 +247,7 @@ it("keeps each refused command's own category and shows its fixed reason, never 
 
 it("renders the files, people and EIDs Relay resolved, and the reviewed run options", () => {
   const operation = AssistantProposalOperationSchema.parse({ kind: "run-action", runId: randomUUID(), expectedVersion: 1, action: "pause" });
-  const parts = assistantProposalParts({ label: "Start Emergency Contact", dryRun: true, options: { browserMode: "headed", captureBrowserScreenshots: false, priority: "interactive" }, effect: "Stops before the commit.", rows: [
+  const parts = assistantProposalParts({ label: "Start Emergency Contact", dryRun: true, options: { browserMode: "headed", captureBrowserScreenshots: false, priority: "interactive" }, effect: { label: "Saves", value: "Nothing", line: "Stops before the commit." }, rows: [
     { title: "Emergency Contact PDF", display: { kind: "file", fileName: "first.pdf", formType: "emergency-contact" }, operation },
     { title: "Emergency Contact PDF", display: { kind: "file", fileName: "second.pdf", formType: "emergency-contact" }, operation },
     { title: "Avery Example", display: { kind: "person", name: "Example, Avery", employeeId: "10000001" }, operation },
@@ -258,7 +258,7 @@ it("renders the files, people and EIDs Relay resolved, and the reviewed run opti
   assert.deepEqual(parts[0], { kind: "text", runs: [{ kind: "plain", text: "Dry run, saves nothing. " }, { kind: "bold", text: "Start Emergency Contact" }] });
   assert.deepEqual(parts.slice(3), [{ kind: "text", runs: [{ kind: "plain", text: "Stops before the commit." }] },
     { kind: "text", runs: [{ kind: "plain", text: "Reply yes to start all 3 dry runs, or tell me which to skip or change." }] }]);
-  const one = assistantProposalParts({ label: "Pause Person Lookup", dryRun: false, options: null, effect: "Changes only this run in the queue.", rows: [{ title: "Lookup", display: { kind: "request" }, operation }] });
+  const one = assistantProposalParts({ label: "Pause Person Lookup", dryRun: false, options: null, effect: { label: "Changes", value: "This run in the queue", line: "Changes only this run in the queue." }, rows: [{ title: "Lookup", display: { kind: "request" }, operation }] });
   assert.deepEqual(one.at(-1), { kind: "text", runs: [{ kind: "plain", text: "Reply yes to make this change, or tell me what to change." }] });
 });
 
@@ -273,11 +273,12 @@ it("marks a rendered proposal from its own first part through answered and super
   w.settle(w.accept(), [prose]);
   assert.deepEqual(w.f.owner.marks(messages()), []);
   const first = await issue();
-  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "open" }]);
+  const plan = { steps: [{ at: 1, label: first.snapshot.label, dryRun: false, facts: first.snapshot.facts }], ask: "Reply yes to start." };
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, plan, state: "open" }]);
   const second = await issue(), attempt = w.yes(second);
   await w.answer(attempt);
-  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "superseded" },
-    { messageId: second.snapshot.renderedMessageId, from: 1, state: "answered", answer: { messageId: attempt.acceptedTurn.messageId, at: attempt.acceptedTurn.acceptedAt } }]);
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, plan, state: "superseded" },
+    { messageId: second.snapshot.renderedMessageId, from: 1, plan, state: "answered", answer: { messageId: attempt.acceptedTurn.messageId, at: attempt.acceptedTurn.acceptedAt } }]);
 });
 
 it("names dry-run and read-only confirmation actions without promising a filing", async () => {
@@ -293,20 +294,18 @@ it("names dry-run and read-only confirmation actions without promising a filing"
   assert.equal(read.f.submitted.length, 0);
 });
 
-it("shows the effect text in the rendered proposal and leaves it out of the stored proposal record", async () => {
+it("binds the yes to every value the proposal shows, and says each one in the message", async () => {
   const w = world();
   const { draft, record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
-  assert.equal(draft.effect, "Stops before the commit: Clear Pending Terminations.");
-  assert.ok(assistantProposalParts(draft).some(part => part.kind === "text" && part.runs.some(run => run.kind === "plain" && run.text === draft.effect)));
-  const stored = w.storage.database.prepare("SELECT snapshot_json FROM assistant_proposals WHERE id=?").get(record.snapshot.id)?.snapshot_json;
-  assert.ok(typeof stored === "string" && stored.includes(draft.label));
-  assert.equal(stored.includes("Stops before the commit"), false);
-});
-
-it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
-  const descriptor = (id: string) => { const found = DESCRIPTORS.find(candidate => candidate.id === id); assert.ok(found); return found; };
-  assert.equal(dryRunStopStep(descriptor("separations")), "Clear Pending Terminations");
-  assert.equal(dryRunStopStep(descriptor("person-lookup")), undefined);
+  assert.deepEqual(draft.effect, { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." });
+  const { facts = [] } = record.snapshot;
+  assert.deepEqual(facts.map(({ label }) => label), ["Saves", "Browser", "Screenshots"]);
+  const parts = assistantProposalParts(draft);
+  for (const { line } of facts) assert.ok(parts.some(part => part.kind === "text" && part.runs.some(run => run.kind === "plain" && run.text === line)));
+  const [first, ...rest] = facts, altered = { ...record.snapshot, facts: [{ ...first, value: "Yes" }, ...rest] };
+  assert.equal(AssistantProposalSnapshotSchema.safeParse(altered).success, false);
+  const { facts: _facts, ...older } = record.snapshot;
+  assert.equal(AssistantProposalSnapshotSchema.safeParse({ ...older, renderedDigest: assistantProposalDigest(older) }).success, true);
 });
 
 it("shows Separations document identities from the real planned canonical inputs", () => {

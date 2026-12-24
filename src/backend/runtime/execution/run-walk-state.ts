@@ -88,7 +88,7 @@ function failureHandling(context: RunExecutionContext) {
 }
 
 function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
-  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, runSpanIdentity, emit } = context;
+  const { deps, claim, descriptor, envelope, runId, instant, recordSteps, finishWithRecord, runSpanIdentity, emit } = context;
   const { skippedReasons, dryRunSteps } = state;
   const recordCheckpointReplay = (nodeId: string, record: RunCheckpointRecord): void => {
     const now = deps.clock.now();
@@ -115,8 +115,8 @@ function stepRecording(context: RunExecutionContext, state: RunExecutionState) {
       if (deps.authority.withAuthorityTransaction === undefined) throw new Error("checkpoint-completion-transaction-unavailable");
       deps.authority.withAuthorityTransaction(repositories => {
         repositories.runCheckpoints.insert(checkpoint);
-        repositories.runStateFacts.step(runId, claim, started);
-        repositories.runStateFacts.step(runId, claim, finished);
+        recordSteps(started);
+        finishWithRecord(checkpoint, () => recordSteps(finished));
       });
     }
     deliverSettlementDiagnostic(() => emit({ t: "span.started", kind: "task", ts: at,
