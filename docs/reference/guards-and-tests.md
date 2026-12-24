@@ -207,8 +207,11 @@ Path filters determine which suites run, and the plan omits empty shards. The co
 shards keep every eligible changed integration test and every test the selector explicitly requires
 for the changed sources, even when their estimated total exceeds 300 seconds. Other affected files
 fill the remaining time in dependency order. A file that does not fit leaves room for a smaller
-one. Landing runs pack files in order with a 300-second target per shard. Both plans list files past the cap and native or serial
-exclusions in the run summary. The job deadline is 20 minutes.
+one. Landing runs use the 300-second target to choose up to six shards. They assign every eligible
+file, longest first, to the lightest shard. Files without a time count as the positive median
+of integration times, or one second if none exist. Each shard gets at most its rounded-up share
+of those files. The run summary lists coder omissions and native or serial exclusions.
+The job deadline is 20 minutes.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
@@ -435,13 +438,24 @@ success. Expected omissions must be exactly skipped; malformed selectors, matrix
 missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
-Fast plans reuse full-check timings without publishing an artifact. Development uses the committed
+Development uses the committed
 seed immediately when the repository search for `ci-timings` returns zero total and an empty
 artifact list. Any other result or a failed search continues to timing discovery. Discovery
 enumerates registered IDs for Staging and Production, orders their successful histories together
 and uses the newest retained artifact. Valid no-history or no-retained-artifact cases use the
 committed seed. A failed discovery API request also uses the committed seed. Download errors
 fail CI.
+
+Coder pushes use those full-check timings for file selection. Landing runs also look for a newer
+successful Development run among the latest 100 successful runs with a retained report in the
+latest 100 `ci-timings` artifacts. Development overlays those times on the full-check or committed
+map for `ci-balancing`. Files missing from the newer report keep their full-check times.
+Only landing runs use the combined map for affected file selection. If either Development lookup
+fails, the plan warns and keeps the full-check or committed map.
+Each affected integration shard writes a compact Vitest JSON report.
+After all proofs pass, the Development gate merges those reports into `ci-balancing`
+and publishes `ci-timings`. Files that did not run keep their times. Runs without affected
+integration shards publish no timing map.
 
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
