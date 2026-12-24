@@ -162,7 +162,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(button('Copy run ID'));
     assert.match(host.textContent ?? '', /UCPath · Saved and verified/u);
     assert.match(host.textContent ?? '', /Emergency Contact · page 1/u);
-    assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M/u);
+    assert.match(host.querySelector('dl')?.textContent ?? '', /[AP]M(?! Pacific)/u);
     await click(button('Open Logs'));
     assert.deepEqual(onOpenRun.mock.calls[0], [RECORD_RUN, '2026-12-18']);
     await click(host.querySelectorAll('tbody button[aria-expanded="false"]')[0]);

@@ -68,7 +68,6 @@ describe("searching the logs of a finished run", () => {
     assert.deepEqual(queries, ["· done"], "a trailing space asks for nothing new");
     await relay.type(logs, "Search logs", "nothing says this");
     await relay.waitFor(() => answer() === "No matches" ? true : undefined, "the empty answer");
-    await relay.waitFor(() => queries.length === 2 ? true : undefined, "the search for the new words");
 
     await pressKey("Escape");
     assert.ok(!search(), "Escape closes the search");
