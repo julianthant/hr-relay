@@ -150,7 +150,7 @@ function retryActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) 
 }
 
 function rerunActions(policy: WorkflowActionPolicy, facts: QueueRowActionFacts) {
-  return !facts.isChild && !facts.parkedWrite && facts.unresolvedWrite !== true
+  return !facts.isChild && !facts.parkedWrite
     && (facts.interrupted || ["done", "failed", "partial"].includes(facts.status) || facts.status === "cancelled" && facts.cancelled === true)
     && (policyEnables(policy, "retry", facts) || policyEnables(policy, "restart", facts))
     ? [ActionDescriptorWireSchema.parse({ key: "rerun", label: "Rerun", kind: "navigation",

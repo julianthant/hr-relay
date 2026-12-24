@@ -61,8 +61,16 @@ it("interrupted Rerun refuses continuation across a changed workflow contract", 
   assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
     error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
 });
-it.each(["parked", "attempting"] as const)("interrupted Rerun refuses %s write authority", uncertain => {
-  const f = fixture("interrupted", false, uncertain);
+it.each(["failed", "interrupted", "cancelled"] as const)("starts a fresh Rerun for a %s source with a parked save", outcome => {
+  const f = fixture(outcome, false, "parked");
+  const plan = previewRerunWarnings(f.repositories, descriptor, f.source);
+  assert.deepEqual(plan.source, f.source);
+  assert.deepEqual(plan.warnings, []);
+  assert.equal(Object.hasOwn(plan, "continuation"), false);
+});
+
+it.each(["failed", "interrupted", "cancelled"] as const)("refuses Rerun during an active submission for a %s source", outcome => {
+  const f = fixture(outcome, false, "attempting");
   assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
     error => error instanceof RerunRefusedError && error.code === "invalid-state");
 });
@@ -72,9 +80,4 @@ it.each(["parked", "attempting"] as const)("ordinary Rerun still refuses %s writ
     assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
       error => error instanceof RerunRefusedError && error.code === "invalid-state");
   }
-});
-it.each(["parked", "attempting"] as const)("Rerun of a cancelled source still refuses %s write authority", uncertain => {
-  const f = fixture("cancelled", false, uncertain);
-  assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
-    error => error instanceof RerunRefusedError && error.code === "invalid-state");
 });

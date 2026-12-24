@@ -447,6 +447,9 @@ at the next step transition or write fence.
 Worker Remove and Retry control a worker process and its browser custody. Neither command supplies
 resolution evidence for a write. The parked-write commands retain that authority.
 
+An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
+Rerun leaves the original intent and attempt intact. The transaction check still refuses another
+submission of the same record with `EARLIER_SAVE_UNRESOLVED`.
 An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
 
 ## 4.1 Parked-write resolution

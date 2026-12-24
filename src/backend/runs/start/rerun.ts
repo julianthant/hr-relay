@@ -65,14 +65,22 @@ function warningSource(request: WarningRequest): WarningSource {
   return context;
 }
 
-function validateEligibility({ repositories, descriptor, source, run, older }: WarningSource) {
+function validateSourceState({ repositories, descriptor, source, run }: WarningSource) {
   const parkedAtCorrectedGate = source.gateCorrection !== undefined && run.lifecycle.state === "parked-gate"
     && String(run.lifecycle.gateId) === source.gateCorrection.gateId;
-  if ((!parkedAtCorrectedGate && (run.lifecycle.state !== "terminal" || !["done", "failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome)))
-    || repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0
-    || repositories.writeIntents.listByRun(source.runId).some((intent) => intent.status === "parked")) {
-    throw new RerunRefusedError("invalid-state", "Rerun requires a finished or gate-corrected source without uncertain writes");
+  const ended = run.lifecycle.state === "terminal" && ["failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome);
+  const done = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done";
+  if (!parkedAtCorrectedGate && !ended && !done) throw new RerunRefusedError("invalid-state", "Rerun requires a finished or gate-corrected source");
+  const freshStart = ended && source.failureCorrection === undefined && source.gateCorrection === undefined;
+  if (repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0
+    || (!freshStart && repositories.writeIntents.listByRun(source.runId).some(intent => intent.status === "parked"))) {
+    throw new RerunRefusedError("invalid-state", "An unresolved save prevents this start.");
   }
+}
+
+function validateEligibility(context: WarningSource) {
+  validateSourceState(context);
+  const { repositories, descriptor, source, run, older } = context;
   if (older && repositories.writeIntents.listByRun(source.runId).some(intent => intent.status === "committed"
     && !descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" && node.commit.uses.id === intent.taskId
       && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${node.id}/prepare`))) {

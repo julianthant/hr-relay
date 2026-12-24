@@ -219,7 +219,7 @@ Its single footer also uses `FooterActions` for the explicitly selected person's
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
-served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
+served. An ended run with an unclear save keeps Rerun where available. Retry and Delete stay hidden.
 There is no grouping toggle. Queue section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.

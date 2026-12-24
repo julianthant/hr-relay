@@ -73,7 +73,7 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
   }, 180_000);
 
-  it("ends the run as failed with the save unresolved and files nothing more", async () => {
+  it("ends the run as failed and stops an operator Rerun before a second Submit", async () => {
     const relay = await runWithLostSubmit("not-landed");
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
@@ -83,5 +83,23 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), []);
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+
+    const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
+    await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
+    const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
+    await act(async () => { menu.click(); });
+    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+    assert.equal(actions()?.querySelector('button[aria-label="Retry"]'), null);
+    const parked = relay.stored.parkedWrites();
+    await act(async () => { rerun.click(); });
+    await relay.press(confirmDialog, /^Next$/u);
+    assert.equal(relay.stored.runs().length, 1);
+    await relay.press(confirmDialog, /^Start (?:live )?run$/u);
+    const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== relay.runId), "the new run");
+    await relay.ends(next.runId, "failed");
+    assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), []);
   }, 180_000);
 });

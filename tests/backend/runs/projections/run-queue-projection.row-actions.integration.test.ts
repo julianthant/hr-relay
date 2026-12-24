@@ -41,7 +41,7 @@ it("withholds cancellation and retry while an UNKNOWN write is parked", async ()
   assert.equal(row.pauseControl?.command, undefined);
 });
 
-it.each(["failed", "cancelled"] as const)("offers neither Rerun nor Delete on a %s run while its save is unresolved", async outcome => {
+it.each(["failed", "cancelled"] as const)("offers Rerun and withholds Delete on a %s run while its save is unresolved", async outcome => {
   const w = await world({ descriptors: { resolve: () => personLookupDescriptor } });
   let unresolved = true;
   Object.assign(w.authority, { writeUnresolved: (runId: string) => unresolved && runId === uuidOf(1) });
@@ -52,7 +52,7 @@ it.each(["failed", "cancelled"] as const)("offers neither Rerun nor Delete on a 
     w.projection.rebuildFromTimeline();
     return w.projection.queueSurface(uuidOf(1))?.actions.map(action => action.key);
   };
-  assert.deepEqual(offered(), ["rename"]);
+  assert.deepEqual(offered(), ["rerun", "rename"]);
   unresolved = false;
   assert.deepEqual(offered(), ["rerun", "rename", "delete"]);
 });
