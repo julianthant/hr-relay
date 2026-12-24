@@ -89,7 +89,7 @@ describe.each([["real run", false], ["dry run", true]] as const)("a %s stopped b
     await endEarlierRun(harness);
     const { runId } = await refusedRun(harness, dryRun);
     const { decision, retry } = served(harness, runId);
-    assert.equal(decision?.context, `${SENTENCE} Check and finish it in the target system.`);
+    assert.equal(decision?.context, `${SENTENCE} Check and finish it in the target system. Relay cannot save this record again.`);
     assert.deepEqual(decision.earlierRun, LINK);
     assert.equal(retry, undefined);
     assert.deepEqual(decision.options, []);
@@ -115,7 +115,7 @@ describe("the served text follows the earlier save", () => {
         read: id => id === WRITE_FIXTURE_RUN_ID ? { state: "absent", runId: RunIdSchema.parse(id) } : canonical.reader.read(id) } } };
     });
     assert.equal(decision?.earlierRun, undefined);
-    assert.equal(decision?.context, `${SENTENCE} Check and finish it in the target system.`);
+    assert.equal(decision?.context, `${SENTENCE} Check and finish it in the target system. Relay cannot save this record again.`);
     assert.equal(retry, undefined);
   });
 
