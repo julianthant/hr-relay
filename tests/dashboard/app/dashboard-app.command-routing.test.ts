@@ -189,7 +189,8 @@ it("Logs More actions Rerun opens the rerun values for the open run and sends no
 it("an interrupted run says so on a plain log line and is rerun from the Queue row and the run header", async () => {
   const day = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.map(row =>
     row.runId === FIXTURE_IDS.failedRun ? { ...row, status: "interrupted" } : row) });
-  const row = day.queueSurfaces.find(surface => surface.runId === FIXTURE_IDS.failedRun); assert.ok(row);
+  const row = day.queueSurfaces.find(surface => surface.runId === FIXTURE_IDS.failedRun);
+  assert.ok(row);
   const f = await mountApp(`/?day=${day.day}&run=${row.runId}&section=logs`, servedLogsComposition, true, { day, interrupted: true });
   const log = await vi.waitFor(() => {
     const found = f.host.querySelector<HTMLElement>('[role="region"][aria-label="Run logs"]');
@@ -202,7 +203,8 @@ it("an interrupted run says so on a plain log line and is rerun from the Queue r
   assert.ok(log.querySelector("form, button") === null, "the log asks nothing");
 
   await click(button(f.host, "More actions"));
-  const header = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"); assert.ok(header);
+  const header = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun");
+  assert.ok(header);
   await click(header);
   await vi.waitFor(() => assert.equal(f.reruns.length, 1));
   assert.deepEqual(f.reruns[0], { runId: row.runId, expectedVersion: row.rowRevision });
@@ -210,7 +212,8 @@ it("an interrupted run says so on a plain log line and is rerun from the Queue r
   await act(async () => root?.unmount());
   document.body.replaceChildren();
   const queue = await mountApp(`/?day=${day.day}`, MOCK_WORKFLOW_COMPOSITION, false, { day });
-  const element = queue.host.querySelector<HTMLElement>(`[data-demo-row-id="${row.runId}"]`); assert.ok(element);
+  const element = queue.host.querySelector<HTMLElement>(`[data-demo-row-id="${row.runId}"]`);
+  assert.ok(element);
   await click(button(element, "Rerun"));
   await vi.waitFor(() => assert.equal(queue.reruns.length, 1));
   assert.deepEqual(queue.reruns[0], { runId: row.runId, expectedVersion: row.rowRevision });
