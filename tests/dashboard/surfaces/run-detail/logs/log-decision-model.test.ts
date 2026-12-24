@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, it } from "vitest";
 import { logDecisionExamples } from "../../../../support/fixtures/dashboard/log-preview/log-decision-fixture";
-import { answeredOutcome, choiceOptions, decisionAnswerValid, lookupTyped, recommendedOption } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import { answeredOutcome, choiceOptions, decisionAnswerValid, recommendedOption } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { LogDecisionBlock, type DecisionAnswerHandler } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import { type LogEntry } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
@@ -74,17 +74,6 @@ describe("served log decisions", () => {
     for (const value of ["", "   ", "1023456", "1023456a"]) assert.equal(decisionAnswerValid(eid, { text: value }), false);
     assert.equal(decisionAnswerValid(eid, { text: " 10873698 " }), true);
     assert.equal(decisionAnswerValid(option("employee-not-found", "employee-not-found-check"), {}), true);
-  });
-  it("accepts any pattern-valid typed value on a lookup fill row, which names no row", () => {
-    const pick = option("review-candidates", "review-candidates-0");
-    assert.ok(pick.input?.kind === "candidate" && pick.input.table.typed !== undefined);
-    const lookup = { ...pick, input: { ...pick.input, table: { ...pick.input.table, typed: { ...pick.input.table.typed, lookup: true as const } } } };
-    assert.equal(decisionAnswerValid(lookup, { typed: " 10000123 " }), true);
-    assert.equal(lookupTyped(lookup.input.table, " 10000123 "), "10000123");
-    assert.equal(lookupTyped(lookup.input.table, "1000"), undefined, "a lookup value is valid only by the served pattern");
-    assert.equal(decisionAnswerValid(lookup, { typed: "1000" }), false);
-    assert.equal(decisionAnswerValid(lookup, { candidate: "10000042", typed: "10000123" }), false);
-    assert.equal(lookupTyped(pick.input.table, "10000123"), undefined, "a row-naming fill row never starts a lookup");
   });
   it("closes a failure after a write with Mark as failed and offers no note", async () => {
     assert.deepEqual(choiceOptions(served("failure-committed")).map(item => [item.id, item.label]), [["mark-as-failed", "Mark as failed"]]);

@@ -135,7 +135,7 @@ function readStartPlan(
     reject(request, "replan-required", "Settings changed after this plan was reviewed; review a fresh plan before starting");
   }
   reviewRerun(dependencies, repositories, request, { descriptor, plan });
-  if (descriptor.enqueue === "supersede-active" || plan.rerun?.source.gateCorrection !== undefined) {
+  if (descriptor.enqueue === "supersede-active") {
     for (const entry of plan.planned) {
       const current = startSupersedeTargets(repositories.runs.listByItem({ workflow: plan.workflowId, itemId: entry.itemId }));
       if (entry.supersedeTargets === undefined || canonicalJsonStringify(entry.supersedeTargets) !== canonicalJsonStringify(current)) {

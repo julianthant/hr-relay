@@ -3,7 +3,6 @@ import type { FailureDetailWire, IdentityGateDetailWire, ParkedWriteDetailWire, 
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
-import { identityCeremonyFor } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import { failureCardFacts, type LogDecision } from "../surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceChoiceId, workbookReferenceLogDecision, workbookReferenceTimelineEvent, workbookWriteLogStep, type WorkbookReferenceChoice } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import { plainStepLabel } from "./log-display.js";
@@ -62,12 +61,11 @@ function failureStep(failure: FailureDetailWire): PlacedStep {
 }
 
 function identityDecision(gate: IdentityGateDetailWire, detail: RunDetailWire): LogDecision {
-  const ceremony = identityCeremonyFor(gate);
+  const [person] = gate.options;
   const served = gateOpen(detail) ? gate.decision : undefined;
   return { title: served === undefined ? plainStepLabel(gate.label) : served.title, state: "review", message: gate.reason,
     comparison: gate.comparisons.map(comparison => ({ label: comparison.label, expected: comparison.request, observed: comparison.ucpath })),
-    ...(ceremony.kind === "confirm" ? { field: { label: "Approving employee", value: `${ceremony.option.displayName} · ${directIdentifierDisplay(ceremony.option.maskedEid)}`,
-      outcome: ceremony.option.origin } } : {}),
+    ...(person === undefined ? {} : { field: { label: "Approving employee", value: `${person.displayName} · ${directIdentifierDisplay(person.maskedEid)}`, outcome: person.origin } }),
     ...(served === undefined ? {} : { served }),
     ...(gateJoined(detail) && !capturesRead(detail) ? { unavailableCapture: "Screenshot unavailable." } : {}),
     ...(detail.gate.state === "resolved" && detail.gate.answer !== undefined ? { answered: detail.gate.answer } : {}) };

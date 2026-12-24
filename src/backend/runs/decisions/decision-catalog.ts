@@ -73,10 +73,6 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
     { id: "approve", label: "Approve match", send: { via: "action", command: "resolve-gate" } },
     { id: "reject", label: "Reject match", hint: "Stops the run.", send: { via: "action", command: "resolve-gate" } },
   ] },
-  "pick-person": { title: "Pick the person", recommended: ["confirm"], options: [
-    { id: "confirm", label: "Confirm", send: { via: "action", command: "resolve-gate" } },
-    cancelRun,
-  ] },
   "pick-row": { title: "Pick a row", recommended: ["confirm"], options: [
     { id: "confirm", label: "Confirm row", send: { via: "action", command: "resolve-workbook-reference-row" } },
   ] },
@@ -123,7 +119,6 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
 
 export const IDENTITY_REVIEW_TEXT = Object.freeze({
   reason: {
-    "several-people": "Several UCPath people match this name.",
     name: "Form name differs from UCPath.",
     eid: "No matching Employee ID on the form; found by name.",
     "eid-entered": "Using the Employee ID you entered.",
@@ -139,8 +134,6 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
   origin: {
     "name-resolved": "Name",
     "operator-entered": "Entered ID",
-    "name-search": "Name search",
-    manual: "Also in name search",
   },
   value: {
     noFormEid: "Not on the form",
@@ -149,12 +142,6 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
     noActiveJob: "No active job",
     unknownJob: "Unknown job status",
     noMatch: "No match",
-    unnamed: "No name in UCPath",
-  },
-  lookup: {
-    title: "Look up this Employee ID",
-    body: "You confirm the person before anything is filed.",
-    confirmLabel: "Look up",
   },
   confirm: {
     agreed: "Files the rest of this separation.",
