@@ -29,7 +29,7 @@ export const REVIEWED_CATCH_DEFAULTS = [
   },
   {
     path: "src/backend/runs/queries/run-detail/receipts-failures.ts",
-    reason: "Only the canonical typed RerunRefusedError suppresses an unavailable failure or gate correction request; it grants no correction, lookup or retry. Unexpected snapshot, custody or validation failures propagate. Separate negative controls verify typed refusal and original unexpected-error propagation.",
+    reason: "Only the canonical typed RerunRefusedError suppresses an unavailable failure correction request; it grants no correction, lookup or retry. Unexpected snapshot, custody or validation failures propagate. Separate negative controls verify typed refusal and original unexpected-error propagation.",
     statements: [
       statement("try", "63b8b59f846e56ec3406287530347a48dd18b00fccb9a8f98ca06a26537668ab", 1)
     ]

@@ -25,7 +25,6 @@ export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMED
   }
 }
 
-/** An exact retry keeps the stored cursor and content. */
 export function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{ state: "inserted" | "existing"; record: TimelineEventRecord }> {
   const existing = sidecar.byId.get(record.eventId);
   if (existing !== undefined) {
@@ -40,7 +39,6 @@ export function appendNext(sidecar: Sidecar, record: TimelineAppend): Readonly<{
   return { state: "inserted", record: stored };
 }
 
-/** State evidence the timeline must hold: every kind but operation confirmations, less deleted runs and rows retention expired. */
 export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): Generator<TimelineAppend> {
   const expired = timelineLog.db.prepare("SELECT 1 FROM expired_run_evidence WHERE id=?");
   for (const raw of state.prepare(`SELECT evidence.* FROM main.run_evidence evidence
@@ -52,13 +50,11 @@ export function* loggedRunEvidence(state: DatabaseSync, timelineLog: Sidecar): G
   }
 }
 
-/** State survives a lost producer queue. Replay the same IDs without reviving rows removed by retention. */
 export const replayRunEvidence = (state: DatabaseSync, timelineLog: Sidecar) => inTransaction(state, "BEGIN", () =>
   inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
     for (const record of loggedRunEvidence(state, timelineLog)) appendNext(timelineLog, record);
   }));
 
-/** Archived history occupies the lowest timeline cursors; a changed archive replaces them and moves native rows above it. */
 export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, archive: boolean, archiveIdentity: string) => inTransaction(state, "BEGIN", () => inTransaction(timelineLog.db, "BEGIN IMMEDIATE", () => {
   const previous = LogStateSchema.parse(timelineLog.position.get());
   const history = archive ? `checkpoint-owner-v1:${archiveIdentity}` : archiveIdentity;
@@ -89,13 +85,16 @@ export const reconcileHistory = (state: DatabaseSync, timelineLog: Sidecar, arch
     .run(history, archived, shift, last);
 }));
 
-/** A run deleted before the writer handled its purge leaves a tombstone in state: its log rows go at the next reconcile. */
 export const purgeDeletedRuns = (state: DatabaseSync, opened: readonly Sidecar[]) => inTransaction(state, "BEGIN", () => {
-  const tombstone = state.prepare("SELECT 1 FROM main.deleted_runs WHERE run_id=?");
+  const runIdSchema = z.strictObject({ run_id: z.string() });
+  const tombstones = state.prepare(`SELECT ids.value AS run_id FROM json_each(?) ids
+    JOIN main.deleted_runs deleted ON deleted.run_id=ids.value ORDER BY ids.key`);
   for (const sidecar of opened) {
     const expired = sidecar.table === "timeline_events" ? " UNION SELECT run_id FROM expired_run_evidence WHERE run_id IS NOT NULL" : "";
-    const runIds = sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL${expired}`).all()
-      .map(row => z.object({ run_id: z.string() }).parse(row).run_id).filter(runId => tombstone.get(runId) !== undefined);
+    const represented = sidecar.db.prepare(`SELECT DISTINCT run_id FROM ${sidecar.table} WHERE run_id IS NOT NULL${expired}`).all()
+      .map(row => runIdSchema.parse(row).run_id);
+    if (represented.length === 0) continue;
+    const runIds = tombstones.all(JSON.stringify(represented)).map(row => runIdSchema.parse(row).run_id);
     if (runIds.length > 0) inTransaction(sidecar.db, "BEGIN IMMEDIATE", () => purgeLogRuns(sidecar, runIds));
   }
 });
@@ -120,7 +119,6 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
     WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
     BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
   try {
-    // Pair adjacent span boundaries at their native identity before deleting either side.
     timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
       SELECT cursor, CASE WHEN kind = 'span.ended'
         THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
@@ -149,7 +147,6 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
 };
 export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
   refreshLiveRuns(state, dashboardLog.db);
-  // An SSE start and its settle expire together, when the later of the two does.
   dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
       SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
       FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
