@@ -44,6 +44,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
       if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential changed\./);
       assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
+      await act(async () => vi.dynamicImportSettled());
       assert.equal(host.querySelector("form") === null, true);
       assert.equal(button("Reopen").disabled, false);
     } else {

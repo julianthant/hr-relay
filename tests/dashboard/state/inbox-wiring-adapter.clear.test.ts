@@ -352,7 +352,11 @@ it("sends no clear while the inbox is unavailable, reconnecting or reloading, an
 });
 
 it("a repeating-failure notice lists in the bell without raising a toast, and a failure raises one", () => {
-  const items = (kind: string) => { const { state } = inboxProjection(foldRows([row(kind)]), now); if (state.state !== "ready") throw new Error("inbox not ready"); return state.items; };
+  const items = (kind: string) => {
+    const { state } = inboxProjection(foldRows([row(kind)]), now);
+    if (state.state !== "ready") throw new Error("inbox not ready");
+    return state.items;
+  };
   assert.equal(alertSwitch(items("repeating-failure")[0], NEUTRAL_PERSON_PREFERENCES.notifications), false);
   assert.equal(alertSwitch(items("run-failed")[0], NEUTRAL_PERSON_PREFERENCES.notifications), true);
 });

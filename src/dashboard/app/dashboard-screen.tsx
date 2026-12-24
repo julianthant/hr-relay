@@ -1,12 +1,11 @@
 import { TriangleAlert } from "lucide-react";
-import { Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { Suspense, useId, useRef, useState, type ReactNode } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
 import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
-import { preloadable } from "../lib/preloadable.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
@@ -16,9 +15,8 @@ import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
+import { duoSetupPage, signInPage } from "./workspace-signals-model.js";
 
-const signInPage = preloadable(() => import("../surfaces/shell/onboarding.js").then(module => module.Onboarding));
-const duoSetupPage = preloadable(() => import("../surfaces/shell/onboarding-setup.js").then(module => module.OnboardingSetup));
 const Onboarding = signInPage.Component;
 const OnboardingSetup = duoSetupPage.Component;
 
@@ -109,11 +107,6 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   currentRoute.current = route;
   const openDashboard = (): void => setRoute({ start: false });
   const screen = dashboardScreen(session, route);
-  const starting = screen === "startup";
-  useEffect(() => {
-    if (starting) return;
-    for (const page of [signInPage, duoSetupPage]) page.preload().catch((error: unknown) => { window.reportError(error); });
-  }, [starting]);
   const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
   const port = duoReenrol.port ?? publicProfile.port;
   const draft = port.onboarding;
