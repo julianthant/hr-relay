@@ -99,7 +99,6 @@ const PAUSE = {
 
 const DECISION: Record<RunDecisionType, Story> = {
   "identity-mismatch": exampleStory("One matching person, awaiting approval", "review-identity"),
-  "pick-person": exampleStory("Several candidates to pick from", "review-candidates"),
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
   "review-before-write": panel("Review before the write", {
     steps: decisionSteps("run-decision-entry", RUN_DECISIONS["review-before-write"]), timeline: logTimelineSample("waiting"),

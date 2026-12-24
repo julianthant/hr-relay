@@ -63,7 +63,6 @@ export interface StartPlanRequest {
   readonly configSnapshotId: string;
   readonly plannedBy: string;
   readonly rerun?: RerunPlan;
-  readonly supersedeRunId?: string;
 }
 
 export type ActiveStartConflict = Pick<RunEnvelope, "itemId" | "runId">;
@@ -222,11 +221,7 @@ function planEntry(context: StartContext, batch: StartBatch, index: number, rawI
 
   const itemRuns = deps.authority.authority.runs.listByItem({ workflow: descriptor.id, itemId });
   const active = itemRuns.filter((run) => !isTerminalRunState(run.lifecycle));
-  if (request.supersedeRunId !== undefined && !active.some((run) => run.envelope.runId === request.supersedeRunId)) {
-    refuse("active-run-exists", `${matchKey} is not the item of the run this correction replaces`);
-    return;
-  }
-  const blocker = active.find((run) => run.envelope.runId !== request.supersedeRunId);
+  const blocker = active.at(0);
   if (descriptor.enqueue === "reject-active" && blocker !== undefined) {
     const { envelope } = blocker;
     onActiveConflict?.({ itemId: envelope.itemId, runId: envelope.runId });
@@ -253,7 +248,7 @@ function appendEntry(context: StartContext, { seenItemIds, planned }: StartBatch
   planned.push(PlannedRunSchema.parse({
     ...(outputs.length === 0 ? {} : { outputs }),
     ...(workbookReferences.length === 0 ? {} : { workbookReferences }),
-    ...(descriptor.enqueue !== "supersede-active" && request.supersedeRunId === undefined ? {} : { supersedeTargets: startSupersedeTargets(itemRuns) }),
+    ...(descriptor.enqueue !== "supersede-active" ? {} : { supersedeTargets: startSupersedeTargets(itemRuns) }),
     itemId,
     ...display,
     rawInput,

@@ -142,7 +142,7 @@ function bindGate(
 }
 
 export function mountedGateHarness(mount = mountRunWiring()) {
-  return (mode: "ONE_CLICK" | "CHOOSE", selected = gateSelection()) => {
+  return (mode: "ONE_CLICK" | "NAME_MISMATCH", selected = gateSelection()) => {
     const fixtures = runIdentityFixtures(selected.row.runId);
     const gate = fixtures.gateDetail(fixtures[mode]);
     const open = openIdentityGate(selected, gate.label);

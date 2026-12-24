@@ -196,7 +196,7 @@ it("observes identity-gate checkpoint reads and replaces both sessions' dependen
   }
   expect(host.readModel.body(key)?.seq).toBe(3);
   expect(JSON.parse(host.readModel.body(key)?.body ?? "null")).toMatchObject({
-    section: "identity-gate", payload: { state: "available", value: { runId, approvalShape: "one-click" } },
+    section: "identity-gate", payload: { state: "available", value: { runId } },
   });
   expect(() => native.database.changes.observeReads(() => {}, () => buildRunSection(deps, runId, "identity-gate")))
     .toThrow("fixture-authority-read-outside-render");
