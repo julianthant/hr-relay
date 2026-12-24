@@ -6,7 +6,7 @@ import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { FieldRow, FieldRows } from "../shared/steps/field-row.js";
 import { ClickLine } from "../shared/steps/click-line.js";
 import { NoteLine } from "../shared/steps/note-line.js";
-import { PageCard } from "../shared/steps/page-card.js";
+import { PageCard, QuestionCard } from "../shared/steps/page-card.js";
 import { PickTableView } from "../shared/steps/pick-table-view.js";
 import { ExplorerSource } from "./explorer-source.js";
 import type { ExplorerPickerEntry } from "./explorer-picker-model.js";
@@ -62,10 +62,10 @@ function Card({ card, values, onSource }: { card: SpecCard; values: SpecValues; 
 function Pick({ pick }: { pick: Extract<SpecBlock, { kind: "pick" }> }) {
   const [chosen, setChosen] = useState<string>();
   const [typed, setTyped] = useState("");
-  return <PickTableView title={pick.title} columns={pick.columns.map((label, index) => ({ id: `column-${index}`, label }))}
+  return <QuestionCard title={pick.title}><PickTableView title={pick.title} columns={pick.columns.map((label, index) => ({ id: `column-${index}`, label }))}
     rows={pick.rows.map((row, index) => ({ id: `row-${index}`, label: row.cells[0], cells: row.cells.map((value, cell) => ({ value, attention: row.warning === true && cell > 0 })) }))}
     typed={pick.other === undefined ? undefined : { id: "typed", label: pick.other.label, placeholder: pick.other.placeholder, value: typed }}
-    chosen={chosen} onChoose={setChosen} onText={value => { setTyped(value); setChosen("typed"); }} />;
+    chosen={chosen} onChoose={setChosen} onText={value => { setTyped(value); setChosen("typed"); }} /></QuestionCard>;
 }
 
 function Starts({ block, onWorkflow, blocked }: { block: Extract<SpecBlock, { kind: "starts" }>; onWorkflow: (id: string) => void; blocked: boolean }) {
