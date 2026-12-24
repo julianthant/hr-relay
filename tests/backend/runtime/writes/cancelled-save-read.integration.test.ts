@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
+import * as build from "../../../../src/backend/runtime/build-id.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
-import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
+import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
@@ -75,6 +76,34 @@ async function answer(h: Harness, run: RunRecord, readFails = false) {
   assert.deepEqual(service.ensureReceipt(runId), receipt);
   return receipt;
 }
+
+it("refuses both answers for two cancelled saves from an earlier build and keeps both holds", async () => {
+  const h = await workers.roundTrip();
+  await h.park();
+  const a = cancel(h, WRITE_FIXTURE_RUN_ID);
+  const b = otherPark(h, a);
+  const held = h.database.authority.writeIntents.listUnresolved();
+  assert.equal(held.length, 2);
+  const replacement = vi.spyOn(build, "currentBuildId").mockReturnValue(FingerprintSchema.parse("b".repeat(64)));
+  try {
+    for (const run of [a, b]) {
+      const runId = run.envelope.runId;
+      const intent = held.find(row => row.runId === runId);
+      assert.ok(intent?.status === "parked");
+      const target = { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+      for (const type of ["resolve-write-absent", "recheck-write"] as const) {
+        const result = h.kernel.execute(workers.resolutionCommand(type, target, {}));
+        assert.ok(result.state === "rejected" && result.code === "policy-refused");
+        assert.equal(result.message, "This save belongs to an earlier Relay build.");
+      }
+      assert.deepEqual(h.database.authority.runs.get(runId), run);
+    }
+    assert.deepEqual(h.database.authority.writeIntents.listUnresolved(), held);
+    assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString()), undefined);
+  } finally {
+    replacement.mockRestore();
+  }
+});
 
 it.each([true, false])("settles two cancelled saves independently with the first run answered first = %s", async first => {
   const h = await workers.roundTrip();

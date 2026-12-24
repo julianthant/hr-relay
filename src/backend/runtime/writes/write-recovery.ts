@@ -188,6 +188,9 @@ function requireResolutionTarget(
     repositories,
   });
   const { command } = context;
+  if (context.run.lifecycle.state === "terminal" && binding.state !== "identical") {
+    rejectCommandRequest(command, "policy-refused", "This save belongs to an earlier Relay build.");
+  }
   if (binding.state === "incompatible") return refuseMovedTarget(context, binding);
   const { node } = binding;
   if (command.type === "recheck-write") {
@@ -276,12 +279,12 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       }
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
-      const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "recheck");
+      const { node } = requireResolutionTarget(deps, repositories, context, "recheck");
       if (context.run.lifecycle.state === "terminal" && context.intent.status === "parked") {
         const refusal = savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent: context.intent,
           probePolicy: node.probePolicy, sourceBound: context.run.envelope.sourceBound !== undefined });
-        if (!sameBuild || confirmsSavedWrite(context.command) && refusal !== undefined) {
-          rejectCommandRequest(context.command, "policy-refused", refusal ?? "This save belongs to a different Relay build. Check the system by hand.");
+        if (confirmsSavedWrite(context.command) && refusal !== undefined) {
+          rejectCommandRequest(context.command, "policy-refused", refusal);
         }
       }
       return requestResolution(deps, repositories, context, String(node.id));
@@ -296,7 +299,7 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
       const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
-      if (context.run.lifecycle.state === "terminal" && (!sameBuild || node.onAbsence === "stay-parked")) {
+      if (context.run.lifecycle.state === "terminal" && node.onAbsence === "stay-parked") {
         rejectCommandRequest(context.command, "policy-refused", "Relay cannot confirm absence for this save. Check the system by hand.");
       }
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;

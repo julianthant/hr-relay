@@ -101,6 +101,8 @@ describe("a termination whose Submit did not confirm", () => {
     assert.equal(relay.stored.runs().length, 1);
     await relay.show(relay.runId);
     await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run after settlement");
+    const recorded = await relay.waitFor(answeredSave, "the recorded answer in Logs");
+    assert.match(recorded.textContent ?? "", lost === "landed" ? /Saved in UCPath/u : /Not saved/u);
     assert.equal(saveCard(), null);
   }, 180_000);
 

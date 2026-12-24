@@ -52,7 +52,8 @@ function verifyGeneration(repositories: AuthorityRepositories, after: Settled) {
 function verifyProof(repositories: AuthorityRepositories, settlement: Settlement, after: Settled) {
   if (after.status === "retryable") {
     if (after.settlement.state !== "operator-confirmed-absent" || after.settlement.evidence === undefined
-      || saveDigest(after.settlement.evidence) !== settlement.proofDigest || settlement.checkpoint !== undefined || settlement.checkpointDigest !== undefined) throw new Error("cancelled-save-absence-mismatch");
+      || saveDigest(after.settlement.evidence) !== settlement.proofDigest
+      || settlement.checkpoint !== undefined || settlement.checkpointDigest !== undefined) throw new Error("cancelled-save-absence-mismatch");
     return;
   }
   const publication = repositories.writeIntents.getPublication(after.writeIntentId);
