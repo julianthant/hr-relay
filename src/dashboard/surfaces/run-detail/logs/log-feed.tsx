@@ -5,6 +5,8 @@ import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
+import { BLOCK_ENTRIES } from "./log-feed-text.js";
+import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
 import { FeedStep, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
 import { useLogScroll } from "./log-feed-scroll.js";
 import { useLogSearch, type SearchLogNotes } from "./log-feed-search.js";
@@ -43,21 +45,29 @@ function downloadLog(steps: readonly LogStep[], name: string): void {
 
 type FeedContext = readonly [
   feed: StepFeed,
-  count: number,
-  windowed: boolean,
+  starts: readonly number[],
+  near: Near | undefined,
   search: ReturnType<typeof useLogSearch>,
   timeNote: ((id: string) => ReactNode) | undefined,
   afterStep: ((id: string) => ReactNode) | undefined,
 ];
 
-function feedStep(index: number, step: LogStep, [feed, count, windowed, search, timeNote, afterStep]: FeedContext) {
+function feedStep(index: number, step: LogStep, [feed, starts, near, search, timeNote, afterStep]: FeedContext) {
+  const start = starts[index], blocks = starts[index + 1] - start;
+  const [from, to, held] = (near ?? EVERY_BLOCK).map(block => Math.max(-1, Math.min(block - start, blocks)));
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <FeedStep key={step.id} step={step} feed={feed} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
-    className={cn(index < count - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimmed && "opacity-45")} />;
+  return <FeedStep key={step.id} step={step} feed={feed} from={from} to={to} held={held} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
+    className={cn(index < starts.length - 2 && "border-b", near === undefined && index > 0 && "first:pt-5", dimmed && "opacity-45")} />;
 }
 
 function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
+}
+
+function blockStarts(steps: readonly LogStep[]): readonly number[] {
+  const starts = [0];
+  for (const step of steps) starts.push(starts[starts.length - 1] + Math.ceil(step.entries.length / BLOCK_ENTRIES));
+  return starts;
 }
 
 type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
@@ -92,14 +102,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const [{ drafts, kept }] = useState<FeedMemory>(() => ({ drafts: new Map(), kept: { entries: new Map(), steps: new Map() } }));
-  const { visual, opening } = useMemo(() => {
+  const { visual, opening, starts, long } = useMemo(() => {
     const visual = keepUnchanged(visualLogSteps(steps), kept);
-    return { visual, opening: openingStep(visual) };
+    return { visual, opening: openingStep(visual), starts: blockStarts(visual), long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const scroll = useLogScroll(visual, windowed, openingReady ? initialStepId ?? opening : null);
-  const search = useLogSearch(needle, steps, searchNotes, scroll);
+  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", openingReady ? initialStepId ?? opening : null);
+  const search = useLogSearch(needle, visual, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
     setQuery: next => {
@@ -112,9 +122,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
     copy: () => void copyLog(visual).then(setCopyState),
     download: name => downloadLog(visual, name),
   };
-  const { headings, entryTargets } = scroll;
-  const feed = useMemo(() => ({ id, headings, entryTargets, onDecision, onCancelRun }), [id, headings, entryTargets, onDecision, onCancelRun]);
-  const ctx: FeedContext = [feed, visual.length, windowed, search, timeNote, afterStep];
+  const { headings, entryTargets, heights, near } = scroll;
+  const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
+  const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, timeNote, afterStep];
   return <ServedDraftsContext.Provider value={drafts}><div className={feedRootClass({ ...area })}>
     {navigation?.(scroll.jump, tools)}
     <FeedLayer {...area}>

@@ -1,0 +1,39 @@
+export type Near = readonly [from: number, to: number, held: number];
+export const EVERY_BLOCK: Near = [0, Infinity, -1];
+export const NO_BLOCK: Near = [0, 0, -1];
+const NEAR_VIEW = 600;
+
+export const blockCells = (root: Element): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-log-block]")];
+
+function firstCell(cells: readonly HTMLElement[], reached: (box: DOMRect) => boolean): number {
+  let low = 0, high = cells.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (reached(cells[middle].getBoundingClientRect())) high = middle;
+    else low = middle + 1;
+  }
+  return low;
+}
+
+export function blocksInReach(root: HTMLElement): Near {
+  const cells = blockCells(root), view = root.getBoundingClientRect();
+  const focused = root.ownerDocument.activeElement?.closest("[data-log-block]");
+  return [firstCell(cells, box => box.bottom >= view.top - NEAR_VIEW), firstCell(cells, box => box.top > view.bottom + NEAR_VIEW),
+    cells.findIndex(cell => cell === focused)];
+}
+
+export function keepHeights(root: HTMLElement, heights: Map<string, number>, [from, to, held]: Near): void {
+  blockCells(root).forEach((cell, index) => {
+    if (cell.firstChild && (index < from || index >= to) && index !== held) heights.set(cell.dataset.logBlock ?? "", cell.getBoundingClientRect().height);
+  });
+}
+
+export function holdPlace(root: HTMLElement): () => void {
+  const cells = blockCells(root), top = root.getBoundingClientRect().top;
+  const cell = cells[firstCell(cells, box => box.bottom > top)];
+  const before = cell?.getBoundingClientRect().top;
+  return () => {
+    const moved = cell === undefined ? 0 : cell.getBoundingClientRect().top - before;
+    if (moved) root.scrollTop += moved;
+  };
+}

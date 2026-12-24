@@ -118,45 +118,6 @@ export function logEntryText(entry: LogEntry): string {
   }
 }
 
-const UNSEARCHED = ".sr-only, [hidden], textarea, select, details:not([open]) > :not(summary)";
-
-function lowercaseSourceSpans(source: string): { start: number; end: number }[] {
-  const spans: { start: number; end: number }[] = [];
-  let start = 0;
-  for (const character of source) {
-    const end = start + character.length;
-    const width = character.toLowerCase().length;
-    for (let offset = 0; offset < width; offset++) spans.push({ start, end });
-    start = end;
-  }
-  return spans;
-}
-
-const SHOW_TEXT = 4;
-
-export function matchRanges(container: Element, query: string): Range[] {
-  const needle = query.trim().toLowerCase();
-  const ranges: Range[] = [];
-  if (!needle) return ranges;
-  const walker = container.ownerDocument.createTreeWalker(container, SHOW_TEXT);
-  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (node.parentElement?.closest(UNSEARCHED)) continue;
-    const source = node.textContent ?? "";
-    const text = source.toLowerCase();
-    let at = text.indexOf(needle);
-    if (at < 0) continue;
-    const spans = text.length === source.length ? undefined : lowercaseSourceSpans(source);
-    for (; at >= 0; at = text.indexOf(needle, at + needle.length)) {
-      const end = at + needle.length;
-      const range = container.ownerDocument.createRange();
-      range.setStart(node, spans === undefined ? at : spans[at].start);
-      range.setEnd(node, spans === undefined ? end : spans[end - 1].end);
-      ranges.push(range);
-    }
-  }
-  return ranges;
-}
-
 export function logPlainText(steps: readonly LogStep[]): string {
   return steps.map(step => `${step.time} ${step.title}${step.system ? ` · ${step.system}` : ""}\n${step.entries.map(entry => {
     if (entry.kind !== "fields") return logEntryText(entry);
