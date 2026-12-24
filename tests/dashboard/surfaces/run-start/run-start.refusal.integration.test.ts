@@ -55,7 +55,7 @@ for (const rerun of [false, true]) {
     assert.notEqual(original.target.startPlanId, refreshed.target.startPlanId);
     assert.notEqual(original.commandId, refreshed.commandId);
   });
-  it(`${rerun ? "Rerun" : "Run"} closes a real readiness refusal and emits one 6000 ms catalog toast`, async () => {
+  it(`${rerun ? "Rerun" : "Run"} keeps the dialog open with the reason of a real readiness refusal and starts nothing`, async () => {
     let blocked = false; let asked = 0;
     const h = await setup(clock => createPreflightAdmission({ clock, scheduler: createTimeoutDeadlineScheduler(clock), validate() {},
       runners: scope => requiredPreflightChecks(scope.requestedCapabilities).map(check => {
@@ -65,28 +65,24 @@ for (const rerun of [false, true]) {
           : { check, state: "healthy" as const, summary: "Controlled healthy detector" }; } };
       }) }));
     await review(h, { ...h.client, submitStartPlan: async request => { const plan = await h.client.submitStartPlan(request); if (++asked > warned) blocked = true; return plan; } }, false);
-    const timer = vi.spyOn(globalThis, "setTimeout");
     await press(start);
-    assert.equal(document.querySelector('[role="dialog"]') === null, true);
-    assert.equal(text().split("Run not started").length - 1, 1);
-    assert.ok(text().includes(ERROR_CATALOG.RUN_START_READINESS_BLOCKED.text));
+    assert.equal(document.querySelector('[role="dialog"]') === null, false);
+    assert.equal(text().split(ERROR_CATALOG.RUN_START_READINESS_BLOCKED.text).length - 1, 1);
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
     for (const privateText of ["PRIVATE_KERNEL_MARKER", "RUN_START_READINESS_BLOCKED", "The start was refused", "Command result", "nothing is enqueued"]) assert.equal(text().includes(privateText), false);
-    assert.ok(timer.mock.calls.some(call => call[1] === 6000));
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(h.queueRoots.length, rerun ? 1 : 0);
     assert.equal(h.finalCommands.length, 1);
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    assert.equal(document.activeElement?.textContent, rerun ? "Rerun source" : "Run workflow");
   });
-  it(`${rerun ? "Rerun" : "Run"} closes and toasts safely if expiry re-preview fails`, async () => {
+  it(`${rerun ? "Rerun" : "Run"} keeps the dialog open with a safe reason if expiry re-preview fails`, async () => {
     const h = await setup(); let previews = 0;
     await review(h, { ...h.client, submitStartPlan: async request => {
       if (++previews > 1 + warned) throw new Error("PRIVATE_REPREVIEW_MARKER");
       return h.client.submitStartPlan(request);
     } });
     await press(start);
-    assert.equal(document.querySelector('[role="dialog"]') === null, true);
-    assert.equal(text().split("Run not started").length - 1, 1);
+    assert.equal(document.querySelector('[role="dialog"]') === null, false);
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
     assert.ok(text().includes(ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text));
     assert.equal(text().includes("PRIVATE_REPREVIEW_MARKER"), false);
     assert.equal(h.finalCommands.length, 1); assert.equal(previews, 2 + warned);

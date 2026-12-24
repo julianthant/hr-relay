@@ -101,7 +101,7 @@ export type RunDialogEffect =
   | { kind: "submit"; request: number; command: LaunchFinalCommand; plan: StartPlanResponse; earlier?: readonly LaunchFinalCommand[] }
   | { kind: "feedback" }
   | { kind: "applied"; workflowId: string; count: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
-  | { kind: "close-dialog" } | { kind: "refusal-toast" }
+  | { kind: "close-dialog" }
   | { kind: "check-warnings"; request: number }
   | { kind: "auto-start" };
 
@@ -113,7 +113,6 @@ export type RunDialogEffects = Readonly<{
   feedback: (outcome: CommandOutcome) => void;
   applied: (workflowId: string, count: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
   closeDialog: () => void;
-  refusalToast: () => void;
   checkWarnings: () => Promise<RerunWarningWire>;
   autoStart: () => void;
 }>;

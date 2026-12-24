@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import type { RerunWarningWire } from "../../../models/dashboard/rerun-warning.js";
 import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult } from "../../../rules/commands/commands.js";
@@ -64,11 +65,8 @@ export function warningsSettled(state: RunDialogState, warning: RerunWarningWire
 }
 
 export function settledFailure(state: RunDialogState, event: Extract<RunDialogEvent, { type: "warnings-failed" | "plan-failed" }>, fingerprint: string): RunDialogStep {
-  if (event.type === "plan-failed" && findOwner(state, event.request, ["replanning"]) !== undefined) {
-    return settle(state, [event.request, fingerprint], ["replanning"], released => step(closeState(released), [{ kind: "close-dialog" }, { kind: "refusal-toast" }]));
-  }
-  return settle(state, [event.request, fingerprint], [event.type === "plan-failed" ? "planning" : "checking-warnings"],
-    released => step({ ...released, problem: event.message }));
+  return settle(state, [event.request, fingerprint], event.type === "plan-failed" ? ["planning", "replanning"] : ["checking-warnings"],
+    (released, owner) => step({ ...released, problem: owner.kind === "replanning" ? ERROR_CATALOG.RUN_START_READINESS_UNAVAILABLE.text : event.message }));
 }
 
 function appliedEffect({ sent }: RunDialogState, request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
@@ -80,14 +78,11 @@ function appliedEffect({ sent }: RunDialogState, request: Submitting, reply: Com
 }
 
 function settledSubmit(released: RunDialogState, event: SubmitSettled, request: Submitting): RunDialogStep {
-  const closed = closeState(released);
   const { view } = event;
   switch (view.view) {
     case "landed":
-      return step(closed, [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
-    case "rejected": case "conflict":
-      return step(closed, [{ kind: "feedback" }, { kind: "close-dialog" }]);
-    case "confirmation-required":
+      return step(closeState(released), [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
+    case "rejected": case "conflict": case "confirmation-required":
       return step({ ...answered(released, request.command.commandId), problem: view.feedback.text }, [{ kind: "feedback" }]);
     case "unknown":
       return step(released);
