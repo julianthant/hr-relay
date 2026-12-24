@@ -26,8 +26,8 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   assert.ok(run);
   const at = w.clock.now().toISOString();
   const { runId, traceId } = run.envelope;
-  function emit(status: string) {
-    w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt: 1, traceId,
+  function emit(status: string, attempt = 1) {
+    w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt, traceId,
       spanPath: `${traceId}/active-status#1`, nodeId: "active-status", taskId: TASK_ID,
       points: [{ direction: "read", field: "record", values: [{ key: "record", state: "allowed", classification: "safe-diagnostic",
         transform: "allow", value: { status, internalKey: "undeclared value" } }] }] });
@@ -130,13 +130,37 @@ it("retains two distinct snapshots per run and expires only the oldest cursor", 
   buildRunLogsSection(f.depsWith("Check status"), runId, undefined, { authority: f.run });
   const entries = start.mock.calls.map(([entry]) => entry);
   assert.equal(entries.length, 3);
-  const other = cache.start(uuidOf(92), () => []);
-  const held = entries.map((_, index) => cache.start(runId, () => entries.slice(0, index + 1)));
-  assert.throws(() => cache.resume(runId, held[0].id), /expired/u);
-  assert.equal(cache.resume(runId, held[1].id).entries.length, 2);
-  assert.equal(cache.resume(runId, held[2].id).entries.length, 3);
-  assert.equal(cache.resume(uuidOf(92), other.id), other);
-  assert.throws(() => cache.resume(uuidOf(92), held[2].id), /belongs to run/u);
+  const other = cache.start(uuidOf(92), () => [], 1);
+  const held = entries.map((_, index) => cache.start(runId, () => entries.slice(0, index + 1), 1));
+  assert.throws(() => cache.resume(runId, held[0].id, 1), /expired/u);
+  assert.equal(cache.resume(runId, held[1].id, 1).entries.length, 2);
+  assert.equal(cache.resume(runId, held[2].id, 1).entries.length, 3);
+  assert.equal(cache.resume(uuidOf(92), other.id, 1), other);
+  assert.throws(() => cache.resume(uuidOf(92), held[2].id, 1), /belongs to run/u);
+});
+
+it("refuses a log cursor from an earlier attempt of the same run", async () => {
+  const f = await observedRun(Array.from({ length: 201 }, () => "active"));
+  const deps = f.depsWith("Check status");
+  const { runId } = f.run.envelope;
+  const first = buildRunLogsSection(deps, runId, undefined, { authority: f.run });
+  assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
+  if (first.section !== "logs" || first.payload.nextCursor.state !== "present") throw new Error("attempt 1 must return a continuation");
+  const cursor = first.payload.nextCursor.value;
+  f.emit("on leave", 2);
+  deps.projection.ingestFromTimeline();
+  const attempt2 = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope, attempt: 2 } });
+  assert.throws(
+    () => buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: cursor }),
+    /unavailable or expired; restart from the first page/u,
+  );
+  const fresh = buildRunLogsSection(deps, runId, undefined, { authority: attempt2 });
+  assert.ok(fresh.section === "logs" && fresh.payload.nextCursor.state === "present");
+  if (fresh.section !== "logs" || fresh.payload.nextCursor.state !== "present") throw new Error("attempt 2 must return a continuation");
+  const tail = buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: fresh.payload.nextCursor.value });
+  assert.ok(tail.section === "logs");
+  assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 1), true);
+  assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 2), true);
 });
 
 it("validates each protected panel observation once and masks its value and display field", async () => {

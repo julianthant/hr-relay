@@ -385,12 +385,12 @@ describe("native logs snapshot scans a run once", () => {
     const inner = createRunNoteScanCache();
     let scans = 0;
     const cache = {
-      start: (runId: string, scan: () => readonly RunNoteScanEntry[]) =>
+      start: (runId: string, scan: () => readonly RunNoteScanEntry[], attempt: number) =>
         inner.start(runId, () => {
           scans += 1;
           return scan();
-        }),
-      resume: (runId: string, snapshotId: string) => inner.resume(runId, snapshotId),
+        }, attempt),
+      resume: (runId: string, snapshotId: string, attempt: number) => inner.resume(runId, snapshotId, attempt),
     };
     const messages: string[] = [];
     let cursor: string | undefined;

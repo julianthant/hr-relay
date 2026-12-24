@@ -330,12 +330,12 @@ describe("a logs GET opens only its run partitions", () => {
     const inner = createRunNoteScanCache();
     let scans = 0;
     const cache = {
-      start: (runId: string, scan: () => readonly RunNoteScanEntry[]) =>
+      start: (runId: string, scan: () => readonly RunNoteScanEntry[], attempt: number) =>
         inner.start(runId, () => {
           scans += 1;
           return scan();
-        }),
-      resume: (runId: string, snapshotId: string) => inner.resume(runId, snapshotId),
+        }, attempt),
+      resume: (runId: string, snapshotId: string, attempt: number) => inner.resume(runId, snapshotId, attempt),
     };
     const first = buildRunSection(observedDepsOf(w, [SEARCH_ORIGIN]), uuidOf(1), "logs", { noteScanCache: cache });
     assert.equal(first.section, "logs");
@@ -443,9 +443,9 @@ describe("native logs snapshot scans a run once", () => {
       scans += 1;
       return [];
     };
-    const first = inner.start(uuidOf(1), counting);
-    inner.resume(uuidOf(1), first.id);
-    inner.start(uuidOf(2), counting);
+    const first = inner.start(uuidOf(1), counting, 1);
+    inner.resume(uuidOf(1), first.id, 1);
+    inner.start(uuidOf(2), counting, 1);
     assert.equal(scans, 2);
   });
 });

@@ -235,13 +235,13 @@ export function buildRunLogsSection(
 ): RunDetailSectionResponse {
   const snapshots = logSnapshotsFor(deps, noteScanCache);
   if (cursorInput === undefined) {
-    const snapshot = snapshots.start(runId, () => logLinesForRun(deps, authority, runId));
+    const snapshot = snapshots.start(runId, () => logLinesForRun(deps, authority, runId), authority.envelope.attempt);
     return { section: "logs", payload: NotePageSchema.parse(logsPage({ deps, runId, authority, row }, snapshot, 0, LOGS_PAGE_SIZE)) };
   }
   const cursor = LogPageCursorSchema.parse(cursorInput);
   const [, snapshotId, offsetText] = cursor.split(":");
   if (snapshotId === undefined || offsetText === undefined) throw new Error(`log cursor ${cursor} is incomplete`);
-  const page = logsPage({ deps, runId, authority, row }, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
+  const page = logsPage({ deps, runId, authority, row }, snapshots.resume(runId, snapshotId, authority.envelope.attempt), Number(offsetText), LOGS_PAGE_SIZE);
   return { section: "logs", payload: NotePageSchema.parse(page) };
 }
 
