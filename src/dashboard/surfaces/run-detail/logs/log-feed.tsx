@@ -1,19 +1,15 @@
-import { useId, useMemo, useState, type ContextType, type ReactNode, type RefObject } from "react";
+import { useId, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { keepUnchangedEntries, logPlainText, visualLogSteps, type KeptEntries, type LogStep } from "./log-feed-model.js";
-import type { DecisionAnswerHandler } from "./log-decision.js";
+import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
-import { LogEntryView } from "./log-feed-entry.js";
+import { FeedStep, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
 import { useLogScroll } from "./log-feed-scroll.js";
 import { useLogSearch, type SearchLogNotes } from "./log-feed-search.js";
-import { StepFrame } from "../../shared/steps/step-frame.js";
 
 const LOG_WINDOW_FROM = 200;
-
-export type LogDecisionHandler = (id: string, option: Parameters<DecisionAnswerHandler>[0], answer: Parameters<DecisionAnswerHandler>[1]) => void;
 
 export type LogTools = Readonly<{
   query: string;
@@ -46,49 +42,25 @@ function downloadLog(steps: readonly LogStep[], name: string): void {
 }
 
 type FeedContext = readonly [
-  id: string,
+  feed: StepFeed,
   count: number,
   windowed: boolean,
-  scroll: ReturnType<typeof useLogScroll>,
   search: ReturnType<typeof useLogSearch>,
   timeNote: ((id: string) => ReactNode) | undefined,
   afterStep: ((id: string) => ReactNode) | undefined,
-  onDecision: LogDecisionHandler | undefined,
-  onCancelRun: ((entryId: string) => void) | undefined,
 ];
 
-function track<T>(targets: RefObject<Map<string, T>>, key: string, node: T | null): void {
-  if (node) targets.current.set(key, node);
-  else targets.current.delete(key);
-}
-
-function stepEntry(step: LogStep, entry: LogStep["entries"][number], first: boolean, [, , , scroll, , , , onDecision, onCancelRun]: FeedContext) {
-  const answered = entry.kind === "decision" && entry.decision.answered;
-  const handlers = entry.kind === "decision" ? { onDecision, onCancelRun } : undefined;
-  const focusable = entry.kind === "decision" && !answered || step.header === false && first;
-  return <div key={entry.id}
-    ref={node => track(scroll.entryTargets, JSON.stringify([step.id, entry.id]), node)}
-    tabIndex={focusable ? -1 : undefined}
-    className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
-    <LogEntryView entry={entry} {...handlers} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
-  </div>;
-}
-
-function feedStep(index: number, step: LogStep, ctx: FeedContext) {
-  const [id, count, windowed, scroll, search, timeNote, afterStep] = ctx;
+function feedStep(index: number, step: LogStep, [feed, count, windowed, search, timeNote, afterStep]: FeedContext) {
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <StepFrame key={step.id} leading={<>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system}
-    titleId={`${id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(scroll.headings, step.id, node)}
-    className={cn(index < count - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimmed && "opacity-45")}
-    after={afterStep?.(step.id)}>
-    {step.entries.map((entry, entryIndex) => stepEntry(step, entry, entryIndex === 0, ctx))}
-  </StepFrame>;
+  return <FeedStep key={step.id} step={step} feed={feed} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
+    className={cn(index < count - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimmed && "opacity-45")} />;
 }
 
 function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
+type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
 function feedRootClass({ covered }: Pick<FeedArea, "covered">): string {
@@ -119,15 +91,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const id = useId();
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
-  const [drafts] = useState<NonNullable<ContextType<typeof ServedDraftsContext>>>(() => new Map());
-  const [kept] = useState<KeptEntries>(() => new Map());
-  const visual = useMemo(() => keepUnchangedEntries(visualLogSteps(steps), kept), [steps, kept]);
+  const [{ drafts, kept }] = useState<FeedMemory>(() => ({ drafts: new Map(), kept: { entries: new Map(), steps: new Map() } }));
+  const { visual, opening } = useMemo(() => {
+    const visual = keepUnchanged(visualLogSteps(steps), kept);
+    return { visual, opening: openingStep(visual) };
+  }, [steps, kept]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const openingStepId = openingReady ? initialStepId ?? visual.findLast(step =>
-    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.served?.options.length))?.id ?? visual.findLast(step =>
-    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && entry.decision.state === "failed" && entry.decision.screenshots?.length))?.id : null;
-  const scroll = useLogScroll(visual, windowed, openingStepId);
+  const scroll = useLogScroll(visual, windowed, openingReady ? initialStepId ?? opening : null);
   const search = useLogSearch(needle, steps, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
@@ -141,7 +112,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
     copy: () => void copyLog(visual).then(setCopyState),
     download: name => downloadLog(visual, name),
   };
-  const ctx: FeedContext = [id, visual.length, windowed, scroll, search, timeNote, afterStep, onDecision, onCancelRun];
+  const { headings, entryTargets } = scroll;
+  const feed = useMemo(() => ({ id, headings, entryTargets, onDecision, onCancelRun }), [id, headings, entryTargets, onDecision, onCancelRun]);
+  const ctx: FeedContext = [feed, visual.length, windowed, search, timeNote, afterStep];
   return <ServedDraftsContext.Provider value={drafts}><div className={feedRootClass({ ...area })}>
     {navigation?.(scroll.jump, tools)}
     <FeedLayer {...area}>

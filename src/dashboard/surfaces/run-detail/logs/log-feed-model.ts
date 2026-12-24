@@ -79,17 +79,34 @@ export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
   });
 }
 
-export type KeptEntries = Map<string, readonly [content: string, entry: LogEntry]>;
+export type KeptLog = { entries: ReadonlyMap<string, readonly [content: string, entry: LogEntry]>; steps: ReadonlyMap<string, LogStep> };
 
-export function keepUnchangedEntries(steps: readonly LogStep[], kept: KeptEntries): readonly LogStep[] {
-  const before = new Map(kept);
-  kept.clear();
-  return steps.map(step => ({ ...step, entries: step.entries.map(entry => {
-    const content = JSON.stringify(entry), held = before.get(entry.id);
-    const same = held?.[0] === content ? held[1] : entry;
-    kept.set(entry.id, [content, same]);
-    return same;
-  }) }));
+function sameStep(left: LogStep, right: LogStep): boolean {
+  return left.time === right.time && left.title === right.title && left.system === right.system && left.header === right.header
+    && left.entries.length === right.entries.length && left.entries.every((entry, index) => entry === right.entries[index]);
+}
+
+export function keepUnchanged(steps: readonly LogStep[], kept: KeptLog): readonly LogStep[] {
+  const entries = new Map<string, readonly [content: string, entry: LogEntry]>();
+  const next = steps.map(step => {
+    const drawn = { ...step, entries: step.entries.map(entry => {
+      const content = JSON.stringify(entry), held = kept.entries.get(entry.id);
+      const same = held?.[0] === content ? held[1] : entry;
+      entries.set(entry.id, [content, same]);
+      return same;
+    }) };
+    const before = kept.steps.get(step.id);
+    return before !== undefined && sameStep(before, drawn) ? before : drawn;
+  });
+  kept.entries = entries;
+  kept.steps = new Map(next.map(step => [step.id, step]));
+  return next;
+}
+
+export function openingStep(steps: readonly LogStep[]): string | undefined {
+  const last = (waits: (decision: LogDecision) => unknown) => steps.findLast(step =>
+    step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && waits(entry.decision)))?.id;
+  return last(decision => decision.served?.options.length) ?? last(decision => decision.state === "failed" && decision.screenshots?.length);
 }
 
 export function logEntryText(entry: LogEntry): string {

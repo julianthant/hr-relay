@@ -29,9 +29,9 @@ export function page(runId = RUN, sequence = 0, cursor?: string) {
   return NotePageSchema.parse({ runId, rows: [{ kind: "note", native, logId: noteId, sequence, note }], notes: [note],
     nextCursor: cursor === undefined ? { state: "absent", reason: "end-of-page" } : { state: "present", value: cursor } });
 }
-export function longPage(length: number) {
+export function longPage(length: number, ordersBefore = 0) {
   const notes = Array.from({ length }, (_, sequence) => {
-    const native = nativeOf(RUN, sequence + 1);
+    const native = nativeOf(RUN, ordersBefore + sequence + 1);
     return { native, noteId: native.eventId, runId: RUN, sequence, at: AT, level: "info", message: `Entry ${sequence}` };
   });
   return NotePageSchema.parse({ runId: RUN, notes, nextCursor: { state: "absent", reason: "end-of-page" },

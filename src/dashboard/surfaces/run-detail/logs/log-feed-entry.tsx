@@ -1,17 +1,19 @@
-import { memo, type ReactNode } from "react";
+import { memo, type ReactNode, type RefObject } from "react";
 import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import type { DecisionOptionWire } from "../../../../models/dashboard/run-decision.js";
 import { ClickLine } from "../../shared/steps/click-line.js";
 import { FieldRow, FieldRows } from "../../shared/steps/field-row.js";
 import { PageCard, ResultLine } from "../../shared/steps/page-card.js";
 import { NoteLine } from "../../shared/steps/note-line.js";
-import type { LogEntry, LogScreenshot } from "./log-feed-model.js";
+import { StepFrame } from "../../shared/steps/step-frame.js";
+import { cn } from "../../../lib/class-names.js";
+import type { LogEntry, LogScreenshot, LogStep } from "./log-feed-model.js";
 import { LogDecisionBlock } from "./log-decision.js";
 import type { LogDecisionAnswer } from "./log-decision-model.js";
 import { LogScreenshots, RequiredCaptureStatus } from "./log-screenshots.js";
 
 type EntryOf<K extends LogEntry["kind"]> = Extract<LogEntry, { kind: K }>;
-type DecisionHandler = (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
+export type LogDecisionHandler = (id: string, option: DecisionOptionWire, answer: LogDecisionAnswer) => void;
 type CancelHandler = (entryId: string) => void;
 
 const STEP_STATE_ICON = { done: CircleCheck, active: LoaderCircle, failed: CircleX } as const;
@@ -31,7 +33,7 @@ function logNote(entry: EntryOf<"note">) {
     icon={Icon === undefined ? undefined : <Icon aria-hidden className="size-3.5 self-start translate-y-0.5" />} />;
 }
 
-function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
+function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecision?: LogDecisionHandler, onCancelRun?: CancelHandler) {
   const { decision } = entry;
   if (decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots) return <LogScreenshots screenshots={decision.screenshots} presentation={submitPresentation(decision.screenshots)} />;
   const block = <LogDecisionBlock decision={decision} command={entry.command}
@@ -58,7 +60,7 @@ function noteEntry(entry: EntryOf<"note">, timeInStep: boolean) {
   return timeInStep ? note : <TimedRow time={entry.time}>{note}</TimedRow>;
 }
 
-function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
+function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: LogDecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {
     case "decision": return decisionEntry(entry, timeInStep, onDecision, onCancelRun);
     case "fields": return fieldsEntry(entry);
@@ -70,7 +72,7 @@ function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHa
 export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: {
   entry: LogEntry;
   timeInStep: boolean;
-  onDecision?: DecisionHandler;
+  onDecision?: LogDecisionHandler;
   onCancelRun?: CancelHandler;
 }) {
   const screenshots = entry.kind === "fields" || entry.kind === "click" ? entry.screenshots : undefined;
@@ -78,4 +80,38 @@ export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDe
     {entryBody(entry, timeInStep, onDecision, onCancelRun)}
     {screenshots && <LogScreenshots screenshots={screenshots} presentation={submitPresentation(screenshots)} />}
   </>;
+});
+
+export type LogTargets = Readonly<{ headings: RefObject<Map<string, HTMLHeadingElement>>; entryTargets: RefObject<Map<string, HTMLDivElement>> }>;
+export type StepFeed = LogTargets & Readonly<{ id: string; onDecision?: LogDecisionHandler; onCancelRun?: CancelHandler }>;
+
+function track<T>(targets: RefObject<Map<string, T>>, key: string, node: T | null): void {
+  if (node) targets.current.set(key, node);
+  else targets.current.delete(key);
+}
+
+function stepEntry(step: LogStep, entry: LogEntry, first: boolean, { entryTargets, onDecision, onCancelRun }: StepFeed) {
+  const answered = entry.kind === "decision" && entry.decision.answered;
+  const handlers = entry.kind === "decision" ? { onDecision, onCancelRun } : undefined;
+  const focusable = entry.kind === "decision" && !answered || step.header === false && first;
+  return <div key={entry.id}
+    ref={node => track(entryTargets, JSON.stringify([step.id, entry.id]), node)}
+    tabIndex={focusable ? -1 : undefined}
+    className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
+    <LogEntryView entry={entry} {...handlers} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
+  </div>;
+}
+
+export const FeedStep = memo(function FeedStep({ step, feed, className, note, after }: {
+  step: LogStep;
+  feed: StepFeed;
+  className: string;
+  note?: ReactNode;
+  after?: ReactNode;
+}) {
+  return <StepFrame leading={<>{step.time}{note}</>} title={step.title} system={step.system}
+    titleId={`${feed.id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(feed.headings, step.id, node)}
+    className={className} after={after}>
+    {step.entries.map((entry, index) => stepEntry(step, entry, index === 0, feed))}
+  </StepFrame>;
 });

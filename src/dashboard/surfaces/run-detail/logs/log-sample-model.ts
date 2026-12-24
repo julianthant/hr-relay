@@ -10,7 +10,7 @@ import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
 import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep, type UnconfirmedAnswer } from "./log-feed-model.js";
-import type { LogDecisionHandler } from "./log-feed.js";
+import type { LogDecisionHandler } from "./log-feed-entry.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
