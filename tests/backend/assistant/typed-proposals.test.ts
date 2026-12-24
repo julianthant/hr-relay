@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
-import { assistantProposalParts, dryRunStopStep, isTypedYes, plannedRowDisplay } from "../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, isTypedYes, plannedRowDisplay } from "../../../src/backend/assistant/typed-proposals.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { parseInputRunText, toRawSubmission } from "../../../src/models/workflow/ingress.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -306,12 +306,6 @@ it("binds the yes to every value the proposal shows, and says each one in the me
   assert.equal(AssistantProposalSnapshotSchema.safeParse(altered).success, false);
   const { facts: _facts, ...older } = record.snapshot;
   assert.equal(AssistantProposalSnapshotSchema.safeParse({ ...older, renderedDigest: assistantProposalDigest(older) }).success, true);
-});
-
-it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
-  const descriptor = (id: string) => { const found = DESCRIPTORS.find(candidate => candidate.id === id); assert.ok(found); return found; };
-  assert.equal(dryRunStopStep(descriptor("separations")), "Clear Pending Terminations");
-  assert.equal(dryRunStopStep(descriptor("person-lookup")), undefined);
 });
 
 it("shows Separations document identities from the real planned canonical inputs", () => {

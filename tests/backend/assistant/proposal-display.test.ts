@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
+import { dryRunStopStep } from "../../../src/backend/assistant/proposal-display.js";
 import { assistantProposalMarks, chainRequest } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 
@@ -46,4 +48,10 @@ it("never puts values on a title whose own lines do not say them", () => {
 it("serves an older proposal without values and leaves its own request in place", () => {
   const older: Step = { label: "Start Separations", dryRun: true };
   assert.deepEqual(planOf([title(older.label, true), line("Stops before the commit."), STEPS], [older]), { steps: [{ ...older, at: 0 }] });
+});
+
+it("names the step a dry run stops before from the descriptor, and none for a live read", () => {
+  const stop = (id: string) => dryRunStopStep(DESCRIPTORS.find(candidate => candidate.id === id) ?? assert.fail(id));
+  assert.equal(stop("separations"), "Clear Pending Terminations");
+  assert.equal(stop("person-lookup"), undefined);
 });

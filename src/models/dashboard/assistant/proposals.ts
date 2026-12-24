@@ -60,7 +60,7 @@ const AssistantProposalOptionsSchema = z.strictObject({
   priority: StartPlanWireSchema.shape.priority,
 });
 export type AssistantProposalOptions = z.infer<typeof AssistantProposalOptionsSchema>;
-export const AssistantProposalFactSchema = z.strictObject({
+const AssistantProposalFactSchema = z.strictObject({
   label: z.string().min(1).max(40), value: ReplyTextSchema, line: ReplyTextSchema, saves: z.literal(true).optional(),
 });
 export type AssistantProposalFact = z.infer<typeof AssistantProposalFactSchema>;

@@ -88,7 +88,7 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
   return { attachments: attached.map(file => file.id), operatorText };
 }
 
-export { assistantProposalParts, chainRequest, dryRunStopStep, plannedRowDisplay } from "./proposal-display.js";
+export { assistantProposalParts, chainRequest, plannedRowDisplay } from "./proposal-display.js";
 type Custody = ReturnType<typeof createRowCustody>;
 function answerReply(ports: AssistantTypedProposalPorts, turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
   const { snapshot } = record, [first] = snapshot.rows;

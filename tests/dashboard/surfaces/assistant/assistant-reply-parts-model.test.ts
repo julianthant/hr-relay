@@ -38,7 +38,7 @@ it.each([
 it("lists the steps of a plan only while they wait for a yes", () => {
   const ask = text(plain("Reply yes to approve these steps.")), parts = [plan("waiting-for-yes", "pending"), ask];
   assert.deepEqual(splitProposal(parts, { from: 0, state: "open" }),
-    { before: [], said: [{ kind: "bullets", start: 1, items: [[plain("Step waiting-for-yes")], [plain("Step pending")]] }], request: ask });
+    { before: [], said: [{ kind: "bullets", start: 1, items: [[plain("Step waiting-for-yes")], [plain("Step pending")]] }], request: ask, placed: new Map() });
   assert.deepEqual(splitProposal(parts, { from: 0, state: "superseded" }).said, [ask]);
 });
 
