@@ -47,7 +47,10 @@ function referenceDecision(deps: RunDetailQueryDeps, authority: RunRecord,
   const show = (value: string) => privateValue(value) ? "Protected value" : value;
   if (check === undefined) return undefined;
   if (check.mismatches.length > 0) {
-    const mismatches = check.mismatches.map(mismatch => ({ ...mismatch, source: referenceWorkbookName(deps, authority, mismatch.source) }));
+    const mismatches = [...Map.groupBy(check.mismatches, ({ source }) => source)].flatMap(([source, found]) => {
+      const workbook = referenceWorkbookName(deps, authority, source);
+      return found.map(mismatch => ({ ...mismatch, workbook }));
+    });
     return referenceReviewDecision(deps, authority, arms, { gateId, ...referenceMismatchDetail(mismatches, show) });
   }
   const lines = referenceLines(check, authority, show);
@@ -67,13 +70,14 @@ function referenceLines(check: z.infer<typeof CompareReferenceFields.output>, au
   return lines;
 }
 
-function referenceMismatchDetail(mismatches: readonly ReferenceMismatch[], show: (value: string) => string) {
+function referenceMismatchDetail(mismatches: readonly (ReferenceMismatch & Readonly<{ workbook: string }>)[], show: (value: string) => string) {
   const label = ({ field }: ReferenceMismatch) => spreadsheetField(field).label;
-  const bySource = Map.groupBy(mismatches, ({ source, sheet, row }) => `${show(source)} › ${show(sheet)}, row ${String(row)}`);
+  const byRow = Map.groupBy(mismatches, ({ source, sheet, row }) => JSON.stringify([source, sheet, row]));
   return {
     title: mismatches.length === 1 ? `${label(mismatches[0])} differs from the spreadsheet` : `${String(mismatches.length)} values differ from the spreadsheet`,
-    spreadsheetDifferences: [...bySource].map(([source, found]) => ({
-      source, rows: found.map(mismatch => ({ label: label(mismatch), run: show(mismatch.actual), spreadsheet: show(mismatch.expected) })),
+    spreadsheetDifferences: [...byRow.values()].map(found => ({
+      source: `${show(found[0].workbook)} › ${show(found[0].sheet)}, row ${String(found[0].row)}`,
+      rows: found.map(mismatch => ({ label: label(mismatch), run: show(mismatch.actual), spreadsheet: show(mismatch.expected) })),
     })),
   };
 }

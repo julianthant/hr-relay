@@ -8,7 +8,7 @@ import { DecisionCard } from "../../../../../src/dashboard/surfaces/run-detail/l
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import type { LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogDecisionCommand } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
+import { RunDecisionWireSchema, type RunDecisionWire } from "../../../../../src/models/dashboard/run-decision.js";
 import { exampleDecision } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -59,6 +59,17 @@ describe("the answer's state at its question", () => {
   });
 });
 
+async function drawDifferences(spreadsheetDifferences: RunDecisionWire["spreadsheetDifferences"]) {
+  const title = "3 values differ from the spreadsheet";
+  const decision: LogDecision = { title, state: "review", served: RunDecisionWireSchema.parse({ type: "review-before-write", title, choiceLabel: "Next step",
+    options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "review", expectedVersion: 1, arm: "continue" } }],
+    spreadsheetDifferences }) };
+  host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  await act(async () => root!.render(createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision, onAnswer: () => undefined, onCancel: () => undefined }))));
+  return host;
+}
+
 describe("DecisionCard", () => {
   it("keeps the card when answered and swaps the actions for one outcome line; preview shows no actions", async () => {
     const view = await draw({ title: "Read-back failed", context: "UCPath did not answer.", answered: { outcome: "Retried", kind: "retry", time: "09:41", by: "assistant on behalf of Alex Rivera" } });
@@ -85,21 +96,28 @@ describe("DecisionCard", () => {
   });
 
   it("shows every differing value of each worksheet row and names an empty one Blank", async () => {
-    const decision: LogDecision = { title: "3 values differ from the spreadsheet", state: "review", served: RunDecisionWireSchema.parse({
-      type: "review-before-write", title: "3 values differ from the spreadsheet", choiceLabel: "Next step",
-      options: [{ id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "review", expectedVersion: 1, arm: "continue" } }],
-      spreadsheetDifferences: [
-        { source: "Roster › Fall, row 2", rows: [{ label: "Legal name", run: "Morgan, Alex", spreadsheet: "Morgan, Alexis" }, { label: "Department", run: "Dining", spreadsheet: "" }] },
-        { source: "Roster › Spring, row 9", rows: [{ label: "Legal name", run: "Morgan, Alex", spreadsheet: "Morgan, A." }] },
-      ] }) };
-    host = document.body.appendChild(document.createElement("div"));
-    root = createRoot(host);
-    await act(async () => root!.render(createElement(TooltipProvider, null, createElement(LogDecisionBlock, { decision, onAnswer: () => undefined, onCancel: () => undefined }))));
-    assert.deepEqual([...host.querySelectorAll("form p")].map(line => line.textContent), ["Roster › Fall, row 2", "Roster › Spring, row 9"]);
-    assert.deepEqual([...host.querySelectorAll("thead tr")].map(row => row.textContent), ["FieldRunSpreadsheet", "FieldRunSpreadsheet"]);
-    assert.deepEqual([...host.querySelectorAll("tbody tr")].map(row => [...row.children].map(cell => cell.textContent)), [
+    const view = await drawDifferences([
+      { source: "Roster › Fall, row 2", rows: [{ label: "Legal name", run: "Morgan, Alex", spreadsheet: "Morgan, Alexis" }, { label: "Department", run: "Dining", spreadsheet: "" }] },
+      { source: "Roster › Spring, row 9", rows: [{ label: "Legal name", run: "Morgan, Alex", spreadsheet: "Morgan, A." }] },
+    ]);
+    assert.deepEqual([...view.querySelectorAll("form p")].map(line => line.textContent), ["Roster › Fall, row 2", "Roster › Spring, row 9"]);
+    assert.deepEqual([...view.querySelectorAll("table")].map(table => table.getAttribute("aria-label")),
+      ["Run and Spreadsheet values, Roster › Fall, row 2", "Run and Spreadsheet values, Roster › Spring, row 9"]);
+    assert.deepEqual([...view.querySelectorAll("thead tr")].map(row => row.textContent), ["FieldRunSpreadsheet", "FieldRunSpreadsheet"]);
+    assert.deepEqual([...view.querySelectorAll("tbody tr")].map(row => [...row.children].map(cell => cell.textContent)), [
       ["Legal name", "Morgan, Alex", "Morgan, Alexis (differs)"], ["Department", "Dining", "Blank (differs)"], ["Legal name", "Morgan, Alex", "Morgan, A. (differs)"],
     ]);
-    assert.deepEqual([...host.querySelectorAll("button")].map(button => [button.textContent, button.disabled]), [["Continue anyway", false], ["Cancel run", false]]);
+    assert.deepEqual([...view.querySelectorAll("button")].map(button => [button.textContent, button.disabled]), [["Continue anyway", false], ["Cancel run", false]]);
+  });
+
+  it("keeps a field that differs twice in one worksheet row and two sources that read the same", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const source = "Protected value › Fall, row 2";
+    const first = { label: "Legal name", run: "Morgan, Alex", spreadsheet: "Morgan, A." };
+    const second = { ...first, run: "Morgan, Alexis" };
+    const view = await drawDifferences([{ source, rows: [first, second] }, { source, rows: [first] }]);
+    assert.deepEqual([...view.querySelectorAll("tbody tr")].map(row => row.querySelector("td")?.textContent), [first.run, second.run, first.run]);
+    assert.deepEqual(errors.mock.calls, []);
+    errors.mockRestore();
   });
 });

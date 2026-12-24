@@ -38,6 +38,8 @@ const nameRow = { label: "Legal name", run: "Example B", spreadsheet: "Example A
 it.each([
   { shows: "one field", mismatches: [dateMismatch], title: "Start date differs from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow] }] },
   { shows: "every field of one row", mismatches: [dateMismatch, nameMismatch], title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow, nameRow] }] },
+  { shows: "one field that differs twice in one row", mismatches: [nameMismatch, { ...nameMismatch, actual: "Example C" }],
+    title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [nameRow, { ...nameRow, run: "Example C" }] }] },
   { shows: "each worksheet row by itself", mismatches: [dateMismatch, { ...nameMismatch, sheet: "Fall 2026", row: 3 }],
     title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow] }, { source: "Sample roster › Fall 2026, row 3", rows: [nameRow] }] },
   { shows: "an empty spreadsheet value", mismatches: [{ ...dateMismatch, expected: "" }], title: "Start date differs from the spreadsheet",
@@ -84,6 +86,8 @@ it("withholds bound values in both the spreadsheet location and the differing va
   assert.deepEqual(gate.decision?.spreadsheetDifferences, [{ source: "Protected value › Protected value, row 14",
     rows: [{ label: "Employee ID", run: "Protected value", spreadsheet: "Protected value" }] }]);
   assert.equal(JSON.stringify(gate).includes(boundValue), false);
+  const twoSources = readGate(run, personLookupDescriptor, ["First", "Second"].map(name => ({ ...dateMismatch, source: `${name} ${boundValue}` })));
+  assert.equal(twoSources.decision?.spreadsheetDifferences?.length, 2, "two workbooks that read the same stay two tables");
 });
 
 const ARMS = gateDecisionFor("onboarding", "hire-review").arms;

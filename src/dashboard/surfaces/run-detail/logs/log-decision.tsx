@@ -28,10 +28,10 @@ function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setA
 
 type ComparedRow = Readonly<{ label: string; values: readonly [string, string]; differs: boolean }>;
 
-function compare([left, right]: readonly [string, string], rows: readonly ComparedRow[]) {
-  return <Table label={`${left} and ${right} values`} kind="compare" on="panel" density="tight">
+function compare([left, right]: readonly [string, string], rows: readonly ComparedRow[], source?: string) {
+  return <Table label={[`${left} and ${right} values`, source].filter(Boolean).join(", ")} kind="compare" on="panel" density="tight">
     <THead><TR><TH><span className="sr-only">Field</span></TH><TH>{left}</TH><TH>{right}</TH></TR></THead>
-    <TBody>{rows.map(({ label, values, differs }) => <TR key={label}>
+    <TBody>{rows.map(({ label, values, differs }, index) => <TR key={index}>
       <TH scope="row">{label}</TH>
       <TD data-label={left}>{values[0]}</TD>
       <TD data-label={right} tone={differs ? "attention" : undefined}>{differs ? <TableDiffers>{values[1]}</TableDiffers> : values[1]}</TD>
@@ -41,9 +41,9 @@ function compare([left, right]: readonly [string, string], rows: readonly Compar
 
 type SpreadsheetDifferences = NonNullable<RunDecisionWire["spreadsheetDifferences"]>;
 
-const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={source}>
+const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={index}>
   {index > 0 && <p className="m-0 text-body text-ui-secondary">{source}</p>}
-  {compare(["Run", "Spreadsheet"], rows.map(({ label, run, spreadsheet }) => ({ label, values: [run, spreadsheet || "Blank"], differs: true })))}
+  {compare(["Run", "Spreadsheet"], rows.map(({ label, run, spreadsheet }) => ({ label, values: [run, spreadsheet || "Blank"], differs: true })), source)}
 </Fragment>);
 
 type RunTarget = NonNullable<RunDecisionWire["earlierRun"]>;
