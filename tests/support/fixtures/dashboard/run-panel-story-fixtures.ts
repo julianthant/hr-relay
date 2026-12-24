@@ -49,10 +49,20 @@ export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review
   [action("confirm", { input: { kind: "candidate", table: { ...LONG_PEOPLE, rows: LONG_PEOPLE.rows.slice(0, 1) } } })],
   { title: "Which Alex Morgan is this run about?", context: "1 UCPath name matches" }));
 
+const HIRE_MATCHES: CandidateTableWire = {
+  title: "UCPath matches",
+  columns: [{ id: "name", label: "Name" }, { id: "check", label: "UCPath check" }, { id: "eid", label: "Employee ID" }],
+  rows: LONG_PEOPLE.rows.map(({ id, name, eid }) => ({ id, name, eid, cells: [
+    { columnId: "name", value: name },
+    { columnId: "eid", value: `••••${id.slice(-4)}` },
+    { columnId: "check", value: "No Person Org record", tone: "attention" },
+  ] })),
+};
+
 export const HIRE_REVIEW_CONTEXT = "Legal: Alex Morgan · UCPath: 3 matches, 0 confirmed · Searched: name, DOB";
 export const HIRE_REVIEW = decision("Review before writing", "review", projectDecision("review-before-write", [
   { id: "existing-person", label: "Use existing employee", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "existing-person" },
-    input: { kind: "candidate", table: { ...LONG_PEOPLE, title: "UCPath matches", typed: undefined } } },
+    input: { kind: "candidate", table: HIRE_MATCHES } },
   { id: "new-hire", label: "File as a new hire", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "new-hire" } },
 ], { context: HIRE_REVIEW_CONTEXT }));
 

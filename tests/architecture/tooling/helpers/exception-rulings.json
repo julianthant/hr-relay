@@ -791,5 +791,7 @@
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/spreadsheets/design/daily-records.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7942101670"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shell/mac-window.css"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"},
   {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/surfaces/shell/mac-window.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"},
-  {"path":"tests/architecture/tooling/helpers/shape-baseline.json","key":["shape/effect-hooks","src/dashboard/ds/primitives/primitives-date.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997752449"}
+  {"path":"tests/architecture/tooling/helpers/shape-baseline.json","key":["shape/effect-hooks","src/dashboard/ds/primitives/primitives-date.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997752449"},
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/ds/primitives/primitives-table-parts.tsx"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015334624"},
+  {"path":"tests/architecture/tooling/fixtures/dashboard-presentation-file-set.json","key":["src/dashboard/ds/theme/table.css"],"count":1,"ruling":"https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015334624"}
 ]
