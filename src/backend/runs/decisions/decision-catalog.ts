@@ -6,7 +6,6 @@ type ActionCommand = z.infer<typeof ActionCommandKeySchema>;
 
 export type DeclaredSend =
   | Readonly<{ via: "action" | "row-action"; command: ActionCommand }>
-  | Readonly<{ via: "row-action"; navigation: "rerun" }>
   | Readonly<{ via: "gate-arm" }>
   | Readonly<{ via: "start-plan" }>
   | Readonly<{ via: "command"; family: string; type: string }>;
@@ -109,10 +108,7 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
     { id: "resume", label: "Resume", send: { via: "row-action", command: "resume" } },
     cancelRun,
   ] },
-  stalled: { title: "Run interrupted", recommended: ["rerun"], options: [
-    { id: "rerun", label: "Rerun", send: { via: "row-action", navigation: "rerun" } },
-    cancelRun,
-  ] },
+  stalled: { title: "Run interrupted", recommended: [], options: [] },
   refused: { title: "Request refused", recommended: [], projected: false, options: [] },
   cancelling: { title: "Cancelling", recommended: [], options: [] },
 });

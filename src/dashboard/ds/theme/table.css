@@ -113,8 +113,8 @@ html[data-hub] .ds-table-mark input:focus-visible { outline: var(--ds-focus-ring
   .ds-table[data-kind="compare"] .ds-table-header { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .ds-table[data-kind="compare"] .ds-table-row { display: block; margin-inline: var(--table-edge); padding-block: 8px; border-bottom: 1px solid var(--ui-stroke); }
   .ds-table[data-kind="compare"] .ds-table-row:last-child { border-bottom: 0; }
-  .ds-table[data-kind="compare"] .ds-table-body > .ds-table-row > .ds-table-cell { display: grid; width: auto; height: auto; grid-template-columns: 72px minmax(0, 1fr); padding: 0; background-image: none; }
+  .ds-table[data-kind="compare"] .ds-table-body > .ds-table-row > .ds-table-cell { display: grid; width: auto; height: auto; grid-template-columns: 104px minmax(0, 1fr); padding: 0; background-image: none; }
   .ds-table[data-kind="compare"] .ds-table-body > .ds-table-row > .ds-table-cell:first-child { display: block; padding-bottom: 4px; }
   .ds-table[data-kind="compare"] .ds-table-cell[data-label]::before { color: var(--ui-muted); font-weight: 400; content: attr(data-label); }
-  .ds-table-differs { top: 3px; left: 54px; }
+  .ds-table-differs { top: 3px; left: 86px; }
 }

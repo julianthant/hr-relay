@@ -342,8 +342,12 @@ record/source set, corrected values, and revision. A completed command requires 
 an optimistic click or navigation cannot certify it.
 
 A reference spreadsheet review names the differing field or the number of mismatches. The card
-shows the first mismatch's source, worksheet and row, then the run and spreadsheet values in the
-value strip. Continue anyway answers the review. Cancel run uses the served queue action.
+shows every mismatch from `spreadsheetDifferences`. Each group names its workbook, worksheet and
+row, then compares the run and spreadsheet values field by field. An empty spreadsheet value reads
+Blank. Continue anyway answers the review. Cancel run uses the served queue action.
+
+An interrupted run is served as a line without options. Logs end with Run interrupted and its
+time. The run header and the Queue row offer Rerun from the served row actions.
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held

@@ -51,18 +51,19 @@ function fieldsEntry(entry: EntryOf<"fields">) {
   </PageCard>;
 }
 
-const noteEntry = (entry: EntryOf<"note">) => <TimedRow time={entry.time}>
-  <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
+function noteEntry(entry: EntryOf<"note">, timeInStep: boolean) {
+  const note = <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
     {logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
-  </div>
-</TimedRow>;
+  </div>;
+  return timeInStep ? note : <TimedRow time={entry.time}>{note}</TimedRow>;
+}
 
 function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {
     case "decision": return decisionEntry(entry, timeInStep, onDecision, onCancelRun);
     case "fields": return fieldsEntry(entry);
     case "click": return <ClickLine label={entry.label} />;
-    case "note": return noteEntry(entry);
+    case "note": return noteEntry(entry, timeInStep);
   }
 }
 

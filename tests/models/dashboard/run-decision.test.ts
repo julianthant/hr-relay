@@ -23,6 +23,7 @@ describe("RunDecisionWireSchema", () => {
 
   it("keeps cancelling a line and an answer on a declared option", () => {
     assert.ok(!RunDecisionWireSchema.safeParse({ type: "cancelling", title: "Cancelling", options: [option("a")] }).success);
+    assert.ok(!RunDecisionWireSchema.safeParse({ type: "stalled", title: "Run interrupted", options: [option("a")] }).success);
     const answer = { optionId: "resume", label: "Resume", at: "2026-11-07T10:00:00.000Z", actor: { kind: "assistant", onBehalfOf: { name: "Sam Lee" } } };
     assert.ok(RunDecisionWireSchema.safeParse({ type: "paused", title: "Paused", options: [option("resume")], answer }).success);
     assert.ok(!RunDecisionWireSchema.safeParse({ type: "paused", title: "Paused", options: [option("cancel-run")], answer }).success);

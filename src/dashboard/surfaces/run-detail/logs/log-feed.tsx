@@ -69,15 +69,14 @@ function stepEntry(step: LogStep, entry: LogStep["entries"][number], first: bool
     ref={node => track(scroll.entryTargets, JSON.stringify([step.id, entry.id]), node)}
     tabIndex={focusable ? -1 : undefined}
     className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
-    <LogEntryView entry={entry} onDecision={onDecision} onCancelRun={onCancelRun} timeInStep={first} />
+    <LogEntryView entry={entry} onDecision={onDecision} onCancelRun={onCancelRun} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
   </div>;
 }
 
 function feedStep(index: number, step: LogStep, ctx: FeedContext) {
   const [id, count, windowed, scroll, search, timeNote, afterStep] = ctx;
-  const noteOnly = step.header === false && step.entries[0]?.kind === "note";
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <StepFrame key={step.id} leading={noteOnly ? undefined : <>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system}
+  return <StepFrame key={step.id} leading={<>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system}
     titleId={`${id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(scroll.headings, step.id, node)}
     className={cn(index < count - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimmed && "opacity-45")}
     after={afterStep?.(step.id)}>
