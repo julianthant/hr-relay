@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
 import { BareButton, Tooltip } from "../../ds/ui.js";
-import { dsClip, dsFocus, dsIcon, dsMotion, dsRadius, dsText } from "../../ds/theme/tokens.js";
+import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { UNAVAILABLE_WORKFLOW_LABEL, type QueueMemberSelection } from "../../../models/dashboard/projection.js";
 import { StatusBadge } from "../shared/status/status.js";
@@ -11,18 +11,6 @@ import { dsStatusOf, statusText, type ProposedStatus } from "../shared/status/st
 import { groupQueueAttempts } from "./queue-items-model.js";
 import { type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import type { linkedRunPresentation } from "./queue-row-model.js";
-
-const linkChip = cn(
-  "inline-flex cursor-pointer items-center border",
-  dsClip.token,
-  "h-[var(--ds-h-xs)] gap-[var(--ds-space-snug)] px-[var(--ds-space-base)]",
-  dsRadius.sm,
-  dsText.meta,
-  dsText.flush,
-  dsFocus,
-  dsMotion.fast,
-  "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
-);
 
 const textLink = cn(
   dsText.meta,
@@ -36,14 +24,12 @@ function PanelRedirectChip({
   status,
   title,
   name,
-  quiet = false,
   onOpen,
 }: {
   label: string;
   status: ProposedStatus;
   title?: string | undefined;
   name?: string | undefined;
-  quiet?: boolean;
   onOpen: () => void;
 }) {
   return (
@@ -56,9 +42,9 @@ function PanelRedirectChip({
           onOpen();
         }}
         aria-label={name ?? title}
-        className={quiet ? textLink : cn(linkChip, "min-w-max flex-1 justify-start")}
+        className={textLink}
       >
-        <span className={quiet ? "truncate" : "whitespace-nowrap"}>
+        <span className="truncate">
           {label} · {statusText(status).toLowerCase()}
         </span>
         <ArrowUpRight aria-hidden className="size-3 shrink-0" />
@@ -78,7 +64,6 @@ export function ParentBackChip({
     <PanelRedirectChip
       label={parent.label}
       status={dsStatusOf(parent.status)}
-      quiet
       title={`${parent.label} · ${parent.title} — the run that delegated this one`}
       onOpen={onOpen}
     />
@@ -95,9 +80,9 @@ export function OpenRunChip({ title, onOpen }: { title: string; onOpen: () => vo
   </BareButton></Tooltip>;
 }
 
-export function LinkedRunChip({ view, quiet, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; quiet?: boolean; onOpen: () => void }) {
+export function LinkedRunChip({ view, onOpen }: { view: ReturnType<typeof linkedRunPresentation>; onOpen: () => void }) {
   const name = `${view.link.label} · ${statusText(view.status).toLowerCase()}`;
-  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} quiet={quiet} onOpen={onOpen} />;
+  return <PanelRedirectChip label={view.link.label} status={view.status} title={view.title} name={name} onOpen={onOpen} />;
 }
 
 export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSelect }: {

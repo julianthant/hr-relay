@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
 import type { BareButton } from "../../ds/ui.js";
-import { dsFocus, dsMotion } from "../../ds/theme/tokens.js";
+import { dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -11,10 +11,10 @@ import {
 } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import { CutTitleButton } from "./queue-focus.js";
-import { RowLine, RowMembers } from "./queue-row-details.js";
-import { QueueRowActions } from "./queue-row-actions.js";
-import { RowHeading } from "./queue-row-header.js";
-import { rollupLine, rowPresentation, type RowView } from "./queue-row-model.js";
+import { RowLinks, RowMembers, RowProgress } from "./queue-row-details.js";
+import { QueueRowFooter } from "./queue-row-footer.js";
+import { RowFacts, RowHeading } from "./queue-row-header.js";
+import { rollupLine, rowFacts, rowPresentation, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 export interface QueueRowProps {
@@ -79,7 +79,7 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
-  const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
+  const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.pauseControl?.state === "paused";
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
   return { line: keeps ? view.line : "", rollup: { done, rest: reasoned ? [...rest, view.line] : rest } };
@@ -95,6 +95,7 @@ function deriveRow(row: QueueRowProps): RowDerived {
   const view = rowPresentation(surface, {
     actions,
     batch,
+    facts: batch === undefined ? rowFacts(surface, solo?.kind === "run" ? solo.item.representative : undefined) : [],
     ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
     ...(batch === undefined ? { need: memberNeed(surface, members, row.membersOf) } : {}),
     ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }),
@@ -126,16 +127,21 @@ function QueueRowOpen({ surface, nowIso, status, shownTitle, ...props }: Compone
   return <CutTitleButton {...props} fullTitle={shownTitle} aria-label={useQueueRowName(surface, nowIso, status, shownTitle)} />;
 }
 
+function selectsText(card: HTMLElement): boolean {
+  const selection = window.getSelection();
+  return selection !== null && !selection.isCollapsed && card.contains(selection.anchorNode);
+}
+
 export function QueueRow(row: QueueRowProps) {
   const derived = deriveRow(row);
   const announcing = useAttentionAnnounce(derived.view.badge.status);
   const { surface, batch, state } = row;
   const { selected, solo } = derived;
   return (
-    <div className="px-[var(--ds-space-base)] pt-[var(--ds-space-hair)]">
+    <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
       <QueueRowGroup
         onClick={event => {
-          if (event.detail > 1) return;
+          if (event.detail > 1 || selectsText(event.currentTarget)) return;
           if (batch === undefined) openRow(row, solo);
           else row.handlers.onToggleWell?.(derived.group?.key ?? batch.key);
         }}
@@ -147,10 +153,11 @@ export function QueueRow(row: QueueRowProps) {
         data-queue-record-id={recordOf(solo)?.record.recordId}
         data-selected={selected ? "" : undefined}
         className={cn(
-          "queue-row group relative flex min-w-0 cursor-pointer flex-col rounded-[10px]",
+          "queue-row group relative flex min-w-0 cursor-pointer flex-col overflow-hidden border",
+          dsRadius.lg,
           dsMotion.base,
-          selected && "bg-[var(--ds-surface-selected)]",
-          !selected && "hover:bg-[var(--ds-surface-3)]",
+          dsSurface.card,
+          selected ? dsBorder.loud : cn(dsBorder.base, "hover:border-[color:var(--ds-border-strong)]"),
           announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
         )}
       >
@@ -162,14 +169,16 @@ export function QueueRow(row: QueueRowProps) {
             openRow(row, solo);
           }}
           className={cn("pointer-events-none absolute inset-0 rounded-[inherit] [--ds-focus-ring-offset:-2px]", dsFocus)} />}
-        <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-hair)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)]">
-          <div className="queue-row-lines relative flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
+        <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-base)] p-[var(--ds-space-cozy)]">
+          <div className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
             <RowHeading row={row} derived={derived} />
-            <RowLine row={row} derived={derived} />
-            <QueueRowActions row={row} derived={derived} />
+            <RowFacts facts={derived.view.facts} />
           </div>
+          <RowProgress row={row} derived={derived} />
+          <RowLinks row={row} derived={derived} />
           <RowMembers row={row} derived={derived} />
         </div>
+        <QueueRowFooter row={row} derived={derived} />
       </QueueRowGroup>
     </div>
   );
