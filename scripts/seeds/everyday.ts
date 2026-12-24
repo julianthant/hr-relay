@@ -2,7 +2,7 @@ import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/a
 import { assistantProposalParts, proposalStep, startEffect } from "../../src/backend/assistant/proposal-display.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
+import { AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
@@ -115,7 +115,8 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
     const draft = { label: `Start ${descriptor.label}`, dryRun: true, effect: startEffect(descriptor, true),
       options: { browserMode: "headless" as const, captureBrowserScreenshots: false, priority: "interactive" as const },
       rows: [{ id: id("proposal-row"), ordinal: 1, title: person, display: { kind: "document" as const, documentNumber },
-        operation: { kind: "workflow-start" as const, workflowId: descriptor.id, submission: { documentNumber }, reviewed: sha256Hex("relay-docs-demo-proposal") } }] };
+        operation: AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: descriptor.id, submission: { documentNumber },
+          reviewed: sha256Hex("relay-docs-demo-proposal") }) }] };
     const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
       createdAt: at, ...proposalStep(draft), options: draft.options, rows: draft.rows };
     issued = AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) });

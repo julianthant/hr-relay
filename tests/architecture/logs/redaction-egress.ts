@@ -60,6 +60,14 @@ export function checkVersionNames(): void {
   }
 }
 
+const PROPOSAL_PLAN_ORIGINS = [
+  "wire/assistant-conversation|proposals[].plan.ask|repository-authored",
+  "wire/assistant-conversation|proposals[].plan.steps[].label|repository-authored",
+  "wire/assistant-conversation|proposals[].plan.steps[].facts[].label|repository-authored",
+  "wire/assistant-conversation|proposals[].plan.steps[].facts[].value|external-text",
+  "wire/assistant-conversation|proposals[].plan.steps[].facts[].line|external-text",
+];
+
 export function checkLoopbackOrigins(): void {
   const ids = ["request/assistant", "request/assistant-turn", "wire/assistant", "request/assistant-history", "wire/assistant-history", "wire/assistant-conversation", "wire/chatgpt-ocr-test"];
   const surfaces = REDACTION_SURFACES.filter(surface => ids.includes(surface.id));
@@ -78,11 +86,7 @@ export function checkLoopbackOrigins(): void {
     "wire/assistant-conversation|chain.parts[].meta|repository-authored",
     "wire/assistant-conversation|chain.parts[].runs[].text|repository-authored",
     "wire/assistant-conversation|chain.parts[].steps[].runs[].text|repository-authored",
-    "wire/assistant-conversation|proposals[].plan.ask|repository-authored",
-    "wire/assistant-conversation|proposals[].plan.steps[].label|repository-authored",
-    "wire/assistant-conversation|proposals[].plan.steps[].facts[].label|repository-authored",
-    "wire/assistant-conversation|proposals[].plan.steps[].facts[].value|external-text",
-    "wire/assistant-conversation|proposals[].plan.steps[].facts[].line|external-text",
+    ...PROPOSAL_PLAN_ORIGINS,
     "wire/assistant-conversation|sessions[].label|captured-hr-value",
     "wire/assistant-conversation|sessions[].workflow|repository-authored",
     ...["title", "draft", "composer"].flatMap(path => [`request/assistant-history|${path}|operator-authored`, `wire/assistant-conversation|${path}|operator-authored`]),
