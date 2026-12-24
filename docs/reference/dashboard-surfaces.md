@@ -858,7 +858,7 @@ Spreadsheets lists the served library and workflow outputs. The list supports se
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
-groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
+keeps the rows of one workflow and opaque person key together, and names the person on every row. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
@@ -872,7 +872,8 @@ that the server is on another day, Records selects that day once and reads it, a
 server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
 that names no day falls back to the last known server day, otherwise the day before the refused one.
 Typed and linked dates are never changed.
-Paging and download authority stay in memory. A pending download disables paging.
+Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
+old rows until the answer and starts empty when Records opens from Settings or Search. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure displays the short run ID and the workflow label

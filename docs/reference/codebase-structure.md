@@ -527,11 +527,11 @@ using dashboard access, `sheets-v2-library-actions.ts` sends pin, tag and menu c
 catalog is fresh and reports a refusal otherwise, `sheets-v2-filter-model.ts` owns the library search, filters and expanded group,
 and `sheets-v2-focus-model.ts` owns focus and scroll when moving between the library and a workbook.
 `daily-records.tsx` renders the Records page of Settings, which `src/dashboard/app/dashboard-takeovers.tsx` loads.
-`daily-records-selection.ts` owns the URL-bound selection and transient paging coordinates, and
+`daily-records-selection.ts` owns the URL-bound selection, the search text and transient paging coordinates, and
 `daily-records-read.ts` owns the read lifetime, export state and failure text.
 `daily-records-today.ts` owns which day Today selects and its one follow-up read.
 `daily-records-model.ts` owns the view model, the scroll after a page change and the sideways-scroll check.
-`daily-records-presentation.ts` owns its date presets and custom-date rules, empty-page titles, person groups, count labels and evidence fields. The client reads
+`daily-records-presentation.ts` owns its date presets and custom-date rules, empty-page titles, row times, count labels and evidence fields. The client reads
 and downloads the selected population through `src/dashboard/client/queries/daily-records-queries.ts`.
 `sheets-v2-grid.tsx` renders the preview, handles grid interactions, lays out the toolbar row and owns the
 Columns side panel and its field pickers.
