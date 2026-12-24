@@ -75,73 +75,73 @@
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "blocks every setup attachment before panel registration and both local file ports",
     "line": "expect(await model.attachFile(new File(['fixture'], 'fixture.txt'))).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "blocks every setup attachment before panel registration and both local file ports",
     "line": "expect(model.error).toContain('text only');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "assistant attachments > refuses eleven PDFs at send and sends the first ten in order after removal",
     "line": "expect(model.error).toBe('Attach at most 10 files to one message.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "reconciles the composer draft after unknown delivery with %s",
     "line": "expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "reconciles the composer draft after unknown delivery with %s",
     "line": "expect(composer.text).toBe('yes');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "reconciles the composer draft after unknown delivery with %s",
     "line": "expect(sent[1].request.attachments).toBeUndefined();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "never sends a message twice when its reply was lost after a file was left out",
     "line": "expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
     "title": "uploads expired copies again in the same Send",
     "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
     "title": "uploads expired copies again only once for one Send",
     "line": "await vi.waitFor(() => expect(panel.host.textContent).toContain('Files expired. Send again.'));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
     "title": "uploads expired copies again only once for one Send",
     "line": "expect(panel.host.querySelectorAll('.hub-attachment')).toHaveLength(2);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
     "title": "uploads expired copies again only once for one Send",
     "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/shell/assistant-panel.upload-send.integration.test.ts",
     "title": "leaves an expired file out when it is gone by the second upload",
     "line": "expect(panel.host.querySelector('.hub-attachment')).toBeNull();",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015330596"
   },
   {
     "path": "tests/dashboard/surfaces/run-detail/review/review.test.ts",
