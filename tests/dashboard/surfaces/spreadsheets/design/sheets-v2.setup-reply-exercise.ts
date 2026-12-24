@@ -98,7 +98,7 @@ async function leaveAndReopen(view: SetupView, probe: ReplyProbe) {
 }
 
 async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture) {
-  assert.match(pageText(), /Column save unconfirmed/u);
+  assert.match(pageText(), /Save not confirmed/u);
   assert.equal((await fixture.readSaved()).version, fixture.initial.version);
   await leaveAndReopen(view, probe);
   await leaveAndReopen(view, probe);
@@ -192,7 +192,7 @@ async function reloadUnchanged(view: SetupView, probe: DroppedProbe, reads: read
   await view.click(probe.reload());
   probe.assertHeld();
   focused(view.button('Spreadsheets'), 'Back after Reload');
-  assert.match(pageText(), /Column save unconfirmed/u);
+  assert.match(pageText(), /Save not confirmed/u);
   assert.deepEqual(reads, ['', '', '', '']);
 }
 

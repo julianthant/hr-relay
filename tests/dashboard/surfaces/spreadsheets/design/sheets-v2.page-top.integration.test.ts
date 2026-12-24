@@ -308,7 +308,7 @@ it('says in the line under the title what to do after a refused column save', as
   const { client } = sheetsStoryServer({ save: 'refused' });
   await renderLibrary(client, 'installed');
   await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Imported contacts.xlsx"]')));
-  await click(host.querySelector<HTMLElement>('li[aria-label="Imported contacts.xlsx"] button'));
+  await click([...host.querySelectorAll<HTMLElement>('li[aria-label="Imported contacts.xlsx"] *')].findLast(node => node.textContent === 'Imported contacts.xlsx'));
   const field = () => [...host.querySelectorAll<HTMLElement>('button[aria-label]')].find(node => /column, not mapped/u.test(node.getAttribute('aria-label') ?? ''));
   await vi.waitFor(() => assert.ok(field()));
   await click(field());

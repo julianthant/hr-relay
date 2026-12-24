@@ -1,6 +1,6 @@
 import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { useState } from 'react';
-import { changesUnavailable, writeLibrary, writeTags } from './sheets-v2-writes.js';
+import { changesUnavailable, showUnclear, useUnclear, writeLibrary, writeTags } from './sheets-v2-writes.js';
 import type { LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
 import { refusalSentence, syncFailureSentence, type Sheet } from './sheets-v2-model.js';
@@ -50,8 +50,8 @@ function dialogActions({ id, name: shown }: Sheet, { adapter, toasts, canChange,
 type LibraryNavigation = SheetNavigation & { pending: readonly string[] };
 
 export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: LibraryNavigation, sheetToasts: SheetToasts) {
-  const [unclearIds, setUnclearIds] = useState<ReadonlySet<string>>(() => new Set(pending));
-  const toasts = { ...sheetToasts, unclear: (id: string, known: boolean) => setUnclearIds(held => new Set([...held].filter(item => item !== id).concat(known ? [] : [id]))) };
+  const unclearIds = useUnclear(adapter);
+  const toasts = { ...sheetToasts, unclear: (id: string, known: boolean) => showUnclear(adapter, id, !known) };
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   if (readOnly && dialog) setDialog(undefined);
   const send = (id: string, edit: Edit): Promise<LibraryChangeResult> =>

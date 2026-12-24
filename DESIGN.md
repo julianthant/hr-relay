@@ -378,7 +378,7 @@ when it changes what the operator should do.
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`. A toast is one line: an icon and
   one short sentence without a full stop, at most 45 characters without a file or person name. A reason that
-  helps is the sentence ("Hiring tracker.xlsx is not a workbook, change its link"); without one it says what failed.
+  helps is the sentence ("Hiring tracker.xlsx is not a workbook, relink it"); without one it says what failed.
   A refused tag, sync or column save also says what to do next ("Could not sync Hiring tracker.xlsx, try again").
   A success takes two or three words. `name` marks the part that is shortened, at its end only and with one ellipsis;
   the words around it stay whole. Hover or keyboard focus on the toast opens the whole sentence, and a screen reader

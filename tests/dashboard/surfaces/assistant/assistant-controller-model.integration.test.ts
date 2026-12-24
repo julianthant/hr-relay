@@ -296,7 +296,8 @@ it('refuses setup attachments before send callbacks, file readers and registrati
       const send = host.querySelector<HTMLButtonElement>('button[type="submit"]'); assert.ok(send); assert.equal(send.disabled, false);
       await act(async () => { send.click(); await Promise.resolve(); });
       assert.equal(sends, 0); assert.equal(registrations, 0); assert.equal(requests, 0); assert.equal(reads, 0); assert.equal(attachments, 0);
-      assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Assistant setup commands accept text only']);
+      assert.deepEqual(toast.mock.calls.map(([{ title }]) => title), ['Message not sent']);
+      assert.match(host.textContent ?? '', /Assistant setup commands accept text only/u);
     } finally { await act(async () => root?.unmount()); root = undefined; host.remove(); account.port.dispose(); }
   }
 });

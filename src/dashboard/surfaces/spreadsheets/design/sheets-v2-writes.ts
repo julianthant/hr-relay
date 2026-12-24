@@ -12,9 +12,9 @@ import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
 type ShownTags = ReadonlyMap<string, readonly string[]>;
-type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; listeners: Set<() => void> };
+type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
-const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
+const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
 
 export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string };
 
@@ -160,6 +160,18 @@ export async function writeTags(adapter: Adapter, id: string, { tags, canEdit }:
   } finally {
     if (writes.tags.get(id) === tags) showTags(writes, id);
   }
+}
+
+export function showUnclear(adapter: Adapter, id: string, unclear: boolean): void {
+  const writes = writesOf(adapter);
+  writes.unclear = new Set([...writes.unclear].filter(item => item !== id).concat(unclear ? [id] : []));
+  for (const listener of writes.listeners) listener();
+}
+
+export function useUnclear(adapter: Adapter): ReadonlySet<string> {
+  const writes = writesOf(adapter);
+  const read = () => writes.unclear;
+  return useSyncExternalStore(listener => { writes.listeners.add(listener); return () => { writes.listeners.delete(listener); }; }, read, read);
 }
 
 export function useShownTags(adapter: Adapter): ShownTags {

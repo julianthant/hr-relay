@@ -5,7 +5,7 @@ import { refusalSentence, syncFailureSentence } from '../../../../../src/dashboa
 
 it.each([
   [undefined, 'Could not sync Roster, try again'],
-  ['WORKBOOK_SYNC_IMPORT_FAILED', 'Roster is not a workbook, change its link'],
+  ['WORKBOOK_SYNC_IMPORT_FAILED', 'Roster is not a workbook, relink it'],
   ['WORKBOOK_METADATA_UNSUPPORTED', 'Save Roster as plain values, then sync'],
   ['WORKBOOK_VERSION_CONFLICT', 'Roster changed, sync it again'],
   ['WORKBOOK_SYNC_LAYOUT_CHANGED', 'Restore the columns of Roster, then sync'],
@@ -13,9 +13,9 @@ it.each([
   ['WORKBOOK_SYNC_LINK_REQUIRED', 'Link Roster to SharePoint before syncing'],
   ['WORKBOOK_SYNC_NOT_APPLIED', 'Could not apply Roster, sync it again'],
   ['SHAREPOINT_SIGN_IN_FAILED', 'SharePoint sign-in failed, sync Roster again'],
-  ['SHAREPOINT_LINK_UNSUPPORTED', 'Give Roster a direct file link, then sync'],
+  ['SHAREPOINT_LINK_UNSUPPORTED', 'Give Roster a direct link, then sync'],
   ['SHAREPOINT_DOWNLOAD_FAILED', 'Could not download Roster, sync it again'],
-  ['SHAREPOINT_DOWNLOAD_TOO_LARGE', 'Make Roster smaller than 20 MB, then sync'],
+  ['SHAREPOINT_DOWNLOAD_TOO_LARGE', 'Roster is over 20 MB, shrink it'],
 ])('says what to do next when a sync is refused with %s', (code, sentence) => {
   assert.equal(syncFailureSentence('Roster', code), sentence);
 });

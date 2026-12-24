@@ -8,7 +8,7 @@ import type { ComposerValue } from './composer-model.js';
 import { catalogedError } from '../../../models/failures/cataloged-error.js';
 import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
-  SPREADSHEET_NAME, attachedSources, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
+  attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
   type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
 import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
@@ -38,10 +38,6 @@ function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string
   if (assistantSetupCommand(value.text) !== undefined && value.files.length > 0) return SETUP_TEXT_ONLY;
   if (attachedSources(value.files).length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
   return undefined;
-}
-
-function attachedStage(source: File): AssistantFileStage {
-  return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
 }
 
 const NOT_SENT = 'Message not sent';

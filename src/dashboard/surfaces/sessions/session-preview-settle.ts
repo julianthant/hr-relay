@@ -42,6 +42,10 @@ async function abandonUnproven(deps: PreviewDeps, request: SessionPreviewRequest
   });
 }
 
+function refusedWords({ action }: SessionPreviewRequest, { code, message }: Exclude<SessionPreviewResult, { state: "confirmed" }>): string {
+  return code === "COMMAND_REFUSED" || action === "retry" ? FAILED[action] : toastSentence(message, FAILED[action]);
+}
+
 function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: SessionPreviewResult | undefined, answered: boolean): void {
   if (proven?.state === "confirmed") {
     if (request.action === "refresh") deps.idle.current?.(request, proven.data);
@@ -58,8 +62,7 @@ function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: 
     deps.onRefused.current?.(UNPROVEN[request.action]);
     return;
   }
-  const failed = FAILED[request.action];
-  deps.onRefused.current?.(proven.code === "COMMAND_REFUSED" || request.action === "retry" ? failed : toastSentence(proven.message, failed));
+  deps.onRefused.current?.(refusedWords(request, proven));
 }
 
 async function settleOperation(deps: PreviewDeps, request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, { attemptEpoch, snapshot }: Origin): Promise<void> {
