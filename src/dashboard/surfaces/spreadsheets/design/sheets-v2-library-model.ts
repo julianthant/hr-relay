@@ -92,17 +92,19 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
   return { saved: false };
 }
 
+function refusedForSize({ size }: File, { failed }: SheetToasts): boolean {
+  if (size <= MAX_WORKBOOK_FILE_BYTES) return false;
+  failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
+  return true;
+}
+
 export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly, canEdit }: SheetAccess) {
   const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
   const [sharePoint, setSharePoint] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   if (readOnly && sharePoint) setSharePoint(false);
   const onFile = async (file: File) => {
-    if (!canEdit()) return;
-    if (file.size > MAX_WORKBOOK_FILE_BYTES) {
-      toasts.failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
-      return;
-    }
+    if (!canEdit() || refusedForSize(file, toasts)) return;
     const id = crypto.randomUUID();
     setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
     try {

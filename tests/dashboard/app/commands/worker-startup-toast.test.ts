@@ -32,7 +32,7 @@ describe("applied worker startup toast", () => {
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "retry" }, { state: "already-applied" }), undefined);
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "recover-run" }, { state: "applied", workerStartup: refused }), undefined);
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "pause" }, { state: "applied", workerStartup: refused }), undefined);
-    assert.equal(runLaunchAppliedToast({ label: "Separations", count: 1, rerun: false }).title, "Run started");
+    assert.equal(runLaunchAppliedToast({ count: 1, rerun: false }).title, "Run started");
   });
 
   it("repeats the warning for an already-applied queueing command", () => {
