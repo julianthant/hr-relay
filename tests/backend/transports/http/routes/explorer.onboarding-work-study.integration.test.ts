@@ -203,7 +203,7 @@ it("explains the roster-row and existing-person picks with fictional rows and th
   const [person] = visible(blocks(spec, "hire-review", "pick"), walk(spec, { mode: "rehire" }).values); assert.ok(person);
   assert.equal(person.title, "UCPath matches");
   assert.deepEqual(person.columns, ["Name", "UCPath check", "Employee ID"]);
-  assert.deepEqual(person.rows[0], { cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warning: true });
+  assert.deepEqual(person.rows[0], { cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warningCell: 1 });
   assert.match(person.question.context, /confirm/u);
   assert.equal(person.other, undefined);
   assert.equal(visible(blocks(spec, "hire-review", "pick"), walk(spec).values).length, 0);

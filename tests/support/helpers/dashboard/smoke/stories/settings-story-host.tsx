@@ -4,7 +4,6 @@ import { DashboardAccessContext, useDashboardClient, useDashboardCommandExecutor
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
@@ -114,7 +113,7 @@ export function SettingsHost({ server, section, searchTarget, backToRun, account
   const settings = <DashboardAccessContext.Provider value={access}><ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
     profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
-      deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
+      deleteAccount: { owner: ACTOR, presentation: deleteAccount ?? { state: "unavailable" } } }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
   return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}

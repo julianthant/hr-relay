@@ -196,11 +196,19 @@ const MODEL_SOURCE = `
 import { seal } from "../lib/seal.js";
 export const USED = seal({ label: "read by the page" });
 export const UNUSED = seal({ label: "never read by the page" });
+export let CHANGING = seal({ label: "changing value" });
+export const { label: DESTRUCTURED } = seal({ label: "destructured value" });
 seal({ label: "standalone statement" });
 export function admit(total: number): number {
   seal({ label: "check inside a function" });
   return total;
 }
+`;
+
+const RULE_SOURCE = `
+import { seal } from "../lib/seal.js";
+export const LIMIT = seal({ label: "rule read by the page" });
+export const UNUSED_LIMIT = seal({ label: "rule never read by the page" });
 `;
 
 const LIBRARY_SOURCE = `
@@ -213,7 +221,8 @@ export function seal<Value>(value: Value): Value {
 
 const PAGE_SOURCE = `
 import { USED, admit } from "./models/totals.js";
-document.title = USED.label + admit(1);
+import { LIMIT } from "./rules/limits.js";
+document.title = USED.label + LIMIT.label + admit(1);
 `;
 
 async function builtPage(root: string): Promise<string> {
@@ -221,8 +230,10 @@ async function builtPage(root: string): Promise<string> {
     && candidate.name === "hrauto-dashboard-drop-unused-model-constants");
   assert(plugin, "the dashboard build does not drop unused model constants");
   await mkdir(join(root, "src/models"), { recursive: true });
+  await mkdir(join(root, "src/rules"));
   await mkdir(join(root, "src/lib"));
   await writeFile(join(root, "src/models/totals.ts"), MODEL_SOURCE);
+  await writeFile(join(root, "src/rules/limits.ts"), RULE_SOURCE);
   await writeFile(join(root, "src/lib/seal.ts"), LIBRARY_SOURCE);
   await writeFile(join(root, "src/page.ts"), PAGE_SOURCE);
   const result = await build({
@@ -233,13 +244,15 @@ async function builtPage(root: string): Promise<string> {
 }
 
 describe("the dashboard build's unused model constants", () => {
-  it("leaves out only the top-level model constants the page never reads", async () => {
+  it("leaves out only the plain model and rule constants the page never reads", async () => {
     const root = await mkdtemp(join(tmpdir(), "dashboard-unused-models-"));
     try {
       const script = await builtPage(root);
-      const kept = ["read by the page", "never read by the page", "standalone statement", "check inside a function", "outside the models"]
+      const kept = ["read by the page", "never read by the page", "changing value", "destructured value", "standalone statement", "check inside a function",
+        "rule read by the page", "rule never read by the page", "outside the models"]
         .filter(label => script.includes(`\`${label}\``) || script.includes(`"${label}"`));
-      assert.deepEqual(kept, ["read by the page", "standalone statement", "check inside a function", "outside the models"]);
+      assert.deepEqual(kept, ["read by the page", "changing value", "destructured value", "standalone statement", "check inside a function",
+        "rule read by the page", "outside the models"]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

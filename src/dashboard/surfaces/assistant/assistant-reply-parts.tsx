@@ -73,16 +73,18 @@ function AnswerTable({ table: { title, note, names, rows }, facts = NO_FACTS, wh
   const more = shown.length < rows.length && <button type="button" className="reply-more" onClick={() => setAll(true)}>Show all {rows.length}</button>;
   return <div className="reply-list">
     {title !== undefined && <p className="reply-text"><span id={id} className="reply-heading">{title}</span>{note && ` ${note}`}</p>}
-    <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
-      <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
-        <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
-          <th key={column} scope="col" colSpan={wide} className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
-        <tbody className="ds-table-body">
-          {shown.map((cells, row) => <AnswerRow key={row} cells={cells} wide={wide} onOpen={onOpen} />)}
-          {valued && more && <tr className="ds-table-row"><td className="ds-table-cell reply-more-cell" colSpan={Math.max(2, names.length)}>{more}</td></tr>}
-          <FactRows facts={facts} columns={names.length} below />
-        </tbody>
-      </table>
+    <div className="reply-table">
+      <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
+        <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
+          <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
+            <th key={column} scope="col" colSpan={wide} className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
+          <tbody className="ds-table-body">
+            {shown.map((cells, row) => <AnswerRow key={row} cells={cells} wide={wide} onOpen={onOpen} />)}
+            {valued && more && <tr className="ds-table-row"><td className="ds-table-cell reply-more-cell" colSpan={Math.max(2, names.length)}>{more}</td></tr>}
+            <FactRows facts={facts} columns={names.length} below />
+          </tbody>
+        </table>
+      </div>
     </div>
     {!valued && more}
   </div>;
