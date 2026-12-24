@@ -151,16 +151,14 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
       assertDiagnosticStage(admission, captured);
       const finalPath = join(root, `${digest}.artifact`);
       let result = ref;
-      try {
-        linkSync(path, finalPath);
-      }
+      try { linkSync(path, finalPath); published = true; }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
         const winner = inspectStoredFile(admission, finalPath, digest);
         assertMatchingMediaType(winner, metadata);
         result = winner.ref;
+        published = true;
       }
-      published = true;
       try {
         options.injectFault?.("published");
         syncArtifactDirectory(root);
