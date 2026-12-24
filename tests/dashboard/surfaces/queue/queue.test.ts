@@ -169,7 +169,7 @@ describe_m1("approved mixed queue presentation", () => {
     assert_m1.ok(host.querySelector(".animate-spin")?.closest("[data-queue-mark]"));
     const absent = QueueSurfaceWireSchema_m1.parse({ ...row, pipeline: [], liveMessage: { state: "absent", reason: "No active step was recorded" } });
     const empty = render(absent);
-    assert_m1.equal(empty.querySelector("[data-queue-step-count], [data-queue-progress]"), null);
+    assert_m1.ok(empty.querySelector("[data-queue-step-count], [data-queue-progress]") === null);
   });
   it_m1("spins the mark only while a run works", () => {
     const row = single("running");
@@ -185,10 +185,10 @@ describe_m1("approved mixed queue presentation", () => {
   it_m1("omits an unmeasured terminal duration and preserves measured zero", () => {
     const done = single("done");
     const unknown = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "absent", reason: "Historical end not retained" } }));
-    assert_m1.ok(!unknown.textContent?.includes("duration unknown"));
-    assert_m1.ok(!unknown.textContent?.includes("<1s"));
+    const duration = (row: Element) => row.querySelector("[data-queue-time]")?.getAttribute("data-hover-label");
+    assert_m1.equal(duration(unknown), null);
     const zero = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "present", value: done.startedAt } }));
-    assert_m1.ok(zero.textContent?.includes("<1s"));
+    assert_m1.equal(duration(zero), "<1s");
   });
   it_m1("shows the served group counter and ordered member statuses in Name/Status columns", () => {
     const operation = FIXTURE_DAY_WIRE_m1.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);

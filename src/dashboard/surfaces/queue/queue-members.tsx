@@ -19,21 +19,18 @@ import { QueueButtons } from "./queue-row-actions.js";
 import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selectedRunId, selected, links = [], onSelect, onSelectRun, actionsOf, onAction }: {
+function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
   line: QueueMemberLine;
+  view: MemberView;
   run?: QueueSurfaceWire;
   factColumn: boolean;
   groupWaits: boolean;
-  workflowLabel: string;
-  selectedRunId?: string;
   selected: boolean;
-  links?: readonly RunLink[];
+  links: readonly RunLink[];
   onSelect?: () => void;
-  onSelectRun: (runId: string) => void;
   actionsOf: QueueActionsOf;
-  onAction: QueueHandlers["onAction"];
+  handlers: QueueHandlers;
 }) {
-  const view = queueMemberPresentation(line, selectedRunId, workflowLabel, run);
   const word = memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const [fact] = rowFacts(run);
@@ -53,13 +50,13 @@ function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selected
         </Tooltip></CutTitleButton>
         <RunLinks links={links} />
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
-          surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
+          surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={handlers.onSelect} />}
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
     {factColumn && <td data-queue-member-fact className="whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] tabular-nums text-[color:var(--ds-fg-muted)]"
       onClick={event => event.stopPropagation()}><span className="cursor-text select-text">{fact?.value}</span></td>}
-    <MemberStatusCell view={view} word={word} surface={run} actions={run === undefined ? [] : actionsOf(run)} onAction={onAction} />
+    <MemberStatusCell view={view} word={word} surface={run} actions={run === undefined ? [] : actionsOf(run)} onAction={handlers.onAction} />
   </tr>;
 }
 
@@ -90,6 +87,7 @@ const disclosureLink = cn(
   "inline-flex cursor-pointer items-center gap-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
 );
 
+const NO_LINKS: readonly RunLink[] = [];
 type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
 type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
 type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; factColumn: boolean;
@@ -97,8 +95,9 @@ type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actions
 
 function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
-  return <MemberLine line={line} run={memberRun(line, runs)} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
-    actionsOf={actionsOf} onAction={handlers.onAction}
+  const run = memberRun(line, runs);
+  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
+    selected={selected} links={NO_LINKS} actionsOf={actionsOf} handlers={handlers}
     onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
 }
 
@@ -106,9 +105,9 @@ function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel
   const item = line.item;
   const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
-  return <MemberLine line={line} run={visible} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
-    onSelect={() => handlers.onSelect(String(visible.runId))}
-    onSelectRun={handlers.onSelect} actionsOf={actionsOf} onAction={handlers.onAction} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
+  const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
+  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits} selected={selected} actionsOf={actionsOf} handlers={handlers}
+    onSelect={() => handlers.onSelect(String(visible.runId))} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
 
 function MemberRows({ ordered, ...rows }: RowsProps & Readonly<{ ordered: readonly QueueMemberLine[] }>) {
@@ -148,6 +147,11 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
   return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
 }
 
+function LoadedNote({ loaded, total }: Readonly<{ loaded: number; total: number }>) {
+  if (loaded === 0 || loaded >= total) return null;
+  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{loaded} of {plural(total, "member")} loaded</span>;
+}
+
 export function GroupMemberList({
   surface,
   status = dsStatusOf(surface.status),
@@ -181,9 +185,7 @@ export function GroupMemberList({
   const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
   return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
-    {group.fold !== "folded" && ordered.length > 0 && ordered.length < rollup.total && <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>
-      {ordered.length} of {plural(rollup.total, "member")} loaded
-    </span>}
+    {group.fold !== "folded" && <LoadedNote loaded={ordered.length} total={rollup.total} />}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>

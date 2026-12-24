@@ -89,7 +89,7 @@ it("keeps the toggle, Back, Forward and the one bell, with its focus, when the s
   assert.ok(bell !== null && document.activeElement === bell);
   await act(async () => button("Collapse sidebar").click());
   assert.deepEqual(row(), ["Expand sidebar", "Back", "Forward", "Notifications"]);
-  assert.equal(document.activeElement, bell);
+  assert.ok(document.activeElement === bell);
   assert.equal(document.querySelectorAll(".notice-bell").length, 1);
   assert.equal(document.querySelector(".window-sidebar")?.hasAttribute("data-hidden"), true);
   assert.equal(document.querySelector(".workspace-rail")?.hasAttribute("data-collapsed"), false);

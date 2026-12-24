@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { bandOf, rowBand, sortQueueBand, statusGroups, type QueueSortKey, type QueueSortRow } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { queueBands } from "../../../../src/dashboard/surfaces/queue/queue-lines-model.js";
 import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { checkedByYouCount, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
@@ -43,7 +44,7 @@ describe('Relay presentation models', () => {
   it('sorts inside every status group and shares the order with keyboard navigation', () => {
     const rows = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => isQueueTopLevel(row));
     for (const sort of ['newest', 'oldest', 'longest'] as const) {
-      const groups = byStatus(rows, sort, '2026-08-03T18:00:00Z');
+      const groups = queueBands(rows, new Map(), { sort, nowIso: '2026-08-03T18:00:00Z' });
       assert.deepEqual(groups.map(entry => entry.key), ['active', 'queued', 'attention', 'failed', 'finished', 'cancelled']);
       for (const { rows: ordered } of groups) {
         const durations = ordered.map(row => Date.parse(row.endedAt.state === 'present' ? row.endedAt.value : '2026-08-03T18:00:00Z') - Date.parse(row.startedAt));
@@ -51,7 +52,7 @@ describe('Relay presentation models', () => {
         if (sort === 'longest') assert.deepEqual(durations, durations.toSorted((a, b) => b - a));
         else assert.deepEqual(dates, dates.toSorted((a, b) => sort === 'oldest' ? a - b : b - a));
       }
-      assert.deepEqual(visibleQueueKeys(rows, sort, '2026-08-03T18:00:00Z'), groups.flatMap(entry => entry.rows.map(row => String(row.runId))));
+      assert.deepEqual(visibleQueueKeys(rows, sort, '2026-08-03T18:00:00Z'), groups.flatMap(entry => entry.rows.map(row => "kind" in row ? row.key : String(row.runId))));
     }
   });
 });

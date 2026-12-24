@@ -31,7 +31,7 @@ it.each(["queued", "running", "awaiting-approval", "blocked", "failed", "interru
   for (const selected of [undefined, uuid(1)]) {
     await draw([ann], selected);
     assert.equal(line()?.textContent, "EID 10000001 · HR status: Active");
-    assert.equal(line()?.previousElementSibling?.querySelector("[data-demo-row-title]")?.textContent, "Ann");
+    assert.equal(line()?.parentElement?.previousElementSibling?.querySelector("[data-demo-row-title]")?.textContent, "Ann");
   }
 });
 
@@ -58,7 +58,7 @@ it("shows three facts at most and no line without facts", async () => {
   assert.deepEqual(values(), ["10000001", "Active", "Housing"]);
   assert.equal(line()?.getAttribute("data-hover-label"), "EID: 10000001 · HR status: Active · Department: Housing");
   await draw([run(1, "Ann", "done")]);
-  assert.equal(line(), null);
+  assert.ok(line() === null);
 });
 
 it("lets the employee ID be marked without opening the run", async () => {

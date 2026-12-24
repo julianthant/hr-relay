@@ -27,11 +27,11 @@ export function groupChoices(runs: readonly QueueSurfaceWire[], chosen: QueueGro
   return [...FIXED, ...SOURCES.filter(source => source.key === chosen || runs.some(run => source.valueOf(run) !== undefined))];
 }
 
-function rowValue(row: DisplayRow, { valueOf }: GroupSource, membersOf: MembersOf): string | typeof MIXED | undefined {
-  const own = "kind" in row ? undefined : valueOf(row);
+function rowValue(row: DisplayRow, source: GroupSource, membersOf: MembersOf): string | typeof MIXED | undefined {
+  const own = "kind" in row ? undefined : source.valueOf(row);
   if (own !== undefined) return own;
   const people = "kind" in row ? row.items.map(item => item.representative) : membersOf.get(String(row.runId)) ?? [];
-  const values = [...new Set(people.map(valueOf))];
+  const values = [...new Set(people.map(run => source.valueOf(run)))];
   return values.length > 1 ? MIXED : values[0];
 }
 

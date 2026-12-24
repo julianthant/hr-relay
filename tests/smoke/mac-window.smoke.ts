@@ -48,6 +48,20 @@ async function expectBellBesideSearch(page: Page) {
   }).toEqual([36, 0, 0]);
 }
 
+async function expectNotificationsInView(page: Page) {
+  await page.locator(".window-controls .notice-bell").click();
+  await expect(page.locator(".notice-popover")).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".notice-popover")).toHaveCount(0);
+}
+
+async function expectBellKeepsSidebar(page: Page) {
+  await expectBellBesideSearch(page);
+  await page.locator(".notice-bell").hover();
+  await expect(page.locator(".window-sidebar[data-peek]")).toHaveCount(1);
+  await expectBellBesideSearch(page);
+}
+
 for (const viewport of VIEWPORTS) {
   test.describe(`Mac window Queue row at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
@@ -65,16 +79,9 @@ for (const viewport of VIEWPORTS) {
       expect(forward?.x).toBe(start?.x);
       for (const button of await page.locator(".window-controls button:visible").all()) await expect(button).toHaveCSS("-webkit-app-region", "no-drag");
 
-      await page.locator(".window-controls .notice-bell").click();
-      await expect(page.locator(".notice-popover")).toBeInViewport({ ratio: 1 });
-      await page.keyboard.press("Escape");
-      await expect(page.locator(".notice-popover")).toHaveCount(0);
-
+      await expectNotificationsInView(page);
       await floatSidebar(page, "Settings");
-      await expectBellBesideSearch(page);
-      await page.locator(".notice-bell").hover();
-      await expect(page.locator(".window-sidebar[data-peek]")).toHaveCount(1);
-      await expectBellBesideSearch(page);
+      await expectBellKeepsSidebar(page);
       expect(await top(page, ".dashboard-queue-column")).toBe(56);
       await page.mouse.move(700, 400);
       await expand.click();

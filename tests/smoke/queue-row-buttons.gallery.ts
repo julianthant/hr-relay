@@ -11,6 +11,11 @@ const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
 const rowOf = (page: Page, title: string) =>
   page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-demo-row-title]", { hasText: title }) });
 
+const edges = (part: Locator) => part.evaluate(node => {
+  const { left, right } = node.getBoundingClientRect();
+  return [right, left] as const;
+});
+
 const shownFacts = (row: Locator) => row.locator("[data-queue-facts]").evaluate(line => {
   const { bottom } = line.getBoundingClientRect();
   return [...line.children].filter(fact => fact.getBoundingClientRect().top < bottom).map(fact => fact.textContent);
@@ -61,10 +66,11 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
     await expect(row(RUNNING).locator("[data-queue-time]")).toBeHidden();
     expect(await boxes(page)).toEqual(resting);
-    const [name, buttons] = await Promise.all([row(RUNNING).locator("[data-demo-row-title]").boundingBox(), row(RUNNING).locator("[data-queue-row-actions]").boundingBox()]);
-    expect((name?.x ?? 0) + (name?.width ?? 0), "a long name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
-    const icon = await row(RUNNING).locator("[data-demo-row-link]").boundingBox();
-    expect((icon?.x ?? 0) + (icon?.width ?? 0), "the link beside the name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
+    const [, buttonsStart] = await edges(row(RUNNING).locator("[data-queue-row-actions]"));
+    const [nameEnd] = await edges(row(RUNNING).locator("[data-demo-row-title]"));
+    const [linkEnd] = await edges(row(RUNNING).locator("[data-demo-row-link]"));
+    expect(nameEnd, "a long name ends before the buttons").toBeLessThanOrEqual(buttonsStart);
+    expect(linkEnd, "the link beside the name ends before the buttons").toBeLessThanOrEqual(buttonsStart);
     expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual(["EID 10000002", " · HR status: Leave with pay"]);
     await saveStateFrame(page, STORY, viewport.width);
 
@@ -77,8 +83,9 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await person.hover();
     expect(await shownButtons(page)).toEqual(["Cancel run"]);
     await expect(person.locator("[data-queue-member-word] svg"), "the state mark stays beside the buttons").toBeVisible();
-    const [mark, press] = await Promise.all([person.locator("[data-queue-member-word] svg").boundingBox(), person.locator("[data-queue-row-actions]").boundingBox()]);
-    expect((mark?.x ?? 0) + (mark?.width ?? 0)).toBeLessThanOrEqual(press?.x ?? 0);
+    const [markEnd] = await edges(person.locator("[data-queue-member-word] svg"));
+    const [, pressStart] = await edges(person.locator("[data-queue-row-actions]"));
+    expect(markEnd).toBeLessThanOrEqual(pressStart);
     expect(await boxes(page)).toEqual(resting);
 
     await page.mouse.move(0, 0);
