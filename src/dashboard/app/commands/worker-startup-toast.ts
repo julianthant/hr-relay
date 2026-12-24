@@ -1,3 +1,4 @@
+import { toastSentence } from "../../ds/primitives/toast-model.js";
 import type { RunWorkerStartupFailure } from "../../../rules/commands/commands.js";
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import { WORKER_STOP_REASON_LABEL } from "../../surfaces/sessions/worker-stop-reason-label.js";
@@ -19,7 +20,6 @@ type StartupRequest = {
 
 type StartupReply = {
   readonly state?: string;
-  // Bulk child results carry outcome and none of the other fields, so an all-optional shape rejects them.
   readonly outcome?: string;
   readonly workerStartup?: RunWorkerStartupFailure;
   readonly results?: readonly {
@@ -30,7 +30,7 @@ type StartupReply = {
 
 function queuedWorkerTitle(state: "refused" | "unknown", count?: number): string {
   const subject = count === undefined ? "Run" : `${String(count)} ${count === 1 ? "run" : "runs"}`;
-  return state === "refused" ? `${subject} queued, but no worker is available.` : `${subject} queued; worker not confirmed yet.`;
+  return state === "refused" ? `${subject} queued, but no worker is available` : `${subject} queued; worker not confirmed yet`;
 }
 
 function workerStartupToast(startup: RunWorkerStartupFailure): WorkerStartupToast {
@@ -55,28 +55,24 @@ export function appliedWorkerStartupToast(request: StartupRequest, reply: Startu
   return workerStartupToast(reply.workerStartup);
 }
 
-/** Best-effort Resume all still names applied runs with no worker when a sibling keeps the parent unconfirmed. A confirmed parent is already warned. */
 export function unconfirmedBulkWorkerToast(request: StartupRequest, reply: StartupReply | undefined, parentConfirmed: boolean): WorkerStartupToast | undefined {
   if (parentConfirmed || request.targets === undefined) return undefined;
   return appliedWorkerStartupToast(request, reply);
 }
 
-/** Queued runs no worker can take: every worker of their workflow has stopped, or it has none. Sticky while that holds.
- * A delegated child waits for its root workflow's worker, never one of its own workflow, so it is not counted. */
 export function stoppedWorkerToasts(day: DashboardDayWire, workflowLabel: (workflowId: string) => string): WorkerStartupToast[] {
   const waiting = day.queueSurfaces.filter(row => row.status === "queued" && row.pause === undefined && row.parent === null);
   return [...new Set(waiting.map(row => row.workflowId))].flatMap(workflowId => {
     const workers = day.workerCards.filter(card => card.workflowId === workflowId);
     const stopped = workers.some(card => card.state !== "failed") ? undefined : workers[0]?.stopReason;
-    // Only served membership proves a workflow has no worker; a preview plan asks for none.
     const none = workers.length === 0 && day.workerAuthority.state === "present" && !day.workerAuthority.members.some(member => member.workflow === workflowId);
     const runs = waiting.filter(row => row.workflowId === workflowId && (!none || row.surfaceKind !== "preview")).length;
     if (runs === 0 || (stopped === undefined && !none)) return [];
     const refusal = workers.find(card => card.stopReason === "setup-refused")?.failureCode;
     if (stopped !== undefined && refusal !== undefined) {
-      return [{ tone: "warning" as const, title: operatorFailureSentence(refusal) }];
+      return [{ tone: "warning" as const, title: toastSentence(operatorFailureSentence(refusal), `${workflowLabel(workflowId)} worker could not finish setup`) }];
     }
-    return [{ tone: "warning" as const, title: stopped === undefined ? `${workflowLabel(workflowId)} has no worker. Open Sessions.`
-      : `${workflowLabel(workflowId)} worker ${WORKER_STOP_REASON_LABEL[stopped]}. Retry it in Sessions.` }];
+    return [{ tone: "warning" as const, title: stopped === undefined ? `${workflowLabel(workflowId)} has no worker, open Sessions`
+      : `${workflowLabel(workflowId)} worker ${WORKER_STOP_REASON_LABEL[stopped]}, retry it in Sessions` }];
   });
 }

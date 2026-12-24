@@ -5,13 +5,12 @@ import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js
 import { AssistantLauncher } from "../surfaces/shell/assistant-launcher.js";
 import { StorageNotice } from "../surfaces/settings/storage/storage-settings.js";
 import { CommandResultFeed } from "../surfaces/shared/actions/actions.js";
-import { recoveryDetail, recoveryTitle } from "../surfaces/shared/actions/command-recovery-model.js";
+import { recoveryToastTitle } from "../surfaces/shared/actions/command-recovery-model.js";
 import { RunIdSchema } from "../../rules/identity/ids.js";
 import { stoppedWorkerToasts } from "./commands/worker-startup-toast.js";
 import { ConnectionNotices } from "./connection-notices.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { DashboardTakeovers } from "./dashboard-takeovers.js";
-import { notificationTargetUnavailable } from "./navigation/run-navigation.js";
 import type { WorkspaceInput } from "./workspace-input.js";
 import { WorkspaceLogColumn } from "./workspace-log-column.js";
 import type { Workspace } from "./workspace-model.js";
@@ -35,12 +34,12 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
       return;
     }
     const day = bulk.opened.days?.get(runId);
-    const refuse = (message: string) => toast({ tone: "danger", key: "run-unavailable", title: "Run unavailable", description: message });
-    if (day === undefined) { refuse(notificationTargetUnavailable()); return; }
+    const refuse = () => toast({ tone: "danger", key: "run-unavailable", title: "Could not open this run" });
+    if (day === undefined) { refuse(); return; }
     openNotification({ kind: "run", runId: RunIdSchema.parse(runId), day }, () => undefined, refuse);
   };
   return <>
-    {recovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryTitle(entry)} description={recoveryDetail(entry)} />)}
+    {recovery.map(entry => <Notice key={entry.inFlightKey} tone="warning" sticky title={recoveryToastTitle(entry)} />)}
     <BulkCommandFeedback bulkOutcome={bulk.opened ?? bulk.latest} reviewing={bulk.reviewing} onReviewed={bulk.finishReview} onSelectRun={selectBulkRun} />
     <CommandResultFeed results={commands.commandResults} />
   </>;

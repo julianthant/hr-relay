@@ -1,6 +1,5 @@
 import { useCallback, useRef, type RefObject } from "react";
 import type { AssistantDataTarget } from "../../models/dashboard/assistant.js";
-import { notificationTargetUnavailable } from "./navigation/run-navigation.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";
 import type { WorkspaceScope } from "./workspace-command-scope-model.js";
@@ -29,7 +28,7 @@ export function useAssistantTargetOpening({ commandScope, navigation, activeWork
   const openPerson = useCallback((runId: string): void => {
     const request = requests.current, origin = routeRef.current;
     const current = () => request === requests.current && routeRef.current === origin && currentScope.current === scope;
-    const unavailable = () => { if (current()) toast({ tone: "danger", title: "Run unavailable", description: notificationTargetUnavailable() }); };
+    const unavailable = () => { if (current()) toast({ tone: "danger", title: "Could not open this run" }); };
     void client.searchRuns({ q: runId, scope: "run" }).then(page => {
       if (!current()) return;
       const hit = page.results.find(result => result.runId === runId);
@@ -47,7 +46,7 @@ export function useAssistantTargetOpening({ commandScope, navigation, activeWork
       openPerson(target.identityRef.runId);
       return;
     }
-    if (target.kind === "day" && target.day > today) { toast({ tone: "danger", title: "Choose a day through today." }); return; }
+    if (target.kind === "day" && target.day > today) { toast({ tone: "danger", title: "Choose a day through today" }); return; }
     leaveSettings(() => setRoute(current => routeForPage(current, target, activeWorkflowId)));
   }, [activeWorkflowId, openPerson, openRunAt, leaveSettings, setRoute, toast, today]);
 }

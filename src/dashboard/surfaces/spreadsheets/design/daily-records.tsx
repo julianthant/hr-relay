@@ -1,3 +1,4 @@
+import { toastSentence } from "../../../ds/primitives/toast-model.js";
 import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ClipboardList } from "lucide-react";
 import {
@@ -212,7 +213,7 @@ function RecordsFailure({ failure, metadata, exporting, retry }: {
 }) {
   if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
   const { sentence, action } = failureText(failure, exporting === true);
-  if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
+  if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={toastSentence(sentence, "Could not download records")} />;
   return <FailureNotice empty={!exporting} className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
 }
 

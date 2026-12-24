@@ -26,7 +26,7 @@ type ScopedCommand = PendingCommand & { readonly scope: CommandExecutionScope; r
 type ScopedRename = PendingRename & { readonly scope: CommandExecutionScope };
 type NavigationAction = Extract<ActionDescriptorWire, { kind: "navigation" }>;
 
-const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it." } as const);
+const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it" } as const);
 
 const rowOf = (served: WorkspaceDay["served"], runId: string): QueueSurfaceWire | undefined => served?.queueSurfaces.find(row => String(row.runId) === runId);
 

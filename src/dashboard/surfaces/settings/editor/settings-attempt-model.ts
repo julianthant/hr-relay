@@ -54,8 +54,13 @@ const SETTINGS_TOAST_KEY = "settings-save";
 export function settingsSaveFailure(): SettingsSaveProblem {
   return { tone: "danger", title: "Settings weren't saved. The previous value is back.", key: SETTINGS_TOAST_KEY };
 }
+export function settingsProblemToast(problem: SettingsSaveProblem) {
+  const title = problem.title === settingsSaveFailure().title ? "Settings not saved, the old value is back"
+    : problem.title.replace(/\.$/u, "").replace(". Your", ", your");
+  return { ...problem, title, key: SETTINGS_TOAST_KEY, sticky: true };
+}
 export function settingsSaveNotice(labels: readonly string[], replayed: boolean, restartRequired = false): SettingsSaveNotice {
-  return { key: SETTINGS_TOAST_KEY, title: `${replayed ? "Already saved" : "Saved"} ${labels.length === 1 ? labels[0] : "settings"}${restartRequired ? ". Restart to use them." : ""}` };
+  return { key: SETTINGS_TOAST_KEY, title: `${replayed ? "Already saved" : "Saved"} ${labels.length === 1 ? labels[0] : "settings"}${restartRequired ? ", restart to use them" : ""}` };
 }
 export function checkedSettingsResult(command: SettingsAttempt, input: unknown): CommandResult {
   const result = CommandResultSchema.safeParse(input);

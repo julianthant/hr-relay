@@ -17,7 +17,7 @@ function ToastButtons() {
     <>
     <Button
       size="sm"
-      onClick={() => toast({ tone: "info", title: "Run queued", description: "se-140211-9f3a" })}
+      onClick={() => toast({ tone: "info", title: "Run queued" })}
     >
       Info
     </Button>
@@ -29,8 +29,7 @@ function ToastButtons() {
       onClick={() =>
         toast({
           tone: "warning",
-          title: "OCR fell back to tier 2",
-          description: "3 pages need your eyes",
+          title: "3 pages need your review",
         })
       }
     >
@@ -42,8 +41,8 @@ function ToastButtons() {
       onClick={() =>
         toast({
           tone: "danger",
-          title: "Write parked",
-          description: "UCPath did not confirm the read-back. This stays until you dismiss it.",
+          title: "Could not sync Hiring tracker 2027-28 for College Ten.xlsx",
+          name: "Hiring tracker 2027-28 for College Ten.xlsx",
         })
       }
     >

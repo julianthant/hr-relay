@@ -1,3 +1,4 @@
+import { toastSentence } from '../../ds/primitives/toast-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand } from '../assistant/assistant-model.js';
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -44,6 +45,7 @@ function attachedStage(source: File): AssistantFileStage {
   return SPREADSHEET_NAME.test(source.name) ? { state: 'spreadsheet' } : { state: 'ready', source };
 }
 
+const NOT_SENT = 'Message not sent';
 const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONVERSATION_STALE', 'ASSISTANT_ATTACHMENT_UNAVAILABLE']);
 
 export type UnsentFile = FileProblem & { readonly id: string };
@@ -121,17 +123,23 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
 }
 
 type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
-type SendReport = Readonly<{ notSent: (description?: string) => void; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
+type SendReport = Readonly<{ notSent: (reason?: string) => void; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
+
+function unsentReason(failure: unknown): string | undefined {
+  const code = catalogedError(failure)?.code;
+  if (code === 'ASSISTANT_MODEL_UNAVAILABLE') return 'Pick another model to send this message';
+  return SOLVED_BY_SEND.has(code) ? undefined : failureSentence(failure);
+}
 
 function reportSend({ failure, progress, shown, current }: SendResult, { notSent, setError, setUnsentFile }: SendReport): void {
   if (failure instanceof AssistantTurnDeliveryUnknown) {
     if (shown) setError(failureSentence(failure));
   } else if (!current) {
-    if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat and send it again.');
+    if (!progress.requested || catalogedError(failure) !== undefined) notSent('Open the chat to send your message again');
   } else if (failure instanceof FileNotSent) {
     setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
     notSent();
-  } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
+  } else if (failure !== undefined) notSent(unsentReason(failure));
 }
 
 type OpenTarget = (target: AssistantDataTarget) => void;
@@ -150,7 +158,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
-  const notSent = (description?: string) => { served.toast?.({ tone: 'warning', title: 'Message not sent', description }); };
+  const notSent = (reason?: string) => { served.toast?.({ tone: 'warning', title: reason === undefined ? NOT_SENT : toastSentence(reason, NOT_SENT) }); };
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
     if (refusal !== undefined) notSent(refusal);

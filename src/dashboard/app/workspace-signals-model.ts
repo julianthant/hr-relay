@@ -72,7 +72,7 @@ export function usePreflightAttention(client: DashboardClient, toast: ShowToast)
       const key = `${wire.report.configFingerprint}:${wire.report.descriptorFingerprint ?? ""}:${wire.report.checkedAt}`;
       if (shown.current.has(key)) return;
       shown.current.add(key);
-      toast({ tone: attention.tone, title: attention.title });
+      toast(attention);
     })();
     return () => { active = false; };
   }, [client, toast]);
