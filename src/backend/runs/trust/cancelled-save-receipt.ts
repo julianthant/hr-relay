@@ -1,11 +1,13 @@
-import { cancelledAnswerAudit } from "../commands/command-kernel.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RecoveryActivitySchema } from "../../../models/run/recovery-activity.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
+import type { CommandAuditRecord } from "../../../rules/commands/commands.js";
 import { authenticateParkedWriteResolution, confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { answerActivityId, answerEndId, authenticateAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
+
+type CancelledAnswerAudit = (repositories: AuthorityRepositories, commandId: string) => CommandAuditRecord | undefined;
 
 type End = Extract<TimelineEventRecord["payload"], { kind: "recovery-activity-ended" }>;
 type Settlement = NonNullable<End["settlement"]>;
@@ -74,11 +76,11 @@ function verifyProof(repositories: AuthorityRepositories, settlement: Settlement
 }
 
 function verifyActivity(repositories: AuthorityRepositories, run: RunRecord,
-  end: End & { cancelledSave: NonNullable<End["cancelledSave"]>; settlement: Settlement }) {
+  end: End & { cancelledSave: NonNullable<End["cancelledSave"]>; settlement: Settlement }, auditFor: CancelledAnswerAudit) {
   const { settlement, cancelledSave: claim } = end;
   const activity = RecoveryActivitySchema.strip().parse(end);
   const opened = repositories.timelineEvents.get(answerActivityId(claim.commandId));
-  const audit = cancelledAnswerAudit(repositories, claim.commandId);
+  const audit = auditFor(repositories, claim.commandId);
   const { digest, ...evidence } = settlement;
   const { after } = evidence;
   if (audit?.cancelledSave === undefined || claim.auditDigest !== saveDigest(audit) || claim.auditId !== audit.auditId
@@ -98,13 +100,14 @@ function verifyTimesAndOwner(run: RunRecord, activity: ReturnType<typeof Recover
     || Date.parse(after.updatedAt) > Date.parse(times.endedAt)) throw new Error("cancelled-save-receipt-mismatch");
 }
 
-export function cancelledSaveHistory(repositories: AuthorityRepositories, run: RunRecord) {
+export function cancelledSaveHistory(repositories: AuthorityRepositories, run: RunRecord, auditFor: CancelledAnswerAudit | undefined) {
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "cancelled") return;
   const end = retainedSettlement(repositories, run);
   if (end === undefined) return;
+  if (auditFor === undefined) throw new Error("cancelled-save-audit-reader-missing");
   const { settlement, cancelledSave: claim } = end;
   if (claim === undefined || settlement === undefined) throw new Error("cancelled-save-record-missing");
-  const { audit, after, activity, original } = verifyActivity(repositories, run, { ...end, settlement, cancelledSave: claim });
+  const { audit, after, activity, original } = verifyActivity(repositories, run, { ...end, settlement, cancelledSave: claim }, auditFor);
   const answer = authenticateAnswer(repositories, run, original.before, audit);
   authenticateParkedWriteResolution(after, answer.attempt, answer.command, audit);
   const attempts = verifyGeneration(repositories, after);
@@ -114,8 +117,8 @@ export function cancelledSaveHistory(repositories: AuthorityRepositories, run: R
   return { after, answer, attempts, checkpoint: verifyProof(repositories, settlement, after), eventId: answerEndId(claim.commandId) };
 }
 
-export function cancelledReceiptInputs(repositories: AuthorityRepositories, run: RunRecord) {
-  const history = cancelledSaveHistory(repositories, run);
+export function cancelledReceiptInputs(repositories: AuthorityRepositories, run: RunRecord, auditFor: CancelledAnswerAudit) {
+  const history = cancelledSaveHistory(repositories, run, auditFor);
   if (history === undefined) return {};
   const { answer, attempts, checkpoint } = history;
   const { workflow, itemId, runId } = run.envelope;

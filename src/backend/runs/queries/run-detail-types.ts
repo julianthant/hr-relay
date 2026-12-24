@@ -7,6 +7,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import type { FailureRecord } from "../../../models/trust/failure.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { CommandAuditRecord } from "../../../rules/commands/commands.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -90,6 +91,7 @@ export interface RunDetailQueryDeps {
   readonly authorityIdentity?: Readonly<{ installationId: string; profileId: string }>;
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
   readonly operatorName?: () => string | undefined;
+  readonly cancelledAnswerAudit?: (repositories: AuthorityRepositories, commandId: string) => CommandAuditRecord | undefined;
   readonly itemAttemptHistory?: Readonly<{
     read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;

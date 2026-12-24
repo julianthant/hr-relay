@@ -73,9 +73,10 @@ export function settledSaveDecisions(repositories: SavedDecisionReads, run: RunR
     .sort((left, right) => left.order - right.order);
 }
 
-function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, operatorName: () => string | undefined) {
+function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, operatorName: () => string | undefined,
+  auditFor: RunDetailQueryDeps["cancelledAnswerAudit"]) {
   const decisions = settledSaveDecisions(repositories, run, operatorName);
-  const history = cancelledSaveHistory(repositories, run);
+  const history = cancelledSaveHistory(repositories, run, auditFor);
   if (history?.after.status !== "retryable") return decisions;
   const { eventId, after, answer } = history;
   const event = repositories.timelineEvents.get(eventId);
@@ -90,10 +91,10 @@ function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, oper
   return [...decisions, { id: eventId, order: event.cursor, decision }];
 }
 
-export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
+export function runDetailDecisions({ canonical, operatorName, cancelledAnswerAudit }: Pick<RunDetailQueryDeps, "canonical" | "operatorName" | "cancelledAnswerAudit">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
   const settled = workflowAvailable && database !== undefined && operatorName !== undefined
-    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName)) : [];
+    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName, cancelledAnswerAudit)) : [];
   return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
 }

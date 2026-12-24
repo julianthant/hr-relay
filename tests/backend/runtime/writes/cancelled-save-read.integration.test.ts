@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import * as build from "../../../../src/backend/runtime/build-id.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
+import { cancelledAnswerAudit } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { cancelledSaveHistory } from "../../../../src/backend/runs/trust/cancelled-save-receipt.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
@@ -101,9 +102,9 @@ async function answer(h: Harness, run: RunRecord, readFails = false, renameAt?: 
   const final = renameAt === "after" ? rename(h, claimed) : claimed;
   assert.deepEqual(database.authority.runs.get(runId), final);
   if (renameAt !== undefined) {
-    assert.equal(cancelledSaveHistory(database.authority, final)?.after.status, "retryable");
-    assert.ok(runDetailDecisions({ canonical: { database, reader: createTrustRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } }, operatorName: () => "Operator" },
-      final, true, undefined).settledSaveDecisions?.length === 1);
+    assert.equal(cancelledSaveHistory(database.authority, final, cancelledAnswerAudit)?.after.status, "retryable");
+    assert.ok(runDetailDecisions({ canonical: { database, reader: createTrustRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } },
+      operatorName: () => "Operator", cancelledAnswerAudit }, final, true, undefined).settledSaveDecisions?.length === 1);
   }
   assert.deepEqual(service.ensureReceipt(runId), receipt);
   return receipt;
@@ -175,10 +176,10 @@ it("keeps a failed read parked and authenticates the receipt across a later gene
   const { writeAttempts, evidenceReceipts } = authority;
   assert.throws(() => cancelledSaveHistory({ ...authority, writeAttempts: {
     ...writeAttempts, listByIntent: id => writeAttempts.listByIntent(id).slice(1),
-  } }, run), /cancelled-save-attempt-chain-mismatch/u);
+  } }, run, cancelledAnswerAudit), /cancelled-save-attempt-chain-mismatch/u);
   assert.throws(() => cancelledSaveHistory({ ...authority, evidenceReceipts: {
     ...evidenceReceipts, findByRun: () => undefined,
-  } }, run), /cancelled-save-original-mismatch/u);
+  } }, run, cancelledAnswerAudit), /cancelled-save-original-mismatch/u);
 });
 
 it.each(["before", "after"] as const)("keeps Logs and the receipt readable when renamed %s settlement", async when => {
@@ -232,29 +233,31 @@ function seedSecondParkedSave(h: Harness, run: RunRecord) {
   const writeAttemptId = randomUUID();
   const key = original.idempotencyKey + "|second";
   const bindingProof = { ...original.bindingProof, proofId: randomUUID() };
-  const intent = WriteIntentRecordSchema.parse({
+  const idempotencyKeyDigest = deriveIdempotencyKeyDigest(original.system, key);
+  const bindingProofDigest = deriveWriteBindingProofDigest(bindingProof);
+  const intent = {
     ...original, writeIntentId, currentAttemptId: writeAttemptId, idempotencyKey: key,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest(original.system, key), bindingProof,
-    bindingProofDigest: deriveWriteBindingProofDigest(bindingProof),
-  });
+    idempotencyKeyDigest, bindingProof, bindingProofDigest,
+  };
+  WriteIntentRecordSchema.parse(intent);
   const prior = h.database.authority.writeAttempts.get(original.currentAttemptId);
   assert.ok(prior);
-  const attempt = { ...prior, writeAttemptId, writeIntentId, bindingProof, bindingProofDigest: intent.bindingProofDigest };
+  const attempt = { ...prior, writeAttemptId, writeIntentId, bindingProof, bindingProofDigest };
   const raw = new DatabaseSync(syntheticDatabasePath(h.database));
   raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
     generation, run_id, payload_json, publication_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
-    .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
-      intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
+    .run(writeIntentId, original.system, key, idempotencyKeyDigest, "parked",
+      original.generation, original.runId, canonicalJsonStringify(intent), original.createdAt, original.updatedAt);
   raw.prepare(`INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)`).run(attempt.writeAttemptId, attempt.writeIntentId, attempt.generation, attempt.runId,
-    canonicalJsonStringify(attempt), attempt.recordedAt);
+    VALUES (?, ?, ?, ?, ?, ?)`).run(writeAttemptId, writeIntentId, original.generation, original.runId,
+    canonicalJsonStringify(attempt), prior.recordedAt);
   raw.close();
-  assert.ok(intent.status === "parked");
+  assert.ok(original.status === "parked");
   h.database.authority.timelineEvents.append({
     schemaVersion: 1, eventId: randomUUID(), workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId },
-    occurredAt: intent.updatedAt, recordedAt: intent.updatedAt, retentionDate: localDatePart(h.clock.now()), source: { kind: "native" },
+    occurredAt: original.updatedAt, recordedAt: original.updatedAt, retentionDate: localDatePart(h.clock.now()), source: { kind: "native" },
     payload: { kind: "write-parked", workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: run.envelope.attempt,
-      traceId: run.envelope.traceId, nodeId: "submit-write", writeIntentId, generation: intent.generation },
+      traceId: run.envelope.traceId, nodeId: "submit-write", writeIntentId, generation: original.generation },
   });
 }
 
