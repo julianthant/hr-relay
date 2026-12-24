@@ -142,7 +142,7 @@ describe("Person Lookup Queue facts", () => {
 
   it("stores the EID of the one person a Match run confirmed", async () => {
     const f = await world.fixture();
-    const { run } = await f.run({ mode: "match", lastName: "Example", firstName: "Avery", dob: "01/15/2000", crmCheck: false, includeCrmDates: false }, []);
+    const { run } = await f.run({ mode: "match", lastName: "Example", firstName: "Avery", dob: "01/15/2000", crmCheck: false, includeCrmDates: false }, [], except("cross-verify", "crm-dates"));
     assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
     assert.deepEqual(queueFactHistory(f, run.envelope.runId), [{ "detail-eid": REFERENCE_PERSON.emplId }]);
   });
