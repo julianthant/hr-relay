@@ -98,18 +98,16 @@ export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire |
   return [{ ...dates, label: `${dates.label}${count}${only}` }, { scope: "workbook" as const, label: `Workbook · all dates${only}` }];
 }
 
-const ACTION_EXPECTED: ReadonlySet<DailyRecord["outcome"]> = new Set(["observed-existing", "verified-submission", "verified-recovery"]);
-
 export function recordEvidence(row: DailyRecord): { key: string; value: string }[] {
   const time = (value: string) => `${formatDayTime(value, PACIFIC_TIME_ZONE)} Pacific`;
   const { action, finishedAt } = row;
-  const act = action ? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${action.at ? time(action.at) : "Time unavailable"}` : undefined;
+  const act = action ? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${time(action.at)}` : undefined;
   return [
     { key: "Job", value: recordJobLabel(row) },
     { key: "Queued", value: time(row.queuedAt) },
-    { key: "Finished", value: finishedAt ? time(finishedAt) : row.outcome === "pending" ? undefined : "Unavailable" },
+    { key: "Finished", value: finishedAt ? time(finishedAt) : undefined },
     { key: "Document", value: row.identityRestricted ? "Identity restricted" : row.document ?? undefined },
-    { key: "Action", value: act ?? (ACTION_EXPECTED.has(row.outcome) ? "Unavailable" : undefined) },
+    { key: "Action", value: act },
   ].flatMap(({ key, value }) => value === undefined ? [] : [{ key, value }]);
 }
 

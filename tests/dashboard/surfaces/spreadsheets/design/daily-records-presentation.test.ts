@@ -43,6 +43,11 @@ it("states the result filter in the dated and the workbook export", () => {
   for (const label of labels) expect(label).toMatch(/ · Failed only$/u);
 });
 
+it("leaves out every evidence line without a value", () => {
+  const row: DailyRecord = { ...firstRow(), outcome: "verified-submission", action: null, document: null, finishedAt: null };
+  expect(recordEvidence(row).map(({ key }) => key)).toEqual(["Queued"]);
+});
+
 it("marks every evidence time as Pacific", () => {
   const times = recordEvidence(firstRow()).map(item => item.value).filter(value => /\d\s[AP]M/u.test(value));
   expect(times.length).toBeGreaterThan(0);
