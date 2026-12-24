@@ -124,7 +124,7 @@ it.each(Object.entries(FOUND_DAYS))("exports only the found records of the %s as
     expect(JSON.stringify(view())).not.toMatch(/maria|search/iu);
   }));
 
-it("names the typed text in no message, notification or log line when an export is refused", () =>
+it("names the typed text in no message, notification or console line when an export is refused", () =>
   withSearchableRecords(async ({ host, type, arrive, downloads }) => {
     const lines = (["log", "info", "warn", "error", "debug"] as const).map(level => vi.spyOn(console, level));
     await vi.waitFor(() => expect(text(host)).toContain(all));

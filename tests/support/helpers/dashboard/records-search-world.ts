@@ -7,6 +7,7 @@ import { createWorkflowRecords } from "../../../../src/backend/app/registries/wo
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
 import type { DashboardApp } from "../../../../src/backend/transports/http/routes/api-types.js";
 import { registerDailyRecordsRoute } from "../../../../src/backend/transports/http/routes/daily-records.js";
+import { failureStatus } from "../../../../src/backend/transports/http/routes/failure-status.js";
 import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardAccessContext } from "../../../../src/dashboard/state/client-context-model.js";
@@ -69,6 +70,10 @@ function recordsApp({ db }: Awaited<ReturnType<typeof storedPeople>>): Dashboard
   } } })));
   registerDailyRecordsRoute(app, createDailyRecordsReader({ database: db, records, sourceIdentity: "synthetic-profile",
     clock: { now: () => new Date("2026-08-03T20:00:00.000Z") }, personKey: "f".repeat(64), labels: LABELS }));
+  app.onError((error, c) => {
+    const { body, status } = failureStatus(error);
+    return c.json(body, status);
+  });
   return app;
 }
 
