@@ -9,7 +9,7 @@ import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { RunDetailQueryDeps, RunDetailDataOriginView } from "./run-detail-types.js";
 
-import type { RunLogScanEntry } from "./run-logs.js";
+import type { ObservationScan, RunLogScanEntry } from "./run-logs.js";
 import { logIdOf } from "./run-log-snapshots.js";
 
 type RunAtRestNote = Extract<RunLogScanEntry, { kind: "note" }>["note"];
@@ -17,7 +17,7 @@ const UI_LABELS = new Map(buildUiTaskLinks().map(entry => [entry.id, entry]));
 
 const LEVEL_MAP = { error: "error", warn: "warning", waiting: "warning", step: "info", success: "info", debug: "info" } as const;
 
-type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
+export type ObservedOperatorField = Extract<NonNullable<z.infer<typeof ObservedLogRowWireSchema>["displayFields"]>[number],
   { value: string }> & { point: ObservedDataPointWire };
 
 function historicalDisplayField(direction: "read" | "write", label: string, field: string): ObservedOperatorField {
@@ -26,11 +26,11 @@ function historicalDisplayField(direction: "read" | "write", label: string, fiel
     state: "allowed", classification: "safe-diagnostic", transform: "allow" }] } };
 }
 
-export function observedFieldsForLogs(entry: Extract<RunLogScanEntry, { kind: "observed" }>) {
-  if (entry.producer.presentationUnavailable) {
-    return entry.event.points.slice(0, 1).map(point => historicalDisplayField(point.direction, "Historical observation", point.field));
+export function observedFieldsForLogs({ event, producer }: ObservationScan, historical: boolean): readonly ObservedOperatorField[] {
+  if (producer.presentationUnavailable) {
+    return event.points.slice(0, 1).map(point => historicalDisplayField(point.direction, "Historical observation", point.field));
   }
-  return projectObservedOperatorFields(entry.event, entry.producer.operatorFields, entry.historical);
+  return projectObservedOperatorFields(event, producer.operatorFields, historical);
 }
 
 const atPath = (value: unknown, path: readonly string[], order: readonly number[] = [],
@@ -110,7 +110,7 @@ function operatorActionOf(note: RunAtRestNote) {
   };
 }
 
-function nativeIdentity(entry: RunLogScanEntry) {
+function nativeIdentity(entry: RunLogScanEntry | ObservationScan) {
   const identity = entry.kind === "note" ? entry.note : entry.event;
   const nodeId = entry.kind !== "note" ? entry.producer.nodeId
     : entry.note.action?.operation?.nodeId ?? entry.note.confirmedAction?.action.nodeId
@@ -132,7 +132,7 @@ function noteRow(entry: Extract<RunLogScanEntry, { kind: "note" }>, sequence: nu
     screenshot = { bundleId, artifactId, sessionId: entry.note.action.physicalSessionId };
   }
   return {
-    kind: "note",
+    kind: "note" as const,
     native,
     logId,
     sequence,
@@ -152,40 +152,35 @@ function noteRow(entry: Extract<RunLogScanEntry, { kind: "note" }>, sequence: nu
   };
 }
 
-export function logRowOf(entry: RunLogScanEntry, sequence: number,
-  { authority, operatorOnly = false, unreadLabels = [] }: { authority?: RunRecord; operatorOnly?: boolean; unreadLabels?: readonly string[] } = {}): unknown {
-  const logId = logIdOf(entry);
-  const native = nativeIdentity(entry);
-  if (entry.kind === "note") return noteRow(entry, sequence, native, logId);
+function spanRow(entry: ObservationScan | Extract<RunLogScanEntry, { kind: "transaction-fenced" }>, sequence: number) {
   const { operatorFields: _operatorFields, presentationUnavailable: _presentationUnavailable, ...producer } = entry.producer;
-  if (entry.kind === "observed") {
-    const fields = operatorOnly ? observedFieldsForLogs(entry).map(field => authority?.envelope.dryRun && containsDryRunSample(field.value)
-      ? { ...field, label: `dry-run sample: ${field.label}` } : field) : undefined;
-    return {
-      kind: "observed",
-      native,
-      logId,
-      sequence,
-      at: entry.event.observedAt,
-      attempt: entry.event.attempt,
-      traceId: entry.event.traceId,
-      spanPath: entry.event.spanPath,
-      producer,
-      points: fields?.map(field => field.point) ?? entry.event.points,
-      ...(fields === undefined ? {} : { displayFields: [...fields.map(({ point: _point, ...field }) => field),
-        ...unreadLabels.map(label => ({ direction: "read" as const, label, unread: true as const }))] }),
-    };
-  }
   return {
-    kind: "transaction-fenced",
-    native,
-    logId,
+    native: nativeIdentity(entry),
+    logId: logIdOf(entry),
     sequence,
-    at: entry.event.ts,
+    at: entry.kind === "observed" ? entry.event.observedAt : entry.event.ts,
     attempt: entry.event.attempt,
     traceId: entry.event.traceId,
     spanPath: entry.event.spanPath,
     producer,
+  };
+}
+
+export function observationRowOf(entry: ObservationScan, sequence: number) {
+  return { kind: "observed" as const, ...spanRow(entry, sequence), points: entry.event.points };
+}
+
+export function logRowOf(entry: RunLogScanEntry, sequence: number,
+  { dryRun = false, unreadLabels = [] }: { dryRun?: boolean; unreadLabels?: readonly string[] } = {}) {
+  if (entry.kind === "note") return noteRow(entry, sequence, nativeIdentity(entry), logIdOf(entry));
+  if (entry.kind === "transaction-fenced") return { kind: "transaction-fenced" as const, ...spanRow(entry, sequence) };
+  return {
+    kind: "observed" as const,
+    ...spanRow(entry, sequence),
+    points: entry.fields.map(({ point }) => point),
+    displayFields: [...entry.fields.map(({ point: _point, ...field }) => dryRun && containsDryRunSample(field.value)
+      ? { ...field, label: `dry-run sample: ${field.label}` } : field),
+    ...unreadLabels.map(label => ({ direction: "read" as const, label, unread: true as const }))],
   };
 }
 
