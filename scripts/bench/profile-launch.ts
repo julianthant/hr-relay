@@ -141,7 +141,7 @@ export function runBenchShape(args: string[], workspace: string, profile: string
 }
 
 export function buildBenchStore(args: string[], cwd: string | undefined) {
-  execFileSync(process.execPath, args, { cwd, timeout: 120_000, stdio: ["ignore", "inherit", "inherit"], env: benchServeEnvironment("", true) });
+  execFileSync(process.execPath, args, { cwd, timeout: 600_000, stdio: ["ignore", "inherit", "inherit"], env: benchServeEnvironment("", true) });
 }
 
 export function launchReadBench(entry: string, workspace: string, profile: string) {
