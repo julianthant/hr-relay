@@ -209,7 +209,7 @@ function RecordsFailure({ failure, ...props }: FailureProps & { failure: Records
 function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
   const { snapshot, query, valid, searching } = model;
   const { value, exportFailure, failure, loading } = snapshot;
-  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
+  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order." : "Choose both dates."} />;
   if (exportFailure) return <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
   if (failure) return null;
   if (value) return value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />;

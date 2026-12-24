@@ -198,7 +198,7 @@ const RECORDS = {
     await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
   failed: recordsScene("failed", "text=/Could not load records/"),
-  unreadable: recordsScene("unreadable", "text=/run [0-9]{8} .*Person Lookup.*Open that run’s Logs/", chooseWorkbook),
+  unreadable: recordsScene("unreadable", "text=/Could not read run .*[0-9]{8} in Person Lookup/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
   stale: recordsScene("stale", 'text="Records changed"', click("Next")),
   "export-failed": recordsScene("export-failed", "text=/Could not download records/", then(

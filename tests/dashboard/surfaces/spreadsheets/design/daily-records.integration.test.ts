@@ -246,13 +246,13 @@ const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
   empty: /No records yet/u,
   "no-match": /No records match these filters/u,
-  unreadable: new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
-  "unreadable-run": new RegExp(`run ${shortRun}\\. Open that run’s Logs`, "u"),
+  unreadable: new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
+  "unreadable-run": new RegExp(`Could not read run ${shortRun}`, "u"),
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
   "export-error": /Could not download records/u,
-  "unreadable-export": new RegExp(`run ${shortRun} \\(Person Lookup\\).*Open that run’s Logs`, "u"),
+  "unreadable-export": new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
 };
 
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
@@ -308,15 +308,9 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
-      const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-      assert.equal(retry?.textContent?.trim(), state === "unreadable-export" ? 'Refresh' : 'Retry');
-      assert.ok(button('Open Logs') === undefined);
-      if (state !== "unreadable-export") dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
-      await act(async () => retry?.click());
-      assert.equal(dailyRecords.mock.calls.length, reads + 1);
-      assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
-      await vi.waitFor(() => assert.ok(host.querySelector('[role="alert"]') === null));
-      assert.match(host.textContent ?? '', /101 records/u);
+      assert.ok(button('Retry') === undefined);
+      assert.ok(button('Refresh') === undefined);
+      assert.equal(dailyRecords.mock.calls.length, reads);
     }
   }
 

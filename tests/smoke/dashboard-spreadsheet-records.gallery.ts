@@ -110,7 +110,8 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   const label = await start.boundingBox();
   if (!button || !table || !label) throw new Error("the Records page is missing a control");
   expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width));
-  expect(label.y + label.height).toBeLessThanOrEqual(button.y);
+  expect(label.y).toBeGreaterThanOrEqual(button.y + button.height);
+  expect(label.y + label.height).toBeLessThanOrEqual(table.y);
 });
 
 test("moves the filters and Export below the dates on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
