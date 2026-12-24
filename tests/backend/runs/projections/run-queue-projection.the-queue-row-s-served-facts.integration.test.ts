@@ -1,9 +1,11 @@
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { RunPauseSchema } from "../../../../src/models/run/record.js";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { operatorFailureLabel } from "../../../../src/models/failures/failure-labels.js";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
 import { READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-bindings.js";
+import { referenceComparisonForGate } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
@@ -70,33 +72,49 @@ describe("the queue row's served facts", () => {
     assert.equal(rowOf(w, 5).cardLine, "Open Logs for the cause");
   });
 
-  it("a waiting row names what to do by the kind of question", async () => {
+  const PARKED_AT = "2026-08-03T17:05:00.000Z";
+  const gate = (gateId: string) => ({ state: "parked-gate", gateId, parkedAt: PARKED_AT, resumeAt: "cross-verify" });
+  const QUESTION_LINES = {
+    "approve-records": "Approve the records",
+    "document-row-choice": "Pick the rows",
+    "hire-review": "Review the hire",
+    "identity-approval": "Approve or reject the match",
+    "roster-choice": "Pick the roster row",
+    "worksheet-row-choice": "Pick the rows",
+  };
+
+  async function lineOf(lifecycle: object, extra: object = {}) {
     const w = await world();
-    const parkedAt = "2026-08-03T17:05:00.000Z";
-    const gate = (gateId: string) => ({ state: "parked-gate", gateId, parkedAt, resumeAt: "cross-verify" });
-    const waits = [
-      { lifecycle: gate("approve-records"), line: "Check the record" },
-      { lifecycle: gate("hire-review"), line: "Check the record" },
-      { lifecycle: gate("identity-approval"), line: "Pick a person" },
-      { lifecycle: gate("roster-choice"), line: "Pick a person" },
-      { lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt, code: "unknown", message: "The save did not confirm." }, line: "Confirm the save" },
-      { lifecycle: gate("worksheet-row-choice"), line: "Pick the rows" },
-      { lifecycle: gate("document-row-choice"), line: "Pick the rows" },
-      { lifecycle: gate("reference-field-review-document"), line: "Check the record" },
-      { lifecycle: gate("some-other-question"), line: "Answer in Logs" },
-      { lifecycle: { state: "queued" }, line: undefined },
-    ];
-    for (const [index, { lifecycle }] of waits.entries()) {
-      queuedEventOf(w, { seed: index + 1 });
-      w.authority.put(runRecordOf({ seed: index + 1, lifecycle, version: 2 }));
-    }
-    assert.deepEqual(waits.map((_wait, index) => rowOf(w, index + 1).cardLine), waits.map(({ line }) => line));
+    queuedEventOf(w, { seed: 1 });
+    w.authority.put({ ...runRecordOf({ seed: 1, lifecycle, version: 2 }), ...extra });
+    return QueueSurfaceWireSchema.parse(rowOf(w, 1)).cardLine;
+  }
+
+  it.each([
+    ...Object.entries(QUESTION_LINES).map(([gateId, line]) => ({ name: gateId, lifecycle: gate(gateId), line })),
+    { name: "a spreadsheet comparison", lifecycle: gate("reference-field-review-document"), line: "Review the spreadsheet differences" },
+    { name: "an unknown question", lifecycle: gate("some-other-question"), line: "Answer in Logs" },
+    { name: "a save that did not confirm", line: "Confirm the save",
+      lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt: PARKED_AT, code: "unknown", message: "The save did not confirm." } },
+    { name: "a queued run", lifecycle: { state: "queued" }, line: undefined },
+  ])("the short line for $name is $line", async ({ lifecycle, line }) => {
+    assert.equal(await lineOf(lifecycle), line);
   });
 
-  it("every failure and every registered question serves one short line", async () => {
+  it("the table above names every registered question", () => {
+    const gates = READABLE_WORKFLOW_MODULES.flatMap(({ descriptor }) => descriptorRuntimeNodes(descriptor))
+      .flatMap(node => node.kind === "gate" && referenceComparisonForGate(String(node.id)) === undefined ? [String(node.id)] : []);
+    assert.deepEqual([...new Set(gates)].sort(), Object.keys(QUESTION_LINES));
+  });
+
+  it.each([{ state: "queued" }, gate("identity-approval")])("a paused $state run carries no short line", async lifecycle => {
+    const pause = RunPauseSchema.parse({ origin: "operator", state: "paused", commandId: uuidOf(90), requestedAt: PARKED_AT, pausedAt: PARKED_AT });
+    assert.equal(await lineOf(lifecycle, { pause }), undefined);
+  });
+
+  it("every failure serves one short line", async () => {
     const w = await world();
     seedFailed(w);
-    queuedEventOf(w, { seed: 1 });
     const served = (seed: number) => {
       const row = w.projection.queueSurface(uuidOf(seed));
       assert.ok(row);
@@ -106,13 +124,6 @@ describe("the queue row's served facts", () => {
       const failure = failureRecordOf({ seed: 4, code });
       w.authority.failures.set(String(failure.failureId), failure);
       assert.equal(served(4), operatorFailureLabel(code) ?? "Open Logs for the cause", code);
-    }
-    const gates = READABLE_WORKFLOW_MODULES.flatMap(({ descriptor }) => descriptorRuntimeNodes(descriptor))
-      .flatMap(node => node.kind === "gate" ? [String(node.id)] : []);
-    assert.ok(gates.length > 0);
-    for (const gateId of new Set(gates)) {
-      w.authority.put(runRecordOf({ seed: 1, lifecycle: { state: "parked-gate", gateId, parkedAt: "2026-08-03T17:05:00.000Z", resumeAt: "cross-verify" }, version: 2 }));
-      assert.match(served(1) ?? "", /^(Check the record|Pick a person|Pick the rows)$/u, gateId);
     }
   });
 

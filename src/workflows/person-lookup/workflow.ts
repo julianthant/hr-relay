@@ -95,7 +95,7 @@ export const personLookupWorkflow = defineWorkflow({
     { key: "active-state", label: "Outcome", source: { kind: "result", fieldPath: "activeStatus.state" }, display: "badge" },
     { key: "detail-eid", label: "EID", source: { kind: "result", fieldPath: "activeStatus.details.eid" }, display: "eid", queue: { order: 1,
       from: [{ nodeId: "active-status", fieldPath: "details.eid", provenWhen: { fieldPath: "ucpathSelection", equals: "resolved" } },
-        { nodeId: "search-identity", fieldPath: "selected.emplId" }] } },
+        { nodeId: "search-identity", fieldPath: "selected.emplId" }, { nodeId: "matching", fieldPath: "confirmed", only: "emplId" }] } },
     { key: "hr-status", label: "HR status", source: { kind: "result", fieldPath: "activeStatus.details.hrStatus" }, display: "text",
       queue: { order: 2, from: [{ nodeId: "active-status", fieldPath: "details.hrStatus" }, { nodeId: "search-identity", fieldPath: "selected.hrStatus" }], groupable: true,
         words: { Active: "Active", Inactive: "Inactive", "On Leave": "On leave", "On leave": "On leave", "Leave of Absence": "On leave" } } },

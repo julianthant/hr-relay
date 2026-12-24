@@ -39,10 +39,10 @@ type QueueRowInput = Readonly<{
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
 const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
-  ["approve-records", "Check the record"],
-  ["hire-review", "Check the record"],
-  ["identity-approval", "Pick a person"],
-  ["roster-choice", "Pick a person"],
+  ["approve-records", "Approve the records"],
+  ["hire-review", "Review the hire"],
+  ["identity-approval", "Approve or reject the match"],
+  ["roster-choice", "Pick the roster row"],
   ["worksheet-row-choice", "Pick the rows"],
   ["document-row-choice", "Pick the rows"],
 ]);
@@ -269,10 +269,11 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle }: RunRecord, { failure }: PreparedRow): string | undefined {
+function cardLine({ lifecycle }: RunRecord, { failure, pauseControl }: PreparedRow): string | undefined {
+  if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
   if (lifecycle.state === "parked-gate") {
-    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Check the record");
+    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
   }
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
   return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";

@@ -253,13 +253,15 @@ or terminal-result path. Explorer keeps all declared node fields in declaration 
 
 A detail with `queue` is also a Queue fact. `order` is a unique position from 1 through 3. `from`
 lists the task fields that prove the value, and a node source on the detail counts first. `provenWhen` names a
-field of the same task that must hold a given value. `words`
+field of the same task that must hold a given value. `only` names a field of the single entry when `fieldPath` is a
+list; a list with no entry or several entries leaves the fact out. `words`
 maps stored values to operator text. `groupable` marks a value that many people share. The compiler
 checks positions and paths, and refuses badges, names, conditions and grouping by employee ID or date.
 
 The executor adds the current set of proven facts to the next `step-finished` record of
 `run_state_facts` when the set changes. It makes no extra write. A step result the operator typed is skipped, with
-every derived result that rests on it, and the next listed source decides. A protected test subject, a field the evidence rules drop, a malformed employee ID and a value over 200 characters
+every derived result that rests on it, and the next listed source decides. A listed field the operator typed
+or left blank leaves its fact out, so no earlier value takes its place. A protected test subject, a field the evidence rules drop, a malformed employee ID and a value over 200 characters
 are left out and never affect the step. Queue reads the latest set of the current attempt from the run state it
 already loads, without a receipt or checkpoint. A run stored before schema 64 shows no facts.
 

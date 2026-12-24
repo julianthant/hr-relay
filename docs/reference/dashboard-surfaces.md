@@ -170,7 +170,8 @@ A Queue row can carry up to three [workflow facts](workflow-model.md):
 | Oath Signature, Work-Study | EID |
 | CRM document download | People, PDF documents |
 
-Emergency Contact people declare none, because the evidence rules drop the employee ID UCPath shows there.
+A Person Lookup in Match mode shows only the EID, and only when UCPath confirmed exactly one person, because Match reads no HR status or department.
+HR status is left out when the operator typed the employment status. Emergency Contact people declare none, because the evidence rules drop the employee ID UCPath shows there.
 Work-Study leaves out its effective date, because the operator types it. Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
 as steps finish and stay after a failure. The Assistant and notifications do not receive them.
 

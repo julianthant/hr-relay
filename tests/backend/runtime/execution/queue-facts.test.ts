@@ -45,6 +45,10 @@ const details = { eid: "10000001", hrStatus: "Active", department: "Dining" };
 const status = checkpoint("active-status", { ucpathSelection: "resolved", details });
 const searched = checkpoint("search-identity", { selected: { emplId: "10000001", hrStatus: "Active", department: "Dining" } });
 const proven = [{ key: "detail-eid", value: "10000001" }, { key: "hr-status", value: "Active" }, { key: "department", value: "Dining" }];
+function matched(eids: readonly string[], asserted = false) {
+  const confirmed = eids.map(eid => ({ emplId: eid, name: "Quillan, Petra" }));
+  return [checkpoint("matching", { hits: confirmed, confirmed, dropped: [] }, asserted), checkpoint("search-identity", { selected: null, candidateEids: eids, method: "match" }, asserted)];
+}
 
 describe("Queue facts on a finished step", () => {
   it.each([
@@ -60,10 +64,14 @@ describe("Queue facts on a finished step", () => {
     ["nothing worked out from a value the operator typed", [checkpoint("search-identity", { selected: { emplId: "10000001" } }, true), status], undefined],
     ["the UCPath search answer after the operator typed the CRM name",
       [searched, checkpoint("crm-identity", { crmIdentity: { emplId: "10000001" } }, true), status], proven],
-    ["the UCPath search answer after the operator typed the status",
-      [searched, checkpoint("active-status", { ucpathSelection: "resolved", details: { ...details, hrStatus: "Inactive" } }, true)], proven],
-    ["the person a UCPath Match confirmed", [checkpoint("search-identity", { selected: null }),
-      checkpoint("active-status", { ucpathSelection: "resolved", details: { eid: "10000002", hrStatus: null, department: null } })], [{ key: "detail-eid", value: "10000002" }]],
+    ["no HR status after the operator typed it", [searched, checkpoint("active-status", { ucpathSelection: "resolved", details: { ...details, hrStatus: "Inactive" } }, true)],
+      proven.filter(({ key }) => key !== "hr-status")],
+    ["no HR status after the operator left it blank", [searched, checkpoint("active-status", { ucpathSelection: "resolved", details: { ...details, hrStatus: null } }, true)],
+      proven.filter(({ key }) => key !== "hr-status")],
+    ["the one person a UCPath Match confirmed", matched(["10000002"]), [{ key: "detail-eid", value: "10000002" }]],
+    ["nobody when a UCPath Match confirmed several people", matched(["10000001", "10000002"]), undefined],
+    ["nobody when a UCPath Match confirmed no one", matched([]), undefined],
+    ["nobody the operator typed for a Match", matched(["10000002"], true), undefined],
     ["no employee ID that only CRM confirmed", [checkpoint("search-identity", { selected: null }), checkpoint("crm-identity", { crmIdentity: { emplId: "10000001" } }),
       checkpoint("active-status", { ucpathSelection: "not-found", details: { ...details, hrStatus: null } })], [{ key: "department", value: "Dining" }]],
   ])("stores %s", (_name, records, expected) => {

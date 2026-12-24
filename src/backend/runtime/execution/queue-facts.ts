@@ -11,13 +11,29 @@ type Records = ReadonlyMap<string, RunCheckpointRecord>;
 type Tasks = ReadonlyMap<string, Extract<RuntimeFlowNode, { kind: "task" }>>;
 type Detail = AnyWorkflowDescriptor["details"][number];
 
-function valueAt(output: unknown, fieldPath: string): string | null | undefined {
+function leafAt(output: unknown, fieldPath: string): unknown {
   let value = output;
   for (const part of fieldPath.split(".")) {
     if (value === null || typeof value !== "object" || !Object.hasOwn(value, part)) return undefined;
     value = Reflect.get(value, part);
   }
+  return value;
+}
+
+function valueAt(output: unknown, fieldPath: string): string | null | undefined {
+  const value = leafAt(output, fieldPath);
+  if (value === undefined) return undefined;
   return typeof value === "string" || typeof value === "number" ? String(value) : null;
+}
+
+function onlyValueAt(output: unknown, fieldPath: string, only: string): string | null | undefined {
+  const list = leafAt(output, fieldPath);
+  if (list === undefined) return undefined;
+  return Array.isArray(list) && list.length === 1 ? valueAt(list[0], only) : null;
+}
+
+function typedByOperator(descriptor: AnyWorkflowDescriptor, nodeId: string, fieldPath: string): boolean {
+  return descriptor.stepOmissions.some(({ form }) => form.fields.some(({ replaces }) => replaces?.nodeId === nodeId && replaces.path === fieldPath));
 }
 
 function restsOnTypedValue(nodeId: string, records: Records, tasks: Tasks): boolean {
@@ -26,12 +42,15 @@ function restsOnTypedValue(nodeId: string, records: Records, tasks: Tasks): bool
   return task?.uses.provenance.default === "derived" && task.dependsOn.some(source => restsOnTypedValue(String(source), records, tasks));
 }
 
-function provenValue(detail: Detail, records: Records, tasks: Tasks): string | undefined {
-  for (const { nodeId, fieldPath, provenWhen } of queueSourcesOf(detail)) {
+function provenValue(detail: Detail, descriptor: AnyWorkflowDescriptor, records: Records, tasks: Tasks): string | undefined {
+  for (const { nodeId, fieldPath, only, provenWhen } of queueSourcesOf(detail)) {
     const id = String(nodeId);
-    const output = records.get(id)?.output.value;
-    const value = valueAt(output, fieldPath);
-    if (value === undefined || restsOnTypedValue(id, records, tasks)) continue;
+    const record = records.get(id);
+    const output = record?.output.value;
+    const value = only === undefined ? valueAt(output, fieldPath) : onlyValueAt(output, fieldPath, only);
+    if (value === undefined) continue;
+    if (record?.assertion !== undefined && typedByOperator(descriptor, id, fieldPath)) return undefined;
+    if (restsOnTypedValue(id, records, tasks)) continue;
     if (value === null || provenWhen !== undefined && valueAt(output, provenWhen.fieldPath) !== provenWhen.equals) return undefined;
     const task = tasks.get(id);
     return task === undefined || !keepsEvidenceLeaf(String(task.uses.id), fieldPath) ? undefined : value;
@@ -42,7 +61,7 @@ function provenValue(detail: Detail, records: Records, tasks: Tasks): string | u
 function queueFacts(descriptor: AnyWorkflowDescriptor, records: Records, tasks: Tasks): StoredQueueFact[] {
   return descriptor.details.flatMap(detail => {
     if (detail.queue === undefined) return [];
-    const value = provenValue(detail, records, tasks);
+    const value = provenValue(detail, descriptor, records, tasks);
     if (detail.display === "eid" && !EidSchema.safeParse(value).success) return [];
     const fact = StoredQueueFactSchema.safeParse({ key: detail.key, value });
     return fact.success ? [fact.data] : [];

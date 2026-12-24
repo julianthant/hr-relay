@@ -259,7 +259,8 @@ describe("workflow definition public equivalence characterization", () => {
           "order": 1,
           "from": [
             { "nodeId": "active-status", "fieldPath": "details.eid", "provenWhen": { "fieldPath": "ucpathSelection", "equals": "resolved" } },
-            { "nodeId": "search-identity", "fieldPath": "selected.emplId" }
+            { "nodeId": "search-identity", "fieldPath": "selected.emplId" },
+            { "nodeId": "matching", "fieldPath": "confirmed", "only": "emplId" }
           ]
         }
       },

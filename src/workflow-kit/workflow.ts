@@ -53,7 +53,7 @@ export interface DetailProjectionSpec<S> {
   readonly when?: DetailCondition;
   readonly queue?: Readonly<{
     order: 1 | 2 | 3;
-    from?: readonly Readonly<{ nodeId: keyof S & string; fieldPath: string; provenWhen?: Readonly<{ fieldPath: string; equals: string }> }>[];
+    from?: readonly Readonly<{ nodeId: keyof S & string; fieldPath: string; only?: string; provenWhen?: Readonly<{ fieldPath: string; equals: string }> }>[];
     words?: Readonly<Record<string, string>>;
     groupable?: true;
   }>;
