@@ -10,6 +10,7 @@ import { createDebugEventWriter } from "../../../../src/backend/logs/debug-event
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { checkQueueDaySources } from "../../../../src/backend/storage/sqlite/authority-database/queue-day-reads.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../../src/models/config/settings.js";
@@ -322,6 +323,53 @@ it("visits only the changed Queue family with a thousand unrelated runs", async 
   } finally {
     db.close();
   }
+});
+
+it("reads each half of attached Queue history once for relationships and once for days", async () => {
+  const { w, independent, target, rename } = await fixture();
+  const through = w.database.dashboard.checkQueueDaySources(DAY)?.through;
+  assert.ok(through);
+  assert.equal(rename().state, "applied");
+  const highWater = w.database.dashboard.checkQueueDaySources(DAY)?.through;
+  assert.ok(highWater);
+  using db = new DatabaseSync(join(w.stateRoot, "state.db"));
+  const peer = uuidOf(8);
+  const visits = new Map<string, number>();
+  db.function("visit", id => {
+    const key = String(id);
+    visits.set(key, (visits.get(key) ?? 0) + 1);
+    return 1;
+  });
+  db.exec("ATTACH DATABASE ':memory:' AS history");
+  db.prepare(`CREATE TABLE history.runs AS SELECT ? AS id, NULL AS parent_id, workflow, item_id, '2026-08-04' AS local_day
+    FROM main.runs WHERE id = ?`).run(peer, target.runId);
+  db.exec(`CREATE TEMP VIEW runs AS
+    SELECT id,parent_id,workflow,item_id,local_day FROM main.runs WHERE visit(id)
+    UNION ALL SELECT * FROM history.runs WHERE visit(id)`);
+  const connection = {
+    mode: () => "read" as const,
+    readSnapshot: <T>(read: () => T) => read(),
+    validateExternalSources: () => undefined,
+    highWater: () => highWater,
+    runDayIndex: () => "",
+    readSettings: () => undefined,
+    calendarIntervalClear: () => false,
+    readCounts: () => assert.fail("expected a related change"),
+    prepare(sql: string) {
+      if (sql.includes("AS count_family")) visits.clear();
+      return db.prepare(sql);
+    },
+  };
+  const result = checkQueueDaySources(connection, DAY, {
+    through, retryConfigFingerprint: undefined, runIds: [target.runId], workerIds: [],
+    relationships: [{ runId: target.runId, parentId: null, workflowId: target.workflow, itemId: target.itemId, day: DAY }],
+    month: { from: DAY, to: DAY, counts: [] },
+  });
+  assert.equal(result?.kind, "runs");
+  assert.deepEqual(new Set(result.runIds), new Set([target.runId, peer]));
+  assert.deepEqual(result.dayRunIds, [target.runId]);
+  assert.deepEqual(result.countDays, [DAY]);
+  assert.deepEqual(visits, new Map([[independent.runId, 2], [target.runId, 2], [peer, 2]]));
 });
 
 it.each(["reparented child", "unknown change"] as const)("matches a full Queue rebuild with a %s and off-day peers", async change => {

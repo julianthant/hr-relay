@@ -108,7 +108,7 @@ const RELATED_CHANGE_SQL = `WITH RECURSIVE changed(id) AS (
           SELECT 1 FROM json_each(?) item WHERE runs.workflow = json_extract(item.value, '$.workflowId')
             AND runs.item_id = json_extract(item.value, '$.itemId')
         ) LIMIT 1`;
-const FAMILY_CHANGE_SQL = `WITH RECURSIVE live(id,parent,workflow,item) AS NOT MATERIALIZED (
+const familyChangeSql = (dayIndex: string) => `WITH RECURSIVE live(id,parent,workflow,item) AS ${dayIndex === "" ? "MATERIALIZED" : "NOT MATERIALIZED"} (
           SELECT id,parent_id,workflow,item_id FROM runs
         ), prior(id,parent,workflow,item) AS MATERIALIZED (
           SELECT json_extract(value,'$.runId'),json_extract(value,'$.parentId'),
@@ -142,7 +142,7 @@ function retryConfigFingerprint(connection: Pick<QueueDayReadConnection, "readSe
   return active.configFingerprint;
 }
 
-type ChangeReads = Pick<QueueDayReadConnection, "prepare" | "readSettings" | "calendarIntervalClear" | "readCounts">;
+type ChangeReads = Pick<QueueDayReadConnection, "prepare" | "readSettings" | "calendarIntervalClear" | "readCounts" | "runDayIndex">;
 
 function settingsChangeResult(connection: ChangeReads, previous: QueueDayObservation, through: number): QueueDayCheckResult | undefined {
   const settingsChange = connection.prepare(`SELECT op, table_name FROM ${CHANGE_LOG_TABLE}
@@ -191,7 +191,7 @@ function readChangedQueueDay(
         LIMIT 1`).get(previous.through, relationships);
   if (unknown !== undefined) return full();
 
-  const rows = connection.prepare(FAMILY_CHANGE_SQL).all(relationships, previous.through);
+  const rows = connection.prepare(familyChangeSql(connection.runDayIndex())).all(relationships, previous.through);
   const affected = z.array(z.strictObject({ id: RunIdSchema, local_day: z.iso.date().nullable(), count_family: z.union([z.literal(0), z.literal(1)]) })).parse(rows);
   const family = new Set<string>(affected.filter(row => row.count_family === 1).map(row => row.id));
   const countDays = new Set(previous.relationships.filter(row => family.has(row.runId)).map(row => row.day));
