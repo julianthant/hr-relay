@@ -1,0 +1,67 @@
+import assert from "node:assert/strict";
+import { runInNewContext } from "node:vm";
+import { expect, it, vi } from "vitest";
+import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
+import stoppedRun from "../../support/fixtures/ci/landing-integration.json" with { type: "json" };
+import { fixture } from "../../support/helpers/scripts/affected-tests.js";
+import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
+
+it("balances every file from the stopped six-job landing run", () => {
+  const times: Record<string, number> = stoppedRun;
+  const { root, write, commit } = fixture(times);
+  const base = commit();
+  for (const file of Object.keys(times)) write(file, "");
+  const plan = createAffectedTestsPlanner(root)(base, commit(), 6);
+  expect(plan.shards).toHaveLength(6);
+  expect(plan.shards.flat().sort()).toEqual(Object.keys(times).sort());
+  expect(plan.pastCap).toEqual([]);
+  const loads = plan.shards.map(files => files.reduce((sum, file) => sum + (times[file] ?? 0), 0));
+  expect(Math.max(...loads) - Math.min(...loads)).toBeLessThan(5);
+});
+
+it("shares unknown files even when five long tests leave one shard empty", () => {
+  const heavy = Array.from({ length: 5 }, (_, i) => `tests/heavy-${i}.integration.test.ts`);
+  const light = Array.from({ length: 6 }, (_, i) => `tests/light-${i}.integration.test.ts`);
+  const unknown = Array.from({ length: 24 }, (_, i) => `tests/new-${i}.integration.test.ts`);
+  const times = Object.fromEntries([...heavy, ...light].map(file => [file, heavy.includes(file) ? 400 : 5]));
+  const { root, write, commit } = fixture(times);
+  const base = commit();
+  for (const file of [...heavy, ...unknown]) write(file, "");
+  const { shards } = createAffectedTestsPlanner(root)(base, commit(), 6);
+  expect(shards.flat().sort()).toEqual([...heavy, ...unknown].sort());
+  expect(shards.map(files => files.filter(file => unknown.includes(file)).length)).toEqual([4, 4, 4, 4, 4, 4]);
+});
+
+it("records affected file times and merges them into inherited times only after successful proofs", () => {
+  const ubuntu = job(workflowSources.development, "ubuntu");
+  const step = ubuntu.split("name: Affected integration tests")[1]?.split("\n      - ")[0];
+  expect(step).toContain('report="$RUNNER_TEMP/durations/Linux-integration-ubuntu-${SLICE%/*}.json"');
+  expect(step).toContain('--reporter=json --outputFile.json="$report"');
+  expect(step).toContain('node --import tsx scripts/test/ci-files.ts compact-report "$report"');
+  const gate = job(workflowSources.development, "development");
+  const publish = gate.slice(gate.indexOf("node --import tsx scripts/test/ci-plan.ts verify"));
+  expect(publish).toContain("name: ci-balancing");
+  expect(publish).toContain("pattern: durations-ubuntu-integration-*");
+  expect(publish).toContain('node --import tsx scripts/test/ci-files.ts durations "$RUNNER_TEMP/durations"');
+  expect(publish).toContain("name: ci-timings");
+  expect(publish.match(/if: \$\{\{ success\(\) && fromJSON\(needs.changes.outputs.plan\).integration \}\}/gu)).toHaveLength(4);
+});
+
+it("chooses newer retained successful Development times only for landing selection", async () => {
+  const changes = job(workflowSources.development, "changes");
+  const script = changes.match(/id: integration-times\n[\s\S]*?script: \|\n((?: {12}[^\n]*\n)+)/u)?.[1];
+  assert.ok(script);
+  const setOutput = vi.fn();
+  const artifacts = [9, 8, 7, 6, 5].map(id => ({ workflow_run: { id }, expired: id === 7 }));
+  const listArtifactsForRepo = vi.fn().mockResolvedValue({ data: { artifacts } });
+  const listWorkflowRuns = vi.fn().mockResolvedValue({ data: { workflow_runs: [9, 7, 6, 5].map(id => ({ id })) } });
+  for (const full of ["5", "6"]) {
+    await runInNewContext(`(async () => {${script}})()`, {
+      github: { rest: { actions: { listArtifactsForRepo, listWorkflowRuns } } },
+      context: { repo: {}, runId: 9 }, process: { env: { FULL_RUN: full } }, core: { setOutput },
+    });
+  }
+  expect(listWorkflowRuns).toHaveBeenCalledWith({ workflow_id: "development.yml", status: "success", per_page: 100 });
+  expect(setOutput).toHaveBeenCalledExactlyOnceWith("run", "6");
+  expect(changes).toContain('if [[ "$cap" == 6 && -n "${INTEGRATION_RUN:-}" ]]; then');
+});
