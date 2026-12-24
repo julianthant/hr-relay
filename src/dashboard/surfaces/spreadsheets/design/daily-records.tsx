@@ -3,7 +3,7 @@ import { AlertTriangle, ArrowUpRight, ChevronDown, ClipboardList } from "lucide-
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
   FailureNotice, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, SearchInput, Spinner,
-  Table, TableDetails, TableOpener, TableScroll, TableSkeleton, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
+  Table, TableDetails, TableOpener, TableScroll, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, DAILY_RECORDS_SEARCH_MAX, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
@@ -11,7 +11,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-f
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { DateRangeChoice, DateRangeProblem } from "../../shared/date-range-choice.js";
-import { LoadingRegion } from "../../shared/loading/loading.js";
+import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
@@ -129,8 +129,8 @@ function RecordsSummary({ value, previous }: { value: RecordsValue; previous: bo
     <span role="status">{previous && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}</span>
     {count > 0 && <><span aria-hidden>·</span><Popover><PopoverTrigger asChild>
       <Button variant="ghost" size="sm" className="-ml-1.5" icon={<AlertTriangle aria-hidden className={`${dsIcon.sm} text-ui-warning`} />}>{count} not fully identified</Button>
-    </PopoverTrigger><PopoverContent title="Not fully identified" hideTitle hideClose width="sm" className="p-3">
-      <KeyValueList items={exceptions.map(({ label, records }) => ({ key: label, value: records }))} />
+    </PopoverTrigger><PopoverContent title="Not fully identified" hideTitle hideClose width="sm">
+      <div className="px-2 py-1"><KeyValueList items={exceptions.map(({ label, records }) => ({ key: label, value: records }))} /></div>
     </PopoverContent></Popover></>}
   </div>;
 }
@@ -181,9 +181,14 @@ function RecordHeadings({ workflow }: { workflow: boolean }) {
 }
 
 function RecordsSkeleton() {
-  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden><Table label="Records loading" on="page" opens>
+  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden className="grid gap-3">
+    <div className="flex h-6 items-center text-body"><SkeletonText className="w-40" /></div>
+    <Table label="Records loading" on="page" opens>
     <THead><RecordHeadings workflow /></THead>
-    <TBody><TableSkeleton columns={5} rows={8} /></TBody>
+    <TBody>{Array.from({ length: 8 }, (_, row) => <TR key={row}>
+      <TD className="ds-table-mark"><span /></TD><TD className="w-1/3"><SkeletonText className="w-32" /></TD><TD><SkeletonText className="w-24" /></TD>
+      <TD><SkeletonText className="w-20" /></TD><TD align="right"><SkeletonText className="ml-auto w-14" /></TD>
+    </TR>)}</TBody>
   </Table></div></LoadingRegion>;
 }
 
@@ -192,7 +197,8 @@ function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
   metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
 }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting} detail="Open that run’s Logs."
+  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting}
+    className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} detail="Open that run’s Logs."
     action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
 }
 
