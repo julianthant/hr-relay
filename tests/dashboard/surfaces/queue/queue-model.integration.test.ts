@@ -362,7 +362,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.deepEqual(sent.at(-1), [rows[0].actions[0], { runId: rows[0].runId, expectedVersion: rows[0].rowRevision }]);
     assert_m1.equal(sent.length, 6);
     await render([...rows, retry], handlers, retry.runId);
-    assert_m1.equal(line(retry.runId)?.querySelector('button[aria-label="Cancel run"]') === null, true);
+    assert_m1.ok(document.querySelector(`tr[data-demo-row-id="${retry.runId}"]`));
+    assert_m1.equal(line(retry.runId), null);
     await render(rows.map(row => ({ ...row, actions: [] })), handlers, rows[1].runId);
     assert_m1.equal(document.querySelectorAll("[data-queue-row-actions] button").length, 0);
   });

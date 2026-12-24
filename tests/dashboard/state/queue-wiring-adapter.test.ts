@@ -1,5 +1,5 @@
-import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 // @vitest-environment jsdom
+import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
