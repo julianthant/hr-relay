@@ -47,7 +47,8 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/api/v1/assistant/", "");
     if (path === "history" && init?.method === "POST") {
-      return Response.json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(String(init.body)))));
+      assert.ok(typeof init.body === "string");
+      return Response.json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(init.body))));
     }
     if ((init?.method ?? "GET") !== "GET" || path.startsWith("/")) return app.request(url, init);
     paths.push(path);

@@ -170,7 +170,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
-      <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
+      <div className="hub-thread-wrap"><div className="hub-transcript" ref={model.attachTranscript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
         {loading ? <TranscriptSkeleton /> : thread()}
       </div>{model.showLatest && <Tooltip content="Scroll to latest message">
         <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button></Tooltip>}</div>

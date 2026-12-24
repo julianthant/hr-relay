@@ -1,12 +1,12 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 
 export function useTranscript() {
   const transcript = useRef<HTMLDivElement>(null);
   const atLatest = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
-  useLayoutEffect(() => {
-    const element = transcript.current;
-    if (!element) return;
+  const attachTranscript = useCallback((element: HTMLDivElement | null) => {
+    transcript.current = element;
+    if (element === null) return undefined;
     const observer = new ResizeObserver(() => {
       if (atLatest.current) element.scrollTop = element.scrollHeight;
     });
@@ -25,5 +25,5 @@ export function useTranscript() {
     atLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
     setShowLatest(!atLatest.current);
   }
-  return { transcript, atLatest, showLatest, latest, onScroll };
+  return { transcript, attachTranscript, atLatest, showLatest, latest, onScroll };
 }
