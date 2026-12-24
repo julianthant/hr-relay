@@ -3,6 +3,16 @@ import { Check, PanelsTopLeft } from "lucide-react";
 import { Panel } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 
+export function QuestionCard({ title, failed = false, context, children }: { title: string; failed?: boolean; context?: string; children: ReactNode }) {
+  return <Panel variant="card" className="gap-3 p-4">
+    <div className="flex flex-col gap-2">
+      <h4 className={cn("m-0 text-heading", failed && "text-ui-danger")}>{title}</h4>
+      {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
+    </div>
+    {children}
+  </Panel>;
+}
+
 export function PageCard({ title, mode, bare = false, className, children }: { title?: string; mode?: string; bare?: boolean; className?: string; children: ReactNode }) {
   return <Panel variant="card" className={cn("overflow-hidden", bare && "px-3", className)}>
     {title && <div className="flex min-h-11 items-center gap-2.5 border-b border-ui-stroke px-3 py-2.5">

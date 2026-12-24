@@ -13,14 +13,24 @@ import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-rec
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../../src/models/config/settings.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { APP_VERSION, DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runningWorkerView } from "../../../support/helpers/backend/fake-worker-port.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { createImportedHistoryFixture } from "../../../support/helpers/storage/imported-history-fixture.js";
 import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const { world, cleanup } = createRunQueueProjectionTestWorld();
-afterEach(cleanup);
+const importClock = manualClock(new Date("2026-11-25T12:00:00.000Z"));
+const importCleanups: (() => void | Promise<void>)[] = [];
+const importedCopy = createImportedHistoryFixture(importCleanups, importClock);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const close of importCleanups.splice(0).reverse()) await close();
+  await cleanup();
+});
 
 async function fixture({ cancelledTarget = false, withWorkerAndNotices = false } = {}) {
   const w = await world();
@@ -278,4 +288,126 @@ it("updates both dates when a rename coincides with an insertion on another day"
   assert.equal(JSON.stringify(after), JSON.stringify(cold.buildDashboardDayWire(DAY)));
   assert.deepEqual(warmCounts, ["2026-08-04"]);
   assert.deepEqual(after.monthCounts, [{ day: DAY, count: 2 }, { day: "2026-08-04", count: 1 }]);
+});
+
+it("visits only the changed Queue family with a thousand unrelated runs", async () => {
+  const { w, target, warm, cold, rename } = await fixture();
+  const child = queuedEventOf(w, { seed: 3, parentSeed: 2, shape: "operation-member" });
+  warm.buildDashboardDayWire(DAY);
+  const through = w.database.dashboard.checkQueueDaySources(DAY)?.through;
+  assert.ok(through);
+  assert.equal(rename().state, "applied");
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  let sql;
+  try {
+    const actual = warm.buildDashboardDayWire(DAY);
+    sql = prepare.mock.calls.find(([text]) => text.includes("AS count_family"))?.[0];
+    assert.deepEqual(actual, cold.buildDashboardDayWire(DAY));
+  } finally {
+    prepare.mockRestore();
+  }
+  assert.ok(sql);
+  const db = new DatabaseSync(join(w.stateRoot, "state.db"), { readOnly: true });
+  try {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("[]", through).map(row => String(row.detail)).join("\n");
+    assert.match(plan, /runs_parent_idx/u);
+    assert.match(plan, /workflow=\? AND item_id=\?/u);
+    assert.doesNotMatch(plan, /SCAN runs\b/u);
+    const visited = new Set<string>();
+    db.function("visit", id => {
+      visited.add(String(id));
+      return 1;
+    });
+    db.exec(`CREATE TEMP TABLE sample(id TEXT PRIMARY KEY, parent_id TEXT, workflow TEXT, item_id TEXT, local_day TEXT);
+      CREATE INDEX sample_parent ON sample(parent_id,id);
+      CREATE INDEX sample_item ON sample(workflow,item_id);
+      INSERT INTO sample SELECT id,parent_id,workflow,item_id,local_day FROM main.runs;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+      INSERT INTO sample SELECT 'other-'||i,NULL,'other','item-'||i,'2026-08-04' FROM n;
+      CREATE TEMP VIEW runs AS SELECT * FROM sample WHERE visit(id)`);
+    const rows = db.prepare(sql).all("[]", through);
+    const family = new Set([target.runId, child.runId]);
+    assert.deepEqual(new Set(rows.map(row => row.id)), family);
+    assert.deepEqual(visited, family);
+  } finally {
+    db.close();
+  }
+});
+
+it("reads each half of attached Queue history once for relationships and once for days", async () => {
+  const day = searchPartitionDay(importClock.now());
+  const { copy, history, archivedId, archivedItemId } = await importedCopy("2026-11-24T12:00:00.000Z");
+  const independent = runRecordOf({ seed: 885, enqueuedAt: importClock.now().toISOString() });
+  const target = runRecordOf({ seed: 886, enqueuedAt: importClock.now().toISOString() });
+  target.envelope.itemId = archivedItemId;
+  copy.database.authority.runs.enqueue(independent);
+  copy.database.authority.runs.enqueue(target);
+  const { runId, workflow } = target.envelope;
+  const through = history.dashboard.checkQueueDaySources(day)?.through;
+  assert.ok(through);
+  const service = new RunRecordService({ database: copy.database, clock: importClock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  assert.equal(service.transition({ commandId: uuidOf(887), runId, expectedVersion: 1, displayName: "New title" }).state, "applied");
+  const relationships = [{ runId, parentId: null, workflowId: workflow, itemId: archivedItemId, day }];
+
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const result = history.dashboard.checkQueueDaySources(day, {
+    through, retryConfigFingerprint: undefined, runIds: [runId], workerIds: [], relationships,
+    month: { from: day, to: day, counts: [] },
+  });
+  assert.equal(result?.kind, "runs");
+  assert.deepEqual(new Set(result.runIds), new Set([runId, archivedId]));
+  assert.deepEqual(result.dayRunIds, [runId]);
+  assert.deepEqual(result.countDays, [day]);
+
+  const index = prepare.mock.calls.findIndex(([sql]) => sql.includes("AS count_family"));
+  const connection = prepare.mock.contexts[index];
+  const statement = prepare.mock.calls[index]?.[0];
+  assert.ok(connection instanceof DatabaseSync);
+  assert.ok(statement);
+  const visits = new Map<string, number>();
+  connection.function("visit", id => {
+    const key = String(id);
+    visits.set(key, (visits.get(key) ?? 0) + 1);
+    return 1;
+  });
+  connection.exec(`DROP VIEW temp.runs;
+    CREATE TEMP VIEW runs AS SELECT * FROM main.runs WHERE visit(id)
+    UNION ALL SELECT * FROM history.runs WHERE visit(id)`);
+  assert.deepEqual(new Set(connection.prepare(statement).all(JSON.stringify(relationships), through).map(row => row.id)), new Set([runId, archivedId]));
+  assert.deepEqual(visits, new Map([[independent.envelope.runId, 2], [runId, 2], [archivedId, 2]]));
+});
+
+it.each(["reparented child", "unknown change"] as const)("matches a full Queue rebuild with a %s and off-day peers", async change => {
+  const { w, target, independent, warm, cold, rename } = await fixture();
+  const child = queuedEventOf(w, { seed: 3, parentSeed: 1, shape: "operation-member" });
+  const peer = runRecordOf({ seed: 8, attempt: 2, enqueuedAt: "2026-08-04T17:00:00.000Z" });
+  w.database.authority.runs.enqueue({ ...peer, envelope: { ...peer.envelope, itemId: target.itemId } });
+  const other = runRecordOf({ seed: 9, workflow: "separations" });
+  w.database.authority.runs.enqueue({ ...other, envelope: { ...other.envelope, itemId: target.itemId } });
+  warm.buildDashboardDayWire(DAY);
+  assert.equal(rename().state, "applied");
+  const check = w.database.dashboard.checkQueueDaySources.bind(w.database.dashboard);
+  let result: ReturnType<typeof check>;
+  const observed = vi.spyOn(w.database.dashboard, "checkQueueDaySources").mockImplementation((day, previous) => {
+    if (typeof previous !== "object") return check(day, previous);
+    const relationships = change === "unknown change" ? previous.relationships.filter(row => row.runId !== target.runId)
+      : previous.relationships.map(row => row.runId === child.runId ? { ...row, parentId: target.runId } : row);
+    result = check(day, { ...previous, relationships });
+    return result;
+  });
+  try {
+    const actual = warm.buildDashboardDayWire(DAY);
+    assert.ok(result);
+    if (change === "unknown change") assert.equal(result.kind, "full");
+    else {
+      assert.equal(result.kind, "runs");
+      assert.deepEqual(new Set(result.runIds), new Set([target.runId, independent.runId, child.runId, peer.envelope.runId]));
+      assert.deepEqual(new Set(result.dayRunIds), new Set([target.runId, independent.runId, child.runId]));
+      assert.deepEqual(result.countDays, [DAY]);
+    }
+    assert.deepEqual(actual, cold.buildDashboardDayWire(DAY));
+    assert.deepEqual(warm.buildDashboardDayWire("2026-08-04"), cold.buildDashboardDayWire("2026-08-04"));
+  } finally {
+    observed.mockRestore();
+  }
 });
