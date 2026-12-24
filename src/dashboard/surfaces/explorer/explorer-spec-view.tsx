@@ -43,7 +43,7 @@ function Decision({ decision, values, onChoose }: { decision: SpecDecision; valu
   const outcome = outcomes.find(item => item.value === values[decision.id]) ?? outcomes[0];
   return <div className="flex">
     <Tooltip variant="wrap" content={outcome.then}><span className="w-80 max-w-full">
-      <Select aria-label={decision.label} className="w-full" value={outcome.value} onChange={event => onChoose(event.target.value)}>
+      <Select aria-label={decision.label} aria-description={outcome.then} className="w-full" value={outcome.value} onChange={event => onChoose(event.target.value)}>
         {outcomes.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
       </Select>
     </span></Tooltip>

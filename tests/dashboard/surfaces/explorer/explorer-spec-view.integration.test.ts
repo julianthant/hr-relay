@@ -114,6 +114,18 @@ it("hides the later steps and states the stop once when an outcome stops the run
   assert.equal((host.textContent ?? "").split(failing.then).length - 1, 1);
 });
 
+it("describes a decision with what happens next, also after another choice", async () => {
+  const host = await mount();
+  const decision = spec.steps.flatMap(step => step.blocks).find(block => block.kind === "decision" && block.id === "search-result");
+  assert.ok(decision?.kind === "decision");
+  const described = () => host.querySelector('[aria-label="Search result"]')?.getAttribute("aria-description");
+  const failing = decision.outcomes.find(outcome => outcome.stops)!;
+  assert.equal(described(), decision.outcomes[0]!.then);
+  assert.notEqual(failing.then, decision.outcomes[0]!.then);
+  await choose(host, '[aria-label="Search result"]', failing.value);
+  assert.equal(described(), failing.then);
+});
+
 it("opens a fill value's source and returns focus to its arrow when Escape closes it", async () => {
   const host = await mount();
   const arrow = host.querySelector('button[aria-label^="Show source for"]');
