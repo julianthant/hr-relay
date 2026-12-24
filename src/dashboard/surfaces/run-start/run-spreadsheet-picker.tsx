@@ -103,7 +103,7 @@ export function SpreadsheetRow({ name, note, sheets, busy, locked = false, onRem
   </RunListRow>;
 }
 
-export function SpreadsheetSection({ title, description, optional, picker, children }: { title: string; description: string; optional: boolean; picker: ReactNode; children?: ReactNode }) {
+export function SpreadsheetSection({ title, description, optional, picker, children }: { title: string; description: string; optional?: boolean; picker: ReactNode; children?: ReactNode }) {
   return <div role="region" aria-label={title} className="flex min-w-0 flex-col gap-2.5">
     <div className="flex items-center justify-between gap-4"><RunHeading title={title} description={description} optional={optional} />{picker}</div>
     <RunList>{children || <p className="m-0 py-3 text-[12px] text-ui-muted">None added</p>}</RunList>
