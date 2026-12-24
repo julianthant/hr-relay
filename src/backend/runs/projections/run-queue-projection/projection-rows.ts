@@ -3,6 +3,7 @@ import {
   QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire,
 } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
@@ -36,6 +37,12 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
+const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
+  ["approve-records", "Check the record"],
+  ["hire-review", "Check the record"],
+  ["identity-approval", "Pick a person"],
+  ["roster-choice", "Pick a person"],
+]);
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
   if (descriptor === undefined) return false;
@@ -259,6 +266,12 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
+function cardLine({ lifecycle }: RunRecord, { failure }: PreparedRow): string | undefined {
+  if (lifecycle.state === "parked-write") return "Confirm the save";
+  if (lifecycle.state === "parked-gate") return GATE_CARD_LINES.get(lifecycle.gateId);
+  return failure === undefined ? undefined : operatorFailureLabel(failure.code);
+}
+
 function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, warningVerdict }: PreparedRow) {
   const warnings = warningSummary(warningVerdict);
   try {
@@ -278,6 +291,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
+  const line = cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,
@@ -289,6 +303,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
     liveMessage: rowMessage(input, row),
+    ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: [

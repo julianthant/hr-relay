@@ -13,7 +13,6 @@ afterEach(cleanup);
 
 
 describe("the queue row's served facts", () => {
-  /** A terminal-failed run whose failure record authority holds. */
   function seedFailed(w: DashboardWorld, seed = 4): void {
     queuedEventOf(w, { seed });
     claimEventOf(w, seed);
@@ -53,9 +52,41 @@ describe("the queue row's served facts", () => {
     assert.notEqual(rowOf(w, 4).liveMessage, { state: "present", value: failure.summary });
   });
 
+  it("a failed row carries the failure's short title only when it has one", async () => {
+    const w = await world();
+    seedFailed(w, 4);
+    seedFailed(w, 5);
+    const named = failureRecordOf({ seed: 4, code: "EMPLOYEE_NOT_FOUND" });
+    const unnamed = failureRecordOf({ seed: 5, code: "CRM_UNAVAILABLE" });
+    w.authority.failures.set(String(named.failureId), named);
+    w.authority.failures.set(String(unnamed.failureId), unnamed);
+    assert.equal(rowOf(w, 4).cardLine, "Employee not found");
+    assert.equal(rowOf(w, 4).liveMessage.state, "present");
+    assert.equal(rowOf(w, 5).cardLine, undefined);
+  });
+
+  it("a waiting row names what to do by the kind of question", async () => {
+    const w = await world();
+    const parkedAt = "2026-08-03T17:05:00.000Z";
+    const gate = (gateId: string) => ({ state: "parked-gate", gateId, parkedAt, resumeAt: "cross-verify" });
+    const waits = [
+      { lifecycle: gate("approve-records"), line: "Check the record" },
+      { lifecycle: gate("hire-review"), line: "Check the record" },
+      { lifecycle: gate("identity-approval"), line: "Pick a person" },
+      { lifecycle: gate("roster-choice"), line: "Pick a person" },
+      { lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt, code: "unknown" }, line: "Confirm the save" },
+      { lifecycle: gate("some-other-question"), line: undefined },
+      { lifecycle: { state: "queued" }, line: undefined },
+    ];
+    for (const [index, { lifecycle }] of waits.entries()) {
+      queuedEventOf(w, { seed: index + 1 });
+      w.authority.put(runRecordOf({ seed: index + 1, lifecycle, version: 2 }));
+    }
+    assert.deepEqual(waits.map((_wait, index) => rowOf(w, index + 1).cardLine), waits.map(({ line }) => line));
+  });
+
   it("a failure record authority does not hold is NAMED, never replaced by a guess", async () => {
     const w = await world();
-    // The failure id rides the lifecycle; nothing puts the record.
     seedFailed(w);
     const { liveMessage } = rowOf(w, 4);
     assert.equal(liveMessage.state, "absent");
@@ -100,7 +131,6 @@ describe("the queue row's served facts", () => {
     assert.equal(gated.status, "awaiting-approval");
     const openedAt = w.projection.runFold(uuidOf(9))?.openGates.at(-1)?.openedAt;
     assert.deepEqual(gated.gateOpenedAt, { state: "present", value: openedAt });
-    // …and it is NOT `updatedAt`, which moves on every patch.
     assert.notEqual(gated.gateOpenedAt.state === "present" ? gated.gateOpenedAt.value : "", gated.updatedAt);
     for (const seed of [1, 2, 3, 4]) {
       assert.equal(rowOf(w, seed).gateOpenedAt.state, "absent");

@@ -143,6 +143,10 @@ The [workflow declaration](workflow-model.md) selects the fields. `groupable: tr
 Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
 facts from the run state already loaded for the row.
 
+`QueueSurfaceWire.cardLine` is an optional short line for failed and waiting runs, at most 42 characters. A failed run
+carries its failure's short title. A waiting run carries what the operator must do. It is absent for Duo, an unknown
+question or a failure without a short title. `liveMessage` keeps the full sentence.
+
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
 ## Component intent and wiring acceptance
