@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { dateShortcuts, evidenceNames, exportGroups, recordEvidence, recordGroups } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
+import { dateShortcuts, emptyRecordsTitle, evidenceNames, exportGroups, recordEvidence, recordGroups } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { failureText } from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-read.js";
 import type { DailyRecord, DailyRecordsQuery } from "../../../../../src/models/dashboard/daily-records.js";
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -63,4 +63,15 @@ it("marks the first shortcut that matches and leaves out one that ends before th
   expect(shortcuts.map(shortcut => shortcut.label)).toEqual(["Today", "Yesterday", "Last 7 days", "Last 30 days", "This month"]);
   expect(shortcuts[3]).toMatchObject({ from: "2026-11-08", to: "2026-12-07" });
   expect(dateShortcuts({ from: "", to: "" }, "2026-12-07", "2026-11-01").at(-1)).toMatchObject({ from: "2026-11-01", to: "2026-11-30" });
+});
+
+it.each([
+  ["No records yet", null, {}],
+  ["No records match these filters", "2026-10-01", { outcome: "failed" as const }],
+  ["No records today", "2026-10-01", {}],
+  ["No records in this period", "2026-10-01", { from: "2026-12-20" }],
+])("says %s on an empty page", (title, firstDay, selection) => {
+  const today = "2026-12-21";
+  const coverage = { firstDay, lastDay: firstDay };
+  expect(emptyRecordsTitle({ coverage, selection: { from: today, to: today, ...selection } }, today)).toBe(title);
 });

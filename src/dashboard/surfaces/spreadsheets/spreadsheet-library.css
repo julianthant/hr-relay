@@ -18,10 +18,6 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame .records-person > span { position: sticky; top: calc(var(--table-top) + 47px); display: block; }
 .records-frame .records-person[data-several] + .ds-table-mark { border-radius: 6px 0 0 6px; }
 .records-frame tbody button { scroll-margin-top: 47px; }
-.record-dates.record-dates .ds-date-picker--inline { width:auto; padding-block:0; gap:4px; }
-.record-dates .ds-date-picker .ds-date-segments { padding-inline:6px 0; }
-.records-choices { container-type:inline-size; }
-@container (max-width: 728px) { .record-dates { flex-basis:100%; } }
 
 .sv2-row button[aria-pressed=false] { opacity:0; }
 .sv2-row:is(:hover, :focus-within) button[aria-pressed=false] { opacity:1; }

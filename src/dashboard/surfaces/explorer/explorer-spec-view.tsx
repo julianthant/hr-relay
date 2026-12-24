@@ -1,8 +1,8 @@
 import { useMemo, useRef, useState, type ReactNode } from "react";
-import { CheckCheck, Monitor, Workflow } from "lucide-react";
+import { Info, Monitor, Workflow } from "lucide-react";
 import type { ExplorerReviewSpec } from "../../../models/dashboard/explorer-review-spec.js";
-import { PageHeading, Select } from "../../ds/ui.js";
-import { dsFocus } from "../../ds/theme/tokens.js";
+import { IconButton, PageHeading, Select, Tooltip } from "../../ds/ui.js";
+import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { FieldRow, FieldRows } from "../shared/steps/field-row.js";
 import { ClickLine } from "../shared/steps/click-line.js";
 import { NoteLine } from "../shared/steps/note-line.js";
@@ -14,11 +14,21 @@ import { fieldSource, resolveExplorer, rowValue, systemName, visible, type SpecB
 
 type ExplorerWorkflowOption = Pick<ExplorerPickerEntry, "id" | "title"> & Partial<Pick<ExplorerPickerEntry, "depth">>;
 
-function ExplorerStep({ number, title, system, titleId, children }: { number: number; title: string; system?: string; titleId: string; children: ReactNode }) {
+function StepNotes({ title, notes }: { title: string; notes: readonly string[] }) {
+  if (notes.length === 0) return null;
+  return <Tooltip variant="wrap" content={<span className="flex flex-col gap-1">{notes.map(note => <span key={note}>{note}</span>)}</span>}>
+    <IconButton size="xs" variant="ghost" label={`About ${title}`} title="" icon={<Info aria-hidden className={dsIcon.sm} />} />
+  </Tooltip>;
+}
+
+function ExplorerStep({ number, title, system, titleId, notes = [], children }: {
+  number: number; title: string; system?: string; titleId: string; notes?: readonly string[]; children: ReactNode;
+}) {
   return <li aria-labelledby={titleId} className="relative border-b border-ui-stroke pb-6 pt-6 first:pt-0 last:border-b-0">
     <time className={`absolute -left-10 flex size-7 items-center justify-center rounded-full border border-ui-stroke bg-ui-panel text-caption tabular-nums text-ui-secondary ${number === 1 ? "top-0" : "top-6"}`}>{number}</time>
     <header className="mb-3 flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1"><h3 id={titleId} tabIndex={-1} className="m-0 rounded-sm text-heading focus:outline-2 focus:outline-offset-4 focus:outline-ui-info">{title}</h3>
-      {system && <span className="flex items-center gap-1.5 border-l border-ui-stroke pl-3 text-body text-ui-muted"><Monitor aria-hidden className="size-3.5" />{system}</span>}</header>
+      {system && <span className="flex items-center gap-1.5 border-l border-ui-stroke pl-3 text-body text-ui-muted"><Monitor aria-hidden className="size-3.5" />{system}</span>}
+      <StepNotes title={title} notes={notes} /></header>
     <div className="flex min-w-0 flex-col gap-3">{children}</div>
   </li>;
 }
@@ -31,11 +41,12 @@ type Source = Readonly<{ row: SpecRow; stepId: string; card: string }>;
 function Decision({ decision, values, onChoose }: { decision: SpecDecision; values: SpecValues; onChoose: (outcome: string) => void }) {
   const outcomes = visible(decision.outcomes, values);
   const outcome = outcomes.find(item => item.value === values[decision.id]) ?? outcomes[0];
-  return <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-    <Select aria-label={decision.label} className="w-80 max-w-full" value={outcome.value} onChange={event => onChoose(event.target.value)}>
-      {outcomes.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-    </Select>
-    {!outcome.stops && <span className="text-body text-ui-secondary">{outcome.then}</span>}
+  return <div className="flex">
+    <Tooltip variant="wrap" content={outcome.then}><span className="w-80 max-w-full">
+      <Select aria-label={decision.label} aria-description={outcome.then} className="w-full" value={outcome.value} onChange={event => onChoose(event.target.value)}>
+        {outcomes.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+      </Select>
+    </span></Tooltip>
   </div>;
 }
 
@@ -102,16 +113,14 @@ export function ExplorerSpecView({ spec, onWorkflow, blocked = false }: { spec: 
         </Select>
       </div>)}</div>
     </section>}
-    <div className="border-b border-ui-stroke pb-4"><NoteLine message={spec.unlistedFailure} /></div>
     <ol aria-label="Workflow steps" className="relative m-0 list-none pl-10 before:absolute before:bottom-5 before:left-3.5 before:top-3 before:w-px before:bg-ui-stroke">
       {offset === 1 && <ExplorerStep number={1} title="Open browser sessions" titleId={stepId(1)}>
         <div className="flex flex-wrap gap-2">{sessions.map(system => <span key={system} className="flex h-9 items-center gap-2 rounded-md border border-ui-stroke bg-ui-table px-3 text-body"><Monitor aria-hidden className="size-4 text-ui-muted" />{systemName(system)}</span>)}</div>
       </ExplorerStep>}
       {steps.map((step, index) => {
         const number = index + 1 + offset;
-        return <ExplorerStep key={step.id} number={number} title={step.title} system={step.system === undefined ? undefined : systemName(step.system)} titleId={stepId(number)}>
-          {visible(step.description, values).slice(0, 1).map(line => <p key={line.text} className="m-0 text-body text-ui-secondary">{line.text}</p>)}
-          {visible(step.checks, values).map(line => <NoteLine key={line.text} message={line.text} icon={<CheckCheck aria-hidden className="size-3.5 self-start translate-y-0.5 text-ui-positive" />} />)}
+        return <ExplorerStep key={step.id} number={number} title={step.title} system={step.system === undefined ? undefined : systemName(step.system)} titleId={stepId(number)}
+          notes={[...new Set([...visible(step.description, values).slice(0, 1), ...visible(step.checks, values)].map(line => line.text))]}>
           {visible(step.blocks, values).map((block, position) => {
             if (block.kind === "click") return <ClickLine key={`click:${position}`} label={`Clicks ${block.target}`} />;
             if (block.kind === "starts") return <Starts key={`starts:${position}`} block={block} onWorkflow={onWorkflow} blocked={blocked} />;

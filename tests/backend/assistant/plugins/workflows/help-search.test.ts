@@ -117,6 +117,7 @@ it.each([
   ["Credentials", "settings/settings-model.ts", ["Account"]],
   ["Settings search", "settings/settings-model.ts", ["Workspace", "Data", "Help"]],
   ["Spreadsheets library", "settings/settings-model.ts", ["Spreadsheets"]],
+  ["Records", "settings/settings-model.ts", ["Records"]],
   ["Explorer", "settings/settings-model.ts", ["Explorer"]],
   ["Analytics", "settings/settings-model.ts", ["Analytics"]],
 ] as const)("quotes %s labels that %s still renders", (title, file, labels) => {
@@ -152,7 +153,7 @@ it("quotes the served write decisions, approvals, shortcuts and catalog text", (
 
 it("places Checks on the Start stage and says where Assistant is hidden", () => {
   assert.ok(topic("Run checks").detail.startsWith("Checks appears on the Start stage of the"));
-  for (const title of ["Explorer", "Analytics"]) assert.ok(topic(title).detail.endsWith(`Assistant is hidden when ${title} is opened from Settings or Search.`));
+  for (const title of ["Records", "Explorer", "Analytics"]) assert.ok(topic(title).detail.endsWith(`Assistant is hidden when ${title} is opened from Settings or Search.`));
   assert.doesNotMatch(helpTopics.map(entry => `${entry.source} ${entry.detail}`).join("\n"), /dashboard header|served day's sessions|provider choice|References \| Records/iu);
 });
 

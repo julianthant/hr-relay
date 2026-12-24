@@ -37,7 +37,7 @@ async function focusWorkflowMenu(app: ParentNode, toolbar: HTMLElement): Promise
 it.each([
   ["HTTP 503 refusal", "results", 503],
   ["HTTP 503 refusal with moved focus", "outside", 503],
-  ["HTTP 503 refusal with focus on Previous period", "toolbar", 503],
+  ["HTTP 503 refusal with focus on Dates", "toolbar", 503],
   ["malformed successful response", "results", 200],
   ["HTTP 503 refusal with focus in the workflow menu", "menu", 503],
 ] as const)("reveals a cold Analytics Failed runs link and recovers on Retry after %s", async (_case, moveFocus, status) => {
@@ -89,7 +89,7 @@ it.each([
     });
     assert.equal(document.activeElement === region, true);
     assert.equal(region.getAttribute("aria-busy"), "true");
-    const period = app.host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]');
+    const period = app.host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]');
     assert.ok(period);
     const toolbar = period.closest<HTMLElement>(".ds-toolbar-row");
     assert(toolbar);
@@ -127,7 +127,7 @@ async function delayedStart(at: string) {
 }
 
 for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a Settings URL", "/?settings=general", "Prevent sleep while running"],
-  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Report period"]] as const) {
+  ["an Analytics URL", `/?activity=${DAY}..${DAY}`, "Custom date"]] as const) {
   it(`goes from the loader straight to the complete dashboard on ${page} when every read takes 2.5 s`, async () => {
     const app = await delayedStart(at);
     try {

@@ -43,16 +43,16 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
   const order = [...palette.querySelector("[cmdk-root]")!.children].filter(child => !child.hasAttribute("cmdk-label")).map(child => child.querySelector("[cmdk-input]") ? "input" : child.classList.contains("search-palette-chips") ? "tabs" : "list");
   assert.deepEqual(order, ["input", "list", "tabs"]);
   const rows = [...palette.querySelectorAll(".search-palette-row")];
-  assert.deepEqual(rows.slice(0, 5).map(row => row.textContent), ["Start a runR", "Spreadsheets", "Explorer", "Analytics", "Settings"]);
+  assert.deepEqual(rows.slice(0, 6).map(row => row.textContent), ["Start a runR", "Spreadsheets", "Records", "Explorer", "Analytics", "Settings"]);
   assert.equal(palette.querySelector(".search-palette-key") === null, true);
   assert(palette.querySelector("kbd")?.textContent === "R");
   const workflowIcon = rows.find(row => row.textContent === "Separations")!.querySelector("svg")!;
   assert(workflowIcon.classList.contains("lucide-user-minus"));
-  for (const label of ["Spreadsheets", "Explorer", "Analytics"]) {
+  for (const label of ["Spreadsheets", "Records", "Explorer", "Analytics"]) {
     await act(async () => { [...document.querySelectorAll<HTMLElement>(".search-palette-row")].find(row => row.textContent === label)!.click(); });
     await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   }
-  assert.deepEqual(actions, ["spreadsheets", "explorer", "analytics"]);
+  assert.deepEqual(actions, ["spreadsheets", "records", "explorer", "analytics"]);
 });
 
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done" });
