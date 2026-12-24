@@ -116,11 +116,11 @@ describe("I-9 Check reference spreadsheet check", () => {
       const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
       assert.ok(parked?.lifecycle.state === "parked-gate");
       assert.equal(parked.lifecycle.gateId, "reference-field-review-reference-person-lookup");
-      const { title, context, strip } = await f.card(parked);
+      const { title, spreadsheetDifferences } = await f.card(parked);
       assert.deepEqual(
-        { title, context, strip },
-        { title: "Legal name differs from the spreadsheet", context: "Fall roster › Hires, row 3",
-          strip: { label: "Legal name", value: "Example, Blair", outcome: `Spreadsheet: ${ROW_ONLY_NAME}` } },
+        { title, spreadsheetDifferences },
+        { title: "Legal name differs from the spreadsheet",
+          spreadsheetDifferences: [{ source: "Fall roster › Hires, row 3", rows: [{ label: "Legal name", run: "Example, Blair", spreadsheet: ROW_ONLY_NAME }] }] },
       );
       const lookups = f.database.authority.runs.listChildren(parked.envelope.runId);
       assert.equal(lookups.length, 1);
@@ -162,11 +162,11 @@ describe("I-9 Check reference spreadsheet check", () => {
     const parked = f.people().find(child => child.lifecycle.state === "parked-gate");
     assert.ok(parked?.lifecycle.state === "parked-gate");
     assert.equal(parked.lifecycle.gateId, "reference-field-review-retention-row");
-    const { title, context, strip } = await f.card(parked);
+    const { title, spreadsheetDifferences } = await f.card(parked);
     assert.deepEqual(
-      { title, context, strip },
-      { title: "Separation Date differs from the spreadsheet", context: "Fall roster › Hires, row 3",
-        strip: { label: "Separation Date", value: "2024-01-01", outcome: "Spreadsheet: 2024-01-02" } },
+      { title, spreadsheetDifferences },
+      { title: "Separation Date differs from the spreadsheet",
+        spreadsheetDifferences: [{ source: "Fall roster › Hires, row 3", rows: [{ label: "Separation Date", run: "2024-01-01", spreadsheet: "2024-01-02" }] }] },
     );
     assert.deepEqual(f.checkLines(parked), ["Hires, row 3: Date of Birth matches", "Hires, row 3: Employee ID matches", "Hires, row 3: Separation Date differs"]);
     assert.deepEqual(f.fieldReads.filter(read => read.runId === parked.envelope.runId), [{ runId: parked.envelope.runId, key: "10000002" }]);
