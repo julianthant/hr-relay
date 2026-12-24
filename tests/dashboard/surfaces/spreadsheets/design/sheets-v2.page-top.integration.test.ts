@@ -198,6 +198,7 @@ it.each(['installed', 'sample'] as const)('leaves the page as it is while the wo
   assert.ok(document.body.querySelector('[role="menu"][aria-label="Worksheets"]'));
   assert.deepEqual(outline(), closed);
   if (access === 'installed') return;
+  await vi.waitFor(() => assert.ok(document.body.querySelector('[role="menu"][aria-label="Worksheets"]')?.contains(document.activeElement)));
   await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
   assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
   assert.deepEqual(outline(), closed);

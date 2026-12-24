@@ -1266,6 +1266,11 @@ body { cursor: default; }
   gap: var(--ds-space-snug);
 }
 
+.ds-date-picker .ds-date-segments {
+  font-size: var(--ds-text-ui);
+  line-height: var(--ds-lh-ui);
+}
+
 .ds-date-picker .date-input-group__segment[data-type="literal"] {
   color: var(--ds-fg-muted);
 }

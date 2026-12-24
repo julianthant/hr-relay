@@ -138,7 +138,8 @@ const failedCheckRefusal = stage("A start refused by a check that failed after t
   await start(page);
   await dialog(page).getByText("A check failed.", { exact: true }).waitFor();
   await visitSettings(page);
-  await dialog(page).getByText("A check failed. Fix it in Checks.").waitFor();
+  await dialog(page).getByText("1 check failed", { exact: true }).last().waitFor();
+  await dialog(page).getByText("A check failed.").waitFor({ state: "detached" });
 } });
 const REFUSAL = {
   "input-invalid": refusal("input-invalid"), "active-run-exists": refusal("active-run-exists"), "dry-run-unsupported": refusal("dry-run-unsupported"),
