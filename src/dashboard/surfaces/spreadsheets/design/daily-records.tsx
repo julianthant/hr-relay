@@ -10,24 +10,25 @@ import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE,
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { DateRangeChoice, DateRangeProblem } from "../../shared/date-range-choice.js";
+import { DateRangeFields, DateRangePicker, DateRangeProblem } from "../../shared/date-range-choice.js";
 import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
-import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
   emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
   recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates,
 } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
 
-type OpenRun = (runId: string, day: string) => void;
+const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
+type OpenRun = (runId: string, day?: string) => void;
+type RecordDates = ReturnType<typeof useRecordDates>;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
 
-function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
+function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates: RecordDates }) {
   const { query, metadata, change, searchField } = model;
-  const dates = useRecordDates(model);
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
   const workflows = metadata?.workflows ?? [];
   const options = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({ value: workflow.workflowId, label: workflow.label }))];
@@ -38,7 +39,7 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
   }
   const { text, type } = searchField;
   return <div className="ds-toolbar-row flex flex-wrap items-end gap-2 [--ds-row-control-h:32px]">
-    <DateRangeChoice dates={dates} />
+    <DateRangePicker dates={dates} />
     <SearchInput aria-label="Search records" placeholder="Search" className="min-w-[160px] flex-1" maxLength={DAILY_RECORDS_SEARCH_MAX} autoComplete="off" spellCheck={false}
       value={text} onChange={event => type(event.target.value)} onClear={() => type("")} />
     <div className="ml-auto flex flex-wrap items-end justify-end gap-2">
@@ -48,7 +49,6 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
       <RecordExport model={model} />
     </div>
-    <DateRangeProblem dates={dates} problem={dates.problem} />
   </div>;
 }
 
@@ -125,7 +125,7 @@ function RecordsSummary({ value, previous }: { value: RecordsValue; previous: bo
   const { totals } = value;
   const exceptions = identityExceptions(totals);
   const count = exceptions.reduce((sum, { records }) => sum + records, 0);
-  return <div className="flex min-h-6 flex-wrap items-center gap-x-1.5 text-body text-ui-secondary">
+  return <div className="flex items-center gap-x-1.5 text-body text-ui-secondary">
     <span role="status">{previous && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}</span>
     {count > 0 && <><span aria-hidden>·</span><Popover><PopoverTrigger asChild>
       <Button variant="ghost" size="sm" className="-ml-1.5" icon={<AlertTriangle aria-hidden className={`${dsIcon.sm} text-ui-warning`} />}>{count} not fully identified</Button>
@@ -157,17 +157,14 @@ function RecordsFrame({ children }: { children: ReactNode }) {
   </TableScroll>;
 }
 
-function RecordsTable({ model, value, notice, onOpenRun }: {
-  model: DailyRecordsViewModel; value: RecordsValue; notice?: ReactNode; onOpenRun?: OpenRun;
-}) {
+function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
   const { selection, workflows } = value;
-  const rows = groupRecordPage(value.rows);
+  const { rows } = value;
   if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   const names = evidenceNames(rows);
   const evidence = { stale: isStale(model.snapshot), onOpenRun };
   return <>
-    {notice ? <div className="flex min-h-6 items-center">{notice}</div> : <RecordsSummary value={value} previous={evidence.stale && !model.searching} />}
     <RecordsFrame key={value.offset}>
       <THead><RecordHeadings workflow={!selection.workflow} /></THead>
       <TBody>{rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
@@ -183,9 +180,7 @@ function RecordHeadings({ workflow }: { workflow: boolean }) {
 }
 
 function RecordsSkeleton() {
-  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden className="grid gap-3">
-    <div className="flex h-6 items-center text-body"><SkeletonText className="w-40" /></div>
-    <Table label="Records loading" on="page" opens>
+  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden><Table label="Records loading" on="page" opens>
     <THead><RecordHeadings workflow /></THead>
     <TBody>{Array.from({ length: 8 }, (_, row) => <TR key={row}>
       <TD className="ds-table-mark"><span /></TD><TD className="w-1/3"><SkeletonText className="w-32" /></TD><TD><SkeletonText className="w-24" /></TD>
@@ -194,44 +189,53 @@ function RecordsSkeleton() {
   </Table></div></LoadingRegion>;
 }
 
-function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
-  failure: Extract<NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>, { kind: "unreadable" }>;
-  metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
-}) {
+type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
+type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
+
+function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting}
-    className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} detail="Open that run’s Logs."
-    action={{ label: exporting ? "Refresh" : "Retry", onClick: retry }} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
+    action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 
-function RecordsFailure({ failure, metadata, exporting, retry }: {
-  failure: NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>; metadata: DailyRecordsViewModel["metadata"];
-  exporting?: boolean; retry: () => void;
-}) {
-  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
+function RecordsFailure({ failure, ...props }: FailureProps & { failure: RecordsProblem }) {
+  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} {...props} />;
+  const { exporting, retry } = props;
   const { sentence, action } = failureText(failure, exporting === true);
   if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+}
+
+function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
+  const { snapshot, query, valid, searching } = model;
+  const { value, exportFailure, failure, loading } = snapshot;
+  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
+  if (exportFailure) return <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
+  if (failure) return null;
+  if (value) return value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />;
+  return loading && <LoadingRegion label="Loading record count"><SkeletonText className="w-40 text-body" /></LoadingRegion>;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
   const model = useDailyRecords(section);
-  const { snapshot, metadata, query, valid } = model;
+  const dates = useRecordDates(model);
+  const { snapshot, metadata } = model;
   const retry = () => {
     section.current?.focus();
     model.retry();
   };
-  const exportFailure = snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} metadata={metadata} exporting retry={retry} />;
-  const refusedExport = snapshot.exportFailure?.kind === "stale" || snapshot.exportFailure?.kind === "unreadable";
-  const standsInTable = refusedExport && !snapshot.failure && Boolean(snapshot.value?.rows.length);
+  const failureProps = { metadata, retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
-    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-3 min-w-0 scroll-mt-4">
-    <RecordsToolbar model={model} />
-    {!valid && <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order." : "Choose both dates."} />}
-    {snapshot.failure && <RecordsFailure failure={snapshot.failure} metadata={metadata} retry={retry} />}
-    {!standsInTable && exportFailure}
+    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
+    <RecordsToolbar model={model} dates={dates} />
+    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]">
+      <DateRangeFields dates={dates} inline />
+      <DateRangeProblem dates={dates} problem={dates.problem} />
+      <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>
+    </div>
+    {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
-    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} notice={standsInTable && exportFailure} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />)}
+    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />)}
   </section></div>;
 }

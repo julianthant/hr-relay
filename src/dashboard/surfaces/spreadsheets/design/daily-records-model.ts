@@ -95,16 +95,3 @@ export function recordJobLabel({ job, identityRestricted }: DailyRecord): string
   const kind = job.kind === "position-number" ? "Position" : "Employment record";
   return `${kind} ${job.number}`;
 }
-
-export function groupRecordPage(rows: DailyRecordsWire["rows"]): DailyRecord[] {
-  const workflows = new Map<string, Map<string, DailyRecord[]>>();
-  for (const row of rows) {
-    const people = workflows.get(row.workflowId) ?? new Map<string, DailyRecord[]>();
-    const person = !row.identityRestricted && row.person ? row.person.key : recordIdentityLabel(row);
-    const group = people.get(person) ?? [];
-    group.push(row);
-    people.set(person, group);
-    workflows.set(row.workflowId, people);
-  }
-  return [...workflows.values()].flatMap(people => [...people.values()].flat());
-}
