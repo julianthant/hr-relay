@@ -61,7 +61,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
-  const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, keyMoves]);
+  const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, queueView.group, keyMoves]);
   const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, group, sortNowIso, filter, scope]);
   return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
 }

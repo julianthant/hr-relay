@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { groupChoices, shownGrouping } from "../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
+import { groupChoices, shownGrouping, valueGroups } from "../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import type { QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { group, NOW, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
@@ -96,6 +96,25 @@ it.each([
   assert.ok(parent);
   await render([parent, ...people.map((person, index) => run(61 + index, person.title, "done", { parent: person.parent, ...department(values[index]) }))], byDepartment);
   assert.deepEqual(headings(), [expected]);
+});
+
+it("groups by the newest attempt of each person", async () => {
+  const [parent, ann] = group(60, "August", "done", [["Ann", "done"], ["Ben", "done"], ["Ann", "failed"]]);
+  assert.ok(parent && ann);
+  const known = { parent: ann.parent, ...department("Library") };
+  await render([parent, run(61, "Ann", "done", { ...known, attempt: 2 }), run(62, "Ben", "done", known), run(63, "Ann", "failed", { parent: ann.parent, itemId: ann.itemId })], byDepartment);
+  assert.deepEqual(headings(), ["# Library 1"]);
+});
+
+it("asks once for each card whether it needs the operator", () => {
+  const rows = ["Library", "Dining", undefined].map((value, index) => run(index + 1, "Ann", "done", department(value)));
+  const asked: unknown[] = [];
+  const needsYou = (row: unknown) => {
+    asked.push(row);
+    return false;
+  };
+  valueGroups(rows, "fact:Department", new Map(), { order: "newest", nowIso: NOW, needsYou });
+  assert.deepEqual(asked, rows);
 });
 
 it("offers a fact by its label only while a run on screen has a value to group by", () => {

@@ -15,7 +15,7 @@ type QueueBandGroup = { key: QueueHeadingKey; label: string; rows: readonly Disp
 
 export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
-type QueuePlaces = Readonly<{ bands: readonly QueueBandGroup[]; rows: ReadonlyMap<string, Readonly<{ band: QueueHeadingKey; index: number }>> }>;
+type QueuePlaces = Readonly<{ group: QueueGrouping | undefined; bands: readonly QueueBandGroup[]; rows: ReadonlyMap<string, Readonly<{ band: QueueHeadingKey; index: number }>> }>;
 
 const DONE_SHOWN = 5;
 
@@ -49,9 +49,9 @@ function placeKey(row: DisplayRow): string {
   return "kind" in row ? row.key : queueItemKey(row);
 }
 
-function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
+function queuePlaces(bands: readonly QueueBandGroup[], group: QueueGrouping | undefined): QueuePlaces {
   const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, row })));
-  return { bands, rows: new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const)) };
+  return { group, bands, rows: new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const)) };
 }
 
 export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | undefined): readonly QueueBandGroup[] {
@@ -83,7 +83,7 @@ export function useHeldPlaces(listing: string) {
   if (held !== undefined && !current) setHeld(undefined);
   return {
     held: current ? held.places : undefined,
-    hold: (bands: readonly QueueBandGroup[]) => { setHeld({ scope, places: queuePlaces(bands) }); },
+    hold: (bands: readonly QueueBandGroup[], group: QueueGrouping | undefined) => { setHeld({ scope, places: queuePlaces(bands, group) }); },
     release: () => { setHeld(undefined); },
   };
 }
