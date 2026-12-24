@@ -8,15 +8,20 @@ import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
+function useServedRecords(storeOwner: object, search: string | undefined, value: DailyRecordsWire | undefined) {
+  const served = useRef<{ storeOwner: object; shownSearch: string | undefined; metadata: DailyRecordsWire }>(undefined);
+  if (served.current?.storeOwner !== storeOwner) served.current = undefined;
+  if (value) served.current = { storeOwner, shownSearch: search, metadata: value };
+  return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, opened, change, page: setPage, saveDefault } = useRecordsQuery();
+  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField } = useRecordsQuery(client);
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const catalog = useRef<{ storeOwner: unknown; value: DailyRecordsWire } | undefined>(undefined);
-  if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   const valid = parsed.success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
@@ -26,8 +31,8 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     return store.subscribe(listener);
   }, [saveDefault, store]);
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
-  if (snapshot.value) catalog.current = { storeOwner: owner, value: snapshot.value };
-  const metadata = catalog.current?.value;
+  const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
+  const searching = shownSearch !== query.search;
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
@@ -43,7 +48,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
       setPage(offset, snapshot.value.selectionDigest);
     }
   };
-  const retained = metadata && metadata.month === query.month && metadata.selectionDigest === query.selectionDigest
+  const retained = metadata && metadata.month === query.month && (searching || metadata.selectionDigest === query.selectionDigest)
     && sameDailyRecordsSelection(metadata.selection, query);
   const presentation = valid && retained && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
   const retry = () => {
@@ -54,7 +59,10 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     forget();
     change(patch);
   };
-  return { query, today, valid, snapshot: presentation, metadata, change: edit, page, retry, showToday: () => showToday(store.read), download: store.download, readOnly };
+  return {
+    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, page, retry,
+    showToday: () => showToday(store.read), download: store.download, readOnly,
+  };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;
@@ -88,21 +96,8 @@ export function recordIdentityLabel({ person, identityRestricted, unavailableRea
   return person.label ?? "Identified, name unavailable";
 }
 
-export function recordJobLabel({ job, identityRestricted }: DailyRecord): string {
-  if (!job || identityRestricted) return "Unavailable";
+export function recordJobLabel({ job, identityRestricted }: DailyRecord): string | undefined {
+  if (!job || identityRestricted) return undefined;
   const kind = job.kind === "position-number" ? "Position" : "Employment record";
   return `${kind} ${job.number}`;
-}
-
-export function groupRecordPage(rows: DailyRecordsWire["rows"]): DailyRecord[] {
-  const workflows = new Map<string, Map<string, DailyRecord[]>>();
-  for (const row of rows) {
-    const people = workflows.get(row.workflowId) ?? new Map<string, DailyRecord[]>();
-    const person = !row.identityRestricted && row.person ? row.person.key : recordIdentityLabel(row);
-    const group = people.get(person) ?? [];
-    group.push(row);
-    people.set(person, group);
-    workflows.set(row.workflowId, people);
-  }
-  return [...workflows.values()].flatMap(people => [...people.values()].flat());
 }

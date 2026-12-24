@@ -8,7 +8,7 @@ import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/d
 import { alertText, datesStatus, recordDateValue, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
 
 const SHOWN = "Showing Dec 15 – 21, 2026.";
-const FUTURE = "Choose dates through today (Pacific).";
+const FUTURE = "Choose dates through today (Pacific)";
 
 async function openStartCalendarAndEscape(host: HTMLElement) {
   await act(async () => host.querySelector<HTMLElement>('[role="group"][aria-label="Custom dates"] button')?.click());
@@ -141,7 +141,7 @@ it("beside the alert of a refused range, says why other dates cannot be read and
     assert.ok(host.querySelector('[role="alert"] button') === null);
     assert.equal(datesStatus(host), undefined);
     await typeRecordDate(host, 0, ["1", "0"]);
-    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order.");
+    assert.equal(datesStatus(host), "Select up to 31 consecutive days in order");
     await typeRecordDate(host, 4, ["2", "2"]);
     assert.equal(datesStatus(host), undefined);
     assert.equal(alertText(host), FUTURE);
@@ -157,7 +157,7 @@ it("says End is after today beside a failed load, without reading", () =>
     assert.deepEqual(reads().slice(2), ["2026-12-18..2026-12-21"]);
     assert.match(alertText(host) ?? "", /^Could not load records/u);
     await typeRecordDate(host, 4, ["2", "5", "Enter"], false);
-    assert.equal(datesStatus(host), "End is after today.");
+    assert.equal(datesStatus(host), "End is after today");
     assert.deepEqual(reads().slice(3), []);
   }));
 
@@ -168,7 +168,7 @@ it("names no shown dates when reading the same day again failed", () =>
     assert.match(alertText(host) ?? "", /^Could not load records/u);
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "2", "Enter"], false);
-    assert.equal(datesStatus(host), "End is after today.");
+    assert.equal(datesStatus(host), "End is after today");
     assert.deepEqual(reads().slice(2), []);
   }));
 

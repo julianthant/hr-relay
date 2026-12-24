@@ -74,7 +74,7 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
   </tr>;
 }
 function GridTable({ grid }: { grid: GridView }) {
-  const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
+  const { dataset, windowed, rowCount, columnWidth, columns, rows, query } = grid;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
   return <table aria-label="Worksheet table"
@@ -88,7 +88,7 @@ function GridTable({ grid }: { grid: GridView }) {
     <GridHead grid={grid} headers={headers} />
     <tbody>
       {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
-        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
+        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>{query ? 'No rows match' : 'No rows yet'}</span>
       </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
@@ -107,10 +107,11 @@ function gridViewportProps({ windowed, saved, canMap, onScroll, notice }: { wind
     className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
   };
 }
-export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, saved = false }: {
+export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
-  worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; saved?: boolean; columnFields?: readonly (string | null)[];
+  worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
 }) {
+  const saved = draft !== undefined;
   const bound = useMemo(() => (columnFields ?? (saved ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
     ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, saved]);
   const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
@@ -147,7 +148,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     void copyCells();
   }}>
     <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
-      panel={{ fields, dataset, field, copy, notice, competing: headerReview?.competing,
+      panel={{ fields, dataset, field, copy, notice, saving: draft?.saving !== undefined, competing: headerReview?.competing,
         bindings: { mapping, used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) },
         onMap: onMap && ((key, header) => {
           clear();
@@ -198,22 +199,24 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
         <DropdownMenuRadioItem closeOnClick value="">None</DropdownMenuRadioItem>
       </DropdownMenuRadioGroup></DropdownMenuGroup></DropdownMenuContent></DropdownMenu>;
 }
-const PanelNotice = ({ reason, repair }: MappingNotice) => reason && <div className="grid gap-1 px-1.5 pb-2">
-  <Grey className="ds-text-body">{reason}</Grey>
-  {repair && <V2Button ref={keepPanelFocus} look="plain" onClick={repair}>Set up column mapping</V2Button>}
+const PanelNotice = ({ reason, repair }: MappingNotice) => (reason || repair) && <div className="grid justify-items-start gap-1 px-1.5 pb-2">
+  {reason && <Grey className="ds-text-body">{reason}</Grey>}
+  {repair && <V2Button ref={keepPanelFocus} onClick={repair}>Set up columns</V2Button>}
 </div>;
 const CopyAll = ({ count, busy, onCopy }: CopyControl) => count > 1 && <div className="mt-2 flex border-t border-ui-stroke pt-2">
   <V2Button look="plain" disabled={busy} onClick={onCopy}>Use for all {count} worksheets</V2Button>
 </div>;
-function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, copy, notice, competing }: {
+function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, field, onField, copy, notice, competing, saving }: {
   fields: readonly Field[]; dataset: Dataset; bindings: { mapping: Mapping; used: ReadonlySet<string> }; onMap?: (key: string, header: string | null) => void;
-  field?: string; onField: (key: string) => void; copy?: CopyControl; notice?: MappingNotice; competing?: ReadonlyMap<number, string> }) {
+  field?: string; onField: (key: string) => void; copy?: CopyControl; notice?: MappingNotice; saving?: boolean; competing?: ReadonlyMap<number, string> }) {
   const rememberClear = useClearedMappingFocus(mapping);
   const matched = matchedCount(fields, mapping);
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
   return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`}>
-    <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{matched} of {fields.length}</Grey></div>
+    <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1">
+      <h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{saving ? 'Saving' : `${matched} of ${fields.length}`}</Grey>
+    </div>
     {notice && <PanelNotice {...notice} />}
     {[...fields, ...existing].map((item, index) => showFieldPickers
       ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}

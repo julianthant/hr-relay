@@ -1,34 +1,36 @@
-import { Fragment, useRef, useState, type ReactNode } from "react";
-import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ClipboardList } from "lucide-react";
+import { Fragment, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { AlertTriangle, ArrowUpRight, ChevronDown, ClipboardList } from "lucide-react";
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, Spinner,
-  Table, TableMark, TableScroll, TableSkeleton, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
+  FailureNotice, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, SearchInput, Spinner,
+  Table, TableDetails, TableOpener, TableScroll, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
-import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
+import { cn } from "../../../lib/class-names.js";
+import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, DAILY_RECORDS_SEARCH_MAX, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
-import { formatCalendarDate } from "../../../lib/date-format.js";
-import { DateRangeChoice, DateRangeProblem } from "../../shared/date-range-choice.js";
-import { LoadingRegion } from "../../shared/loading/loading.js";
+import { DateRangeFields, DateRangePicker, DateRangeProblem } from "../../shared/date-range-choice.js";
+import { LoadingRegion, SkeletonText } from "../../shared/loading/loading.js";
 import { useDashboardCommandBinding } from "../../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
-import { groupRecordPage, useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
+import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
 import {
   emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
-  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordGroups, useRecordDates,
+  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates,
 } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
 
-type OpenRun = (runId: string, day: string) => void;
+const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
+type OpenRun = (runId: string, day?: string) => void;
+type RecordDates = ReturnType<typeof useRecordDates>;
 type RecordsValue = NonNullable<DailyRecordsViewModel["snapshot"]["value"]>;
+type RecordsSelection = RecordsValue["selection"];
 
-function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
-  const { query, metadata, change } = model;
-  const dates = useRecordDates(model);
+function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates: RecordDates }) {
+  const { query, metadata, change, searchField } = model;
   const bootstrap = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows;
   const workflows = metadata?.workflows ?? [];
   const options = [{ value: "", label: "All workflows" }, ...workflows.map(workflow => ({ value: workflow.workflowId, label: workflow.label }))];
@@ -37,8 +39,11 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
       : bootstrap?.find(workflow => workflow.id === query.workflow)?.label ?? "Selected workflow";
     options.push({ value: query.workflow, label });
   }
-  return <div className="ds-toolbar-row flex flex-wrap items-end gap-2">
-    <DateRangeChoice dates={dates} />
+  const { text, type } = searchField;
+  return <div className="ds-toolbar-row flex flex-wrap items-end gap-2 [--ds-row-control-h:32px]">
+    <DateRangePicker dates={dates} />
+    <SearchInput aria-label="Search records" placeholder="Search" className="min-w-[160px] flex-1" maxLength={DAILY_RECORDS_SEARCH_MAX} autoComplete="off" spellCheck={false}
+      value={text} onChange={event => type(event.target.value)} onClear={() => type("")} />
     <div className="ml-auto flex flex-wrap items-end justify-end gap-2">
       <ChoicePicker hideLabel label="Workflow" value={query.workflow ?? ""} options={options}
         onChange={value => change({ workflow: value === "" ? undefined : WorkflowIdSchema.parse(value) })} />
@@ -46,7 +51,6 @@ function RecordsToolbar({ model }: { model: DailyRecordsViewModel }) {
         onChange={value => change({ outcome: value === "" ? undefined : DailyRecordSchema.shape.outcome.parse(value) })} />
       <RecordExport model={model} />
     </div>
-    <DateRangeProblem dates={dates} problem={dates.problem} />
   </div>;
 }
 
@@ -87,9 +91,9 @@ function CopyRunId({ runId }: { runId: string }) {
 }
 
 function RecordEvidence({ row, columns, onOpenRun, stale }: { row: DailyRecord; columns: number; onOpenRun?: OpenRun; stale: boolean }) {
-  return <TR><td className="ds-table-cell rounded-none" /><TD colSpan={columns} className="pt-1 pb-4 pl-0">
-    <dl className="ds-usage-details !grid-cols-[max-content_minmax(0,1fr)] [overflow-wrap:anywhere]">{recordEvidence(row).map(({ key, value }) => <Fragment key={key}>
-      <dt className="text-ui-muted">{key}</dt><dd className="m-0 !whitespace-normal">{value}</dd>
+  return <TableDetails columns={columns}>
+    <dl className="ds-usage-details !grid-cols-[max-content_minmax(0,1fr)] !gap-x-8 [overflow-wrap:anywhere]">{recordEvidence(row).map(({ key, value }) => <Fragment key={key}>
+      <dt className="!text-ui-muted">{key}</dt><dd className="m-0 !whitespace-normal">{value}</dd>
     </Fragment>)}</dl>
     <div className="-ml-2 mt-3 flex gap-1">
       {onOpenRun && <Button variant="ghost" size="sm" className="aria-disabled:opacity-45" aria-disabled={stale} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />} onClick={() => {
@@ -97,51 +101,40 @@ function RecordEvidence({ row, columns, onOpenRun, stale }: { row: DailyRecord; 
       }}>Open Logs</Button>}
       <CopyRunId runId={row.runId} />
     </div>
-  </TD></TR>;
+  </TableDetails>;
 }
 
-type RowColumns = { day: boolean; workflow: string | undefined };
-
-function PersonCell({ row, records, open }: { row: DailyRecord; records: number; open: boolean }) {
-  const { identity, tone } = recordTitle(row);
-  const several = records > 1;
-  return <TH scope="rowgroup" rowSpan={0} data-several={several || open || undefined} data-group={several || undefined} className="ds-table-held records-person w-1/3 [overflow-wrap:anywhere]"
-    onClick={several ? event => event.stopPropagation() : undefined}><span className={tone}>{identity}</span></TH>;
-}
-
-function RecordRow({ row, name, records, columns, evidence }: { row: DailyRecord; name: string | undefined; records: number; columns: RowColumns; evidence: { stale: boolean; onOpenRun?: OpenRun } }) {
+function RecordRow({ row, name, workflow, time, evidence }: {
+  row: DailyRecord; name: string | undefined; workflow: string | undefined; time: string; evidence: { stale: boolean; onOpenRun?: OpenRun };
+}) {
   const [open, setOpen] = useState(false);
-  const { day, workflow } = columns;
-  const { identity, job } = recordTitle(row);
+  const { identity, tone } = recordTitle(row);
+  const toggle = () => setOpen(!open);
   return <>
-    <TR interactive open={open} onClick={() => setOpen(!open)}>
-      {records > 0 && <PersonCell row={row} records={records} open={open} />}
-      <TableMark className="pl-2"><IconButton size="xs" label={`${open ? "Hide" : "Show"} evidence for ${name}`} aria-expanded={open}
-        icon={<ChevronRight aria-hidden className={`size-4 transition-transform motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />}
-        onClick={event => {
-          event.stopPropagation();
-          setOpen(!open);
-        }} /></TableMark>
-      <TD className="whitespace-nowrap tabular-nums">{records === 0 && <span className="sr-only">{identity}, </span>}{job}</TD>
-      {workflow !== undefined && <TD className="whitespace-nowrap">{workflow}</TD>}
-      {day && <TD className="whitespace-nowrap tabular-nums">{formatCalendarDate(row.day)}</TD>}
+    <TR interactive open={open} onClick={toggle}>
+      <TableOpener className="ds-table-held" label={`${open ? "Hide" : "Show"} evidence for ${name}`} open={open} onToggle={toggle} />
+      <TH scope="row" className="ds-table-held records-person [overflow-wrap:anywhere]"><span className={tone}>{identity}</span></TH>
+      {workflow !== undefined && <TD>{workflow}</TD>}
       <TD><TableStatus status={RESULT_STATUS[row.outcome]}>{DAILY_RECORD_RESULT_LABELS[row.outcome]}
         {row.attempt > 1 && <span className="tabular-nums text-ui-muted">Attempt {row.attempt}</span>}</TableStatus></TD>
+      <TD align="right" tone="quiet" className="whitespace-nowrap">{time}</TD>
     </TR>
-    {open && <RecordEvidence row={row} columns={2 + Number(workflow !== undefined) + Number(day)} {...evidence} />}
+    {open && <RecordEvidence row={row} columns={3 + Number(workflow !== undefined)} {...evidence} />}
   </>;
 }
 
-function RecordsSummary({ value, stale }: { value: RecordsValue; stale: boolean }) {
+function RecordsSummary({ value, previous }: { value: RecordsValue; previous: boolean }) {
   const { totals } = value;
   const exceptions = identityExceptions(totals);
   const count = exceptions.reduce((sum, { records }) => sum + records, 0);
-  return <div className="flex min-h-6 flex-wrap items-center gap-x-1.5 text-body text-ui-secondary">
-    <span role="status">{stale && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}</span>
+  return <div className="flex items-center gap-x-1.5 text-body text-ui-secondary">
+    <span role="status">
+      {previous && "Previous result · "}{totals.records} {totals.records === 1 ? "record" : "records"} · {totals.distinctPeople} {totals.distinctPeople === 1 ? "person" : "people"}
+    </span>
     {count > 0 && <><span aria-hidden>·</span><Popover><PopoverTrigger asChild>
       <Button variant="ghost" size="sm" className="-ml-1.5" icon={<AlertTriangle aria-hidden className={`${dsIcon.sm} text-ui-warning`} />}>{count} not fully identified</Button>
-    </PopoverTrigger><PopoverContent title="Not fully identified" hideTitle hideClose width="sm" className="p-3">
-      <KeyValueList items={exceptions.map(({ label, records }) => ({ key: label, value: records }))} />
+    </PopoverTrigger><PopoverContent title="Not fully identified" hideTitle hideClose width="sm">
+      <div className="px-2 py-1"><KeyValueList items={exceptions.map(({ label, records }) => ({ key: label, value: records }))} /></div>
     </PopoverContent></Popover></>}
   </div>;
 }
@@ -161,76 +154,96 @@ function RecordsPager({ model, value }: { model: DailyRecordsViewModel; value: R
   </nav>;
 }
 
-function RecordsFrame({ children }: { children: ReactNode }) {
+function RecordsTableFrame({ selection: { from, to, workflow }, label, children, ...frame }: Omit<ComponentProps<typeof TableScroll>, "on"> & { selection: RecordsSelection; label: string }) {
+  const columns = cn("records-frame", workflow === undefined && "records-workflows", from !== to && "records-days", frame.className);
+  return <TableScroll {...frame} className={columns}><Table label={label} on="page" layout="fixed" opens>
+    <THead><TR><TH className="ds-table-mark ds-table-held"><span className="sr-only">Evidence</span></TH><TH className="ds-table-held">Person</TH>
+      {workflow === undefined && <TH className="records-workflow">Workflow</TH>}<TH className="records-result">Result</TH><TH align="right" className="records-time">Time</TH></TR></THead>
+    <TBody>{children}</TBody>
+  </Table></TableScroll>;
+}
+
+function RecordsFrame({ selection, children }: { selection: RecordsSelection; children: ReactNode }) {
   const { scrolls, frame } = useSidewaysScroll();
-  return <TableScroll ref={frame} region={scrolls ? "Record rows" : undefined} className={`records-frame ${scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}`}>
-    <Table label="Daily record worksheet" on="page">{children}</Table>
-  </TableScroll>;
+  return <RecordsTableFrame ref={frame} selection={selection} label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
+    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>{children}</RecordsTableFrame>;
 }
 
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
-  const { selection, workflows } = value;
-  const groups = recordGroups(groupRecordPage(value.rows));
-  if (groups.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
-    icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today)} /></div>;
-  const names = evidenceNames(groups.flat());
-  const range = selection.from !== selection.to;
+  const { selection, workflows, rows } = value;
+  if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
+    icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
+  const names = evidenceNames(rows);
   const evidence = { stale: isStale(model.snapshot), onOpenRun };
   return <>
-    <RecordsSummary value={value} stale={evidence.stale} />
-    <RecordsFrame key={value.offset}>
-      <THead><TR><TH className="ds-table-held">Person</TH><TH className="ds-table-mark pl-2"><span className="sr-only">Evidence</span></TH>
-        <TH>Job</TH>{!selection.workflow && <TH>Workflow</TH>}{range && <TH>Day</TH>}<TH>Result</TH></TR></THead>
-      {groups.map(rows => <TBody key={rows[0]?.id}>
-        {rows.map((row, index) => <RecordRow key={row.id} row={row} name={names.get(row.id)} records={index === 0 ? rows.length : 0} evidence={evidence} columns={{ day: range,
-          workflow: selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL }} />)}
-      </TBody>)}
+    <RecordsFrame key={value.offset} selection={selection}>
+      {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+        workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
     </RecordsFrame>
     <RecordsPager model={model} value={value} />
   </>;
 }
 
-function RecordsSkeleton() {
-  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden><Table label="Records loading" on="page">
-    <THead><TR><TH>Person</TH><TH>Job</TH><TH>Workflow</TH><TH>Result</TH></TR></THead>
-    <TBody><TableSkeleton columns={4} rows={8} /></TBody>
-  </Table></div></LoadingRegion>;
+function RecordsSkeleton({ selection }: { selection: RecordsSelection }) {
+  return <LoadingRegion label="Loading records"><span className="sr-only">Loading records…</span><div aria-hidden>
+    <RecordsTableFrame selection={selection} label="Records loading" className="overflow-hidden">
+      {Array.from({ length: 8 }, (_, row) => <TR key={row}>
+        <TD className="ds-table-mark ds-table-held"><span /></TD><TD className="ds-table-held"><SkeletonText className="w-32" /></TD>
+        {selection.workflow === undefined && <TD><SkeletonText className="w-24" /></TD>}
+        <TD><SkeletonText className="w-20" /></TD><TD align="right"><SkeletonText className="ml-auto w-14" /></TD>
+      </TR>)}
+    </RecordsTableFrame>
+  </div></LoadingRegion>;
 }
 
-function UnreadableRecordsFailure({ failure, metadata, exporting, retry }: {
-  failure: Extract<NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>, { kind: "unreadable" }>;
-  metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void;
-}) {
+type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
+type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
+
+function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
   const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice sentence={`Could not ${exporting ? "export" : "load"} records for run ${run}${label ? ` (${label})` : ""}.`} empty={!exporting} detail="Open that run’s Logs."
-    action={{ label: exporting ? "Refresh selection" : "Retry", onClick: retry }} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
+    action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 
-function RecordsFailure({ failure, metadata, exporting, retry }: {
-  failure: NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>; metadata: DailyRecordsViewModel["metadata"];
-  exporting?: boolean; retry: () => void;
-}) {
-  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} metadata={metadata} exporting={exporting} retry={retry} />;
+function RecordsFailure({ failure, ...props }: FailureProps & { failure: RecordsProblem }) {
+  if (failure.kind === "unreadable") return <UnreadableRecordsFailure failure={failure} {...props} />;
+  const { exporting, retry } = props;
   const { sentence, action } = failureText(failure, exporting === true);
   if (exporting && failure.kind !== "stale") return <Notice tone="warning" title={sentence} />;
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : "min-h-[calc(100vh-14rem)]"} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={sentence} action={action === undefined ? undefined : { label: action, onClick: retry }} />;
+}
+
+function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
+  const { snapshot, query, valid, searching } = model;
+  const { value, exportFailure, failure, loading } = snapshot;
+  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
+  const exportProblem = exportFailure && <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
+  if (exportFailure?.kind === "stale" || exportFailure?.kind === "unreadable") return exportProblem;
+  if (failure) return null;
+  if (value) return <>{value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />}{exportProblem}</>;
+  return loading && <LoadingRegion label="Loading record count"><SkeletonText className="w-40 text-body" /></LoadingRegion>;
 }
 
 export function DailyRecords({ onOpenRun }: { onOpenRun?: OpenRun }) {
   const section = useRef<HTMLElement>(null);
   const model = useDailyRecords(section);
-  const { snapshot, metadata, query, valid } = model;
+  const dates = useRecordDates(model);
+  const { snapshot, metadata } = model;
   const retry = () => {
     section.current?.focus();
     model.retry();
   };
+  const failureProps = { metadata, retry, onOpenRun };
   return <div className="hub-sheets-library settings-compact-page min-w-0"><PageTop><PageHeading title="Records" /></PageTop><section ref={section} tabIndex={-1}
-    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-3 min-w-0 scroll-mt-4">
-    <RecordsToolbar model={model} />
-    {!valid && <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order." : "Choose both dates."} />}
-    {snapshot.failure && <RecordsFailure failure={snapshot.failure} metadata={metadata} retry={retry} />}
-    {snapshot.exportFailure && <RecordsFailure failure={snapshot.exportFailure} metadata={metadata} exporting retry={retry} />}
+    aria-label="Daily records" className="settings-compact-page ds-table-list !gap-2 min-w-0 scroll-mt-4">
+    <RecordsToolbar model={model} dates={dates} />
+    <div data-records-line className="flex h-8 items-center gap-3 [--ds-row-control-h:32px]">
+      <DateRangeFields dates={dates} inline />
+      <DateRangeProblem dates={dates} problem={dates.problem} />
+      <div className="ml-auto flex shrink-0 items-center"><RecordsStatus model={model} failureProps={failureProps} /></div>
+    </div>
+    {snapshot.failure && <RecordsFailure failure={snapshot.failure} {...failureProps} />}
     {snapshot.exporting && <p role="status" className="sr-only">Preparing download…</p>}
-    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton />)}
+    {!snapshot.failure && (snapshot.value ? <RecordsTable model={model} value={snapshot.value} onOpenRun={onOpenRun} /> : snapshot.loading && <RecordsSkeleton selection={model.query} />)}
   </section></div>;
 }

@@ -19,10 +19,10 @@ export const shiftDay = (day: string, days: number) => new Date(Date.parse(`${da
 export function customDatesProblem(dates: DateRange, today: string): string | undefined {
   const from = typedDay(dates.from);
   const to = typedDay(dates.to);
-  if ([from, to].some(day => day !== "" && !ISO_DAY.test(day))) return "Enter a four-digit year.";
-  if (from > today) return "Start is after today.";
-  if (to > today) return "End is after today.";
-  if (from === "" || to === "") return "Choose both dates.";
+  if ([from, to].some(day => day !== "" && !ISO_DAY.test(day))) return "Enter a four-digit year";
+  if (from > today) return "Start is after today";
+  if (to > today) return "End is after today";
+  if (from === "" || to === "") return "Choose both dates";
   return undefined;
 }
 

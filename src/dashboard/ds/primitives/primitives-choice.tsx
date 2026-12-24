@@ -30,7 +30,7 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
       <DropdownMenuTrigger asChild><Button id={id} disabled={disabled} aria-label={selected === undefined ? label : `${selected.label} ${label}`} className="ds-menu-trigger w-full justify-between">
         <span className="min-w-0 flex-1 truncate text-left">{selected?.label ?? "Choose an answer"}</span><ChevronDown aria-hidden data-icon="inline-end" className={cn(dsIcon.md, "shrink-0")} />
       </Button></DropdownMenuTrigger>
-      <DropdownMenuContent aria-label={label} className="w-[var(--anchor-width)]">
+      <DropdownMenuContent aria-label={label} className={hideLabel ? "min-w-[var(--anchor-width)]" : "w-[var(--anchor-width)]"}>
         <DropdownMenuGroup><DropdownMenuRadioGroup value={value ?? ""} onValueChange={next => { onChange(next); setOpen(false); }}>
           {options.map(option => <DropdownMenuRadioItem key={option.value} value={option.value} aria-label={option.label} aria-description={option.description}>
             <ChoiceOptionText label={option.label} description={option.description} />
