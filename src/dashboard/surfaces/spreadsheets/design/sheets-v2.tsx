@@ -53,18 +53,15 @@ function SheetLibrary({ status, filter, actions }: {
     <SheetCatalogStatus {...status} />
     {!status.loading && !status.empty && !status.error && <div className="ds-table-list">
       <div className="ds-toolbar-row mb-3 [--ds-row-control-h:32px] flex items-center gap-2">
-        <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="w-[280px]" />
+        <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="min-w-[160px] flex-1" />
         <TagFilter {...tagFilter} />
+        {status.importMenu && <div className="flex shrink-0 [&>button]:h-8">{status.importMenu}</div>}
       </div>
       {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
         heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={actions} fold={table.fold} />)
         : <EmptyState className="min-h-[50vh]" icon={<Search aria-hidden />} title="No spreadsheets match" />}
     </div>}
   </div>;
-}
-
-function libraryAction({ loading, error, empty, importMenu }: ComponentProps<typeof SheetCatalogStatus>): ReactNode {
-  return empty && !loading && !error ? undefined : importMenu;
 }
 
 export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
@@ -101,7 +98,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
   return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
-    {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" actions={libraryAction(status)} /></PageTop>}
+    {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
