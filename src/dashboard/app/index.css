@@ -1,6 +1,7 @@
 @import "tailwindcss";
 @import "../ds/theme/dashboard-theme.css";
 @import "@heroui/styles";
+@import "../ds/theme/table.css" layer(components);
 
 @custom-variant dark (&:is(.dark *));
 
