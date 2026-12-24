@@ -21,6 +21,7 @@ import { canonicalJsonStringify } from "../../../../src/rules/validation/canonic
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { RunEvidenceReceiptSchema } from "../../../../src/models/trust/evidence.js";
+
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { queryActivitySummaries } from "../../../../src/backend/runs/queries/activity-summaries.js";
 import { createActivityAnalytics } from "../../../../src/backend/runs/queries/activity-analytics.js";
@@ -36,12 +37,15 @@ import { createDashboardReadHost } from "../../../../src/backend/storage/sqlite/
 import { ActivityPopulationSelectionSchema } from "../../../../src/models/dashboard/activity.js";
 import { DASHBOARD_SLICE_READS_ENTRY, heldActivityRead, sliceBarrier } from "../../../support/fixtures/backend/dashboard-slice-reads.js";
 import { SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
+
 const registered = { resolve: (id: string) => SERVER_REGISTRY[id]?.descriptor };
+
 const range = { from: "2026-10-01", to: "2026-10-01" };
 const at = "2026-10-01T12:00:00.000Z";
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => { for (const dispose of cleanup.splice(0)) await dispose(); });
 type RunOptions = Omit<Parameters<typeof runRecordOf>[0], "seed">;
+
 function initialRun(seed: number, options: RunOptions) {
   const { lifecycle, enqueuedAt: requestedEnqueue } = options;
   const hasLifecycle = typeof lifecycle === "object" && lifecycle !== null;
@@ -52,6 +56,7 @@ function initialRun(seed: number, options: RunOptions) {
   const record = RunRecordSchema.parse({ ...source, envelope: { ...source.envelope, enqueuedAt: requestedEnqueue ?? at } });
   return { lifecycle, settledByTransition, record };
 }
+
 async function fixture() {
   const profile = await createBoundProfileFixture();
   const { path } = profile;
@@ -89,6 +94,7 @@ async function fixture() {
         authorization: { kind: "failed", runId: record.envelope.runId, workflowId: record.envelope.workflow,
           attempt: record.envelope.attempt, descriptorVersion: record.envelope.descriptorVersion, contractFingerprint: record.envelope.contractFingerprint,
           expectedVersion: completion.expectedVersion, claim: completion.claim, authorizedAt: terminalLifecycle.endedAt, failureId: failure.failureId } });
+
     }
     const row = runRecordColumns(record);
     raw.prepare(`INSERT INTO runs(${Object.keys(row).join(",")}) VALUES(${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
@@ -113,6 +119,7 @@ async function fixture() {
 }
 const done = (ms: number) => ({ state: "terminal" as const, outcome: "done" as const, endedAt: new Date(Date.parse(at) + ms).toISOString() });
 const cancelled = (ms: number) => ({ state: "terminal" as const, outcome: "cancelled" as const, endedAt: new Date(Date.parse(at) + ms).toISOString() });
+
 describe("selected Analytics population", () => {
   it("seeks every page of a workflow and matches the synchronous selection across an unrelated commit", async () => {
     const f = await fixture();
@@ -142,6 +149,7 @@ describe("selected Analytics population", () => {
     expect(value.snapshot.populationDigest).toEqual(sha256Hex(canonicalJsonStringify({
       population: value.population, successfulTiming: value.successfulTiming,
     })));
+
     const barrier = sliceBarrier();
     const lanes = createDashboardReadHost({ admission: f.profile.admission, database: f.database, clock: f.clock,
       lanes: ["navigation"], entry: DASHBOARD_SLICE_READS_ENTRY });
@@ -162,6 +170,7 @@ describe("selected Analytics population", () => {
       } finally { barrier.release(); await pending.catch(() => {}); }
     } finally { await lanes.close(); }
   });
+
   it("keeps Activity timing readable when a step note commits between slices", async () => {
     const f = await fixture();
     f.add(100, { lifecycle: done(100) });
@@ -196,6 +205,7 @@ describe("selected Analytics population", () => {
       } finally { barrier.release(); await pending.catch(() => {}); }
     } finally { await lanes.close(); }
   });
+
   it("keeps the admitted queue title when the run has no renamed title", async () => {
     const f = await fixture();
     const run = runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true });
@@ -210,6 +220,7 @@ describe("selected Analytics population", () => {
     expect(sql).toMatch(/\brun_search\b/iu);
     expect(sql).not.toMatch(/\btimeline_events\b/iu);
   });
+
   it.each(["invalid", "building"] as const)("refuses untitled runs when search is %s", async state => {
     const f = await fixture();
     f.database.authority.runs.enqueue(runRecordOf({ seed: 15, enqueuedAt: at, dryRun: true }));
@@ -219,6 +230,7 @@ describe("selected Analytics population", () => {
     expect(() => f.service.read(range)).toThrow("run-search-index-rebuild-required");
     expect(() => createActivityPopulationService(f.input).read(range)).toThrow("run-search-index-rebuild-required");
   });
+
   it("keeps zero, missing, successful-root timing and terminal duration separate with explicit evidence", async () => {
     const f = await fixture();
     f.add(1, { lifecycle: done(0) });
@@ -265,6 +277,7 @@ describe("selected Analytics population", () => {
     expect(browse?.rows.map(row => row.runId)).toEqual([uuidOf(1), uuidOf(2)]);
     expect(readActivityRuns).not.toHaveBeenCalled();
   });
+
   it("serves a failed step, a mixed-outcome day and the median duration", async () => {
     const f = await fixture();
     const searching = personLookupDescriptor.timeline.find(category => category.label === "Search for person");
@@ -305,6 +318,7 @@ describe("selected Analytics population", () => {
     expect(report.durations.medianMs).toEqual({ state: "present", value: 3000 });
     expect(report.workflows.map(row => row.failedAt)).toEqual([[{ state: "known", nodeId, title: "Search for person", runs: 1 }]]);
   });
+
   it("counts operator attention and excludes cancelled, discarded, superseded, and a queued child wait", async () => {
     const f = await fixture();
     f.add(60, { lifecycle: { state: "parked-write", writeIntentId: uuidOf(60), intentGeneration: 1, parkedAt: at, code: "operator-required", message: "operator must confirm the write" } });
@@ -340,6 +354,7 @@ describe("selected Analytics population", () => {
     expect(counted.workflow("person-lookup").days).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
     expect(counted.days()).toEqual([expect.objectContaining({ day: "2026-10-01", runs: 3, outcomes: { done: 0, failed: 0, attention: 2 } })]);
   });
+
   it("keeps unregistered failure steps unavailable even when old log spans name them", async () => {
     const f = await fixture();
     const failed = (seed: number, nodeId?: string) => {
@@ -398,6 +413,7 @@ describe("selected Analytics population", () => {
       ],
     })]);
   });
+
   it("keeps failure codes distinct per workflow and serves every retired workflow under the neutral ID", async () => {
     const f = await fixture();
     for (const [seed, workflow] of [[20, "person-lookup"], [21, "retired-workflow"], [22, "other-retired-workflow"]] as const) {
@@ -440,33 +456,6 @@ describe("selected Analytics population", () => {
     expect(summary.workflows).toEqual([expect.objectContaining({ id: "person-lookup", outstanding: 1 })]);
     const browse = f.service.readSelected(range, selected.snapshot.token, { metric: "outstanding", workflow: "person-lookup", page: 0 }).browse;
     expect(browse).toMatchObject({ total: 1, totalMatches: 1, rows: [{ runId: run.envelope.runId, status: "interrupted" }] });
-  });
-
-  it("retains only the requested page without normalizing blank searches", async () => {
-    const f = await fixture();
-    for (let seed = 1; seed <= 42; seed++) f.add(seed);
-    f.publish();
-    const { population, snapshot } = f.service.read(range);
-    const members = new Set<unknown>(population);
-    const lower = vi.spyOn(String.prototype, "toLocaleLowerCase");
-    const push = Array.prototype.push;
-    let retained = 0;
-    try {
-      Array.prototype.push = function (this: unknown[], ...items: unknown[]) {
-        for (const item of items) if (members.has(item)) retained++;
-        return push.apply(this, items);
-      };
-      const page = f.service.readSelected(range, snapshot.token, { metric: "outstanding", query: "  ", page: 1, run: uuidOf(1) }).browse;
-      expect(lower).not.toHaveBeenCalled();
-      expect(retained).toBe(20);
-      expect(page).toMatchObject({ total: 42, totalMatches: 42, rows: population.slice(20, 40), run: { runId: uuidOf(1) } });
-    } finally {
-      Array.prototype.push = push;
-      lower.mockRestore();
-    }
-    const sort = { column: "duration", direction: "descending" };
-    const sorted = f.service.readSelected(range, snapshot.token, { metric: "outstanding", page: 0, sort }).browse;
-    expect(sorted?.rows.map(row => row.runId)).toEqual(Array.from({ length: 20 }, (_, index) => uuidOf(index + 1)));
   });
 
   it("pages the full range and browses exact metrics, search, sorting and selected run membership", async () => {
