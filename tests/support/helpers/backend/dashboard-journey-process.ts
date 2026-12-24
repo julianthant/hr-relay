@@ -10,6 +10,7 @@ import { createBoundProfileFixture } from "../admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
+import { journeyWorkerControls } from "./journey-worker-controls.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
@@ -63,7 +64,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   await profile.closeController();
   const controls = mkdtempSync(join(tmpdir(), "relay-journey-"));
   cleanups.push(() => { rmSync(controls, { recursive: true, force: true }); });
-  writeFileSync(join(controls, "release"), "");
+  const worker = journeyWorkerControls(controls);
+  worker.releaseSearch();
   const output: string[] = [];
   const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   let origin = "";
@@ -80,7 +82,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
   });
   const failure = join(controls, "fail-ucpath");
-  return { origin, output: () => output.join(""), stored: storedRows(profile.path), ucpath: journeyUcpathControls(controls),
+  return { origin, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }

@@ -23,6 +23,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/owned-child-deadline.ts` | Runs one step of the owned child until its deadline and aborts it when the deadline passes. |
 | `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
 | `helpers/separations-journey-ucpath.ts` | Fake UCPath for Separations journeys. It keeps its transactions and submit clicks in control files, so a restarted dashboard process reads the same state, and it can lose one submit. |
+| `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
 | `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
 | `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
