@@ -1,11 +1,12 @@
 import { projectDecision, type ServedOption } from "../../../../src/backend/runs/decisions/project-decision.js";
-import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } from "../../../../src/models/dashboard/run-decision.js";
+import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType, type RunDecisionWire } from "../../../../src/models/dashboard/run-decision.js";
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { UcpathFoundPresentation } from "../../../../src/dashboard/surfaces/run-detail/logs/ucpath-found-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { contactSelectionBlockers } from "../../../../src/dashboard/surfaces/run-detail/review/review-contact-address.js";
+import { runDecisionStep } from "../../../../src/dashboard/state/run-log-notes.js";
 import { ocrReviewPageFixture } from "./ocr-review.js";
 import { decisionScenarios, separationLogs } from "./log-preview/log-fixture.js";
 import { logDecisionExamples } from "./log-preview/log-decision-fixture.js";
@@ -90,7 +91,22 @@ const LONG_COMPARISON: Comparison = [
 ];
 const TEN_COMPARISONS: Comparison = ["Name", "Employee ID", "Department", "Job title", "Start date", "End date", "Supervisor", "Work location", "Employment", "Name search"]
   .map((label, index) => ({ label, expected: `Sample value ${String(index + 1)}`, observed: index === 3 ? "Another value" : `Sample value ${String(index + 1)}` }));
-export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row": comparing(LONG_COMPARISON.slice(1, 2)), "ten-rows": comparing(TEN_COMPARISONS) };
+const differing = (title: string, spreadsheetDifferences: NonNullable<RunDecisionWire["spreadsheetDifferences"]>): LogDecision => decision(title, "review",
+  projectDecision("review-before-write", [
+    { id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "reference-field-review", expectedVersion: 3, arm: "continue" } },
+    { ...rowAction("cancel-run", "cancel"), label: "Cancel run" },
+  ], { title, spreadsheetDifferences }));
+const ROSTER_ROW = "Sample reference roster › Spring 2026, row 14";
+const SPREADSHEET_DIFFERENCES = {
+  "spreadsheet-one-field": differing("Legal name differs from the spreadsheet", [{ source: ROSTER_ROW, rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }] }]),
+  "spreadsheet-several-fields": differing("3 values differ from the spreadsheet", [{ source: ROSTER_ROW, rows: [
+    { label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }, { label: "Start date", run: "09/01/2026", spreadsheet: "08/25/2026" },
+    { label: "Department", run: "Campus Services", spreadsheet: "" },
+  ] }]),
+  "spreadsheet-two-worksheets": differing("2 values differ from the spreadsheet", [{ source: ROSTER_ROW, rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }] },
+    { source: "Sample reference roster › Fall 2026, row 3", rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Morgan, A." }] }]),
+};
+export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row": comparing(LONG_COMPARISON.slice(1, 2)), "ten-rows": comparing(TEN_COMPARISONS), ...SPREADSHEET_DIFFERENCES };
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
@@ -115,8 +131,7 @@ export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
     { id: "reopen-browser", label: "Reopen browser", send: { via: "command", family: "worker-browser", type: "reopen-browser" } },
   ] }), "UCPath signed this browser out."),
   paused: decision("Run paused", "held", projectDecision("paused", [rowAction("resume", "resume"), rowAction("cancel-run", "cancel")])),
-  stalled: decision("Run interrupted", "held", projectDecision("stalled", [rowAction("rerun", "rerun"), rowAction("cancel-run", "cancel")]),
-    "No step has finished in 10 minutes."),
+  stalled: decision("Run interrupted", "held", projectDecision("stalled", [])),
   refused: decision("Request refused", "failed", RunDecisionWireSchema.parse({ type: "refused", title: "Request refused", options: [] }),
     "The run changed before Relay could send this. Reload and try again."),
   cancelling: decision("Cancelling", "recorded", projectDecision("cancelling", []), "Relay stops after the current step."),
@@ -126,6 +141,8 @@ export function decisionSteps(entryId: string, value: LogDecision): readonly Log
   const entry: LogEntry = { id: entryId, kind: "decision", time: "09:32:39", decision: value };
   return [...separationLogs.slice(0, 6), { id: "run-decision", time: "09:32:39", title: "Run decision", header: false, entries: [entry] }];
 }
+
+export const INTERRUPTED_STEPS: readonly LogStep[] = [...separationLogs.slice(0, 6), ...runDecisionStep(RUN_DECISIONS.stalled.served, "09:32:39")];
 
 export function exampleScenario(id: string) {
   const scenario = decisionScenarios.find(candidate => candidate.id === id);
