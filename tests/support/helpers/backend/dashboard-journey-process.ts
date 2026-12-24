@@ -42,6 +42,14 @@ function storedRows(path: string) {
       .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
       .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
+    parkedSave(runId: string) {
+      const [save] = read(`SELECT r.version, w.id, w.generation, w.idempotency_key_digest,
+        json_extract(w.payload_json, '$.currentAttemptId') AS attempt, json_extract(w.payload_json, '$.bindingProofDigest') AS proof
+        FROM write_intents w JOIN runs r ON r.id = w.run_id WHERE w.run_id = ? AND w.status = 'parked'`, runId);
+      assert.ok(save);
+      return { target: { runId, expectedVersion: Number(save.version), writeIntentId: String(save.id), intentGeneration: Number(save.generation),
+        writeAttemptId: String(save.attempt), bindingProofDigest: String(save.proof) }, payload: { occurrenceKeyDigest: String(save.idempotency_key_digest) } };
+    },
     parkedWrites: () => read(`SELECT json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
       .map(row => ({ task: String(row.task), message: String(row.message), reason: String(row.reason) })),
@@ -76,7 +84,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   });
   const failure = join(controls, "fail-ucpath");
   return { origin, output: () => output.join(""), stored: storedRows(profile.path), ucpath: journeyUcpathControls(controls),
-    breakUcpath() { writeFileSync(failure, ""); },
+    breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }
 

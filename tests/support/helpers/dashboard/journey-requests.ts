@@ -54,6 +54,12 @@ async function spreadsheetRows(origin: string, libraryId: string) {
 
 export function journeyRequests(origin: string) {
   return {
+    async failReadBack(save: { target: object; payload: object }) {
+      const request = await openSession(origin);
+      const result = CommandResultSchema.parse(await request("commands", { commandId: randomUUID(), family: "run", type: "fail-read-back",
+        requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", ...save }));
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    },
     start: async (workflowId: string, submission: Submission, options: StartOptions = {}) => (await startRuns(origin, workflowId, [submission], options))[0],
     startBatch: (workflowId: string, submissions: readonly Submission[]) => startRuns(origin, workflowId, submissions, {}),
     importSpreadsheet: (spreadsheet: Spreadsheet) => importSpreadsheet(origin, spreadsheet),
