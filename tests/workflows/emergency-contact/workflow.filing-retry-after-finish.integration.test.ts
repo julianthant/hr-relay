@@ -13,6 +13,7 @@ import { runLifecycleRequestFingerprint } from "../../../src/backend/storage/sql
 import { parseCurrentRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { DelegationPolicySchema } from "../../../src/models/workflow/delegation-policy.js";
+import { terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { EmergencyContactInputSchema } from "../../../src/models/workflows/emergency-contact/input.js";
 import { EmergencyContactMemberInputSchema } from "../../../src/models/workflows/emergency-contact-member/input.js";
 import { lifecycleCommandId } from "../../../src/rules/identity/identifiers.js";
@@ -328,6 +329,7 @@ describe("Stop while a joined filing is held", () => {
     const original = intents[0];
     assert.ok(original?.status === "parked");
     assert.equal(original.runId, current.envelope.runId);
+    assert.equal(f.database.authority.runResults.get(current.envelope.runId), undefined);
     assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.deepEqual(f.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.equal(available(current), false);
@@ -335,10 +337,25 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "applied");
     const cancelled = f.current(current.envelope.runId);
     assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+    const filingResult = f.database.authority.runResults.get(cancelled.envelope.runId);
+    assert.ok(filingResult);
+    const filingEvidence = terminalEvidenceResult(filingResult);
+    assert.ok(filingEvidence?.kind === "lifecycle-evidence");
+    assert.equal(filingEvidence.outcome, "cancelled");
     assert.equal(f.filing.imports(), 1);
     assert.equal(ancestorEvidence([root, member]), before);
     assert.deepEqual(f.database.authority.writeIntents.get(original.writeIntentId), original);
-    await f.raw.step(f.parentRun, signal()).catch(() => undefined);
+    await assert.rejects(f.raw.step(f.parentRun, signal()), (error: unknown) => {
+      assert.ok(error instanceof Error && error.cause instanceof Error);
+      assert.match(error.cause.message, /"reason":"none-eligible"/u);
+      return true;
+    });
+    const endedRoot = f.current(root.envelope.runId);
+    const endedMember = f.current(member.envelope.runId);
+    const endedFiling = f.current(cancelled.envelope.runId);
+    assert.ok(endedRoot.lifecycle.state === "terminal" && endedRoot.lifecycle.outcome === "cancelled");
+    assert.ok(endedMember.lifecycle.state === "terminal" && endedMember.lifecycle.outcome === "cancelled");
+    assert.ok(endedFiling.lifecycle.state === "terminal" && endedFiling.lifecycle.outcome === "cancelled");
     assert.equal(f.filing.imports(), 1);
     const parked = f.database.authority.writeIntents.get(original.writeIntentId);
     assert.ok(parked?.status === "parked");

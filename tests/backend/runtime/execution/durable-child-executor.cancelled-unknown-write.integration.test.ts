@@ -6,6 +6,7 @@ import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-d
 import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { childWriteRecoveryFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
@@ -138,9 +139,19 @@ async function cancelChildAndHold(f: Fixture, held: ParkedChild) {
   assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
   assert.deepEqual(f.database.authority.writeIntents.get(held.intent.writeIntentId), held.intent);
   assertAnswerable(f, cancelled.envelope.runId);
-  await f.execution.step(f.run, world.SIGNAL).catch(() => undefined);
+  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  const childResult = f.database.authority.runResults.get(cancelled.envelope.runId);
+  assert.ok(childResult);
+  const childEvidence = terminalEvidenceResult(childResult);
+  assert.ok(childEvidence?.kind === "lifecycle-evidence");
+  assert.equal(childEvidence.outcome, "cancelled");
+  const stepped = await f.execution.step(f.run, world.SIGNAL);
+  assert.equal(stepped.outcome.state, "failed");
   const after = f.database.authority.runs.get(f.run.envelope.runId);
-  assert.ok(after);
+  assert.ok(after?.lifecycle.state === "terminal" && after.lifecycle.outcome === "failed");
+  const parentResult = f.database.authority.runResults.get(after.envelope.runId);
+  assert.ok(parentResult);
+  assert.equal(terminalEvidenceResult(parentResult)?.kind, "failed-evidence");
   assertNotDone(after);
   assertNoRedispatch(f, held.parked.envelope.runId);
   assert.equal(f.database.authority.writeIntents.get(held.intent.writeIntentId)?.status, "parked");
@@ -165,7 +176,15 @@ function assertReopened(f: Fixture, held: ParkedChild, cancelled: ParkedChild["p
     assert.equal(reopened.authority.runs.listChildren(f.run.envelope.runId).length, 1);
     assert.equal(reopened.authority.writeIntents.get(held.intent.writeIntentId)?.status, "parked");
     const parent = reopened.authority.runs.get(f.run.envelope.runId);
-    assert.ok(parent);
+    assert.ok(parent?.lifecycle.state === "terminal" && parent.lifecycle.outcome === "failed");
+    const parentResult = reopened.authority.runResults.get(parent.envelope.runId);
+    assert.ok(parentResult);
+    assert.equal(terminalEvidenceResult(parentResult)?.kind, "failed-evidence");
+    const childResult = reopened.authority.runResults.get(cancelled.envelope.runId);
+    assert.ok(childResult);
+    const childEvidence = terminalEvidenceResult(childResult);
+    assert.ok(childEvidence?.kind === "lifecycle-evidence");
+    assert.equal(childEvidence.outcome, "cancelled");
     assertNotDone(parent);
   } finally {
     reopened.close();
