@@ -1,10 +1,11 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
+import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 
 const roots: string[] = [];
 const processes = "tests/support/processes";
@@ -44,31 +45,6 @@ describe("affected integration job summary", () => {
     expect(existsSync(jobSummary) ? readFileSync(jobSummary, "utf8") : null).toBe(summary);
   });
 });
-const policy = (native: string[]) => `export const NATIVE_FILES: readonly string[] = ${JSON.stringify(native)};
-export const SERIAL_FILES: readonly string[] = [];
-export const SERIAL_STORAGE_FILES: readonly string[] = [];
-`;
-
-function fixture(durations: Record<string, number> = {}) {
-  const root = mkdtempSync(join(tmpdir(), "affected-tests-"));
-  roots.push(root);
-  const git = (...args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
-  function write(path: string, content: string): void {
-    const file = join(root, path);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, content);
-  }
-  function commit(): string {
-    git("add", ".");
-    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "-c",
-      "commit.gpgsign=false", "commit", "--quiet", "-m", "fixture");
-    return git("rev-parse", "HEAD");
-  }
-  git("init", "--quiet");
-  write("scripts/test/ci-durations.json", JSON.stringify(durations));
-  write("scripts/test/ci-files.ts", policy([]));
-  return { root, git, write, commit };
-}
 
 describe("affected integration tests", () => {
   it("ranks direct importers ahead of transitive importers and ignores type-only edges", () => {
@@ -93,7 +69,7 @@ describe("affected integration tests", () => {
     });
   });
 
-  it("packs in dependency order using the median and reports omissions at both push caps", () => {
+  it("packs coder files in dependency order and spreads unmeasured landing files", () => {
     const { root, write, commit } = fixture({
       "tests/a.integration.test.ts": 100,
       "tests/b.integration.test.ts": 200,
@@ -111,8 +87,13 @@ describe("affected integration tests", () => {
     for (const cap of [2, 6]) {
       const output = execFileSync(process.execPath, ["--import", import.meta.resolve("tsx"), entry, base, head, String(cap)],
         { cwd: root, encoding: "utf8" });
-      expect(JSON.parse(output)).toEqual({ core: true, landing: cap === 6, shardCount: 10, excluded: [],
-        shards: groups.slice(0, cap), pastCap: groups.slice(cap).flat() });
+      if (cap === 2) {
+        expect(JSON.parse(output)).toEqual({ core: true, landing: false, shardCount: 10, excluded: [],
+          shards: groups.slice(0, cap), pastCap: groups.slice(cap).flat() });
+      } else {
+        const shards = ["abm", "clr", "dhn", "eio", "fjp", "gkq"].map(group => [...group].map(name));
+        expect(JSON.parse(output)).toEqual({ core: false, landing: true, shardCount: 6, shards, ...nothingOmitted });
+      }
     }
     expect(createAffectedTestsPlanner(root)(base, head, 8)).toEqual({
       core: true, shardCount: 10, shards: groups.slice(0, 8), pastCap: ["p", "q", "r"].map(name), excluded: [],
@@ -323,7 +304,7 @@ describe("affected integration tests", () => {
     expect(createAffectedTestsPlanner(root)(base, head)).toEqual(coder);
     expect(createAffectedTestsPlanner(root)(base, head, 1)).toEqual(coder);
     expect(createAffectedTestsPlanner(root)(base, head, 2)).toEqual(coder);
-    expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual(expected);
+    expect(createAffectedTestsPlanner(root)(base, head, 6).shards).toEqual([[name("b")], [name("a")], [name("c")]]);
     expect(createAffectedTestsPlanner(root)(base, head, Infinity)).toEqual({ core: false, shardCount: 3, shards: expected, ...nothingOmitted });
   });
 
