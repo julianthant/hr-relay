@@ -48,10 +48,10 @@ it("leaves out every evidence line without a value", () => {
   expect(recordEvidence(row).map(({ key }) => key)).toEqual(["Queued"]);
 });
 
-it("marks every evidence time as Pacific", () => {
+it("shows every evidence time in Pacific time without naming the zone", () => {
   const times = recordEvidence(firstRow()).map(item => item.value).filter(value => /\d\s[AP]M/u.test(value));
   expect(times.length).toBeGreaterThan(0);
-  for (const time of times) expect(time).toMatch(/[AP]M Pacific$/u);
+  for (const time of times) expect(time).toMatch(/\d\s[AP]M$/u);
 });
 
 it("offers a refresh for changed records and no action for a future day", () => {

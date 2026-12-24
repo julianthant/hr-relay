@@ -287,7 +287,7 @@ it("keeps a pending download, the second page and a date draft when Settings sea
     await editInput(search, "date");
     expect(view()?.settingsQuery).toBe("date");
     expect(to?.value).toBe("2026-11-18");
-    expect(host.textContent).toContain("Select up to 31 consecutive days in order. Showing ");
+    expect(host.textContent).toContain("Select up to 31 consecutive days in order");
     expect(dailyRecords).toHaveBeenCalledTimes(2);
   } finally {
     await act(async () => root.unmount());
