@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 import stoppedRun from "../../support/fixtures/ci/landing-integration.json" with { type: "json" };
+import { captureNode } from "../../support/helpers/owned-child.js";
 import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
@@ -47,10 +50,16 @@ it("records affected file times and merges them into inherited times only after 
   expect(publish.match(/if: \$\{\{ success\(\) && fromJSON\(needs.changes.outputs.plan\).integration \}\}/gu)).toHaveLength(4);
 });
 
-it("chooses newer retained successful Development times only for landing selection", async () => {
+function integrationLookup() {
   const changes = job(workflowSources.development, "changes");
   const script = changes.match(/id: integration-times\n[\s\S]*?script: \|\n((?: {12}[^\n]*\n)+)/u)?.[1];
   assert.ok(script);
+  return script;
+}
+
+it("chooses newer retained successful Development times only for landing selection", async () => {
+  const changes = job(workflowSources.development, "changes");
+  const script = integrationLookup();
   const setOutput = vi.fn();
   const artifacts = [9, 8, 7, 6, 5].map(id => ({ workflow_run: { id }, expired: id === 7 }));
   const listArtifactsForRepo = vi.fn().mockResolvedValue({ data: { artifacts } });
@@ -64,4 +73,31 @@ it("chooses newer retained successful Development times only for landing selecti
   expect(listWorkflowRuns).toHaveBeenCalledWith({ workflow_id: "development.yml", status: "success", per_page: 100 });
   expect(setOutput).toHaveBeenCalledExactlyOnceWith("run", "6");
   expect(changes).toContain('if [[ "$cap" == 6 && -n "${INTEGRATION_RUN:-}" ]]; then');
+});
+
+it.each(["listArtifactsForRepo", "listWorkflowRuns"] as const)("keeps the existing times when %s rejects", async request => {
+  const actions = {
+    listArtifactsForRepo: vi.fn().mockResolvedValue({ data: { artifacts: [{ workflow_run: { id: 6 }, expired: false }] } }),
+    listWorkflowRuns: vi.fn(),
+  };
+  actions[request].mockRejectedValue(new Error("unavailable"));
+  const core = { warning: vi.fn(), setOutput: vi.fn() };
+  await runInNewContext(`(async () => {${integrationLookup()}})()`, {
+    github: { rest: { actions } }, context: { repo: {}, runId: 9 }, process: { env: { FULL_RUN: "5" } }, core,
+  });
+  expect(core.warning).toHaveBeenCalledOnce();
+  expect(core.setOutput).not.toHaveBeenCalled();
+});
+
+it("retains full-check files while newer Development times take precedence", async () => {
+  const changes = job(workflowSources.development, "changes");
+  const script = changes.match(/name: Merge integration times\n[\s\S]*?node -e '([^']+)'/u)?.[1];
+  assert.ok(script);
+  const { root, write } = fixture({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
+  const full = join(root, "scripts/test/ci-durations.json");
+  const recent = join(root, "integration-times/ci-durations.json");
+  write("integration-times/ci-durations.json", JSON.stringify({ "tests/new.test.ts": 10, "tests/both.test.ts": 20 }));
+  await captureNode(["-e", script, full, recent], { env: {}, timeoutMs: 10_000 });
+  expect(JSON.parse(readFileSync(recent, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 20, "tests/new.test.ts": 10 });
+  expect(JSON.parse(readFileSync(full, "utf8"))).toEqual({ "tests/full.test.ts": 30, "tests/both.test.ts": 5 });
 });

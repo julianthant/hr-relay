@@ -144,15 +144,25 @@ jobs:
           FULL_RUN: ${{ steps.timings.outputs.run }}
         with:
           script: |
-            const { data: { artifacts } } = await github.rest.actions.listArtifactsForRepo({
+            const lookup = async request => {
+              try {
+                return (await request()).data;
+              } catch {
+                core.warning('Could not look up Development timings. Using full-check or committed times.');
+                return null;
+              }
+            };
+            const archive = await lookup(() => github.rest.actions.listArtifactsForRepo({
               ...context.repo, name: 'ci-timings', per_page: 100,
-            });
-            const retained = new Set(artifacts.filter(artifact => !artifact.expired).map(artifact => artifact.workflow_run.id));
+            }));
+            if (archive === null) return;
+            const retained = new Set(archive.artifacts.filter(artifact => !artifact.expired).map(artifact => artifact.workflow_run.id));
             if (!retained.size) return;
-            const { data: { workflow_runs } } = await github.rest.actions.listWorkflowRuns({
+            const history = await lookup(() => github.rest.actions.listWorkflowRuns({
               ...context.repo, workflow_id: 'development.yml', status: 'success', per_page: 100,
-            });
-            const latest = workflow_runs.find(run =>
+            }));
+            if (history === null) return;
+            const latest = history.workflow_runs.find(run =>
               run.id !== context.runId && run.id > Number(process.env.FULL_RUN) && retained.has(run.id));
             if (latest) core.setOutput('run', String(latest.id));
       - uses: actions/download-artifact@v8
@@ -162,6 +172,17 @@ jobs:
           run-id: ${{ steps.integration-times.outputs.run }}
           name: ci-timings
           path: ${{ runner.temp }}/integration-times/
+      - name: Merge integration times
+        if: steps.integration-times.outputs.run != ''
+        run: |
+          node -e '
+            const { readFileSync, writeFileSync } = require("node:fs");
+            const { z } = require("zod");
+            const schema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
+            const read = path => schema.parse(JSON.parse(readFileSync(path, "utf8")));
+            const [full, recent] = process.argv.slice(1);
+            writeFileSync(recent, JSON.stringify({ ...read(full), ...read(recent) }) + "\n");
+          ' scripts/test/ci-durations.json "$RUNNER_TEMP/integration-times/ci-durations.json"
       - name: Select affected integration tests
         id: affected
         env:

@@ -448,8 +448,12 @@ fail CI.
 
 Coder pushes use those full-check timings for file selection. Landing runs also look for a newer
 successful Development run among the latest 100 successful runs with a retained report in the
-latest 100 `ci-timings` artifacts. Each affected integration shard writes a compact Vitest JSON
-report. After all proofs pass, the Development gate merges those reports into the newest input
+latest 100 `ci-timings` artifacts. Development overlays those times on the full-check or committed
+map for `ci-balancing`. Files missing from the newer report keep their full-check times.
+Only landing runs use the combined map for affected file selection. If either Development lookup
+fails, the plan warns and keeps the full-check or committed map.
+Each affected integration shard writes a compact Vitest JSON report.
+After all proofs pass, the Development gate merges those reports into `ci-balancing`
 and publishes `ci-timings`. Files that did not run keep their times. Runs without affected
 integration shards publish no timing map.
 
