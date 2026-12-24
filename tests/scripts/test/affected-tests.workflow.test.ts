@@ -3,7 +3,7 @@ import { runInNewContext } from "node:vm";
 import { expect, it, vi } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
 import stoppedRun from "../../support/fixtures/ci/landing-integration.json" with { type: "json" };
-import { fixture } from "../../support/helpers/scripts/affected-tests.js";
+import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
 it("balances every file from the stopped six-job landing run", () => {

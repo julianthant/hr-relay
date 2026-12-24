@@ -5,7 +5,7 @@ import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { createAffectedTestsPlanner } from "../../../scripts/test/affected-tests.js";
-import { fixture } from "../../support/helpers/scripts/affected-tests.js";
+import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 
 const roots: string[] = [];
 const processes = "tests/support/processes";
