@@ -56,6 +56,7 @@
 .dashboard-queue-column, .dashboard-log-column { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dashboard-queue-column { container-type: inline-size; container-name: queue; }
 .dashboard-queue-column > section { flex: 1; min-height: 0; }
+.dashboard-queue-column { overflow: hidden; box-sizing: border-box; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); }
 .dashboard-log-column > section { flex: 1; min-height: 0; }
 
 .queue-filter-content { display: flex; flex: 1; min-height: 0; padding: 0; outline-offset: -3px; }
@@ -92,10 +93,11 @@
 .workflow-rail .workflow-rail-start:hover { background: var(--ds-surface-3); }
 .workflow-rail[data-collapsed] .workflow-rail .workflow-rail-start { display: none; }
 
-.queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; padding: 0 12px 0 16px; border: 1px solid var(--ui-stroke); border-radius: var(--ds-radius-lg); background: var(--ui-panel); margin-bottom: var(--ds-space-cozy); }
-.queue-header-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 600; }
-.queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 14px; }
-.queue-header-actions button > svg, .queue-header-actions button span > svg { width: 15px; height: 15px; }
+.queue-header { display: flex; flex-shrink: 0; align-items: center; gap: 8px; height: 44px; margin-top: -1px; padding: 0 12px 0 16px; }
+.queue-header-title { flex: 0 1 auto; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; font-weight: 500; }
+.queue-header-day { flex: none; color: var(--ui-muted); font-size: 12px; line-height: 16px; }
+.queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 6px; }
+.queue-header-actions button > svg, .queue-header-actions button span > svg { width: 16px; height: 16px; }
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
@@ -104,7 +106,7 @@
 .queue-options-value { display: inline-flex; margin-left: auto; align-items: center; gap: 6px; color: var(--ui-secondary); font-size: 13px; line-height: 18px; }
 .queue-options-value ~ svg { margin-left: 0; }
 .queue-options-dot { width: 6px; height: 6px; border-radius: 9999px; background: var(--ds-switch-on); }
-.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding-block: 0; }
+.queue-options-menu > .queue-options-toggle.ds-menu-item { justify-content: space-between; padding: 0 8px; }
 .queue-options-toggle .ds-menu-indicator { display: none; }
 .queue-options-switch { display: inline-flex; flex: none; }
 .queue-options-menu > .queue-options-reset.ds-menu-item { color: var(--ds-fg-link); }

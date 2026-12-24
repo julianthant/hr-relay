@@ -9,10 +9,8 @@ import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { AddWorkers } from "../../../../src/dashboard/surfaces/sessions/add-workers.js";
-import { MacSidebar, WorkflowMenu } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
+import { MacSidebar } from "../../../../src/dashboard/surfaces/shell/mac-window.js";
 import { inMacWindow, MacWindowContext, visibleFocusTarget } from "../../../../src/dashboard/surfaces/shell/mac-window-model.js";
-import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
-import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { MOCK_WORKFLOW_COMPOSITION } from "../../../support/helpers/dashboard/mock-world/workflow-composition.js";
@@ -96,12 +94,22 @@ it("hides the whole sidebar from the row and brings the bell into it", async () 
   assert.equal(document.querySelector(".window-sidebar")?.hasAttribute("data-hidden"), false);
 });
 
+it("names the workflow as plain text inside the Queue panel", async () => {
+  await openDashboard(MAC);
+  const header = document.querySelector(".dashboard-queue-column > .queue-header");
+  assert(header);
+  assert.equal(header.querySelector("h2")?.childElementCount, 0);
+  assert.equal(document.querySelector(".dashboard-queue-column > h1")?.textContent, `${header.querySelector("h2")?.textContent ?? ""} queue`);
+  assert.equal(labels(".queue-header").length, 2);
+  assert.equal(labels(".queue-header")[1], "Start run");
+});
+
 it("keeps the toggle in the sidebar header and a plain title in a browser", async () => {
   await openDashboard(BROWSER);
   assert.equal(document.querySelectorAll("[data-mac-window]").length, 0);
   assert.equal(document.querySelector(".window-controls") === null, true);
   assert.equal(document.querySelector(".window-sidebar") === null, true);
-  assert.equal(document.querySelector(".workflow-menu-trigger") === null, true);
+  assert.equal(document.querySelector(".queue-header h2")?.childElementCount, 0);
   assert.equal(labels(".workspace-rail-header")[0], "Collapse sidebar");
 });
 
@@ -207,29 +215,6 @@ describe("the hidden sidebar at the window edge", () => {
     await point("pointerover");
     assert.equal(floating(), false);
   });
-});
-
-it("opens the workflows in their groups from the name, checks the current one and marks those that wait for the operator", async () => {
-  const entry = (id: string, label: string, categoryId: string): WorkflowCatalogEntry => ({
-    id, label, categoryId, role: { kind: "standalone" }, icon: "Upload", source: "served", launch: { state: "served" },
-  });
-  const onSelect = vi.fn();
-  await render(createElement(WorkflowMenu, {
-    label: "Person Lookup", active: "person-lookup", onSelect,
-    workflows: [entry("onboarding", "Onboarding", "onboarding"), entry("separations", "Separations", "separation"), entry("person-lookup", "Person Lookup", "search")],
-    counts: [{ workflowId: WorkflowIdSchema.parse("separations"), count: 1, statusCounts: [{ status: "blocked", count: 1 }] },
-      { workflowId: WorkflowIdSchema.parse("onboarding"), count: 2, statusCounts: [{ status: "failed", count: 2 }] }],
-  }));
-  const trigger = document.querySelector(".workflow-menu-trigger");
-  assert.equal(trigger?.textContent, "Person Lookup");
-  assert.equal(trigger?.hasAttribute("title"), false);
-  await act(async () => { trigger?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
-  assert.deepEqual([...document.querySelectorAll('[data-slot="dropdown-menu-label"]')].map(heading => heading.textContent), ["Lookup", "Separations", "Onboarding"]);
-  const items = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-  assert.deepEqual(items.map(item => item.textContent), ["Person Lookup", "Separations, needs you", "Onboarding"]);
-  assert.deepEqual(items.map(item => item.getAttribute("aria-checked")), ["true", "false", "false"]);
-  await act(async () => items[1]?.click());
-  assert.equal(onSelect.mock.calls[0]?.[0], "separations");
 });
 
 it("enables Back and Forward only while the history has that step", async () => {

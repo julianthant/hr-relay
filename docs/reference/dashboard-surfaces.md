@@ -50,7 +50,7 @@ rail. The bell opens notifications in a popover anchored to it; the rail keeps t
 In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
 top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
-window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, the bell moves into the row, and `WorkflowMenu` opens the workflows from the Queue's title.
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the bell moves into the row above the Queue panel.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
@@ -220,8 +220,9 @@ served revision. An accessible person/attempt name and tooltip identify the acti
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
-There is no grouping toggle. Queue bands and the finished digest count drawn
-rows; status-filter controls, calendar and Analytics retain their run-based populations.
+There is no grouping toggle. Queue section headings count drawn
+rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
+filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record
 is identified by its review-owner run and stable record ID; child histories can serve several records.
@@ -261,8 +262,9 @@ On a failed standalone run, Retry step in Logs opens the same Rerun review as Qu
 failure shows no write attempt and both actions match the current run revision. Opening the
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
-the save waits for an answer there, Retry step stays. Once that run has ended with the save unresolved,
-Retry step is not served and the failure names the system in which to finish the record. If another
+the save waits for an answer there, eligible retries stay available. If that run ends with the save
+unresolved, the failure card, Queue and Logs header stop offering Retry, including for batch and OCR
+members already on screen. The failure names the system in which to finish the record. If another
 change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 

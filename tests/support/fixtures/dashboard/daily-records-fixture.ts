@@ -63,7 +63,7 @@ export const UNBROKEN_RECORD_NAME = `Synthetic${"Alexandrina".repeat(6)}`;
 
 export function longNameRecordsFixture(query: DailyRecordsQuery) {
   const rows = Array.from({ length: 3 }, (_, index) => ({
-    ...recordRow(query, index), attempt: 1,
+    ...recordRow(query, index), attempt: 2,
     person: { key: String(index).repeat(64), label: index === 2 ? UNBROKEN_RECORD_NAME : LONG_RECORD_NAME },
     job: { kind: "employment-record-number", number: `100000000000000${index}` },
   }));

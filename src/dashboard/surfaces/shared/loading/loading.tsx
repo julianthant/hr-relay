@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, SectionLabel, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
-import { dsBorder, dsRadius, dsSurface, dsText } from "../../../ds/theme/tokens.js";
+import { Field, ResultRow, SectionLabel, Skeleton, Table, TableScroll, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { dsText } from "../../../ds/theme/tokens.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
 
@@ -26,32 +26,24 @@ export function SettingsRowsSkeleton({ rows = 3, wide = false, presentation = "f
   })}</>;
 }
 
-function QueueBandSkeleton({ label }: { label: string }) {
-  return <div className={cn(dsText.caps, "mx-[var(--ds-space-cozy)] mt-[var(--ds-space-loose)] mb-[var(--ds-space-snug)] flex items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]")}>
-    {label}<Skeleton className="h-[var(--ds-h-xs)] w-6 rounded-full" /><span aria-hidden className="h-px flex-1 bg-[var(--ds-border-subtle)]" />
-  </div>;
+function QueueBandSkeleton() {
+  return <SkeletonText className={cn(dsText.meta, "mx-[var(--ds-space-loose)] mb-[var(--ds-space-tight)] mt-[var(--ds-space-section)] w-20 flex-none")} />;
 }
 
-function QueueCardSkeleton({ subline }: { subline: boolean }) {
-  return <div className="flex items-start gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pt-[var(--ds-space-snug)] first:pt-[var(--ds-space-cozy)]">
-    <div className={cn("flex min-w-0 flex-1 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
-      <div className="flex min-w-0 flex-col gap-[var(--ds-space-base)] px-[var(--ds-space-cozy)] pb-[var(--ds-space-cozy)] pt-[var(--ds-space-queue-top)]">
-        <div className="flex min-w-0 items-center gap-x-[var(--ds-space-base)]"><SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} /><Skeleton className="ml-auto h-[var(--ds-h-xs)] w-16" /></div>
-        {subline && <SkeletonText className={cn(dsText.meta, "w-3/4")} />}
-      </div>
-      <div className="flex items-center gap-[var(--ds-space-base)] border-t border-[color:var(--ds-border-subtle)] bg-[var(--ds-recess-bg)] px-[var(--ds-space-cozy)] py-[var(--ds-space-tight)]">
-        <div className="flex min-h-[var(--ds-h-sm)] min-w-0 flex-1 items-center gap-[var(--ds-space-base)]"><SkeletonText className={cn(dsText.meta, "w-12 flex-none")} /><SkeletonText className={cn(dsText.meta, "w-20 flex-none")} /><SkeletonText className={cn(dsText.meta, "w-24 flex-none")} /></div>
-        <Skeleton className="size-4" />
-      </div>
+function QueueRowSkeleton({ subline }: { subline: boolean }) {
+  return <div className="flex flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-loose)] py-[var(--ds-space-snug)]">
+    <div className="flex min-h-6 items-center gap-[var(--ds-space-base)]">
+      <Skeleton className="size-3.5 rounded-full" /><SkeletonText className={cn(dsText.title, "w-1/2 flex-none")} /><SkeletonText className={cn(dsText.meta, "ml-auto w-12 flex-none")} />
     </div>
+    {subline && <SkeletonText className={cn(dsText.meta, "ml-6 w-3/5")} />}
   </div>;
 }
 
 export function QueueSkeleton() {
-  return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
+  return <section aria-label="Queue" className="flex min-h-0 flex-col overflow-hidden">
     <LoadingRegion label="Loading queue" className="min-h-0 flex-1 overflow-hidden pb-3">
-      <QueueBandSkeleton label="Needs you" /><QueueCardSkeleton subline /><QueueCardSkeleton subline={false} />
-      <QueueBandSkeleton label="Active" /><QueueCardSkeleton subline /><QueueCardSkeleton subline={false} />
+      <QueueBandSkeleton /><QueueRowSkeleton subline /><QueueRowSkeleton subline />
+      <QueueBandSkeleton /><QueueRowSkeleton subline /><QueueRowSkeleton subline={false} />
     </LoadingRegion>
   </section>;
 }
@@ -84,6 +76,17 @@ export function RunPanelSkeleton() {
   </section>;
 }
 
+function MappingTableSkeleton() {
+  return <TableScroll><Table label="Column mapping loading" on="page">
+    <THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
+    <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}>
+      <TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
+      <TD className="align-top"><Skeleton className="h-9 w-full" /></TD>
+      <TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
+    </TR>)}</TBody>
+  </Table></TableScroll>;
+}
+
 export function IntakeSkeleton() {
   return <LoadingRegion label="Loading intake session" className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
     <section className="flex flex-col gap-[var(--ds-space-base)]"><SectionLabel>Source file</SectionLabel>
@@ -91,9 +94,7 @@ export function IntakeSkeleton() {
       <Field label="Header row" description={<SkeletonText className="w-60" />} className="w-[var(--ds-w-side-panel)] max-w-full"><Skeleton className="h-9" /></Field>
     </section>
     <div className="flex min-h-11 items-center gap-6 border-b border-ui-stroke">{["Mapping", "Review", "Manifest", "Rerun diff"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div aria-hidden className="overflow-x-auto"><Table label="Column mapping loading"><THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
-      <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}><TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD><TD className="align-top"><Skeleton className="h-9 w-full" /></TD><TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD></TR>)}</TBody>
-    </Table></div>
+    <div aria-hidden><MappingTableSkeleton /></div>
   </LoadingRegion>;
 }
 

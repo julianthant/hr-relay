@@ -146,7 +146,7 @@ function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
   const skippedRows = rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
   return <section aria-label="Skipped spreadsheet rows" className="launch-section">
     <p role="status">{`${skipped} skipped`}</p>
-    <Table label="Skipped spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+    <Table label="Skipped spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
       <TD>{choice.sourceLabel}</TD>
       <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
   </section>;

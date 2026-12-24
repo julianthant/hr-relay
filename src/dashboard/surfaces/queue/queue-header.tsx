@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
-import { ArrowDownUp, CalendarDays, ListFilter, Plus, Settings2 } from "lucide-react";
+import { ArrowDownUp, CalendarDays, ListFilter, Plus } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -20,19 +20,23 @@ function calendarDay(day: string, today: string) {
   try { return parseDate(day); } catch { return parseDate(today); }
 }
 
+function dayLabel(day: string, today: string): string {
+  if (day === today) return "Today";
+  return /^\d{4}-\d{2}-\d{2}$/u.test(day) ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : day;
+}
+
 function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
   return <Tooltip side="bottom" content="Options">
     <DropdownMenuTrigger asChild>
-      <IconButton variant="ghost" size="sm" className="queue-options-trigger" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
-        icon={<span className="relative inline-flex"><Settings2 aria-hidden strokeWidth={1.75} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
+      <IconButton variant="ghost" size="sm" label={changed > 0 ? `Options, ${String(changed)} changed` : "Options"} title=""
+        icon={<span className="relative inline-flex"><ListFilter aria-hidden strokeWidth={1.5} />{changed > 0 && <span aria-hidden className="queue-options-badge">{changed}</span>}</span>} />
     </DropdownMenuTrigger>
   </Tooltip>;
 }
 
 function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; onDay: (day: string) => void }>) {
-  const dayLabel = day === today ? "Today" : /^\d{4}-\d{2}-\d{2}$/u.test(day) ? formatMonthDay(`${day}T00:00:00Z`, "UTC", "short") : day;
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel(day, today)}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Pick a date" className="queue-date-menu">
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
@@ -89,15 +93,16 @@ export type QueueHeaderOptions = Readonly<{
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, titleMenu, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
-  title: string; titleMenu?: ReactNode; startId: string; onStartRun: () => void; dayMark?: ReactNode;
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+  title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
   const order = sort === "attention" ? grouped : sort;
   const changed = nonDefaultOptionCount({ day, today, sort, order, active });
   const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
   return <header aria-label="Queue header" className="queue-header">
-    <h2 className="queue-header-title" title={titleMenu === undefined ? title : undefined}>{titleMenu ?? title}</h2>
+    <Tooltip content={title} whenCut variant="wrap"><h2 className="queue-header-title">{title}</h2></Tooltip>
+    {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
     <div className="queue-header-actions">
       {dayMark}
       <DropdownMenu>
@@ -113,7 +118,7 @@ export function QueueHeader({ title, titleMenu, startId, onStartRun, dayMark, da
         </DropdownMenuContent>
       </DropdownMenu>
       <Tooltip side="bottom" content="Start run">
-        <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.75} />} />
+        <IconButton id={startId} variant="ghost" size="sm" label="Start run" title="" onClick={onStartRun} icon={<Plus aria-hidden strokeWidth={1.5} />} />
       </Tooltip>
     </div>
   </header>;
