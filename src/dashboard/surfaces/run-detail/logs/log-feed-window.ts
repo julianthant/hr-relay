@@ -37,3 +37,12 @@ export function holdPlace(root: HTMLElement): () => void {
     if (moved) root.scrollTop += moved;
   };
 }
+
+export function placeViewport(root: HTMLElement, target: Element): void {
+  root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(root).paddingTop || "0");
+}
+
+export function centreViewport(root: HTMLElement, target: Element): void {
+  const box = target.getBoundingClientRect();
+  root.scrollTop += box.top - root.getBoundingClientRect().top - (root.clientHeight - box.height) / 2;
+}

@@ -63,31 +63,31 @@ function matchStarts(text: string, needle: string): number[] {
   return starts;
 }
 
-export function matchRanges(container: Element, query: string): Range[];
-export function matchRanges(container: Element, query: string, undrawn: (gap: HTMLElement) => number): (Range | HTMLElement)[];
-export function matchRanges(container: Element, query: string, undrawn?: (gap: HTMLElement) => number): (Range | HTMLElement)[] {
+function textRanges(node: Node, needle: string): Range[] {
+  const source = node.textContent ?? "";
+  const text = source.toLowerCase();
+  const starts = matchStarts(text, needle);
+  if (starts.length === 0) return [];
+  const spans = text.length === source.length ? undefined : lowercaseSourceSpans(source);
+  return starts.map(at => {
+    const end = at + needle.length;
+    const range = new Range();
+    range.setStart(node, spans === undefined ? at : spans[at].start);
+    range.setEnd(node, spans === undefined ? end : spans[end - 1].end);
+    return range;
+  });
+}
+
+const isGap = (node: Node): node is HTMLElement => node instanceof HTMLElement && node.dataset.logBlock !== undefined && node.firstChild === null;
+
+export function matchRanges<Undrawn = never>(container: Element, query: string, undrawn: (gap: HTMLElement) => readonly Undrawn[] = () => []): (Range | Undrawn)[] {
   const needle = query.trim().toLowerCase();
-  const ranges: (Range | HTMLElement)[] = [];
+  const ranges: (Range | Undrawn)[] = [];
   if (!needle) return ranges;
   const walker = container.ownerDocument.createTreeWalker(container, SHOW_ELEMENT_AND_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (node instanceof HTMLElement) {
-      if (node.dataset.logBlock !== undefined && node.firstChild === null) ranges.push(...Array.from({ length: undrawn?.(node) ?? 0 }, () => node));
-      continue;
-    }
-    if (node.nodeType !== TEXT_NODE || node.parentElement?.closest(UNSEARCHED)) continue;
-    const source = node.textContent ?? "";
-    const text = source.toLowerCase();
-    const starts = matchStarts(text, needle);
-    if (starts.length === 0) continue;
-    const spans = text.length === source.length ? undefined : lowercaseSourceSpans(source);
-    for (const at of starts) {
-      const end = at + needle.length;
-      const range = container.ownerDocument.createRange();
-      range.setStart(node, spans === undefined ? at : spans[at].start);
-      range.setEnd(node, spans === undefined ? end : spans[end - 1].end);
-      ranges.push(range);
-    }
+    if (isGap(node)) ranges.push(...undrawn(node));
+    else if (node.nodeType === TEXT_NODE && !node.parentElement?.closest(UNSEARCHED)) ranges.push(...textRanges(node, needle));
   }
   return ranges;
 }

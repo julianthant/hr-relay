@@ -69,7 +69,7 @@ function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: LogDecisio
   }
 }
 
-export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: {
+const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: {
   entry: LogEntry;
   timeInStep: boolean;
   onDecision?: LogDecisionHandler;
@@ -106,7 +106,9 @@ function stepBlock(step: LogStep, block: number, near: boolean, feed: StepFeed) 
   const start = block * BLOCK_ENTRIES;
   const entries = step.entries.slice(start, start + BLOCK_ENTRIES), { id } = entries[0];
   const drawn = near || alwaysDrawn(entries);
-  return <div key={block} data-log-block={id} className="flex min-w-0 flex-col gap-3" style={drawn ? undefined : { height: feed.heights.get(id) ?? gapHeight(entries) }}>
+  const gap = drawn ? undefined : { role: "group", "aria-label": `Entries ${start + 1} to ${start + entries.length} of ${step.entries.length}`,
+    style: { height: feed.heights.get(id) ?? gapHeight(entries) } };
+  return <div key={block} data-log-block={id} className="flex min-w-0 flex-col gap-3" {...gap}>
     {drawn && entries.map((entry, index) => stepEntry(step, entry, start + index === 0, feed))}
   </div>;
 }

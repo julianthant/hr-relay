@@ -3,7 +3,7 @@ import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
-import { blockCells, blocksInReach, EVERY_BLOCK, holdPlace, keepHeights, NO_BLOCK, type Near } from "./log-feed-window.js";
+import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, holdPlace, keepHeights, NO_BLOCK, placeViewport, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
 const AT_END_SLACK = 48;
@@ -17,10 +17,6 @@ type ScrollRefs = readonly [
   place: (put: () => void) => void,
 ];
 type LogReach = "every" | "near" | "listed";
-
-function placeViewport(root: HTMLElement, target: Element): void {
-  root.scrollTop += target.getBoundingClientRect().top - root.getBoundingClientRect().top - Number.parseFloat(getComputedStyle(root).paddingTop || "0");
-}
 
 function cancelJump(jumpFrame: RefObject<number | undefined>): void {
   if (jumpFrame.current !== undefined) cancelAnimationFrame(jumpFrame.current);
@@ -59,7 +55,7 @@ function startJump([scroller, list, headings, entryTargets, jumpFrame, place]: S
     const root = scroller.current;
     const cell = root === null || target !== undefined || frames === 0 ? undefined : blockCells(root).find(block => block.dataset.logBlock === blockId);
     if (root !== null && cell !== undefined) {
-      place(() => placeViewport(root, cell));
+      flushSync(() => place(() => placeViewport(root, cell)));
       land(frames - 1);
       return;
     }
@@ -131,9 +127,25 @@ function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogRea
   return { near, heights, look, lookAgain };
 }
 
+function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: () => void) {
+  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+  const attachScroller = useCallback((node: HTMLDivElement | null) => {
+    scroller.current = node;
+    setViewport(node);
+    if (node === null) return undefined;
+    const observer = new ResizeObserver(resized);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      scroller.current = null;
+      setViewport(null);
+    };
+  }, [scroller, resized]);
+  return { viewport, attachScroller };
+}
+
 export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initialStepId: string | undefined | null) {
   const scroller = useRef<HTMLDivElement | null>(null);
-  const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const list = useRef<VirtuosoHandle>(null);
   const headings = useRef(new Map<string, HTMLHeadingElement>());
@@ -146,27 +158,14 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initia
     look(put);
   };
   const refs: ScrollRefs = [scroller, list, headings, entryTargets, jumpFrame, place];
-  const attachScroller = useCallback((node: HTMLDivElement | null) => {
-    scroller.current = node;
-    setViewport(node);
-    if (node === null) return undefined;
-    const observer = new ResizeObserver(lookAgain);
-    observer.observe(node);
-    return () => {
-      observer.disconnect();
-      scroller.current = null;
-      setViewport(null);
-    };
-  }, [lookAgain]);
+  const { viewport, attachScroller } = useScrollerNode(scroller, lookAgain);
   const opening = useInitialStepScroll(refs, visual, initialStepId, reach === "listed");
   useEffect(() => () => cancelJump(jumpFrame), []);
   const reveal = (find: () => Element | null | undefined) => {
     cancelJump(jumpFrame);
     place(() => {
-      const view = scroller.current, match = find();
-      if (!view || !match) return;
-      const box = match.getBoundingClientRect();
-      view.scrollTop += box.top - view.getBoundingClientRect().top - (view.clientHeight - box.height) / 2;
+      const root = scroller.current, match = find();
+      if (root && match) centreViewport(root, match);
     });
   };
   const goLatest = () => {

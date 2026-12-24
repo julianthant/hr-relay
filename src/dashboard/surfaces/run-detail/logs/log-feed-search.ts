@@ -32,9 +32,9 @@ function searchLog(root: HTMLElement | null, needle: string, served: ServedSearc
   const indexed = new Set(served?.result?.indexedNoteIds), matched = new Set(served?.result?.matchedNoteIds);
   const hidden = (id: string) => indexed.has(id) && !matched.has(id);
   const blocks = blocksByFirstEntry(steps), text = needle.toLowerCase();
-  return matchRanges(root, needle, gap => {
+  return matchRanges<Match>(root, needle, gap => {
     const block = blocks.get(gap.dataset.logBlock);
-    return block === undefined ? 0 : undrawnMatches(...block, text, hidden);
+    return block === undefined ? [] : Array.from({ length: undrawnMatches(...block, text, hidden) }, () => gap);
   }).filter(match => {
     const id = match instanceof Range ? elementOf(match)?.closest<HTMLElement>("[data-log-note-message]")?.dataset.logNoteMessage : undefined;
     return id === undefined || !hidden(id);
