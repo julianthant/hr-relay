@@ -78,8 +78,8 @@ function inboxNotice(served: InboxRows, enabled: boolean, notices: readonly (str
   return [pending, enabled ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
 }
 
-function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, shown: Parameters<typeof inboxProjection>[2]): NotificationsState {
-  if (rows !== undefined) return inboxProjection(rows, authority.now(), shown).state;
+function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, { groups, modes }: InboxGroups, gone?: ReadonlySet<string>): NotificationsState {
+  if (rows !== undefined) return inboxProjection(groups, authority.now(), { gone, modes }).state;
   return authority.dayState.day.state === "failed" || list?.unavailable === true ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
 }
 
@@ -88,11 +88,20 @@ type DayView = DashboardCommandBinding["authority"]["dayState"]["day"];
 function useRunModes(day: DayView): RunModes {
   const held = useRef<{ modes: RunModes; day?: Extract<DayView, { state: "loaded" }>["value"] }>({ modes: new Map() });
   if (day.state === "loaded" && held.current.day !== day.value) {
-    const seen = day.value.queueSurfaces.map(run => [run.runId, run.dryRun ? "dry-run" : "live"] as const);
-    held.current = { day: day.value, modes: new Map([...held.current.modes, ...seen]) };
+    const { modes } = held.current;
+    const changed = day.value.queueSurfaces.map(run => [run.runId, run.dryRun ? "dry-run" : "live"] as const).filter(([run, mode]) => modes.get(run) !== mode);
+    held.current = { day: day.value, modes: changed.length === 0 ? modes : new Map([...modes, ...changed]) };
   }
   return held.current.modes;
 }
+
+function useInboxGroups(rows: readonly NotificationWire[] | undefined, cleared: ClearedRows | undefined, day: DayView) {
+  const modes = useRunModes(day);
+  const groups = useMemo(() => foldRows(shownRows(rows ?? NO_UPSERTS, cleared), modes), [rows, cleared, modes]);
+  return { groups, modes };
+}
+
+type InboxGroups = ReturnType<typeof useInboxGroups>;
 
 function useArrivals(request: InboxRequest, live: InboxSession["live"], subscribePublications: DashboardCommandBinding["authority"]["dayState"]["subscribePublications"]) {
   const listeners = useRef(new Set<(arrival: InboxArrival) => void>());
@@ -127,18 +136,18 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [commandNotice, updateCommandNotice] = useRequestState<string>(request);
   const [gone, updateGone] = useRequestState<ReadonlySet<string>>(request);
   const [cleared, updateCleared] = useRequestState<ClearedRows>(request);
-  const modes = useRunModes(dayState.day);
+  const grouped = useInboxGroups(served.rows, cleared, dayState.day);
   const usable = inboxUsable(served, enabled), clearsNow = usable && scope.readOnlyReason === undefined && inboxCurrent(served, dayState);
   const state: InboxLive = { request, binding, usable, clearsNow, rows: served.rows, cleared };
   const live = useRef(state);
   live.current = state;
 
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
-  const session: InboxSession = { request, live, modes, groups: foldRows(shownRows(served.rows ?? [], cleared), modes), refresh: () => dayState.refresh(),
+  const session: InboxSession = { request, live, ...grouped, refresh: () => dayState.refresh(),
     notify: text => updateCommandNotice(() => text), overlay: served.overlay, setCleared: next => updateCleared(() => next),
     markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) };
   return {
-    state: inboxState(served, binding, { gone, cleared, modes }),
+    state: inboxState(served, binding, grouped, gone),
     notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]),
     canAct: () => usable,
     canClear: () => clearsNow,

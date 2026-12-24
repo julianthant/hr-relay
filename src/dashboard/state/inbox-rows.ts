@@ -60,11 +60,13 @@ export function notificationTargetMatches(row: NotificationWire, target: Notific
   return row.kind === "notification" && runTargetMatches(row.link, target);
 }
 
+const FAILURE_TEXTS: ReadonlySet<string> = new Set(Object.values(ERROR_CATALOG).map(entry => shortFailureText(entry.text)));
+
 function notificationDetail(row: ListedRow): string | undefined {
   if (row.kind === "command") return row.summary;
   const source = row.sourceEvent;
   if (row.summary !== undefined && (source?.state === "available" ? source.kind === "run-failed"
-    : row.trigger === "failed" && Object.values(ERROR_CATALOG).some(entry => shortFailureText(entry.text) === row.summary))) return row.summary;
+    : row.trigger === "failed" && FAILURE_TEXTS.has(row.summary))) return row.summary;
   return storageNoticeDetail(row.context) ?? notificationPolicy(row)?.detail;
 }
 
@@ -160,11 +162,11 @@ const clearedRow = (row: NotificationWire, cleared: ReadonlyMap<string, number>)
 export const shownRows = (rows: readonly NotificationWire[], cleared: ReadonlyMap<string, number> = new Map()) => rows.filter(row => !clearedRow(row, cleared));
 
 export function inboxProjection(
-  rows: readonly NotificationWire[],
+  groups: ReturnType<typeof foldRows>,
   nowIso: string,
-  { gone, cleared, modes }: Readonly<{ gone?: ReadonlySet<string> | undefined; cleared?: ReadonlyMap<string, number> | undefined; modes?: RunModes }> = {},
+  { gone, modes }: Readonly<{ gone?: ReadonlySet<string> | undefined; modes?: RunModes }> = {},
 ): { state: NotificationsState; needsYou: number } {
-  const items = foldRows(shownRows(rows, cleared), modes).map((group): NotificationItem => {
+  const items = groups.map((group): NotificationItem => {
     const shown = notificationItem(group[0], nowIso, modes);
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);
     return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone?.has(row.notificationId)) ? { gone: true } : {}),

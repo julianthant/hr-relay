@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, describe, it } from "vitest";
 import { buildExplainRunView, renderExplainRun } from "../../../src/backend/runs/explain/explain-run.js";
 import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
-import { inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
+import { foldRows, inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { FailureRecordSchema, projectFailureForOperator } from "../../../src/models/trust/failure.js";
@@ -139,7 +139,7 @@ describe("operator failure text", () => {
       sourceEvent: { state: "available", kind: "run-failed" },
       link: { kind: "failure", runId: failure.runId, failureId: failure.failureId },
     });
-    const inbox = inboxProjection([wire], "2026-08-03T17:20:00.000Z");
+    const inbox = inboxProjection(foldRows([wire]), "2026-08-03T17:20:00.000Z");
     assert.equal(inbox.state.state, "ready");
     if (inbox.state.state !== "ready") throw new Error("inbox unavailable");
     assert.equal(inbox.state.items[0]?.detail, CATALOG);

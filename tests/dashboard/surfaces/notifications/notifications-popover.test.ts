@@ -4,7 +4,7 @@ import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { inboxProjection } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
+import { foldRows, inboxProjection } from "../../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { NotificationsPopover } from "../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
 import { useNotificationRailModel } from "../../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import { withCommandNotices, type NotificationItem, type NotificationsState } from "../../../../src/dashboard/surfaces/notifications/notifications-view-model.js";
@@ -198,7 +198,7 @@ it("shows history without Erase or bell count even when it matches a native noti
   const archivedId = "00000000-0000-4000-8000-000000000103";
   const archived = NotificationWireSchema.parse({ ...base, notificationId: archivedId, state: "read", readState: "read",
     occurredAt: now, readOnlyHistory: true });
-  const view = await draw(inboxProjection([archived, local], now).state);
+  const view = await draw(inboxProjection(foldRows([archived, local]), now).state);
   assert(view.host.querySelector('button[aria-label="Notifications, 1 unread"]'));
   assert.deepEqual(view.groups(), [["Needs you", [localId]], ["History", [archivedId]]]);
   assert.ok(view.row(1).querySelector(".notice-action") === null);
