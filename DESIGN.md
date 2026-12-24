@@ -150,7 +150,8 @@ Inside a dark dialog or menu the same names move one step up, so a field stays v
   `text-heading` 14px, `text-section` 16px, `text-page` 20px, `text-workflow` 27px.
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
   and no uppercase. `dsText.caps` is its alias.
-- `dsText.pageTitle` is every page title: the 20px display size at regular weight.
+- `dsText.pageTitle` is a page title: the 20px display size at regular weight. The Settings pages draw their title
+  at 28px (`--ds-settings-title`), the only text at that size.
 - `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
   Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word in `ds/theme/relay-title.woff2`. Its licence
   ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.

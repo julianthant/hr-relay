@@ -258,7 +258,7 @@ const PERMISSION = {
 } satisfies Record<"off" | "on", Story>;
 
 const CREDENTIAL_RECOVERY = {
-  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable."' } }),
+  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Could not load credentials"' } }),
 } satisfies Record<"read-failed", Story>;
 
 export const SETTINGS_STORIES = defineSurface("settings", {

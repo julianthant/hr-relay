@@ -17,7 +17,7 @@
 .log-capture-group--browsers .log-capture-viewport { height: 96px; }
 .log-capture-group--browsers .log-capture-header > span:last-child { display: none; }
 .log-capture-group--browsers figcaption { padding: 8px; font-size: var(--text-body); }
-.log-image-error { display: flex; min-height: 112px; width: 100%; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 12px; font-size: var(--text-body); color: var(--ui-danger); }
+.log-image-error { display: flex; min-height: 112px; width: 100%; align-items: center; justify-content: center; flex-wrap: wrap; gap: 8px; padding: 12px; font-size: var(--text-body); color: var(--ui-primary); }
 .log-image-error span { max-width: 360px; }
 .log-viewer-dialog { height: auto; max-height: calc(100vh - 48px); background: var(--ui-panel); }
 .log-viewer { display: grid; grid-template-columns: 184px minmax(0, 1fr); min-height: 0; flex: 1; }

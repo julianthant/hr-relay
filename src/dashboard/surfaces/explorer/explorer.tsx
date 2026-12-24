@@ -28,7 +28,7 @@ function ExplorerDefinition({ id, read, onWorkflow }: { id: string; read: Explor
       sentence="Could not refresh the workflow definition"
       action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />}
     {spec !== undefined ? <ExplorerSpecView key={id} spec={spec} onWorkflow={onWorkflow} blocked={reading || refused} />
-      : state.state === "unavailable" ? <EmptyState className="min-h-[calc(100vh-14rem)]" icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={state.reason} />
+      : state.state === "unavailable" ? <EmptyState className="min-h-[calc(100vh-14rem)]" icon={<TriangleAlert aria-hidden />} title={state.title} />
       : refused && !focus.joining ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load the workflow definition"
         action={{ label: "Retry", ref: focus.action, onClick: focus.run }} />
       : <LoadingRegion label="Loading workflow definition">{null}</LoadingRegion>}

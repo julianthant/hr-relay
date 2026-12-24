@@ -128,13 +128,13 @@ async function mountSettingsPage(client: DashboardClient, section: string, optio
 }
 
 function button(name: string): HTMLButtonElement {
-  const found = [...(host?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent === name);
+  const found = [...(host?.querySelectorAll("button") ?? [])].find((candidate) => candidate.textContent === name || candidate.getAttribute("aria-label") === name);
   if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} button`);
   return found;
 }
 
 function overlayButton(name: string): HTMLButtonElement {
-  const found = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === name);
+  const found = [...document.querySelectorAll("button")].find((candidate) => candidate.textContent === name || candidate.getAttribute("aria-label") === name);
   if (!(found instanceof HTMLButtonElement)) throw new Error(`missing ${name} overlay button`);
   return found;
 }

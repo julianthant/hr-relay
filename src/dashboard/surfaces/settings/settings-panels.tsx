@@ -168,7 +168,7 @@ function AccountSection({ page, editor, saveProblem, requestExit }: {
   }) } : accountPage;
   return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)}
     ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
-    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
+    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice form="row" sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
     deleteAccount={<DeleteAccountControl key={deleteAccount?.owner} presentation={deleteAccount?.presentation ?? { state: "unavailable" }} />} />;
 }
 

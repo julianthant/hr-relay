@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 import {
   ToastIcon as BaseToastIcon, Toast as BaseToast, ToastContent as BaseToastContent,
@@ -46,12 +46,26 @@ export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "ton
   return <div role={tone === "danger" ? "alert" : "status"}>{title}</div>;
 }
 
+function ToastName({ name }: { name: string }) {
+  const [kept, setKept] = useState(name.length);
+  const cut = useCallback((node: HTMLSpanElement | null) => {
+    const text = node?.firstChild;
+    if (!node || !text || node.scrollWidth <= node.clientWidth) return;
+    const room = node.clientWidth - Number.parseFloat(getComputedStyle(node).fontSize), range = document.createRange();
+    range.selectNodeContents(node);
+    let end = name.length;
+    while (end > 1 && range.getBoundingClientRect().width > room) range.setEnd(text, --end);
+    setKept(end);
+  }, [name]);
+  return <span ref={cut} className="min-w-0 overflow-hidden text-ellipsis">{kept < name.length ? `${name.slice(0, kept).trimEnd()}…` : name}</span>;
+}
+
 function ToastSentence({ title, name }: Pick<DsToast, "title" | "name">) {
   const line = toastLine(title, name);
   if (line === undefined) return <BaseToastTitle className="truncate">{title}</BaseToastTitle>;
   return <BaseToastTitle aria-label={title} className="flex overflow-hidden whitespace-pre">
     <span className="shrink-0">{line.before}</span>
-    <span className="min-w-0 overflow-hidden text-ellipsis">{line.shrinks}</span>
+    <ToastName key={line.shrinks} name={line.shrinks} />
     <span className="shrink-0">{line.after}</span>
   </BaseToastTitle>;
 }

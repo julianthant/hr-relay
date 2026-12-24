@@ -143,7 +143,7 @@ describe("independent protected Settings surface", () => {
     const h = await setup(); const document = h.authority.read();
     document.protectedSettings = { state: "unknown", rows: document.protectedSettings.rows, reason: "credential-store-unavailable" };
     h.ports.read = () => document; await settingsAction(() => h.controller().reload());
-    assert.match(h.host.textContent ?? "", /Credentials unavailable/u);
+    assert.match(h.host.textContent ?? "", /Could not load credentials/u);
     assert.ok([...h.host.querySelectorAll<HTMLInputElement>("input")].every(input => input.disabled));
     assert.doesNotMatch(h.host.textContent ?? "", /Missing/u);
   });

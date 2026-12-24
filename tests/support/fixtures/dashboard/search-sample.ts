@@ -17,7 +17,8 @@ export function buildWorkspaceSearchData(input: {
     counts: {},
     unavailable,
     results: unavailable ? [] : [
-      ...rows.map(row => ({ id: String(row.runId), publicId: runDisplayId(row.runId, row.traceId), subject: row.title, workflow: workflowLabel(row.workflowId), day, state: statusAccessibleName(dsStatusOf(row.status)), status: dsStatusOf(row.status),
+      ...rows.map(row => ({ id: String(row.runId), publicId: runDisplayId(row.runId, row.traceId), subject: row.title, workflow: workflowLabel(row.workflowId), day,
+        state: statusAccessibleName(dsStatusOf(row.status)), status: dsStatusOf(row.status),
         destination: { kind: "run" as const, runId: row.runId, day } })),
     ],
   };
