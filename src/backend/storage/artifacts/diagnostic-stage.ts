@@ -151,28 +151,37 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
       assertDiagnosticStage(admission, captured);
       const finalPath = join(root, `${digest}.artifact`);
       let result = ref;
-      try { linkSync(path, finalPath); published = true; }
+      try {
+        linkSync(path, finalPath);
+      }
       catch (error) {
         if (!(error instanceof Error && "code" in error && error.code === "EEXIST")) throw error;
         const winner = inspectStoredFile(admission, finalPath, digest);
         assertMatchingMediaType(winner, metadata);
         result = winner.ref;
-        published = true;
       }
-      options.injectFault?.("published");
-      syncArtifactDirectory(root);
-      options.injectFault?.("directory-synced");
-      return result;
+      published = true;
+      try {
+        options.injectFault?.("published");
+        syncArtifactDirectory(root);
+        options.injectFault?.("directory-synced");
+        return result;
+      } catch (error) {
+        finish();
+        throw error;
+      }
     },
+    release: finish,
     dispose() {
       if (disposed) return;
-      admission.assertLive();
-      const current = inspectOwnedStoredFile(path, digest);
-      if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) throw new Error("diagnostic-stage-custody-changed");
-      unlinkSync(path);
-      syncArtifactDirectory(root);
-      disposed = true;
-      finish();
+      try {
+        admission.assertLive();
+        const current = inspectOwnedStoredFile(path, digest);
+        if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) throw new Error("diagnostic-stage-custody-changed");
+        unlinkSync(path);
+        syncArtifactDirectory(root);
+        disposed = true;
+      } finally { finish(); }
     },
   });
 }
