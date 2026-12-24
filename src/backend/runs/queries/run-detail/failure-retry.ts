@@ -16,8 +16,9 @@ import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
   & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
 
-export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord): EarlierSave | undefined {
-  const { canonical } = deps;
+type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
+
+export function earlierSaveOf(canonical: SaveReader | undefined, failure: FailureRecord): EarlierSave | undefined {
   const { earlierWriteIntentId } = failure;
   if (canonical === undefined || earlierWriteIntentId === undefined) return undefined;
   const sentence = operatorFailureSentence(failure.code);
@@ -33,6 +34,16 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
       ? { sentence, state: "ended", system: savedRecordSystem(save.taskId), run }
       : { sentence, state: "waiting", run };
   });
+}
+
+export function earlierSaveBlocksRetry(earlier: EarlierSave | undefined): boolean {
+  return earlier?.state === "ended";
+}
+
+export function memberEarlierSave(canonical: SaveReader, { lifecycle }: RunRecord): EarlierSave | undefined {
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return undefined;
+  const failure = canonical.database.authority.failures.get(lifecycle.failureId);
+  return failure === undefined ? undefined : earlierSaveOf(canonical, failure);
 }
 
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
