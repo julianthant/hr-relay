@@ -1,12 +1,10 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
-import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
-import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
+import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
-import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
+import { accountDeletionControl } from "./account-deletion-model.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { accountPageOf, dashboardScreen, onboardingStep, type DashboardSession } from "./dashboard-session-model.js";
 import { deletionNoticeText } from "./deletion-notice-model.js";
@@ -48,28 +46,6 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
   );
 }
 
-function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
-  if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
-  if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
-  if (accountDeletion.recorded === true) {
-    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay tries to finish the deletion at the next start. ${REOPEN_RELAY}` }} />;
-  }
-  if (accountDeletion.recorded === "unknown") {
-    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
-  }
-  if (accountDeletion.state === "refused" && accountDeletion.unreadableWriteRunId !== undefined) {
-    return <DeleteAccountControl presentation={{ state: "refused", message: unreadableSaveMessage("delete your account", accountDeletion.unreadableWriteRunId) }} />;
-  }
-  const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
-  const complete = restart || accountDeletion.state === "refused" && accountDeletion.code === "PROFILE_DELETION_SAVE_UNRESOLVED";
-  const message = accountDeletion.state === "refused"
-    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? `Account not deleted. ${REOPEN_RELAY}` : operatorFailureSentence(accountDeletion.code)
-    : accountDeletion.reason === "pending" ? "Data erasure is still pending."
-      : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
-        : "Relay could not confirm data erasure.";
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: complete ? message : `${message} Reload Relay to check the workspace.` }} />;
-}
-
 function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {
   const [failed, setFailed] = useState(false);
   if (active?.deletionNotice === undefined) return null;
@@ -84,9 +60,8 @@ function DeletionNotice({ session: { active, client, publicProfile } }: { sessio
 }
 
 function profileOf(session: DashboardSession, onErased: () => void, ownsAccountRoute: () => boolean): WorkspaceInput["profile"] {
-  const { active, publicProfile, target } = session;
-  return { target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
-    deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
+  return { target: session.target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
+    deleteAccount: accountDeletionControl(session, onErased) };
 }
 
 function keepRunForDuo(session: DashboardSession, route: DashboardScreenProps["navigation"]["route"]): boolean {
