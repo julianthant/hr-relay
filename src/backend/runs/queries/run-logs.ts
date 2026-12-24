@@ -16,12 +16,11 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 import { dryRunPreviewForLogs } from "./run-logs-dry-run.js";
 import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches, type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
 
-import { logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
+import { LOGS_PAGE_SIZE, logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
 import { logRowOf, observationRowOf, observedFieldsForLogs, unreadReadFields, type ObservedOperatorField } from "./run-log-rows.js";
 export { createRunNoteScanCache, type RunNoteScanCache } from "./run-log-snapshots.js";
 export { projectObservedOperatorFields } from "./run-log-rows.js";
 
-const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
 type RunAtRestNote = Readonly<{
   runId: string;
@@ -259,6 +258,8 @@ export function buildRunLogsWhole(
 
 type Snapshot = ReturnType<RunNoteScanCache["resume"]>;
 const snapshotFields = new WeakMap<Snapshot, {
+  version: number;
+  eventCount: number | undefined;
   unread: ReturnType<typeof unreadReadFields>;
   dryRunPreview: ReturnType<typeof dryRunPreviewForLogs>;
 }>();
@@ -272,8 +273,9 @@ function logsPage(
   const all = snapshot.entries;
   const { dryRun } = authority.envelope;
   let fields = snapshotFields.get(snapshot);
-  if (fields === undefined) {
-    fields = { unread: unreadReadFields(deps, authority, all), dryRunPreview: dryRun ? dryRunPreviewForLogs(deps, authority, row) : undefined };
+  if (fields === undefined || fields.version !== authority.version || fields.eventCount !== row?.eventCount) {
+    fields = { version: authority.version, eventCount: row?.eventCount,
+      unread: unreadReadFields(deps, authority, all), dryRunPreview: dryRun ? dryRunPreviewForLogs(deps, authority, row) : undefined };
     snapshotFields.set(snapshot, fields);
   }
   const { unread, dryRunPreview } = fields;

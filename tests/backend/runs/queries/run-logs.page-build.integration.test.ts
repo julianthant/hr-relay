@@ -25,12 +25,13 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   assert.ok(run);
   const at = w.clock.now().toISOString();
   const { runId, traceId } = run.envelope;
-  for (const status of statuses) {
+  function emit(status: string) {
     w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt: 1, traceId,
       spanPath: `${traceId}/active-status#1`, nodeId: "active-status", taskId: TASK_ID,
       points: [{ direction: "read", field: "record", values: [{ key: "record", state: "allowed", classification: "safe-diagnostic",
         transform: "allow", value: { status, internalKey: "undeclared value" } }] }] });
   }
+  statuses.forEach(emit);
   w.projection.ingestFromTimeline();
   let projections = 0;
   const statusField = {
@@ -44,7 +45,7 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   const depsWith = (step: string) => ({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule)
       .map(origin => origin.taskId === TASK_ID ? { ...origin, step, operatorFields: [statusField] } : origin) }) } });
-  return { run, depsWith, projections: () => projections };
+  return { run, emit, depsWith, projections: () => projections };
 }
 
 type Deps = ReturnType<Awaited<ReturnType<typeof observedRun>>["depsWith"]>;
@@ -80,6 +81,44 @@ it("computes unread fields and the dry-run preview once across two pages", async
   assert.deepEqual(second.payload.dryRunPreview, first.payload.dryRunPreview);
   assert.equal(unread.mock.calls.length, 1);
   assert.equal(preview.mock.calls.length, 1);
+});
+
+it("refreshes page summaries when the run or its task fold advances", async () => {
+  const f = await observedRun(Array.from({ length: 201 }, () => "active"), true);
+  const deps = f.depsWith("Check status");
+  const { runId } = f.run.envelope;
+  const row = deps.projection.runFold(runId);
+  assert.ok(row);
+  const unread = vi.spyOn(logRows, "unreadReadFields");
+  const preview = vi.spyOn(previews, "dryRunPreviewForLogs");
+  const first = buildRunLogsSection(deps, runId, row, { authority: f.run });
+  assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
+  const cursorInput = first.payload.nextCursor.value;
+  const authority = { ...f.run, version: f.run.version + 1 };
+  buildRunLogsSection(deps, runId, row, { authority, cursorInput });
+  assert.equal(unread.mock.calls.length, 2);
+  assert.equal(preview.mock.calls.length, 2);
+  buildRunLogsSection(deps, runId, { ...row, eventCount: row.eventCount + 1 }, { authority, cursorInput });
+  assert.equal(preview.mock.calls.length, 3);
+});
+
+it("finishes the original page walk after two newer reads of a growing log", async () => {
+  const f = await observedRun(Array.from({ length: 201 }, () => "active"));
+  const deps = f.depsWith("Check status");
+  const { runId } = f.run.envelope;
+  const first = buildRunLogsSection(deps, runId, undefined, { authority: f.run });
+  assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
+  for (const status of ["on leave", "retired"]) {
+    f.emit(status);
+    deps.projection.ingestFromTimeline();
+    const newer = buildRunLogsSection(deps, runId, undefined, { authority: f.run });
+    assert.ok(newer.section === "logs" && newer.payload.nextCursor.state === "present");
+    assert.notEqual(newer.payload.nextCursor.value, first.payload.nextCursor.value);
+  }
+  const tail = buildRunLogsSection(deps, runId, undefined, { authority: f.run, cursorInput: first.payload.nextCursor.value });
+  assert.ok(tail.section === "logs");
+  assert.equal(tail.payload.rows?.length, 1);
+  assert.equal(tail.payload.nextCursor.state, "absent");
 });
 
 it("retains two distinct snapshots per run and expires only the oldest cursor", async () => {
