@@ -24,7 +24,7 @@ const NO_DETAILS: readonly string[] = [];
 export function CutTitleButton({ fullTitle, details = NO_DETAILS, ...props }: ComponentProps<typeof BareButton> & { fullTitle: string; details?: readonly string[] }) {
   const [open, setOpen] = useState(false);
   const close = () => setOpen(false);
-  const content = details.length === 0 ? fullTitle : <>{[fullTitle, ...details].map(text => <span key={text} className="block">{text}</span>)}</>;
+  const content = details.length === 0 ? fullTitle : <span className="min-w-0">{[fullTitle, ...details].map(text => <span key={text} className="block">{text}</span>)}</span>;
   const described = details.length === 0 ? {} : { 'aria-description': details.join(' · ') };
   return <TooltipProvider><Tooltip open={open} content={content} side="bottom" align="start" variant="wrap">
     <UndescribedButton {...props} {...described} onFocus={event => setOpen(isCutOnKeyboardFocus(event.currentTarget))}
