@@ -183,7 +183,7 @@ type WriteIntentRepository = Readonly<{
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
-  listParked(): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
 export type PendingLogoutServices = Readonly<{
@@ -227,9 +227,9 @@ type RunCheckpointRepository = Readonly<{
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
-
 type DeletedRunRepository = Readonly<{
   get(runId: string): DeletedRunRecord | undefined;
+  listByItem(input: unknown): readonly DeletedRunRecord[];
   list(): readonly DeletedRunRecord[];
 }>;
 

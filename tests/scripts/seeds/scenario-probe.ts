@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
 import { syntheticOnboardingDuo } from "../../support/helpers/fixture-onboarding.js";
@@ -45,7 +46,16 @@ async function readProfile(origin: string, profileId: string) {
   return { rows, workbooks, messages, notices, environment, search, referenceGate };
 }
 
-const emptyReadback = { loginCleared: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
+function storeSaves(path: string): number {
+  const database = new DatabaseSync(path, { readOnly: true });
+  try {
+    const row = database.prepare("SELECT authority_generation AS saves FROM database_states WHERE id=1").get();
+    assert.ok(typeof row?.saves === "number");
+    return row.saves;
+  } finally { database.close(); }
+}
+
+const emptyReadback = { loginCleared: null, saves: null, rows: [], workbooks: [], messages: [], notices: [], search: [], referenceGate: null,
   environment: { kind: "installed" as const, profile: "development" as const } };
 
 async function readDashboard(directory: string) {
@@ -64,8 +74,9 @@ async function readDashboard(directory: string) {
       assert.equal(row.registration.onboardingCompletion, undefined);
       assert.deepEqual(machine.machine.readProfileOperations(), []);
       const profile = machine.profiles.admitProfile(profileId);
-      let loginCleared: boolean;
+      let loginCleared: boolean, saves: number;
       try {
+        saves = storeSaves(join(profile.stateRoot, "state.db"));
         loginCleared = withOperationProof(() => {
           const { entries } = createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }).read();
           return entries.ucpathUserId === undefined && entries.ucpathPassword === undefined;
@@ -78,7 +89,7 @@ async function readDashboard(directory: string) {
         workerProcess: { spawn() { throw new Error("scenario tried to start a worker"); } } });
       try {
         const origin = `http://127.0.0.1:${String(app.port)}`;
-        return { ...await readProfile(origin, profileId), loginCleared };
+        return { ...await readProfile(origin, profileId), loginCleared, saves };
       } finally { await app.stop(); }
     } finally { machine.release(); }
   } finally { await lifetime.close(); }
@@ -90,11 +101,11 @@ if (isDirectExecution(import.meta.url)) {
   if (seed === undefined || directory === undefined) throw new Error("scenario probe requires a scenario and directory");
   await seed(name, directory, now);
   const marker = readFileSync(join(directory, SEEDED_FOLDER_MARKERS.store), "utf8");
-  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared } = await readDashboard(directory);
+  const { rows, workbooks, messages, notices, environment, search, referenceGate, loginCleared, saves } = await readDashboard(directory);
   process.stdout.write(`scenario-result ${JSON.stringify({
     rows: rows.map(({ runId, workflowId, status, displayName }) => ({ runId, workflowId, status, displayName })),
     workbooks: workbooks.map(book => book.name),
     messageKinds: messages.map(row => row.kind),
-    notices, marker, environment, search, referenceGate, loginCleared,
+    notices, marker, environment, search, referenceGate, loginCleared, saves,
   })}\n`);
 }

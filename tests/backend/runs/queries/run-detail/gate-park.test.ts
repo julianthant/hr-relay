@@ -86,7 +86,8 @@ it("reads a parked write's prior check and document number only for a registered
     timeline: { withReadSnapshot: <T>(read: () => T) => read(), highWaterMark: () => 7, page: () => [parked] },
     descriptors: { resolve: () => undefined }, authorityIdentity: scope,
     canonical: { descriptors: { resolve: () => descriptor }, database: { authority: {
-      commandAudits: { parkedWriteChecks }, writeAttempts: { get: () => undefined }, workerSlots: { list: () => [] } } } },
+      commandAudits: { parkedWriteChecks }, writeIntents: { listUnresolved: () => [] },
+      writeAttempts: { get: () => undefined }, workerSlots: { list: () => [] } } } },
   }) as unknown as RunDetailQueryDeps;
 
   const registered = buildGateParkSection(depsFor(separationsDescriptor), runId, "parked-write");

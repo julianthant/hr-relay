@@ -66,8 +66,8 @@ function compareRunId(left: RunRecord, right: RunRecord): number {
 }
 
 function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
-  const parked = repositories.writeIntents.listParked();
-  const runIds = new Set(parked.flatMap(intent => intent.status === "parked" ? [intent.runId] : []));
+  const unresolved = repositories.writeIntents.listUnresolved();
+  const runIds = new Set(unresolved.flatMap(intent => intent.status === "parked" ? [intent.runId] : []));
   for (const runId of runIds) {
     const run = repositories.runs.get(runId);
     if (run?.cancelRequested !== true || (run.lifecycle.state !== "queued"

@@ -14,6 +14,7 @@ import { seededSizeFromOptions } from "../../../scripts/bench/seeded-store-optio
 import { inspectNativeAuthority } from "../../../src/backend/storage/sqlite/authority-inspection.js";
 import { invariantQueries, invariantViolations } from "../../../src/backend/storage/sqlite/authority-stored-rows.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { testProcessImport } from "../../support/compiled-process.js";
 
 const run = promisify(execFile);
 const STORE_PREFIX = "relay-bench-seeded-";
@@ -32,9 +33,14 @@ const entry = (name: string) => join(import.meta.dirname, "../../../scripts/benc
 beforeEach(() => {
   const root = mkdtempSync(join(workerRoot, "seed-"));
   for (const key of ["TMPDIR", "TMP", "TEMP"]) vi.stubEnv(key, root);
+  const { execArgv } = process;
+  process.execArgv = ["--import", testProcessImport()];
   return () => {
+    const compiledAgain = readdirSync(root).filter(name => name.startsWith("tsx-")).flatMap(name => readdirSync(join(root, name)));
+    process.execArgv = execArgv;
     vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
+    expect(compiledAgain).toHaveLength(0);
   };
 });
 
@@ -52,7 +58,7 @@ it("removes the seeded log probe store while preserving a concurrent peer", asyn
 });
 
 function bench(script: string, args: string[], env: NodeJS.ProcessEnv = {}) {
-  return run(process.execPath, ["--import", "tsx", entry(script), "--seeded", ...args], {
+  return run(process.execPath, ["--import", testProcessImport(), entry(script), "--seeded", ...args], {
     env: { ...process.env, ...env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 170_000, maxBuffer: 16 * 1024 * 1024,
   });
 }
@@ -74,7 +80,7 @@ it.each([
 ])("builds a store at the current schema with $runs runs", async (size) => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(size)],
+    await run(process.execPath, ["--import", testProcessImport(), entry("seeded-store.ts"), directory, JSON.stringify(size)],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
     const archive = findFile(directory, "imported-history.sqlite");
     const state = findFile(directory, "state.db");
@@ -92,7 +98,7 @@ it.each([
 it("adds one finished OCR review and its page only to the checkpoint's native store", async () => {
   const directory = mkdtempSync(join(tmp(), STORE_PREFIX));
   try {
-    await run(process.execPath, ["--import", "tsx", entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
+    await run(process.execPath, ["--import", testProcessImport(), entry("seeded-store.ts"), directory, JSON.stringify(SIZE), "--checkpoint-ocr"],
       { env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 120_000 });
     expect(existsSync(join(directory, ".relay-bench-signin"))).toBe(false);
     const state = findFile(directory, "state.db");
