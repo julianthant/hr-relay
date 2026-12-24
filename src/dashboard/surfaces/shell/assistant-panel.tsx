@@ -2,7 +2,7 @@ import { assistantHistoryState, assistantSetupCommand } from "../assistant/assis
 import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import { ASSISTANT_UNSAVED_REPLY } from "../assistant/assistant-transcript-model.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Plus, X } from "lucide-react";
 import { AssistantReply, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
@@ -100,7 +100,7 @@ const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | u
 
 type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
-  title?: string; headerProps?: HTMLAttributes<HTMLElement>; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
+  title?: string; onClose?: () => void; onChats?: () => void; onNewChat?: () => void; onRename?: () => void;
   onOpenSettings?: OpenSettings; onOpenTarget?: OpenTarget; onAutomaticTitle?: (title: string) => void;
   onReturnToRun?: () => void; shown?: boolean;
 };
@@ -109,18 +109,17 @@ const NO_CONTROLS: AssistantPanelControls = {};
 
 export function AssistantPanel({ served, conversationPort, draft, onAttachFile, onRegisterSpreadsheet, onSendMessage, initialText,
   history: { loading: historyLoading, notice: historyNotice, onRetry, modelPreference } = NO_HISTORY,
-  controls: { title, headerProps, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
+  controls: { title, onClose, onChats, onNewChat, onRename, onOpenSettings, onOpenTarget, onAutomaticTitle, onReturnToRun, shown } = NO_CONTROLS }: AssistantPorts & {
   served: Served; conversationPort: AssistantConversationPort; draft?: ComposerDraftPort; onSendMessage?: () => void; initialText?: string;
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
   const loading = historyLoading === true;
   const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet } });
-  const { conversation, transcript, busy } = model;
+  const { conversation, transcript, atLatest, busy } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
   const queued = turnQueue?.items ?? NO_ITEMS;
   const panel = useRef<HTMLElement>(null);
-  const wasAtLatest = useRef(true);
   const newTitle = automaticTitle(title, messages);
   useEffect(() => { if (newTitle !== undefined) onAutomaticTitle?.(newTitle); }, [newTitle, onAutomaticTitle]);
   const waiting = replyWaits(state), phase = activityOf(state);
@@ -134,19 +133,14 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   };
   const queueEdit = useQueueEdit(conversation.id, queued, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
-  const onScroll = () => {
-    model.onScroll();
-    const element = transcript.current;
-    if (element) wasAtLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
-  };
   const onOpen: OpenTarget = target => onOpenTarget?.(target);
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;
-    if (element && wasAtLatest.current) element.scrollTop = element.scrollHeight;
+    if (element && atLatest.current) element.scrollTop = element.scrollHeight;
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
-  }, [conversation, state, transcript, notice?.title, queueEdit.edit, shown]);
+  }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown]);
   const bare = !historyFailed && messages.length === 0 && queued.length === 0;
   const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
@@ -158,11 +152,11 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     </ul>}
     {waiting && waitingReply(model, served)}
   </>;
-  const header = () => <header {...headerProps} className="hub-panel-header"><div className="hub-panel-title">
+  const header = () => <header className="hub-panel-header"><div className="hub-panel-title">
     <Tooltip content={title ?? conversation.title} whenCut><button type="button" className="hub-chat-title hub-plain" onClick={onRename} disabled={!onRename || loading}>
       {loading ? <Skeleton className="h-4 w-28" /> : <span>{title ?? conversation.title}</span>}</button></Tooltip></div>
     <div className="hub-header-actions">{headerAction("History", <History aria-hidden />, onChats)}
-      {headerAction("New chat", <Plus aria-hidden />, () => { if (onNewChat) onNewChat(); else model.newChat(); }, busy || served.readOnlyReason !== undefined)}
+      {headerAction("New chat", <Plus aria-hidden />, onNewChat, !onNewChat || busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
   const card = queueCard(served, model, queueEdit, panel);
@@ -176,9 +170,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
-      <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={onScroll}>
+      <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
         {loading ? <TranscriptSkeleton /> : thread()}
-      </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={() => { wasAtLatest.current = true; model.latest(); }}><ArrowDown aria-hidden /></button> : null}</div>
+      </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button> : null}</div>
       {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}
       {notice && <ChatNotice notice={notice} />}

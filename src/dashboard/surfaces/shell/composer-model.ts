@@ -7,12 +7,12 @@ import { usePersonPreferences } from '../../lib/person-preferences.js';
 import type { AssistantApprovalMode, AssistantModelPreferenceView, AssistantWorksheetScope } from '../../../models/dashboard/assistant.js';
 import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 
-export const ASSISTANT_MODEL = 'GPT-6.1 Sol';
+const ASSISTANT_MODEL = 'GPT-6.1 Sol';
 export const ASSISTANT_APPROVALS = {
   ask: { label: 'Ask before every action', description: 'Confirm each proposed change.' },
   'full-access': { label: 'Full access', description: 'Start supported dry runs without asking.' },
 } satisfies Record<AssistantApprovalMode, { label: string; description: string }>;
-export type ComposerMenu = 'attach' | 'approval' | 'model' | 'voice';
+export type ComposerMenu = 'attach' | 'approval' | 'model';
 export interface ComposerValue { readonly text: string; readonly files: readonly AssistantFile[]; readonly model: string; readonly effort: string; readonly approvalMode: AssistantApprovalMode;
   readonly worksheet?: AssistantWorksheetScope; readonly fileLeftOut?: true }
 export type ComposerSend = (value: ComposerValue, onReceived?: () => void) => Promise<boolean>;
@@ -109,7 +109,6 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
     draftVersion.current++;
     draft?.retain({ text, files });
   }, [draft, text, files]);
-  const effort = 'Medium';
   const [pickedApproval, setApprovalMode] = useState(initialApproval);
   if (!fullAccessAllowed && pickedApproval !== 'ask') setApprovalMode('ask');
   const approvalMode = fullAccessAllowed ? pickedApproval : 'ask';
@@ -134,7 +133,7 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
       dropFailed?.();
     };
     try {
-      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort, approvalMode,
+      if (await onSend({ text, files, model: ASSISTANT_MODEL, effort: 'Medium', approvalMode,
         ...(worksheet === undefined ? {} : { worksheet }), ...(dropFailed && { fileLeftOut: true as const }) }, received)) {
         submitted.current = undefined;
         emptyClosedDraft();
@@ -144,7 +143,7 @@ export function useComposer({ onSend, draft, initialText = '', initialApproval =
       }
     } finally { sending.current = false; }
   }
-  return { text, setText, files, setFiles, effort, approvalMode, setApprovalMode, menu, setMenu, textarea, fileInput, popup, send };
+  return { text, setText, files, setFiles, approvalMode, setApprovalMode, menu, setMenu, textarea, fileInput, popup, send };
 }
 
 export function usePickedModel(modelPreference: AssistantModelPreferenceView['preference'] | undefined) {

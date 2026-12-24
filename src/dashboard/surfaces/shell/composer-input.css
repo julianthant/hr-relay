@@ -33,7 +33,6 @@ html[data-demo-theme=dark] .hub-assistant-menu{box-shadow:0 10px 32px rgb(0 0 0 
 .hub-assistant-menu .hub-option-copy small{font-size:12px;line-height:16px;color:var(--ui-secondary);font-weight:400;white-space:normal}
 .hub-assistant-menu [role=menuitemradio]{padding-right:30px!important}
 
-.hub-assistant-menu .hub-voice-note{margin:0;padding:4px 8px 8px;font-size:11px;line-height:18px;color:var(--ui-muted)}
 .hub-assistant-menu.hub-menu{position:relative!important;z-index:auto;min-width:0;max-height:var(--available-height);max-width:calc(100vw - 16px);margin:0;box-shadow:var(--hub-shadow,0 8px 32px rgb(0 0 0 / .13));font-family:var(--font-sans);transform-origin:var(--transform-origin);outline:none!important;animation:none!important;transition:opacity 100ms cubic-bezier(.23,1,.32,1),transform 100ms cubic-bezier(.23,1,.32,1)}
 .hub-assistant-menu[data-open]{transition-duration:150ms}
 .hub-assistant-menu[data-starting-style],.hub-assistant-menu[data-ending-style]{opacity:0;transform:translateY(3px) scale(.98)}

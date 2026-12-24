@@ -2,15 +2,19 @@ import { useRef, useState } from 'react';
 
 export function useTranscript() {
   const transcript = useRef<HTMLDivElement>(null);
+  const atLatest = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
   function latest() {
+    atLatest.current = true;
     const element = transcript.current;
     if (element) element.scrollTop = element.scrollHeight;
     setShowLatest(false);
   }
   function onScroll() {
     const element = transcript.current;
-    if (element) setShowLatest(element.scrollHeight - element.clientHeight - element.scrollTop >= 48);
+    if (!element) return;
+    atLatest.current = element.scrollHeight - element.clientHeight - element.scrollTop < 48;
+    setShowLatest(!atLatest.current);
   }
-  return { transcript, showLatest, latest, onScroll };
+  return { transcript, atLatest, showLatest, latest, onScroll };
 }

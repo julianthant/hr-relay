@@ -60,12 +60,12 @@ let mounted: Root | undefined;
 afterEach(async () => { await act(async () => { mounted?.unmount(); publishAssistantModelChoice(undefined); }); document.body.replaceChildren(); });
 
 const servedPreference = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
-async function mount(props: { preview: boolean; connected?: boolean; accountNoticeShown?: boolean; initialText?: string;
-  onSend?: Parameters<typeof ComposerInput>[0]['onSend']; preferences?: ReturnType<typeof createPersonPreferences> }) {
+async function mount(props: { connected?: boolean; accountNoticeShown?: boolean; initialText?: string;
+  onSend?: Parameters<typeof ComposerInput>[0]['onSend']; preferences?: ReturnType<typeof createPersonPreferences> } = {}) {
   const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
-  const served = props.preview ? {} : props.connected === false ? { model: { accountNoticeShown: props.accountNoticeShown } } : { model: { preference: servedPreference } };
+  const served = props.connected === false ? { model: { accountNoticeShown: props.accountNoticeShown } } : { model: { preference: servedPreference } };
   await act(async () => mounted?.render(createElement(PersonPreferencesContext.Provider, { value: props.preferences }, createElement(ComposerInput, {
-    preview: props.preview, draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => true), ...served
+    draft: { initialText: props.initialText }, onSend: props.onSend ?? (async () => true), ...served
   }))));
   return host;
 }
@@ -116,7 +116,7 @@ it('shows the captured rows before Send, sends them and lets the operator remove
   worksheetCapture.publish({ key: 'rows', label: '1 selected row in Roster 1, Fixture roster', scope: { ...scope, rowIds: [...scope.rowIds] } });
   try {
     const sent: unknown[] = [];
-    const host = await mount({ preview: false, initialText: 'Check these rows', onSend: async value => {
+    const host = await mount({ initialText: 'Check these rows', onSend: async value => {
       sent.push(value.worksheet);
       return false;
     } });
@@ -143,7 +143,7 @@ async function hoverLabel(target: HTMLElement) {
 describe('served composer menus', () => {
   it('names the approval icon on hover and stays quiet once the button shows Full access in words', async () => {
     const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
-    const host = await mount({ preview: false, preferences });
+    const host = await mount({ preferences });
     const ask = button(host, 'Ask before every action')!;
     expect(await hoverLabel(ask)).toBe('Ask before every action');
     const menu = await open(ask);
@@ -152,7 +152,7 @@ describe('served composer menus', () => {
     expect(await hoverLabel(button(host, 'Full access')!)).toBeUndefined();
   });
   it('opens the approval menu with the one choice Ask before every action and no Full access', async () => {
-    const host = await mount({ preview: false });
+    const host = await mount();
     const trigger = button(host, 'Ask before every action')!;
     expect(trigger.disabled).toBe(false);
     const menu = await open(trigger);
@@ -164,7 +164,7 @@ describe('served composer menus', () => {
     const sent: AssistantApprovalMode[] = [];
     const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
     const setFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
-    const host = await mount({ preview: false, preferences, initialText: 'Start a dry run', onSend: value => { sent.push(value.approvalMode); return Promise.resolve(false); } });
+    const host = await mount({ preferences, initialText: 'Start a dry run', onSend: value => { sent.push(value.approvalMode); return Promise.resolve(false); } });
     const send = () => act(async () => {
       host.querySelector('textarea')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     });
@@ -184,14 +184,14 @@ describe('served composer menus', () => {
     expect(sent).toEqual(['ask', 'full-access', 'ask']);
   });
   it('shows the served model and effort as plain text while no model choices are served', async () => {
-    const host = await mount({ preview: false });
+    const host = await mount();
     const text = host.querySelector<HTMLElement>('#hub-model-text')!;
     expect(text.textContent).toBe('GPT-6.1 Sol · Medium');
     expect(text.closest('button')).toBeNull();
     expect(host.querySelector('#hub-model-trigger')).toBeNull();
   });
   it('shows the ask mode as a named icon and the composer placeholder without an ellipsis', async () => {
-    const host = await mount({ preview: false });
+    const host = await mount();
     expect(button(host, 'Ask before every action')!.textContent).toBe('');
     expect(button(host, 'Ask before every action')!.title).toBe('');
     expect(button(host, 'Ask before every action')!.getAttribute('data-hover-label')).toBe('Ask before every action');
@@ -199,24 +199,24 @@ describe('served composer menus', () => {
     expect(host.querySelector('textarea')!.getAttribute('placeholder')).toBe('Ask Relay');
   });
   it('has no Voice button by role or name', async () => {
-    const host = await mount({ preview: false });
+    const host = await mount();
     expect(host.querySelector('#hub-voice-trigger')).toBeNull();
     expect([...host.querySelectorAll('button')].some(item => /voice/i.test(item.getAttribute('aria-label') ?? item.textContent ?? ''))).toBe(false);
   });
   it('opens the Add files menu without a heading', async () => {
-    const host = await mount({ preview: false });
+    const host = await mount();
     const menu = await open(button(host, 'Add files')!);
     expect(menu?.getAttribute('data-menu')).toBe('attach');
     expect(menu!.textContent).not.toContain('Add to this chat');
     expect(menu!.textContent).toContain('Attach file');
   });
   it('leaves the model text out while the account line above names the problem', async () => {
-    const host = await mount({ preview: false, connected: false, accountNoticeShown: true });
+    const host = await mount({ connected: false, accountNoticeShown: true });
     expect(host.querySelector('#hub-model-text')).toBeNull();
     expect(host.textContent).not.toContain('Model unavailable');
   });
   it('keeps every menu button off but Add files when ChatGPT is not connected', async () => {
-    const host = await mount({ preview: false, connected: false });
+    const host = await mount({ connected: false });
     expect(button(host, 'Ask before every action')!.disabled).toBe(true);
     expect(host.querySelector('#hub-model-text')!.textContent).toBe('Model unavailable');
     expect(button(host, 'Add files')!.disabled).toBe(false);
@@ -246,7 +246,7 @@ function preferenceServer() {
     const host = document.createElement('div'); document.body.append(host); mounted = createRoot(host);
     const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
     const commands = { executor: new CommandExecutor(() => scope), scope, feedback: (value: CommandOutcome) => { feedback.push(value); } };
-    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { preview: false, onSend: async () => true, model: { preference } }));
+    const render = (preference: typeof view.preference) => mounted!.render(createElement(ComposerInput, { onSend: async () => true, model: { preference } }));
     const controller = createAssistantController(client, { authority: 'selected', commands, preferenceChanged: next => render(next.preference) });
     await act(async () => {
       publishAssistantModelChoice({ preference: view.preference, models: [{ slug: 'gpt-6.1-sol' }, { slug: 'gpt-6.1-terra' }], choose: next => controller.choose(next) });
@@ -308,15 +308,6 @@ describe('composer model menu', () => {
   });
 });
 
-describe('mock composer menus', () => {
-  it('keeps the Voice menu and the Add to this chat heading', async () => {
-    const host = await mount({ preview: true });
-    expect(button(host, 'Voice input')).not.toBeNull();
-    const menu = await open(button(host, 'Add files')!);
-    expect(menu!.textContent).toContain('Add to this chat');
-  });
-});
-
 describe('grouped composer controls', () => {
   it('reads and retains the draft port, reports edits and stops the reply through the submission group', async () => {
     const retained: string[] = [], edits: string[] = [], onStop = vi.fn();
@@ -324,7 +315,7 @@ describe('grouped composer controls', () => {
     const host = document.createElement('div');
     document.body.append(host);
     mounted = createRoot(host);
-    await act(async () => mounted?.render(createElement(ComposerInput, { preview: false, onSend: async () => true,
+    await act(async () => mounted?.render(createElement(ComposerInput, { onSend: async () => true,
       draft: { port, onEdit: value => { edits.push(value); } }, submission: { onStop } })));
     const textarea = host.querySelector('textarea')!;
     expect(textarea.value).toBe('Saved draft');

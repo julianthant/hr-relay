@@ -35,7 +35,7 @@ function Captured({ capture, children }: { capture: WorksheetCapture; children: 
 }
 
 function captured(title: string, capture: WorksheetCapture): Story {
-  const base = scene(title, [say("Which records should I use?")], undefined, { footer: <div className="hub-composer-wrap"><InputGroup aria-label="Message composer"><CapturedRows preview={false} /></InputGroup></div> });
+  const base = scene(title, [say("Which records should I use?")], undefined, { footer: <div className="hub-composer-wrap"><InputGroup aria-label="Message composer"><CapturedRows /></InputGroup></div> });
   return { ...base, render: () => <Captured capture={capture}>{base.render()}</Captured>, ready: "[data-worksheet-scope]" };
 }
 

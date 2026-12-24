@@ -117,7 +117,7 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
-  return { conversation, setConversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
+  return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
 }
 
 type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
@@ -135,7 +135,7 @@ function reportSend({ failure, progress, shown, current }: SendResult, { notSent
 }
 
 export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
-  const { conversation, setConversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
+  const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
@@ -176,6 +176,5 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
         setError(sentence);
       });
     },
-    newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
   };
 }
