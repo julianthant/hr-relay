@@ -142,6 +142,8 @@ describe("a termination whose Submit did not confirm", () => {
       assert.equal(relay.stored.runs().length, 1);
       await relay.press(confirmDialog, /^Start (?:live )?run again$/u);
     }
+    await relay.waitFor(() => [...document.querySelectorAll('[role="dialog"]')].some(node => node.textContent?.includes("Rerun")) ? undefined : true,
+      "the Rerun dialog to close");
     const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== relay.runId), "the new run");
     await relay.ends(next.runId, "failed");
     assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);

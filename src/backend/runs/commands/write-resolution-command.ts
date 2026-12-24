@@ -99,6 +99,33 @@ function parkedIntent(repositories: AuthorityRepositories, request: WriteResolut
   return intent;
 }
 
+function applyCancelledAnswer(input: {
+  repositories: AuthorityRepositories;
+  request: WriteResolutionCommand;
+  current: RunRecord;
+  intent: WriteIntentRecord;
+  planned: WriteIntentRecord;
+  now: string;
+  issueReceipt: ((runId: string) => unknown) | undefined;
+  auditFor: typeof cancelledAnswerAudit;
+}): CommandApplication {
+  const { repositories, request, current, intent, planned, now, issueReceipt, auditFor } = input;
+  const saved = cancelledSave(repositories, current);
+  if (saved === undefined || planned.status !== "parked" || planned.recheck === undefined || request.source.startsWith("assistant")
+    || pendingCancelledAnswer({ repositories, auditFor }, current, intent, now) !== undefined) {
+    reject(request, "invalid-state", "This save is not waiting for another answer.");
+  }
+  issueReceipt?.(request.target.runId);
+  const receipt = repositories.evidenceReceipts.findByRun(request.target.runId);
+  if (receipt === undefined) reject(request, "invalid-state", "The original receipt is unavailable.");
+  return {
+    ...applied(request, [runTarget(request.target.runId)], []),
+    cancelledSave: { before: saved.intent, attemptDigest: saveDigest(saved.attempt), runDigest: cancelledRunDigest(current),
+      attemptsDigest: saveDigest(repositories.writeAttempts.listByIntent(saved.intent.writeIntentId)), receiptDigest: saveDigest(receipt) },
+    writeResolution: WriteIntentRecordSchema.parse({ ...intent, updatedAt: now, recheck: planned.recheck }),
+  };
+}
+
 export function executeWriteResolution(
   dependencies: CommandKernelDependencies,
   repositories: AuthorityRepositories,
@@ -114,21 +141,7 @@ export function executeWriteResolution(
     ? dependencies.writeResolution.resolveAbsent(repositories, context)
     : dependencies.writeResolution.recheck(repositories, context);
   if (current.lifecycle.state === "terminal") {
-    const saved = cancelledSave(repositories, current);
-    const planned = raw.outcome.intent;
-    if (saved === undefined || planned.status !== "parked" || planned.recheck === undefined || request.source.startsWith("assistant")
-      || pendingCancelledAnswer({ repositories, auditFor }, current, intent, now) !== undefined) {
-      reject(request, "invalid-state", "This save is not waiting for another answer.");
-    }
-    issueReceipt?.(request.target.runId);
-    const receipt = repositories.evidenceReceipts.findByRun(request.target.runId);
-    if (receipt === undefined) reject(request, "invalid-state", "The original receipt is unavailable.");
-    return {
-      ...applied(request, [runTarget(request.target.runId)], []),
-      cancelledSave: { before: saved.intent, attemptDigest: saveDigest(saved.attempt), runDigest: cancelledRunDigest(current),
-        attemptsDigest: saveDigest(repositories.writeAttempts.listByIntent(saved.intent.writeIntentId)), receiptDigest: saveDigest(receipt) },
-      writeResolution: WriteIntentRecordSchema.parse({ ...intent, updatedAt: now, recheck: planned.recheck }),
-    };
+    return applyCancelledAnswer({ repositories, request, current, intent, planned: raw.outcome.intent, now, issueReceipt, auditFor });
   }
   const outcome = WriteResolutionOutcomeSchema.parse(raw.outcome);
   if (outcome.run.envelope.runId !== request.target.runId) {

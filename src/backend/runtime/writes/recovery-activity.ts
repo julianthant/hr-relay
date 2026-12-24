@@ -146,7 +146,7 @@ function requireResult(failure: Error | undefined, closureFailure: unknown, { no
   if (failure !== undefined) throw failure;
 }
 
-export async function executeRecoveryRead<Output>(input: RecoveryReadInput,
+async function executeRecoveryRead<Output>(input: RecoveryReadInput,
   read: (deps: ProbeReadDeps, options: RecoveryReadOptions) => Promise<Output>,
   settle?: (activity: Activity["activity"], output: Output) => boolean) {
   const timeline = openActivity(input);

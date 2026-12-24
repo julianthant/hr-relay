@@ -7,7 +7,7 @@ import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { authenticateParkedWriteRecheck, isCurrentWriteAttempt } from "../../../rules/write-safety/parked-resolution.js";
-import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import type { WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 type Readers = Pick<AuthorityRepositories, "writeIntents" | "writeAttempts" | "commands" | "timelineEvents">;
@@ -25,17 +25,22 @@ export function cancelledSave(repositories: Pick<Readers, "writeIntents" | "writ
   return waitingSave(repositories, run);
 }
 
+function waitingOwner(intent: WriteIntentRecord, attempt: WriteAttemptRecord | undefined, envelope: RunRecord["envelope"]) {
+  if (attempt === undefined) throw new Error("cancelled-save-owner-mismatch");
+  const wrongRun = intent.workflowId !== envelope.workflow || intent.itemId !== envelope.itemId
+    || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt || attempt.outcome.state !== "parked";
+  if (wrongRun || intent.bindingProof.taskId !== intent.taskId || intent.bindingProof.runId !== intent.runId
+    || intent.bindingProof.attempt !== intent.runAttempt || intent.bindingProof.leaseId !== attempt.leaseId
+    || !isCurrentWriteAttempt(intent, attempt)) throw new Error("cancelled-save-owner-mismatch");
+  return { intent, attempt };
+}
+
 export function waitingSave(repositories: Pick<Readers, "writeIntents" | "writeAttempts">, { envelope }: RunRecord) {
   const parked = repositories.writeIntents.listByRun(envelope.runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
   if (parked.length !== 1) return;
-  const [intent] = parked;
-  if (intent?.status !== "parked" || intent.recheck !== undefined) return;
-  const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  const wrongRun = intent.workflowId !== envelope.workflow || intent.itemId !== envelope.itemId
-    || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt || attempt?.outcome.state !== "parked";
-  if (wrongRun || intent.bindingProof.taskId !== intent.taskId || intent.bindingProof.runId !== intent.runId || intent.bindingProof.attempt !== intent.runAttempt
-    || intent.bindingProof.leaseId !== attempt.leaseId || !isCurrentWriteAttempt(intent, attempt)) throw new Error("cancelled-save-owner-mismatch");
-  return { intent, attempt };
+  const intent = parked[0];
+  if (intent === undefined || intent.status !== "parked" || intent.recheck !== undefined) return;
+  return waitingOwner(intent, repositories.writeAttempts.get(intent.currentAttemptId), envelope);
 }
 
 export function authenticateAnswer(repositories: Readers, run: RunRecord, before: WriteIntentRecord, audit: CommandAuditRecord) {
@@ -58,7 +63,7 @@ function checkedAnswer(repositories: Readers, run: RunRecord, before: Extract<Wr
 
 export function pendingCancelledAnswer({ repositories, auditFor }: {
   repositories: AuthorityRepositories;
-  auditFor(repositories: AuthorityRepositories, commandId: string): CommandAuditRecord | undefined;
+  auditFor: (repositories: AuthorityRepositories, commandId: string) => CommandAuditRecord | undefined;
 }, run: RunRecord, before: WriteIntentRecord, now: string) {
   const pending = repositories.commands.listRunWriteAnswers(run.envelope.runId).flatMap(command => {
     const audit = auditFor(repositories, command.commandId);
