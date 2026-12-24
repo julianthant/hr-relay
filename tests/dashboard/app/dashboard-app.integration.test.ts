@@ -543,6 +543,7 @@ try {
 
   await mount("?sessionsPreview=empty",{bootstrap:async()=>({...FIXTURE_BOOTSTRAP_m1,workflows:[]})}, workflows => ({ ...MOCK_WORKFLOW_COMPOSITION_m1(workflows), servedDay: true }));
   assert_m1.match(document.body.textContent??"",/No workflows available/);
+  assert_m1.ok(document.querySelector(".dashboard-queue-column .lucide-triangle-alert"));
 
 } finally {
 await _afterEachFixture0();

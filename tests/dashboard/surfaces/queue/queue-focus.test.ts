@@ -30,7 +30,7 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 
-const state = { nowIso: FIXTURE_NOW, openWells: new Set(["group"]) };
+const state = { nowIso: FIXTURE_NOW, openWells: new Set<string>() };
 const handlers = { onSelect: () => undefined, onToggleWell: () => undefined, onOpenMember: () => undefined };
 
 function runCard() {
@@ -48,7 +48,7 @@ function memberList() {
   const member = { kind: "record", record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: LONG,
     status: "done", statusLabel: "Done", childRunIds: [runId], target };
   const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members: [member] } });
-  return createElement(GroupMemberList, { surface, itemKey: "group", members: [], workflowLabelOf: () => "Emergency Contact", state, handlers } as never);
+  return createElement(GroupMemberList, { surface, group: { key: "group", fold: "open" }, members: [], workflowLabelOf: () => "Emergency Contact", state, handlers } as never);
 }
 
 const tooltip = () => document.querySelector('[data-slot="tooltip-content"], [role="tooltip"]')?.textContent ?? "";

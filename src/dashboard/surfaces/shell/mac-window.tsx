@@ -1,15 +1,8 @@
 import "./mac-window.css";
-import { ChevronDown, ChevronLeft, ChevronRight, PanelLeft, type LucideIcon } from "lucide-react";
-import { useMemo, type ComponentProps, type ReactNode } from "react";
-import {
-  DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, IconButton, Tooltip,
-} from "../../ds/ui.js";
-import { dsFocus } from "../../ds/theme/tokens.js";
-import type { QueueStatus } from "../shared/status/status-model.js";
-import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
+import { ChevronLeft, ChevronRight, PanelLeft, type LucideIcon } from "lucide-react";
+import type { ComponentProps, ReactNode } from "react";
+import { IconButton, Tooltip } from "../../ds/ui.js";
 import { SIDEBAR_TOGGLE_ID, useHistorySteps, useSidebarPeek } from "./mac-window-model.js";
-import { statusCount, workflowStatusCounts, type WorkflowCountWire } from "./shell-model.js";
-import { workflowNavigationGroups } from "./workflow-rail-model.js";
 
 type RailButtonProps = { label: string; icon: LucideIcon; side?: "right" | "bottom" } & Omit<ComponentProps<typeof IconButton>, "label" | "icon">;
 
@@ -43,33 +36,4 @@ export function MacSidebar({ hidden, onHide, bell, children }: { hidden: boolean
       {children}
     </div>
   </>;
-}
-
-const OPERATOR_STATUSES: readonly QueueStatus[] = ["awaiting-approval", "blocked"];
-
-function needsYou(counts: readonly WorkflowCountWire[], id: string): boolean {
-  const statuses = workflowStatusCounts(counts, id);
-  return OPERATOR_STATUSES.some(status => statusCount(statuses, status) > 0);
-}
-
-export function WorkflowMenu({ label, workflows, counts, active, onSelect }: Readonly<{
-  label: string; workflows: readonly WorkflowCatalogEntry[]; counts: readonly WorkflowCountWire[] | undefined; active: string; onSelect: (id: string) => void;
-}>) {
-  const groups = useMemo(() => workflowNavigationGroups(workflows), [workflows]);
-  return <DropdownMenu>
-    <Tooltip side="bottom" content={label}><DropdownMenuTrigger asChild>
-      <button type="button" className={`workflow-menu-trigger ${dsFocus}`}><span className="truncate">{label}</span><ChevronDown aria-hidden /></button>
-    </DropdownMenuTrigger></Tooltip>
-    <DropdownMenuContent aria-label="Workflows" align="start" className="workflow-menu">
-      <DropdownMenuRadioGroup value={active} onValueChange={onSelect}>
-        {groups.map(group => <DropdownMenuGroup key={group.label}>
-          <DropdownMenuLabel>{group.label}</DropdownMenuLabel>
-          {group.entries.flatMap(node => [node, ...node.members]).map(({ entry }) => <DropdownMenuRadioItem key={entry.id} value={entry.id} closeOnClick>
-            <span className="truncate">{entry.label}</span>
-            {needsYou(counts ?? [], entry.id) && <><span aria-hidden className="workflow-menu-mark" /><span className="sr-only">, needs you</span></>}
-          </DropdownMenuRadioItem>)}
-        </DropdownMenuGroup>)}
-      </DropdownMenuRadioGroup>
-    </DropdownMenuContent>
-  </DropdownMenu>;
 }
