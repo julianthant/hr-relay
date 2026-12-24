@@ -35,13 +35,14 @@ const openRow = (title: string, surface: QueueSurfaceWire): Story => ({ title, r
 const PAUSE = { key: "pause", label: "Pause", kind: "command", command: "pause", expectedVersion: 21, intent: "neutral", icon: "pause", placement: ["footer"] };
 const [CANCEL] = queueStoryRow("running", 21).actions;
 const OCR_RUN = { runId: "00000000-0000-4000-8000-000000000990", partitionDay: "2026-08-14", workflowId: "ocr", label: "OCR", status: "running", panelKind: "run" };
+const LONG_DEPARTMENT = { label: "Department", value: "Housing, Dining and Hospitality Services, North Campus Operations and Maintenance" };
 const BUTTON_ROWS = [
   queueStoryRow("running", 21, {
     title: "Alexandria Montgomery-Rivera, rehire eligibility", actions: [PAUSE, CANCEL], linkedRuns: [OCR_RUN],
     facts: { state: "present", value: [{ label: "EID", value: "10000002" }, { label: "HR status", value: "Leave with pay" }, { label: "Department", value: "Housing, Dining and Hospitality" }] },
   }),
-  queueStoryRow("failed", 22, { title: "Gray Novak" }),
-  queueStoryRow("blocked", 23, { title: "Blake Moreno" }),
+  queueStoryRow("failed", 22, { title: "Gray Novak", facts: { state: "present", value: [LONG_DEPARTMENT, { label: "EID", value: "10000003" }, { label: "HR status", value: "Active" }] } }),
+  queueStoryRow("blocked", 23, { title: "Blake Moreno", cardLine: "Confirm the save", facts: { state: "present", value: [LONG_DEPARTMENT] } }),
   QUEUE_STORY_GROUP,
   ...QUEUE_STORY_MEMBERS.map(member => ({ ...member, actions: queueStoryRow(member.status, member.rowRevision).actions })),
 ];

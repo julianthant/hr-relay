@@ -17,9 +17,16 @@ const edges = (part: Locator) => part.evaluate(node => {
 });
 
 const shownFacts = (row: Locator) => row.locator("[data-queue-facts]").evaluate(line => {
-  const { bottom } = line.getBoundingClientRect();
-  const shown = [...line.children].filter(fact => fact.checkVisibility({ visibilityProperty: true }));
-  return shown.map(fact => fact.getBoundingClientRect().top < bottom ? fact.textContent : `cut: ${fact.textContent}`);
+  const { left, right } = line.getBoundingClientRect();
+  const shown = [...line.children].filter(part => part.checkVisibility({ visibilityProperty: true })).map(part => ({ text: part.textContent, box: part.getBoundingClientRect() }));
+  return { text: shown.map(({ text, box }) => box.right <= right + 1 ? text : `cut: ${text}`).join(""), indent: shown[0] === undefined ? undefined : shown[0].box.left - left };
+});
+
+const factsLineHeight = (row: Locator) => row.evaluate(card => {
+  const facts = card.querySelector("[data-queue-facts]");
+  const line = card.querySelector("[data-queue-text]");
+  if (!facts || !line) throw new Error("the card has no facts or no line");
+  return line.getBoundingClientRect().top - facts.getBoundingClientRect().top;
 });
 
 const markColumns = (page: Page) => page.locator("[data-queue-members] table")
@@ -93,7 +100,9 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     const [linkEnd] = await edges(row(RUNNING).locator("[data-demo-row-link]"));
     expect(nameEnd, "a long name ends before the buttons").toBeLessThanOrEqual(buttonsStart);
     expect(linkEnd, "the link beside the name ends before the buttons").toBeLessThanOrEqual(buttonsStart);
-    expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual(["EID 10000002", " · HR status: Leave with pay"]);
+    expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual({ text: "EID 10000002 · HR status: Leave with pay", indent: 0 });
+    expect(await shownFacts(row("Gray Novak")), "the next fact takes the place of a first one that is too long").toEqual({ text: "EID 10000003 · HR status: Active", indent: 0 });
+    expect(await factsLineHeight(row("Blake Moreno")), "no empty line when no fact fits").toBeLessThan(1);
     await saveStateFrame(page, STORY, viewport.width);
 
     await row("Gray Novak").hover();

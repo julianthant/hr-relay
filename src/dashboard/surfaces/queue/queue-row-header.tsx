@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { formatTime, formatTimeWithSeconds } from "../../lib/date-format.js";
@@ -68,25 +69,45 @@ function GroupChevron({ group, title, onToggle }: { group: NonNullable<RowDerive
 
 const COPIED = /\d{5}/u;
 
-function hideWhenCut(fact: HTMLElement | null) {
-  const line = fact?.parentElement;
-  if (!fact || !line) return undefined;
-  const observer = new ResizeObserver(() => {
-    fact.toggleAttribute("data-cut", fact.scrollWidth > fact.clientWidth + 1 || fact.getBoundingClientRect().top + 1 > line.getBoundingClientRect().bottom);
+function showWhatFits(line: HTMLElement, facts: readonly HTMLElement[]) {
+  const room = line.getBoundingClientRect().width + 1;
+  let used = 0;
+  let shown = 0;
+  const parts = facts.map(fact => {
+    const separator = fact.previousElementSibling;
+    const start = shown === 0 ? 0 : used + (separator?.getBoundingClientRect().width ?? 0);
+    const end = start + fact.getBoundingClientRect().width;
+    const fits = end <= room;
+    const joined = fits && shown > 0;
+    if (fits) {
+      used = end;
+      shown += 1;
+    }
+    return { fact, separator, fits, joined };
   });
-  observer.observe(line);
-  observer.observe(fact);
+  for (const { fact, separator, fits, joined } of parts) {
+    fact.toggleAttribute("data-cut", !fits);
+    separator?.toggleAttribute("data-cut", !joined);
+  }
+  line.toggleAttribute("data-empty", shown === 0);
+}
+
+function fitFacts(first: HTMLElement | null) {
+  const line = first?.parentElement;
+  if (!line) return undefined;
+  const facts = [...line.querySelectorAll<HTMLElement>("[data-queue-fact]")];
+  const observer = new ResizeObserver(() => showWhatFits(line, facts));
+  for (const part of [line, ...facts]) observer.observe(part);
   return () => observer.disconnect();
 }
 
-function Fact({ fact, index }: { fact: RowFact; index: number }) {
+const PART = "shrink-0 whitespace-pre data-cut:invisible data-cut:absolute";
+
+function Fact({ fact, first }: { fact: RowFact; first: boolean }) {
   const copied = COPIED.test(fact.value);
   const lead = factLead(fact);
-  return <span data-queue-fact ref={hideWhenCut} className="max-w-full overflow-hidden whitespace-nowrap data-cut:invisible" onClick={copied ? event => event.stopPropagation() : undefined}>
-    <span className="select-none whitespace-pre text-[color:var(--ds-fg-muted)]">
-      {index > 0 && <span aria-hidden> · </span>}
-      {lead === undefined ? <span className="sr-only">{fact.label}: </span> : `${lead} `}
-    </span>
+  return <span data-queue-fact ref={first ? fitFacts : undefined} className={PART} onClick={copied ? event => event.stopPropagation() : undefined}>
+    <span className="select-none text-[color:var(--ds-fg-muted)]">{lead === undefined ? <span className="sr-only">{fact.label}: </span> : `${lead} `}</span>
     <span data-queue-fact-value className={cn("select-text", copied && "cursor-text")}>{fact.value}</span>
   </span>;
 }
@@ -95,8 +116,12 @@ export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   if (facts.length === 0) return null;
   const all = factsText(facts);
   return <Tooltip content={all} variant="wrap">
-    <div data-queue-facts className={cn(dsText.meta, "flex h-[1lh] min-w-0 flex-wrap overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]")}>
-      {facts.map((fact, index) => <Fact key={`${fact.label} in ${all}`} fact={fact} index={index} />)}
+    <div data-queue-facts className={cn(dsText.meta, "relative flex h-[1lh] min-w-0 items-start overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]",
+      "data-empty:invisible data-empty:mb-[calc(-1*(1lh+var(--ds-space-tight)))]")}>
+      {facts.map((fact, index) => <Fragment key={`${fact.label} in ${all}`}>
+        {index > 0 && <span aria-hidden className={cn(PART, "select-none text-[color:var(--ds-fg-muted)]")}> · </span>}
+        <Fact fact={fact} first={index === 0} />
+      </Fragment>)}
     </div>
   </Tooltip>;
 }
