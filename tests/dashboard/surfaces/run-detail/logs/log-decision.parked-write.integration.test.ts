@@ -40,7 +40,7 @@ describe("a termination whose Submit did not confirm", () => {
     assert.match(text, /Submit did not confirm\. Check Smart HR Transactions/u);
     assert.match(text, /Answer/u);
     assert.doesNotMatch(text, /Write intent|Next step/u);
-    assert.deepEqual(buttonsIn(saveCard() ?? document.createElement("div")).map(button => button.textContent), ["Saved in UCPath", "Confirm"], "a parked write cannot be cancelled");
+    assert.deepEqual(buttonsIn(saveCard() ?? document.createElement("div")).map(button => button.textContent), ["Saved in UCPath", "Confirm", "Cancel run"], "Cancel leaves the save question open");
     assert.equal(confirmButton()?.disabled, true);
     await relay.type(saveCard, "Transaction number", "SIM-042");
     assert.equal(confirmButton()?.disabled, true, "a value that is not a transaction number cannot be sent");
@@ -71,6 +71,35 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.ucpath.clicks(), [...FILED_ONCE, String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)]);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
+  }, 180_000);
+
+  it.each(["landed", "not-landed"] as const)("answers a %s save after Cancel without resuming or submitting", async lost => {
+    const relay = await runWithLostSubmit(lost);
+    const parked = relay.stored.parkedWrites();
+    await relay.press(saveCard, /^Cancel run$/u);
+    await relay.ends(relay.runId, "cancelled");
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    await relay.show(relay.runId);
+    await relay.waitFor(saveCard, "the unanswered save on the cancelled run");
+    assert.match(document.body.textContent ?? "", /Run cancelled/u);
+    assert.match(document.body.textContent ?? "", /Save unclear/u);
+    if (lost === "landed") {
+      await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    } else {
+      assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Not saved"), ["Check again", "Saved in UCPath", "Not saved"]);
+    }
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the answer to be confirmed");
+    await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
+    const status = lost === "landed" ? "committed" : "retryable";
+    await relay.waitFor(() => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
+    await relay.ends(relay.runId, "cancelled");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.equal(relay.stored.runs().length, 1);
+    await relay.show(relay.runId);
+    await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run after settlement");
+    assert.equal(saveCard(), null);
   }, 180_000);
 
   it("ends the run as failed and stops an operator Rerun before a second Submit", async () => {
