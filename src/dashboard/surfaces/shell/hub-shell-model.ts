@@ -33,13 +33,6 @@ export function chatListView(chats: readonly HubChat[], query: string): ChatList
   const needle = query.toLowerCase();
   return chats.some(chat => chat.title.toLowerCase().includes(needle)) ? "listed" : "no-match";
 }
-export function chatAge(minutes: number): string {
-  if (minutes < 1) return "Just now";
-  if (minutes < 60) return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
-  if (minutes < 1440) return `${Math.floor(minutes / 60)} hr ago`;
-  const days = Math.floor(minutes / 1440);
-  return `${days} ${days === 1 ? "day" : "days"} ago`;
-}
 const noSubscribe = () => () => {};
 const noVersion = () => undefined;
 type Attempt = { saved: true } | { saved: false; cause: unknown };
