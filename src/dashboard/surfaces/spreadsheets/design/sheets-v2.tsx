@@ -124,7 +124,8 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
     <UnconfirmedChanges sheets={unconfirmed} readOnly={readOnly} onRecheck={recheck} />
-    {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={columnSave.notice}>
+    {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={readOnly ? undefined : action => menu(open.id, action)}
+      focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={columnSave.notice}>
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();

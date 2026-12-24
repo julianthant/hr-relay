@@ -13,8 +13,14 @@ import "./search-palette.css";
 
 const ACTION_ICON: Record<PaletteAction, LucideIcon> = { start: Play, spreadsheets: Table2, records: ClipboardList, explorer: ListTree, analytics: ChartNoAxesColumn, settings: Settings };
 
+function RunIcon({ result: { status, paused } }: { result: NavbarSearchResult }) {
+  const spec = PROPOSED_STATUS[paused ? "queued" : status];
+  const Icon = paused ? Pause : spec.icon;
+  return <Icon aria-hidden data-run-mark={status} className={spec.iconClass} />;
+}
+
 function RowIcon({ row }: { row: PaletteRow }) {
-  if (row.kind === "run") { const { status, paused } = row.result, spec = PROPOSED_STATUS[paused ? "queued" : status], Icon = paused ? Pause : spec.icon; return <Icon aria-hidden data-run-mark={status} className={spec.iconClass} />; }
+  if (row.kind === "run") return <RunIcon result={row.result} />;
   if (row.kind === "more") return <Ellipsis aria-hidden />;
   if (row.kind === "action") { const Icon = ACTION_ICON[row.id]; return <Icon aria-hidden />; }
   if (row.kind === "workflow") { const Icon = workflowIcon(row.icon); return <Icon aria-hidden />; }

@@ -297,7 +297,7 @@ it("explains why Check cannot verify a lost reply after actor and authority repl
   await flush(() => h.button("Check what happened").click());
   assert.match(h.host.textContent ?? "", /This dashboard session cannot check the earlier step/u);
   assert.match(h.host.textContent ?? "", /Check from the session that sent it before repeating the step\. If you cannot, ask for help\./u);
-  assert.match(h.host.textContent ?? "", /If you can’t, ask for help\./u);
+  assert.match(h.host.textContent ?? "", /If you cannot, ask for help\./u);
   assert.doesNotMatch(h.host.textContent ?? "", /This step was not sent|Nothing was saved/u);
   assert.equal(h.button("Check what happened").disabled, false);
   assert.equal(h.button("Check rows again").disabled, true);

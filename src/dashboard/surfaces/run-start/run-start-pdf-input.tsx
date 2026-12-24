@@ -5,7 +5,6 @@ import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunListRow } from "../../ds/primitives/run-list.js";
 import { SpreadsheetSection } from "./run-spreadsheet-picker.js";
 
-/** PDFs listed before "Show more", so a large pick keeps the dialog's other controls in view. */
 const PDFS_SHOWN = 5;
 
 export function WorkflowPdfInput({ files, busy, onChoose, onRemove, onClear }: {
@@ -20,7 +19,6 @@ export function WorkflowPdfInput({ files, busy, onChoose, onRemove, onClear }: {
     {onClear !== undefined && files.length > 1 && <Button variant="ghost" disabled={busy} onClick={onClear}>Clear all</Button>}
     <Button variant="secondary" disabled={busy} icon={<Plus aria-hidden className={dsIcon.md} />} onClick={() => input.current?.click()}>Add PDFs</Button>
   </div>;
-  // A drop always stays in the dialog: the browser would otherwise open the file over it.
   return <div className="min-w-0"
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); const dropped = Array.from(event.dataTransfer.files); if (!busy && dropped.length) onChoose(dropped); }}>

@@ -116,7 +116,7 @@ describe("Intake keeps keyboard focus on a useful place", () => {
       await press(buttonIn(holder, "Check what happened"));
       assert.match(holder.textContent ?? "", /May or may not be saved\./u);
       assert.match(holder.textContent ?? "", /Check from the original session/u);
-      assert.match(holder.textContent ?? "", /before repeating it\. If you can’t, ask for help\./u);
+      assert.match(holder.textContent ?? "", /before repeating it\. If you cannot, ask for help\./u);
       assert.doesNotMatch(holder.textContent ?? "", /Nothing was saved|Relay refused this step/u);
       assert.equal(validate.disabled, true);
       assert.equal(buttonIn(holder, "Check what happened").disabled, false);

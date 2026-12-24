@@ -3,7 +3,7 @@ import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
 import { FIXTURE_CHATGPT_OCR_SIGNED_OUT } from "../../../support/fixtures/dashboard/fixture-chatgpt-account.js";
 import { I9CheckStartInput, I9_CHECK_REFERENCE } from "../../../../src/models/workflows/i9-check/start.js";
@@ -451,6 +451,24 @@ it("reads dropped PDFs and ignores a drop while it is still reading", async () =
   };
   expect((await drop(pdf("first.pdf", "%PDF first"))).defaultPrevented).toBe(true);
   expect(uploads).toEqual(["first.pdf"]);
-  await drop(pdf("second.pdf", "%PDF second"));
+  expect((await drop(pdf("second.pdf", "%PDF second"))).defaultPrevented).toBe(true);
   expect(uploads).toEqual(["first.pdf"]);
+});
+
+it("lists five PDFs of a large pick until the rest are asked for", async () => {
+  const dialog = await h.openDialog(client({
+    uploadOcrSource: async request => {
+      const sha256 = createHash("sha256").update(request.bytes).digest("hex");
+      return OcrSourceUploadSchema.parse({
+        fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
+        artifact: { id: `${sha256.slice(0, 8)}-0000-4000-8000-000000000001`, mediaType: "application/pdf", bytes: request.bytes.length, sha256 },
+      });
+    },
+  }), { workflows: [workflow], panelWorkflowId: workflow.workflowId });
+  const listed = () => document.querySelectorAll('button[aria-label^="Remove file-"]').length;
+  await attach(Array.from({ length: 7 }, (_, index) => pdf(`file-${index}.pdf`, `%PDF ${index}`)));
+  await act(async () => vi.waitFor(() => expect(dialog.text()).toContain("7 PDFs selected")));
+  expect(listed()).toBe(5);
+  await dialog.press("Show 2 more");
+  expect(listed()).toBe(7);
 });
