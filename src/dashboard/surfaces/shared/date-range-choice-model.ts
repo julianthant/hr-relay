@@ -2,7 +2,7 @@ import { useState } from "react";
 
 export type DateRange = Readonly<{ from: string; to: string }>;
 export type FinishedDates = DateRange & Readonly<{ day: string }>;
-export type DateShortcut = DateRange & Readonly<{ label: string }>;
+type DateShortcut = DateRange & Readonly<{ label: string }>;
 type DateRangeChoiceInput = Readonly<{
   range: DateRange; today: string; shortcuts: readonly DateShortcut[];
   problemOf: (dates: DateRange, today: string) => string | undefined;
@@ -10,11 +10,15 @@ type DateRangeChoiceInput = Readonly<{
 }>;
 
 const CUSTOM_DATES = "Custom date";
+const TYPED_DAY = /^\d{1,4}-\d{2}-\d{2}$/u;
 const ISO_DAY = /^\d{4}-\d{2}-\d{2}$/u;
+const typedDay = (day: string) => TYPED_DAY.test(day) ? day : "";
 
 export const shiftDay = (day: string, days: number) => new Date(Date.parse(`${day}T00:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-export function customDatesProblem({ from, to }: DateRange, today: string): string | undefined {
+export function customDatesProblem(dates: DateRange, today: string): string | undefined {
+  const from = typedDay(dates.from);
+  const to = typedDay(dates.to);
   if ([from, to].some(day => day !== "" && !ISO_DAY.test(day))) return "Enter a four-digit year.";
   if (from > today) return "Start is after today.";
   if (to > today) return "End is after today.";
@@ -24,6 +28,11 @@ export function customDatesProblem({ from, to }: DateRange, today: string): stri
 
 export function useDateRangeChoice({ range: { from, to }, today, shortcuts, problemOf, onRange, onShortcut = onRange }: DateRangeChoiceInput) {
   const [custom, setCustom] = useState<{ draft: DateRange; finished: FinishedDates }>();
+  const [seen, setSeen] = useState({ from, to });
+  if (seen.from !== from || seen.to !== to) {
+    setSeen({ from, to });
+    if (custom?.finished.from !== from || custom.finished.to !== to) setCustom(undefined);
+  }
   const active = shortcuts.find(shortcut => shortcut.from === from && shortcut.to === to);
   const draft = custom?.draft ?? (active ? undefined : { from, to });
   const finished = custom?.finished ?? { from, to, day: today };

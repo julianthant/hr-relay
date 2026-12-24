@@ -104,6 +104,19 @@ it("holds typed input for the server's new day until Today reaches it while the 
     assert.ok(alertText(host) === undefined);
   }));
 
+it("shows the server's new day when its answer to Today arrives after Custom date was opened", () =>
+  withServerDay("2026-12-20", "2026-12-20", async ({ host, reads, server, press, hold }) => {
+    server("2026-12-21");
+    const answer = hold();
+    await press();
+    await chooseRecordDates(host, "Custom date");
+    assert.equal(recordDateValue(host, "from"), "2026-12-20");
+    await answer();
+    assert.deepEqual(reads().slice(1), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
+    assert.ok(host.querySelector('button[aria-label="Today Dates"]'), "the dates menu does not show Today");
+    assert.equal(recordDateValue(host, "from"), undefined);
+  }));
+
 it("leaves a typed future date alone, then reaches the server's day in one press", () =>
   withServerDay("2026-12-22", "2026-12-21", async ({ host, reads, press }) => {
     await chooseRecordDates(host, "Custom date");
