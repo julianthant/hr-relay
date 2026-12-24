@@ -135,7 +135,7 @@ it('says one plain sentence for an empty period and keeps the period control', a
   await render(activitySample(ACTIVITY_SAMPLE_RANGE, 'empty'));
   assert.match(document.body.textContent, /No runs in this period/);
   assert.doesNotMatch(document.body.textContent, /0 runs in this period|Open a row to see what went wrong/);
-  assert([...document.querySelectorAll('fieldset legend')].some(item => item.textContent === 'Report period'));
+  assert(document.querySelector('button[aria-label="Last 7 days Dates"]'));
   assert.equal(button().getAttribute('aria-disabled'), 'true');
   assert.match(document.querySelector('[class*="min-h-[60vh]"]')?.textContent ?? '', /No runs in this period/);
 });
@@ -157,7 +157,7 @@ it('a bad range keeps the period control and never echoes the raw value', async 
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
   assert.match(document.body.textContent, /Choose a valid date range\./);
-  assert(['7d', '30d', '90d'].every(value => document.querySelector(`fieldset input[type="radio"][value="${value}"]`)));
+  assert(document.querySelector('button[aria-label="Custom date Dates"]'));
 });
 
 it('lists only workflows with a finished run in the period', async () => {
@@ -202,9 +202,11 @@ it('while another range loads, keeps the last report under its own period with E
   await act(async () => button().click());
   assert.equal(props.onExport.mock.calls.length, 0);
   const spinner = document.querySelector('[data-analytics-reading] > *'); assert(spinner);
-  const slot = spinner.parentElement; const nextButton = document.querySelector('[aria-label="Next period"]'); assert(slot && nextButton);
-  assert(nextButton.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.equal(nextButton.parentElement?.contains(slot), false);
+  const slot = spinner.parentElement;
+  const dates = document.querySelector('button[aria-label$=" Dates"]');
+  assert(slot && dates);
+  assert(dates.compareDocumentPosition(slot) & Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(dates.parentElement?.contains(slot), false);
   assert.doesNotMatch(document.body.textContent, /Updating/);
   assert(spinner.classList.contains('invisible'));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
@@ -331,7 +333,7 @@ it.each([
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
   assert.equal(document.activeElement === region, true);
-  const period = host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')!;
+  const period = host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]')!;
   focusBeforeRepeatedFailure(mode, period);
   await act(async () => second.reject(new Error("synthetic repeated failure")));
   assert.match(analyticsAlert(host), /Could not load Analytics/);
@@ -390,7 +392,7 @@ it.each(["stay in results", "move outside", "focus temporary toolbar"] as const)
   const region = host.querySelector('[aria-label="Analytics results"]');
   assert.ok(region);
   assert.equal(document.activeElement === region, true);
-  const destination = mode === "focus temporary toolbar" ? host.querySelector<HTMLButtonElement>('[aria-label="Previous period"]')! : outside;
+  const destination = mode === "focus temporary toolbar" ? host.querySelector<HTMLButtonElement>('button[aria-label$=" Dates"]')! : outside;
   if (mode !== "stay in results") destination.focus();
   assert.equal(document.activeElement === (mode === "stay in results" ? region : destination), true);
   await act(async () => second.resolve(selected));
