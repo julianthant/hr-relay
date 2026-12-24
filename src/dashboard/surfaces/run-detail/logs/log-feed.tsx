@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { logPlainText, visualLogSteps, type LogStep } from "./log-feed-model.js";
+import { keepUnchangedEntries, logPlainText, visualLogSteps, type KeptEntries, type LogStep } from "./log-feed-model.js";
 import type { DecisionAnswerHandler } from "./log-decision.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { LogEntryView } from "./log-feed-entry.js";
@@ -120,7 +120,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const [drafts] = useState<NonNullable<ContextType<typeof ServedDraftsContext>>>(() => new Map());
-  const visual = useMemo(() => visualLogSteps(steps), [steps]);
+  const [kept] = useState<KeptEntries>(() => new Map());
+  const visual = useMemo(() => keepUnchangedEntries(visualLogSteps(steps), kept), [steps, kept]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const openingStepId = openingReady ? initialStepId ?? visual.findLast(step =>

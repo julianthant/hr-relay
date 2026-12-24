@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import type { DecisionOptionWire } from "../../../../models/dashboard/run-decision.js";
 import { ClickLine } from "../../shared/steps/click-line.js";
@@ -66,10 +66,10 @@ function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHa
   }
 }
 
-export function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean; onDecision?: DecisionHandler; onCancelRun?: CancelHandler }) {
+export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean; onDecision?: DecisionHandler; onCancelRun?: CancelHandler }) {
   const screenshots = entry.kind === "fields" || entry.kind === "click" ? entry.screenshots : undefined;
   return <>
     {entryBody(entry, timeInStep, onDecision, onCancelRun)}
     {screenshots && <LogScreenshots screenshots={screenshots} presentation={submitPresentation(screenshots)} />}
   </>;
-}
+});
