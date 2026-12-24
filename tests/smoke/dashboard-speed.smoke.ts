@@ -35,6 +35,14 @@ test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
   }), { message: "first contentful paint in ms" }).toBeLessThan(3_000);
 });
 
+test("the page icon stays cached when the address changes", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const icon = await page.locator('link[rel="icon"]').evaluate(link => (link as HTMLLinkElement).href);
+  const response = await page.request.get(icon);
+  expect(response.headers()["content-type"]).toBe("image/svg+xml");
+  expect(response.headers()["cache-control"]).toContain("immutable");
+});
+
 test("idle style writes stay within budget", async ({ dashboard, page }) => {
   await dashboard.open();
   await expect(dashboard.queue).toBeVisible();

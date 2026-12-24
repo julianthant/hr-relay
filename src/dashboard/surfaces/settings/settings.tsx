@@ -126,8 +126,12 @@ export function SettingsPage(page: SettingsPageProps) {
   const { searchContext, onVisit } = useSectionArrival(content, {
     activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
   });
+  const leaveSheet = useRef<(() => void) | undefined>(undefined);
   const openSection = (id: string, searchTargetId?: string): void => {
-    if (id === activeId) onSection(id, searchTargetId);
+    if (id === activeId) {
+      if (id === "spreadsheets") leaveSheet.current?.();
+      onSection(id, searchTargetId);
+    }
     else exit.requestExit(() => onSection(id, searchTargetId));
   };
   const header = <SettingsNavHeader refreshMark={editor.refreshing && editor.editor.state === "loaded" && <SettingsRefreshMark />} onClose={() => exit.requestExit(onClose)} />;
@@ -138,7 +142,7 @@ export function SettingsPage(page: SettingsPageProps) {
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
         <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
-        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} />
+        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} leaveSheet={leaveSheet} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}

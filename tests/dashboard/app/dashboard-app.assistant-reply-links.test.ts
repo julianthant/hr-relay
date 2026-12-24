@@ -362,6 +362,16 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   await mounted.send(`Open ${BOOK_NAME}.`);
   assert.equal(heading(), BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
+  const page = (section: string) => clickElement(mounted.host.querySelector<HTMLElement>(`a[href="?settings=${section}"]`));
+  await page("spreadsheets");
+  assert.equal(heading(), BOOK_NAME);
+  assert.match(document.body.textContent ?? "", warning);
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
+  assert.equal(heading(), "Spreadsheets");
+  await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
+  await page("records");
+  await page("spreadsheets");
+  assert.equal(heading(), "Spreadsheets");
 });
 
 it("reads the chat again without reopening its last destination", async () => {
