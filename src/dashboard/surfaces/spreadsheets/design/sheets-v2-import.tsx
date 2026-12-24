@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
-import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { Banner, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
+import { ChevronDown, Link2, Plus, TriangleAlert, Upload, type LucideIcon } from 'lucide-react';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -31,6 +31,18 @@ export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; o
   </DropdownMenu>;
 }
 
+function DraftNote({ pending, unusable }: { pending: string | undefined; unusable: number }) {
+  if (pending === undefined && unusable === 0) return null;
+  const sentence = pending ?? `${unusable} ${unusable === 1 ? 'row' : 'rows'} without a usable employee ID`;
+  return <>
+    <span role={pending === undefined ? 'status' : 'alert'} title={sentence} className="flex min-h-6 max-w-full shrink-0 items-center gap-2">
+      <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
+      <span className="truncate">{sentence}</span>
+    </span>
+    <span aria-hidden>·</span>
+  </>;
+}
+
 export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
   const { document } = draft;
@@ -48,12 +60,11 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+        <DraftNote pending={draft.pendingNote} unusable={unusable} />
         {draft.tags.map(tag => <Tag key={tag} onRemove={() => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
         <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
-    {draft.pendingNote !== undefined && <FailureNotice form="row" className="mb-3" sentence={draft.pendingNote} />}
-    {unusable > 0 && <Banner form="row" tone="warning" title={`${unusable} ${unusable === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing`} />}
     {document ? <WorkbookGrid document={document} fields={fields}
       onMap={(worksheet, patch) => edit(withSheetMapping(document, worksheet, patch))}
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />

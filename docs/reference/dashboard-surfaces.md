@@ -964,9 +964,9 @@ Retry in that row reads the result without sending the change again. The page al
 next change to that spreadsheet.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
-The import page counts the rows without a usable employee ID before the workbook is added.
-If the result is unconfirmed, the import page says so in a row, and choosing Add to library again retries the original request with
-the same import ID so the workbook appears only once.
+The line under the name on the import page counts the rows without a usable employee ID, so the grid
+stays in place when the file opens. If the result is unconfirmed, that line says so instead, and choosing
+Add to library again retries the original request with the same import ID so the workbook appears only once.
 
 The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.
 Dismissal ends that dialog's feedback and preserves the fields and submission state of a later dialog.

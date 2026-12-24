@@ -102,7 +102,7 @@ const DETAIL = {
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="Could not open this spreadsheet"` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
   "mapping-saved": scene("A column mapping saved", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: mapped } }),
-  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: "text=/Could not save the columns/" } }),
+  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: 'text="The saved workbook changed"' } }),
   worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), openWorksheets)), story: { ready: "role=menu" } }),
   "worksheets-many": scene("A read-only spreadsheet with 20 worksheets", { sample: true, server: { seed: "many" },
     ...OPEN(), story: { ready: 'button[aria-label="Worksheet"]' } }),
@@ -112,16 +112,19 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
-const pickFile = then(loaded, async page => {
-  await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
+const pickCsv = (csv: string) => then(loaded, async page => {
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
 });
+const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
 const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
+  "draft-without-ids": scene("A picked file with rows that hold no usable employee ID", { play: pickCsv(CSV.replaceAll("1000000", "S")),
+    story: { ready: 'text="2 rows without a usable employee ID"' } }),
   "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
   added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text="Added New hires"' } }),

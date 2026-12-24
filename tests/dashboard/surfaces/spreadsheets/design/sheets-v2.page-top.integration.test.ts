@@ -233,14 +233,33 @@ it('says that no spreadsheet matches the search', async () => {
 
 const toasts = () => [...document.body.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent);
 
-it('counts the rows without a usable employee ID on the import page before Add', async () => {
-  picked.workbook = { ...DRAFT, sheets: [{ ...DRAFT.sheets[0], rows: [
-    { id: 'h', cells: [{ value: 'Employee ID' }] }, { id: 'a', cells: [{ value: '10000001' }] }, { id: 'b', cells: [{ value: 'unknown' }] },
-  ] }] };
+const UNUSABLE_DRAFT: EditableWorkbook = { ...DRAFT, sheets: [{ ...DRAFT.sheets[0], rows: [
+  { id: 'h', cells: [{ value: 'Employee ID' }] }, { id: 'a', cells: [{ value: '10000001' }] }, { id: 'b', cells: [{ value: 'unknown' }] },
+] }] };
+const titleLine = (role: 'alert' | 'status') => host.querySelector(`header p [role="${role}"]`)?.textContent;
+const gridUnderTitle = () => host.querySelector('header + section[aria-label="Preview"]');
+
+it('counts the rows without a usable employee ID in the line under the import name', async () => {
+  picked.workbook = UNUSABLE_DRAFT;
   await openLibrary();
   await pickFile();
-  assert.match(host.textContent ?? '', /1 row has no usable employee ID and will be read as missing/u);
+  await vi.waitFor(() => assert.equal(titleLine('status'), '1 row without a usable employee ID'));
+  assert.ok(host.querySelector('header p button[aria-label="Add a tag to New hires"]'));
+  assert.ok(gridUnderTitle());
   assert.deepEqual(toasts(), []);
+});
+
+it('shows an unconfirmed Add in place of the employee ID count, because the operator must act on it', async () => {
+  picked.workbook = UNUSABLE_DRAFT;
+  const { client } = sheetsStoryServer();
+  await renderLibrary({ ...client, workbookImport: async () => { throw new TypeError('Failed to fetch'); } }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await pickFile();
+  await vi.waitFor(() => assert.ok(titleLine('status')));
+  await click(button('Add to library', host));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Still confirming New hires; choose Add to library to check'));
+  assert.equal(titleLine('status'), undefined);
+  assert.ok(gridUnderTitle());
 });
 
 it('keeps the SharePoint dialog open and says that the spreadsheet may already be added when the answer is lost', async () => {
