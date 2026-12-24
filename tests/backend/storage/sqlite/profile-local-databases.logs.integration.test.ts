@@ -150,6 +150,7 @@ it("keeps a mirrored native note searchable on first startup after the stopped a
       const reader = openTimelineLogReader(fixture.root, binding, 250);
       try {
         assert.deepEqual(reader.searchStepNotes("cutover").map(row => row.eventId), [eventId]);
+        assert.ok(reader.searchStepNotes("cutover").every(row => row.cursor > addedNote.cursor));
         assert.deepEqual(reader.searchStepNotes("imported").map(row => row.eventId).sort(), [archivedNote.eventId, addedNote.eventId].sort());
       } finally { reader.close(); }
     } finally { await writer.close(); }

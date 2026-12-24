@@ -1,0 +1,142 @@
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { expect, it, vi } from "vitest";
+import { ZodError } from "zod";
+import { loggedRunEvidence, pruneDebug, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
+import type { Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
+import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
+
+function log(db: DatabaseSync, table: Sidecar["table"]): Sidecar {
+  db.exec(`CREATE TABLE ${table}(run_id, id, cursor, worker_id, workflow, payload_json, kind, retention_class, retention_date)`);
+  if (table === "timeline_events") db.exec("CREATE TABLE expired_run_evidence(id TEXT PRIMARY KEY, run_id)");
+  else db.exec("ALTER TABLE debug_events ADD COLUMN pinned");
+  const unused = db.prepare("SELECT 1");
+  return {
+    db, table, removeRun: db.prepare(`DELETE FROM ${table} WHERE run_id=?`),
+    read: vi.fn(), append: vi.fn(), byId: unused, clear: unused, position: unused, advance: unused,
+  };
+}
+
+function remaining(db: DatabaseSync, table: string) {
+  return db.prepare(`SELECT run_id FROM ${table} ORDER BY rowid`).all().map(row => row.run_id);
+}
+
+function membershipReads(state: DatabaseSync, logs: Sidecar[]) {
+  const reads = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "all"), vi.spyOn(StatementSync.prototype, "iterate")];
+  try {
+    purgeDeletedRuns(state, logs);
+    return reads.flatMap(read => read.mock.contexts.filter(statement => statement instanceof StatementSync && statement.sourceSQL.includes("deleted_runs"))).length;
+  } finally {
+    for (const read of reads) read.mockRestore();
+  }
+}
+
+it.each([1, 1000])("checks tombstones once per nonempty log with %i retained runs", count => {
+  using state = new DatabaseSync(":memory:");
+  using timeline = new DatabaseSync(":memory:");
+  using debug = new DatabaseSync(":memory:");
+  const logs = [log(timeline, "timeline_events"), log(debug, "debug_events")];
+  state.exec("CREATE TABLE deleted_runs(run_id TEXT PRIMARY KEY)");
+  expect(membershipReads(state, logs)).toBe(0);
+  const retained = Array.from({ length: count }, (_, index) => `run-${index}`);
+  const insert = timeline.prepare("INSERT INTO timeline_events(run_id) VALUES(?)");
+  for (const id of retained) insert.run(id);
+  expect(membershipReads(state, logs)).toBe(1);
+  timeline.exec("INSERT INTO timeline_events(run_id) VALUES('both'), ('both'), (NULL), ('007'), ('7')");
+  timeline.exec("INSERT INTO expired_run_evidence(run_id) VALUES('expired'), ('both'), ('keep')");
+  debug.exec("INSERT INTO debug_events(run_id) VALUES('both'), ('debug-only'), ('keep')");
+  state.exec("INSERT INTO deleted_runs VALUES('both'), ('expired'), ('debug-only'), ('absent'), ('007')");
+  expect(membershipReads(state, logs)).toBe(2);
+  expect(remaining(timeline, "timeline_events")).toEqual([...retained, null, "7"]);
+  expect(remaining(timeline, "expired_run_evidence")).toEqual(["keep"]);
+  expect(remaining(debug, "debug_events")).toEqual(["keep"]);
+});
+
+it("rejects malformed IDs before deleting any rows from the log", () => {
+  using state = new DatabaseSync(":memory:");
+  using timeline = new DatabaseSync(":memory:");
+  const sidecar = log(timeline, "timeline_events");
+  state.exec("CREATE TABLE deleted_runs(run_id TEXT PRIMARY KEY); INSERT INTO deleted_runs VALUES('gone')");
+  timeline.exec("INSERT INTO timeline_events(run_id) VALUES('gone'); INSERT INTO expired_run_evidence(run_id) VALUES(42)");
+  expect(() => purgeDeletedRuns(state, [sidecar])).toThrow(ZodError);
+  expect(remaining(timeline, "timeline_events")).toEqual(["gone"]);
+  expect(state.isTransaction).toBe(false);
+});
+
+it("rolls back timeline removal when the expired evidence purge fails", () => {
+  using state = new DatabaseSync(":memory:");
+  using timeline = new DatabaseSync(":memory:");
+  const sidecar = log(timeline, "timeline_events");
+  state.exec("CREATE TABLE deleted_runs(run_id TEXT PRIMARY KEY); INSERT INTO deleted_runs VALUES('gone')");
+  timeline.exec("INSERT INTO timeline_events(run_id) VALUES('gone'); INSERT INTO expired_run_evidence(run_id) VALUES('gone')");
+  timeline.exec("CREATE TRIGGER refuse BEFORE DELETE ON expired_run_evidence BEGIN SELECT RAISE(ABORT, 'purge-refused'); END");
+  expect(() => purgeDeletedRuns(state, [sidecar])).toThrow("purge-refused");
+  expect(remaining(timeline, "timeline_events")).toEqual(["gone"]);
+  expect(remaining(timeline, "expired_run_evidence")).toEqual(["gone"]);
+  expect(state.isTransaction).toBe(false);
+  expect(timeline.isTransaction).toBe(false);
+});
+
+it("replays retained evidence and excludes expired evidence, deleted runs and confirmations", async () => {
+  const { database, clock, path, dispose } = await openAuthorityHarness();
+  try {
+    database.authority.runs.enqueue(QUEUED_RUN);
+    const { runId, workflow, traceId, attempt } = QUEUED_RUN.envelope;
+    const repository = database.authority.timelineEvents;
+    createTimelineEmitter({ repository, clock }).emit({ t: "gate.opened", ts: clock.now().toISOString(),
+      runId, workflow, traceId, attempt, spanPath: traceId, gate: "synthetic-gate" });
+    using source = new DatabaseSync(path, { readOnly: true });
+    using state = new DatabaseSync(":memory:");
+    using timeline = new DatabaseSync(":memory:");
+    const sidecar = log(timeline, "timeline_events");
+    const row = source.prepare("SELECT * FROM run_evidence WHERE kind='gate.opened'").get();
+    if (typeof row?.id !== "string") throw new Error("missing gate evidence");
+    state.exec("CREATE TABLE deleted_runs(run_id TEXT PRIMARY KEY)");
+    state.exec(`CREATE TABLE run_evidence(${Object.keys(row).join(",")})`);
+    state.prepare(`INSERT INTO run_evidence VALUES(${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
+    state.exec("INSERT INTO run_evidence(kind) VALUES('operation-confirmed')");
+    const ids = () => Array.from(loggedRunEvidence(state, sidecar), event => event.eventId);
+    expect(ids()).toEqual([row.id]);
+    timeline.prepare("INSERT INTO expired_run_evidence(id) VALUES(?)").run(row.id);
+    expect(ids()).toEqual([]);
+    timeline.exec("DELETE FROM expired_run_evidence");
+    state.prepare("INSERT INTO deleted_runs VALUES(?)").run(runId);
+    expect(ids()).toEqual([]);
+  } finally {
+    await dispose();
+  }
+});
+
+it("keeps both span boundaries until the later boundary expires", () => {
+  using state = new DatabaseSync(":memory:");
+  using timeline = new DatabaseSync(":memory:");
+  const sidecar = log(timeline, "timeline_events");
+  state.exec("CREATE TABLE runs(id, state)");
+  timeline.exec(`CREATE TABLE log_position(id, history_through);
+    INSERT INTO log_position VALUES(1, 0);
+    INSERT INTO timeline_events VALUES
+      ('a', 1, 1, NULL, 'fixture', '{}', 'span.started', 'ordinary', '2026-01-01'),
+      ('b', 2, 2, NULL, 'fixture', '{}', 'span.started', 'ordinary', '2026-01-01'),
+      ('a', 3, 3, NULL, 'fixture', '{}', 'span.ended', 'ordinary', '2026-01-02'),
+      ('b', 4, 4, NULL, 'fixture', '{}', 'span.ended', 'ordinary', '2026-01-01')`);
+  pruneTimeline(state, sidecar, "2026-01-02");
+  expect(remaining(timeline, "timeline_events")).toEqual(["a", "a"]);
+  pruneTimeline(state, sidecar, "2026-01-03");
+  expect(remaining(timeline, "timeline_events")).toEqual([]);
+});
+
+it("keeps an SSE start and its settle until the later date expires", () => {
+  using state = new DatabaseSync(":memory:");
+  using dashboard = new DatabaseSync(":memory:");
+  const sidecar = log(dashboard, "debug_events");
+  state.exec("CREATE TABLE runs(id, state)");
+  const insert = dashboard.prepare("INSERT INTO debug_events(run_id, cursor, payload_json, retention_date, pinned) VALUES(?, ?, ?, ?, 0)");
+  const payload = (phase: string) => JSON.stringify({ scope: "fixture", payload: { event: { category: "sse", phase, correlationId: "stream" } } });
+  insert.run("start", 1, payload("started"), "2026-01-01");
+  insert.run("settle", 2, payload("settled"), "2026-01-02");
+  pruneDebug(state, sidecar, "2026-01-02");
+  expect(remaining(dashboard, "debug_events")).toEqual(["start", "settle"]);
+  pruneDebug(state, sidecar, "2026-01-03");
+  expect(remaining(dashboard, "debug_events")).toEqual([]);
+});

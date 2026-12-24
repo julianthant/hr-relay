@@ -42,7 +42,7 @@ export function buttonsIn(scope: ParentNode): HTMLButtonElement[] {
 }
 
 function enabledButton(scope: ParentNode | null, name: RegExp) {
-  return scope === null ? undefined : buttonsIn(scope).find(node => name.test(node.textContent ?? "") && !node.disabled);
+  return scope === null ? undefined : buttonsIn(scope).find(node => [node.textContent, node.getAttribute("aria-label")].some(label => name.test(label ?? "")) && !node.disabled);
 }
 
 function typeInto(input: HTMLInputElement, text: string) {
