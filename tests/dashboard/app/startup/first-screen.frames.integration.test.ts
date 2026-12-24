@@ -234,6 +234,7 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     assert.match(app.firstDashboard(), /Choose a valid date/u);
+    assert.ok(app.host.querySelector(".dashboard-queue-column .lucide-calendar-days"));
     const bar = app.host.querySelector('[aria-label="Session actions"]')?.textContent ?? "";
     assert.doesNotMatch(bar, /Loading/u, `the Sessions bar is settled: ${bar}`);
     if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Sessions unavailable/u);

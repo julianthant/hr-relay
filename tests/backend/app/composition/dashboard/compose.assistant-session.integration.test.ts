@@ -155,8 +155,9 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
       ? Response.json(FIXTURE_ACTIVE_PROFILE_STATE) : originalFetch(input, init) });
     await withScopedDom({ html: '<!doctype html><body><div id="root"></div></body>', url: `${origin}/?day=${day.day}${openRun}`, locks: true, resizeObserver: true },
       () => createElement(DashboardClientProvider, { client: appClient, children: createElement(DashboardApp) }), async ({ dom }) => {
-        await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
+        if (workflowId === 'person-lookup') await vi.waitFor(() => assert.ok(dom.window.document.querySelector('[data-queue-open]')), { timeout: 20_000, interval: 100 });
         if (workflowId === 'person-lookup') await act(async () => { dom.window.document.querySelector<HTMLElement>(`[data-queue-open]`)?.click(); });
+        await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-queue-column')?.textContent ?? '', new RegExp(line)), { timeout: 20_000, interval: 100 });
         await vi.waitFor(() => assert.match(dom.window.document.querySelector('.dashboard-log-column')?.textContent ?? '', new RegExp(line)), { timeout: 30_000, interval: 100 });
       });
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });

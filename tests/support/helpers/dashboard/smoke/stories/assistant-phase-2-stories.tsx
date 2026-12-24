@@ -89,7 +89,7 @@ const PREFLIGHT = {
 function activity(title: string, surfaces: ReturnType<typeof queueStoryRow>[]): Story {
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column"><h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
+      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: new Set(), nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup" }} handlers={{ onSelect: noop }}
         actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} /></div>
     <div className="dashboard-log-column" />

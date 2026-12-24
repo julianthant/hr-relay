@@ -13,11 +13,14 @@ describe('Relay presentation models', () => {
   });
 
   it('groups the Status filter by the queue bands in the queue words', () => {
-    assert.deepEqual(QUEUE_STATUS_FILTER_GROUPS.map(group => group.label), [undefined, BAND_LABEL.attention, BAND_LABEL.active, BAND_LABEL.queued, BAND_LABEL.finished]);
+    const { attention, active, queued, failed, finished, cancelled } = BAND_LABEL;
+    assert.deepEqual(QUEUE_STATUS_FILTER_GROUPS.map(group => group.label), [undefined, attention, active, queued, failed, finished, cancelled]);
     const needsYou = QUEUE_STATUS_FILTER_GROUPS.find(group => group.label === BAND_LABEL.attention);
     assert.ok(needsYou);
-    assert.deepEqual(needsYou.statuses, ['needsYou', 'awaiting-approval', 'blocked', 'failed', 'interrupted']);
-    assert.equal(queueStatusFilterLabel('needsYou'), 'All needing you');
+    assert.deepEqual(needsYou.statuses, ['awaiting-approval', 'blocked']);
+    assert.deepEqual(QUEUE_STATUS_FILTER_GROUPS.find(group => group.label === BAND_LABEL.failed)?.statuses, ['failed', 'interrupted']);
+    assert.deepEqual(QUEUE_STATUS_FILTER_GROUPS[0]?.statuses, ['all', 'needsYou']);
+    assert.equal(queueStatusFilterLabel('needsYou'), 'Needs you or failed');
     assert.equal(queueStatusFilterLabel('awaiting-approval'), 'Waiting on you');
     assert.equal(queueStatusFilterLabel('interrupted'), 'Interrupted');
     assert.equal(queueStatusFilterLabel('blocked'), 'Write parked');

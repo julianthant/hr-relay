@@ -55,7 +55,7 @@ it("keeps the keyboard-reachable Start run inside the queue header and leaves no
   const header = document.querySelector('header[aria-label="Queue header"]');
   assert(header);
   assert.equal(header.querySelector("h2")?.textContent, "Person Lookup");
-  assert.equal(header.querySelector("h2")?.title, "Person Lookup", "a clipped title keeps its full name");
+  assert.equal(header.querySelector("h2")?.getAttribute("data-hover-label"), "Person Lookup", "a clipped title keeps its full name");
   assert.equal(header.querySelectorAll(".queue-header-actions > *").length, 2);
   const start = header.querySelector<HTMLButtonElement>("#test-start-run");
   assert(start);
@@ -72,6 +72,24 @@ it.each([
 ] as const)("counts changed options from the grouped day and option props: %s", async (_name, days, options, label) => {
   await render(setup({ days, options }).element);
   assert.equal(optionsTrigger().getAttribute("aria-label"), label);
+});
+
+it.each([
+  ["another day", "2026-10-29", "Oct 29"],
+  ["a day of another year", "2025-12-31", "Dec 31"],
+] as const)("names the day beside the title when it is not today: %s", async (_name, day, label) => {
+  await render(setup({ days: { day } }).element);
+  assert.equal(document.querySelector("h2")?.textContent, "Person Lookup");
+  assert.equal(document.querySelector(".queue-header-day")?.textContent, label);
+  await openOptions();
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, label);
+});
+
+it("shows no day beside the title on today", async () => {
+  await render(setup({ days: { day: TODAY } }).element);
+  assert.equal(document.querySelector(".queue-header-day") === null, true);
+  await openOptions();
+  assert.equal(menuItem("menuitem", "Date").querySelector(".queue-options-value")?.textContent, "Today");
 });
 
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {

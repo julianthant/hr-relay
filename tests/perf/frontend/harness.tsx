@@ -32,7 +32,8 @@ const steps: readonly LogStep[] = Array.from({ length: count }, (_, index) => ({
 function Fixture() {
   const [selected, setSelected] = useState<string>();
   return <main className="h-screen p-4"><div className="flex h-full min-h-0 flex-col" style={{ width: kind === 'queue' ? 420 : 900 }}>
-    {kind === 'queue' ? <QueuePanel surfaces={surfaces} panel={{ panelLabel: "Performance fixture", day: "2026-08-03" }} state={{ selectedRunId: selected, nowIso: now, openWells }} handlers={{ onSelect: setSelected }} workflowLabelOf={label} />
+    {kind === 'queue' ? <QueuePanel surfaces={surfaces} panel={{ panelLabel: "Performance fixture" }}
+        state={{ selectedRunId: selected, nowIso: now, openWells }} handlers={{ onSelect: setSelected }} workflowLabelOf={label} />
       : <LogFeed steps={steps} navigation={jump => <button onClick={() => jump(`step-${count - 1}`)}>Jump to final step</button>} />}
     <button onClick={noop}>End fixture</button>
   </div></main>;
