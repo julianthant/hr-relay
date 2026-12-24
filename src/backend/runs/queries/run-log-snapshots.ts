@@ -22,6 +22,8 @@ export function createRunNoteScanCache(): RunNoteScanCache {
     );
     const snapshot = Object.freeze({ id, entries: Object.freeze([...entries]) });
     snapshots.delete(id);
+    const previous = [...snapshots.values()].filter(held => held.runId === runId);
+    if (previous.length >= 2) snapshots.delete(previous[0].snapshot.id);
     snapshots.set(id, Object.freeze({ runId, snapshot }));
     const oldest = snapshots.size > 128 ? snapshots.keys().next().value : undefined;
     if (oldest !== undefined) snapshots.delete(oldest);

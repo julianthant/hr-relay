@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
-import { buildRunLogsSection, buildRunLogsWhole } from "../../../../src/backend/runs/queries/run-logs.js";
-import { LogRowWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { buildRunLogsSection, buildRunLogsWhole, createRunNoteScanCache } from "../../../../src/backend/runs/queries/run-logs.js";
+import * as logRows from "../../../../src/backend/runs/queries/run-log-rows.js";
+import * as previews from "../../../../src/backend/runs/queries/run-logs-dry-run.js";
+import { LogRowWireSchema, ObservedLogRowWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";
@@ -16,14 +18,14 @@ afterEach(async () => {
 const TASK_ID = "workflow:person-lookup/read-active-status";
 const STATUSES = ["active", "on leave", "retired"];
 
-async function observedRun() {
+async function observedRun(statuses = STATUSES, dryRun = false) {
   const w = await world();
-  queuedEventOf(w, { seed: 91, descriptor: personLookupModule.descriptor });
+  queuedEventOf(w, { seed: 91, dryRun, descriptor: personLookupModule.descriptor });
   const run = w.authority.records.get(uuidOf(91));
   assert.ok(run);
   const at = w.clock.now().toISOString();
   const { runId, traceId } = run.envelope;
-  for (const status of STATUSES) {
+  for (const status of statuses) {
     w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt: 1, traceId,
       spanPath: `${traceId}/active-status#1`, nodeId: "active-status", taskId: TASK_ID,
       points: [{ direction: "read", field: "record", values: [{ key: "record", state: "allowed", classification: "safe-diagnostic",
@@ -62,4 +64,52 @@ it.each([
   assert.equal(f.projections(), STATUSES.length);
   assert.equal(validated.mock.calls.length, section.payload.rows?.length);
   assert.throws(() => build(f.depsWith(""), f.run), /producer/u);
+});
+
+it("computes unread fields and the dry-run preview once across two pages", async () => {
+  const f = await observedRun(Array.from({ length: 201 }, () => "active"), true);
+  const deps = f.depsWith("Check status");
+  const unread = vi.spyOn(logRows, "unreadReadFields");
+  const preview = vi.spyOn(previews, "dryRunPreviewForLogs");
+  const first = buildRunLogsSection(deps, f.run.envelope.runId, undefined, { authority: f.run });
+  assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
+  const second = buildRunLogsSection(deps, f.run.envelope.runId, undefined, { authority: f.run, cursorInput: first.payload.nextCursor.value });
+  assert.ok(second.section === "logs");
+  assert.equal(second.payload.rows?.length, 1);
+  assert.ok(first.payload.dryRunPreview);
+  assert.deepEqual(second.payload.dryRunPreview, first.payload.dryRunPreview);
+  assert.equal(unread.mock.calls.length, 1);
+  assert.equal(preview.mock.calls.length, 1);
+});
+
+it("retains two distinct snapshots per run and expires only the oldest cursor", async () => {
+  const f = await observedRun();
+  const cache = createRunNoteScanCache();
+  const { runId } = f.run.envelope;
+  const start = vi.spyOn(logRows, "logRowOf");
+  buildRunLogsSection(f.depsWith("Check status"), runId, undefined, { authority: f.run });
+  const entries = start.mock.calls.map(([entry]) => entry);
+  assert.equal(entries.length, 3);
+  const other = cache.start(uuidOf(92), () => []);
+  const held = entries.map((_, index) => cache.start(runId, () => entries.slice(0, index + 1)));
+  assert.throws(() => cache.resume(runId, held[0].id), /expired/u);
+  assert.equal(cache.resume(runId, held[1].id).entries.length, 2);
+  assert.equal(cache.resume(runId, held[2].id).entries.length, 3);
+  assert.equal(cache.resume(uuidOf(92), other.id), other);
+  assert.throws(() => cache.resume(uuidOf(92), held[2].id), /belongs to run/u);
+});
+
+it("validates each protected panel observation once and masks its value and display field", async () => {
+  const f = await observedRun(["90123456", "retired"]);
+  const run = { ...f.run, input: { ...f.run.input, parsed: { ...f.run.input.parsed, value: { emplId: "90123456" }, protectedBindings: [
+    { kind: "test-data-local" as const, inputPath: "emplId", name: "personLookupCanaryEid" as const, sourceId: uuidOf(99) },
+  ] } } };
+  const validated = vi.spyOn(ObservedLogRowWireSchema._zod, "run");
+  const { payload } = buildRunLogsWhole(f.depsWith("Check status"), run.envelope.runId, undefined, run);
+  assert.doesNotMatch(JSON.stringify(payload), /90123456|undeclared value/u);
+  assert.deepEqual(payload.rows?.map(row => row.kind === "observed" && row.displayFields?.[0]), [
+    { direction: "read", label: "Status", value: "Redacted" },
+    { direction: "read", label: "Status", value: "retired" },
+  ]);
+  assert.equal(validated.mock.calls.length, 2);
 });

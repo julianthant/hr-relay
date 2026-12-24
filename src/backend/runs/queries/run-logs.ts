@@ -257,20 +257,31 @@ export function buildRunLogsWhole(
   return { section: "logs", payload: serveRunProjection(NotePageSchema, page, authority, id => deps.authority.getRun(id)) };
 }
 
+type Snapshot = ReturnType<RunNoteScanCache["resume"]>;
+const snapshotFields = new WeakMap<Snapshot, {
+  unread: ReturnType<typeof unreadReadFields>;
+  dryRunPreview: ReturnType<typeof dryRunPreviewForLogs>;
+}>();
+
 function logsPage(
   { deps, runId, authority, row }: { deps: RunDetailQueryDeps; runId: string; authority: RunRecord; row: RunFoldRecord | undefined },
-  snapshot: ReturnType<RunNoteScanCache["resume"]>,
+  snapshot: Snapshot,
   offset: number,
   size: number,
 ) {
   const all = snapshot.entries;
-  const unread = unreadReadFields(deps, authority, all);
   const { dryRun } = authority.envelope;
+  let fields = snapshotFields.get(snapshot);
+  if (fields === undefined) {
+    fields = { unread: unreadReadFields(deps, authority, all), dryRunPreview: dryRun ? dryRunPreviewForLogs(deps, authority, row) : undefined };
+    snapshotFields.set(snapshot, fields);
+  }
+  const { unread, dryRunPreview } = fields;
   const rows = all.slice(offset, offset + size).map((entry, index) => logRowOf(entry, offset + index,
     { dryRun, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] }));
   return {
     runId,
-    ...(dryRun ? { dryRunPreview: dryRunPreviewForLogs(deps, authority, row) } : {}),
+    ...(dryRun ? { dryRunPreview } : {}),
     rows,
     notes: rows.flatMap((row) => row.kind === "note" ? [row.note] : []),
     nextCursor: offset + size < all.length

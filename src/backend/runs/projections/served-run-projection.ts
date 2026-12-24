@@ -1,7 +1,9 @@
 import { z } from "zod";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RerunValuesSnapshotSchema } from "../../../models/dashboard/rerun-values.js";
-import { ContextDataSectionSchema, ObservedLogRowWireSchema, RunDetailWireSchema, RunWorkbookWritesWireSchema } from "../../../models/dashboard/run-detail.js";
+import {
+  ContextDataSectionSchema, LogRowWireSchema, ObservedLogRowWireSchema, RunDetailSectionResponseSchema, RunDetailWireSchema, RunWorkbookWritesWireSchema,
+} from "../../../models/dashboard/run-detail.js";
 import { QueueSurfaceWireSchema } from "../../../models/dashboard/projection.js";
 import { NotificationDisplayContextSchema } from "../../../models/dashboard/notification-wire.js";
 import { CrossDateSearchResultSchema } from "../../../models/dashboard/search.js";
@@ -23,6 +25,12 @@ function wireArm(schema: z.ZodType | undefined, value: unknown): z.ZodType | und
   if (schema instanceof z.ZodOptional || schema instanceof z.ZodNullable || schema instanceof z.ZodReadonly || schema instanceof z.ZodDefault) {
     const inner: unknown = schema.unwrap();
     return wireArm(inner instanceof z.ZodType ? inner : undefined, value);
+  }
+  if (schema === LogRowWireSchema && isRecord(value)) {
+    return LogRowWireSchema.options.find(option => option.shape.kind.value === value.kind);
+  }
+  if (schema === RunDetailSectionResponseSchema && isRecord(value)) {
+    return RunDetailSectionResponseSchema.options.find(option => option.shape.section.value === value.section);
   }
   if (schema instanceof z.ZodUnion || schema instanceof z.ZodDiscriminatedUnion) {
     const options: readonly unknown[] = schema.options;
@@ -81,7 +89,11 @@ function projectDisplay(input: Record<string, unknown>, declared: z.ZodType | un
     return field.kind === "text" || field.kind === "basename" ? { ...field, value: withhold(field.value) } : field;
   }
   if (Object.is(arm, ObservedLogRowWireSchema)) {
-    const row = ObservedLogRowWireSchema.parse(input);
+    const row = {
+      ...input,
+      points: ObservedLogRowWireSchema.shape.points.parse(input.points),
+      displayFields: ObservedLogRowWireSchema.shape.displayFields.parse(input.displayFields),
+    };
     const points = row.points.map(point => ({ ...point, values: point.values.map(protect) }));
     return { ...row, points, ...(row.displayFields === undefined ? {} : {
       displayFields: row.displayFields.map((field, index) => "value" in field
