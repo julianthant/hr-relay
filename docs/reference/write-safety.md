@@ -460,7 +460,8 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
 - another Rerun of a source in that chain, even with a different item
 - a batch member whose batch, or a source of it, is in that chain
 - a run linked through another run of one of these items: Relay follows that run's sources, and the
-  sources of every run of each item it finds, for the new run and for the run with the save
+  sources of every run of each item it finds, for the new run and for the run with the save. A deleted
+  run counts too, because its deletion record keeps the run it was started from
 
 The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
 people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
@@ -476,8 +477,9 @@ If a source in the new run's chain was deleted, Relay stops with `EARLIER_RUN_DE
 starts a new run. If a source is missing without a deletion record, Relay stops with `RUN_CONTINUATION_REFUSED`.
 A linked unresolved save takes precedence and is named instead.
 
-Relay refuses to delete a run with `unresolved-write` while the same check links that run, or a run
-below it, to an unresolved save. The deletion and the check share one transaction.
+Relay refuses to delete a run with `RUN_DELETE_SAVE_UNRESOLVED` while the same check links that run, or
+a run below it, to an unresolved save. The deletion and the check share one transaction. Before a save
+starts, a linking run can be deleted. Its record then carries the link.
 
 The check compares runs and items, not people or documents:
 
@@ -485,8 +487,13 @@ The check compares runs and items, not people or documents:
   two items, for example a hire or termination started again with another effective date.
 - Two items are not linked when their only connection is a third item that was started from both, or
   the batch of another run of a found item.
-- If a run deleted before Relay refused such deletions was the only link between an unresolved save and
-  the new run, the save is not found.
+- Two batches are not linked through a child run that ran under both, for example the same I-9 lookup
+  after an Onboarding start with a corrected email.
+- Deletion records written before Relay kept the starting run name no source. If such a record is the only
+  link between an unresolved save and the new run, the save is not found.
+- A backup restored into a store that holds no save, deletion, generated file or held session can drop
+  runs created after that backup, and their links with them. In every other store Relay refuses a restore
+  that loses a run or a deletion record.
 
 An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
 settles that exact generation. Starting a run grants no permission to repeat the save.
