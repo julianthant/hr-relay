@@ -2,8 +2,8 @@
 
 This reference owns worker claims, pools, browser ownership, authentication, Duo leases, and teardown.
 Related contracts own [run transitions](workflow-model.md), [task declarations](task-contract.md),
-[write recovery](write-safety.md), [configuration](clock-config-secrets.md), and
-[dashboard presentation](dashboard-surfaces.md).
+[write recovery](write-safety.md) including a cancelled run’s later answer, [configuration](clock-config-secrets.md), and
+[dashboard presentation](dashboard-surfaces.md) including a cancelled save question in Logs.
 
 ## 0. Execution model
 
@@ -78,7 +78,7 @@ and the aggregate failure names the systems that could not close.
 ## 3. Worker loop and lease lifecycle
 
 `composeWorkerRuntime` in `src/backend/app/composition/worker-compose.ts` admits the worker slot,
-binds its process custody, then runs `runWorkerLoop`. The dashboard launches
+binds its process custody, serves a cancelled run’s save read, then runs `runWorkerLoop`. The dashboard launches
 `worker <workflow-id> --pool-index <positive-int>` over parent IPC. A standalone
 command without launch IPC refuses before claiming a run. `--drain` exits
 at the first idle claim result. Launches also carry `--worker-id`, `--ordinal`,
@@ -166,7 +166,7 @@ source custody.
 
 The controller holds the exclusive runtime lifetime listener before selecting a profile. Workers
 hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-recovery.ts` owns
-startup reconciliation and the separate path for one exited worker.
+startup reconciliation, the separate path for one exited worker, and closure of an interrupted cancelled-save answer.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
 controller custody. A crashed run with an unresolved submission retains its intent and attempt
@@ -190,7 +190,7 @@ refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying sour
 After recovery, the selected profile resumes eligible runs paused by shutdown through
 the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
 delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
-[Mark as failed](write-safety.md#41-parked-write-resolution). Parked writes and unfinished submission attempts retain their
+[Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 
@@ -407,7 +407,7 @@ nonfinite delays and runs overdue deadlines asynchronously.
 `src/backend/runtime/execution/run-executor.ts` validates the injected `taskDeadlineMs` before
 execution. `src/backend/runtime/execution/run-execution-task.ts` races task invocations against the
 monotonic scheduler. `src/backend/runtime/writes/write-sequencer.ts`
-owns the corresponding transaction invocation deadline. Both propagate cancellation and preserve
+owns the corresponding transaction invocation deadline and exports the cancelled-save proof services. Both propagate cancellation and preserve
 failure evidence. The transaction resource remains owned after the fence until its callback
 settles, even when the task deadline has expired.
 
@@ -417,7 +417,7 @@ settles, even when the task deadline has expired.
 
 `src/backend/runtime/writes/write-sequencer.ts` freshly observes the staged subject before a write
 fence and requires an exact normalized match. Mismatch or unknown prevents commit. This
-transaction check is separate from authentication and browser reuse.
+transaction check is separate from authentication and browser reuse. The cancelled-save read uses the recovery owner’s driver.
 
 ### 6.2 Observed closure
 
@@ -489,7 +489,7 @@ outcomes with required `closure: "proved" | "unproved"`; other closure errors st
 Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
-`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
+`src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners after a cancelled-save read.
 `src/backend/app/composition/worker-closure.ts` stops new evidence writes and waits for pending
 files and diagnostic stages before closing the database and releasing runtime custody.
 Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
@@ -552,8 +552,8 @@ submit, settle before claim release and worker drainage. Queued, gate and delega
 their exact state. Shutdown closure proves stopped resources and unchanged browser and credential
 membership while retaining paused runs and their exact parked write intents. A run ended by Mark as failed
 keeps its parked intent, and the proof accepts it only with the recorded command. A paused run whose
-[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. An ended run can also keep a
-save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A failed profile
+[Mark as failed ending](write-safety.md#41-parked-write-resolution) is recorded but not complete is accepted with the same proof its next claim requires. A cancelled run can keep an unanswered save. An ended run can also keep a
+save proved absent, and the proof accepts it only with the [stored evidence](write-safety.md#4-crash-recovery-and-unknown-refusal). A cancelled Not saved answer stores that absence. A failed profile
 activation closes the same way. Credential-copy closure requires settled writes and terminal runs;
 logout closure requires settled writes and accepts paused runs. Settings saves cannot advance
 the runtime generation while update or shutdown admission is held. Startup recovery classifies an
@@ -793,7 +793,7 @@ During a run the worker polls the run row every `WORK_CONTROL_POLL_MS` (250 ms).
 or a requested cancellation aborts the run's work signal; Stop is the reset's own run Cancel, so it
 arrives as a requested cancellation. Stop is admitted while the claimed run's write is `attempting`.
 A parked write refuses it, unless the worker holds the run and is acting on
-[**Not saved** for exactly that save](write-safety.md#attempt-attribution). The
+[**Not saved** for exactly that save](write-safety.md#attempt-attribution). Direct Cancel of a waiting save is a separate choice. The
 executor settles the abort from the run row: a requested pause is acknowledged and the run requeues
 paused, a requested cancellation terminalizes, and any other abort abandons. A run stopped while it acts
 on **Not saved** does not end: its save waits for another answer. The cancelled step has no

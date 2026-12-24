@@ -177,9 +177,8 @@ export function parkedPermissions({ absence, absenceStaysParked, readBack, descr
 }
 
 function severalCancelledSaves({ authority, repositories, runId }: ParkedWrite) {
-  if (authority.lifecycle.state !== "terminal" || authority.lifecycle.outcome !== "cancelled") return false;
-  const parked = repositories?.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting") ?? [];
-  return parked.length !== 1;
+  if (authority.lifecycle.state !== "terminal" || authority.lifecycle.outcome !== "cancelled" || repositories === undefined) return false;
+  return repositories.writeIntents.listByRun(runId).filter(intent => intent.status === "parked" || intent.status === "attempting").length > 1;
 }
 
 function refusedCancelledSaves(context: ParkedWrite) {

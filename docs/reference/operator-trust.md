@@ -6,9 +6,9 @@ Local evidence can contain complete HR values. Provider requests and desktop not
 separate boundaries; a local classification does not authorize sending a value outside Relay.
 
 This reference owns evidence, diagnostics, receipts, and notification trust. [Write safety](write-safety.md)
-owns external-write admission and recovery. [Clock, config, and secrets](clock-config-secrets.md)
+owns external-write admission and recovery, including a cancelled run’s later answer. [Clock, config, and secrets](clock-config-secrets.md)
 owns credentials and runtime authority. [Dashboard surfaces](dashboard-surfaces.md) owns the rendered
-operator views. [Workflow model](workflow-model.md) owns the registered workflow definition.
+operator views, including Logs after Cancel. [Workflow model](workflow-model.md) owns the registered workflow definition.
 
 ## Local evidence and redaction
 
@@ -241,7 +241,7 @@ output, reuse, warnings, confidence, and result.
 `src/backend/runs/provenance/evidence-receipt.ts` derives those facts from the canonical run,
 immutable terminal result or failure, checkpoints and provenance, durable gate results, write
 intents, and write attempts. `src/backend/runs/trust/receipt-service.ts` supplies these records
-inside an authority transaction. It uses the run's retained contract and config fingerprints.
+inside an authority transaction and verifies a cancelled run’s original receipt after a later answer. It uses the run's retained contract and config fingerprints.
 It does not claim the current checkout executed an older run.
 
 `ensureRunEvidenceReceipt` refuses a non-terminal run and a terminal `interrupted` run awaiting
@@ -473,7 +473,7 @@ and observation recipes. Verification records name both fixture and read-only li
 each system's semantic UI registry declares effects and sensitivity.
 Tasks use registered driver operations instead of inventing selectors. The system driver owns raw
 browser access. [Task contract](task-contract.md) and [write safety](write-safety.md) own the task
-context and commit capability.
+context and commit capability, including a cancelled save answer.
 
 `src/backend/systems/ui-task-links.ts` derives Explorer links from the semantic registries.
 There is no generated UI catalog, catalog endpoint, or selector-search command.
