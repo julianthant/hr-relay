@@ -73,15 +73,16 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
   }, 180_000);
 
-  it("ends the run as failed and stops an operator Rerun before a second Submit", async () => {
-    const relay = await runWithLostSubmit("not-landed");
+  it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {
+    const relay = await runWithLostSubmit(lost);
+    const saved = lost === "landed" ? [COMPOSITION_RECEIPT] : [];
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
     await relay.waitFor(confirmDialog, "the failure to be confirmed");
     await relay.press(confirmDialog, /^Mark as failed$/u);
     await relay.ends(relay.runId, "failed");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
-    assert.deepEqual(relay.ucpath.transactions(), []);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
 
     const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
@@ -89,7 +90,7 @@ describe("a termination whose Submit did not confirm", () => {
     const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
     await act(async () => { menu.click(); });
     const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
-    assert.equal(actions()?.querySelector('button[aria-label="Retry"]'), null);
+    assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
     const parked = relay.stored.parkedWrites();
     await act(async () => { rerun.click(); });
     await relay.press(confirmDialog, /^Next$/u);
@@ -100,6 +101,6 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
-    assert.deepEqual(relay.ucpath.transactions(), []);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
   }, 180_000);
 });
