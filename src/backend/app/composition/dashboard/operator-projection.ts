@@ -1,4 +1,4 @@
-import { earlierSaveBlocksRetry, memberEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
+import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -29,18 +29,19 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSaveRunId" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   const writeUnresolved = (runId: string) => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId));
   return {
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved,
     requiresDaySnapshot: run => queueDaySnapshotRun(run) || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done" && writeUnresolved(run.envelope.runId),
-    earlierSaveRunId: run => memberEarlierSave(input, run)?.run?.runId,
-    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow))
-      && !earlierSaveBlocksRetry(memberEarlierSave(input, run)),
-    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id))
-      && !earlierSaveBlocksRetry(memberEarlierSave(input, run)),
+    earlierSave: failure => {
+      const earlier = earlierSaveOf(input, failure);
+      return { runId: earlier?.run?.runId, blocksRetry: earlierSaveBlocksRetry(earlier) };
+    },
+    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
+    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };
 }
 

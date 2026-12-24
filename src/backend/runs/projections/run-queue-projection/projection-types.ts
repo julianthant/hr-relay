@@ -36,7 +36,7 @@ type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
   readonly authority: ReplayEvidenceSource & {
-    earlierSaveRunId?(run: RunRecord): string | undefined;
+    earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;
