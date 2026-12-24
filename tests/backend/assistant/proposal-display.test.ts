@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { chainRequest } from "../../../src/backend/assistant/proposal-display.js";
+import { chainRequest } from "../../../src/backend/assistant/typed-proposals.js";
 import type { AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 
 const line = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
