@@ -12,6 +12,7 @@ import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescript
 import { readMemberFiling } from "./emergency-contact-filing-presentation.js";
 import { retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-record-rows.js";
+import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
@@ -131,7 +132,9 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
   if (waiting !== undefined && showHeld(waiting)) {
     return { ...row, filing: filing?.filing, childRunIds, status: waiting.status,
       statusLabel: isStoppedMember(waiting.status) ? stoppedMemberLabels[waiting.status] : "Needs review",
-      target: { ...runLink(repositories, waiting.status !== "interrupted" && waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run, id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+      target: { ...runLink(repositories, waiting.status !== "interrupted"
+        && waiting.run.envelope.runId === filing?.filing.current.runId ? member.child : waiting.run,
+        id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
   return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running", statusLabel,
@@ -149,10 +152,18 @@ function memberPresentation(repositories: AuthorityRepositories, member: Member,
   if (status === "done" && terminal?.state !== "satisfied") throw new OcrReviewRefusedError();
   const omittedWrite = terminal?.state === "satisfied" && terminal.kind === "ordinary" && exactDescriptor
     && omittedMemberWrite(child, descriptor, resolve);
-  const statusLabel = () =>
-    isStoppedMember(status) ? stoppedMemberLabels[status]
-      : terminal?.state === "satisfied" ? terminal.kind === "preview" ? "Previewed" : omittedWrite ? "Done outside Relay"
-        : !exactDescriptor ? "Done" : readOnly ? "Verified" : "Saved"
-      : !exactDescriptor ? "Running" : readOnly ? "Looking up" : child.envelope.dryRun ? "Previewing" : "Saving";
+  const statusLabel = () => {
+    if (cancelledUnresolvedSave(repositories, child)) return "Save unclear";
+    if (isStoppedMember(status)) return stoppedMemberLabels[status];
+    if (terminal?.state === "satisfied") {
+      if (terminal.kind === "preview") return "Previewed";
+      if (omittedWrite) return "Done outside Relay";
+      if (!exactDescriptor) return "Done";
+      return readOnly ? "Verified" : "Saved";
+    }
+    if (!exactDescriptor) return "Running";
+    if (readOnly) return "Looking up";
+    return child.envelope.dryRun ? "Previewing" : "Saving";
+  };
   return { child, descriptor, status, statusLabel: statusLabel() };
 }

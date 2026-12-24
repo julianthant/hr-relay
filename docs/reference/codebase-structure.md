@@ -93,6 +93,9 @@ For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks 
 `src/backend/runs/queries/run-detail/cancelled-save-question.ts` serves that unread answer on the Logs question.
 `src/backend/runs/queries/daily-records-evidence.ts` returns unknown for a cancelled run while its save is unresolved.
 `src/rules/notifications/notification-run-park.ts` keeps a save notice standing while that cancelled run still holds the unresolved intent.
+`src/backend/runs/queries/cancelled-save-fact.ts` names a cancelled run that still holds an unresolved save.
+`src/backend/runs/queries/ocr-approved-members.ts` serves “Save unclear” on that cancelled member.
+`src/backend/runs/queries/emergency-contact-filing-presentation.ts` serves a cancelled filing with an unresolved save as `verification`.
 `src/backend/storage/sqlite/authority-database/cancelled-save-settlement.ts` records the answer.
 `src/backend/runs/trust/cancelled-save-receipt.ts` verifies the original receipt after settlement from the cancelled-save audit reader.
 
@@ -485,7 +488,7 @@ lists every registration by hand; no dashboard entry imports it.
 `src/backend/runs/lifecycle/approved-ocr-records.ts` owns approved snapshot, native member-record and bulk source reads. It authenticates current worker/task custody, operator ancestry and exact native OCR outcomes through the snapshot authority. `src/backend/processing/ocr/review-authority.ts` owns the transport-facing reader port and refusal error; it depends only on model types. Worker composition injects its operations into the thin `ocr-approved-snapshot-adapter.ts` and `ocr-review-adapter.ts` provider codecs. Bulk sources retain original terminal review metadata separately from corrected selected records.
 `src/backend/runs/queries/ocr-review.ts` projects the existing review section, served through the existing typed client.
 `src/models/workflow/delegated-record.ts` owns stable review-owner/record references and their child histories.
-`src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines. Its private `ocr-record-source.ts` reads retained lookup evidence, `ocr-record-rows.ts` projects page and record rows, `ocr-record-facts.ts` keeps the review facts Daily Records uses, and `ocr-approved-members.ts` binds approved records to child runs.
+`src/backend/runs/queries/ocr-record-members.ts` binds OCR records to authenticated original delegation scope and projects Queue lines. Its private `ocr-record-source.ts` reads retained lookup evidence, `ocr-record-rows.ts` projects page and record rows, `ocr-record-facts.ts` keeps the review facts Daily Records uses, `ocr-approved-members.ts` binds approved records to child runs, and `cancelled-save-fact.ts` names a cancelled run that still holds an unresolved save.
 `src/dashboard/surfaces/run-detail/review/review.tsx` owns served OCR review and the mock review adapter, with the shared record cards in `review-record-card.tsx`;
 `review-contact-address.ts` projects and corrects the reviewed Emergency Contact address and renders blockers from the
 [shared contact selection rule](../../src/rules/ucpath/emergency-contact-selection.ts);

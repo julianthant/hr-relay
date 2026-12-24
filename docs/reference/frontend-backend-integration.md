@@ -146,6 +146,8 @@ facts from the run state already loaded for the row.
 `QueueSurfaceWire.cardLine` is an optional short line of at most 42 characters.
 It covers failed runs, waiting runs, and cancelled runs with an unclear save.
 A cancelled run carries “Save unclear” until the save is resolved.
+A cancelled group member with an unresolved save carries `statusLabel` “Save unclear” and keeps
+status `cancelled`. A cancelled filing with an unresolved save is served as `verification`.
 A failed run carries its failure's short title.
 A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire".
 A failure without a short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs".

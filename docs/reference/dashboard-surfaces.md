@@ -391,8 +391,11 @@ binds the run version, intent, generation, write attempt, binding proof digest a
 digest. Superseded choices refuse before dispatch.
 
 Cancel run ends a run waiting for a save answer. The cancelled row carries “Save unclear” in
-`cardLine` until the save is settled. Logs keep the question beside the cancellation. Answering
-it never restarts the run. The [save rules](write-safety.md#attempt-attribution) govern later runs.
+`cardLine` until the save is settled. A cancelled group member with an unresolved save carries
+`statusLabel` “Save unclear” and stays `cancelled`. A cancelled filing with an unresolved save is
+served as `verification`, the same filing state as a parked Import. Logs keep the question beside
+the cancellation. Answering it never restarts the run. The [save rules](write-safety.md#attempt-attribution)
+govern later runs.
 
 Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
