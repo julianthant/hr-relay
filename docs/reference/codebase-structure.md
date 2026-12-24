@@ -52,7 +52,8 @@ owns the contract fingerprint and build id.
 At the deadline, `scripts/dev/launcher-stop.ts` loads `src/backend/app/bootstrap/workspace-stop.ts`
 to check the workspace before recording a forced backend stop.
 `npm run web:build` produces the dashboard bundle in `dist/`. The build keeps only React Aria's `en-US` strings, so a browser
-in another language reads English labels; date and number formats do not change. `npm run build:backend` bundles every entry that
+in another language reads English labels; date and number formats do not change. The build also leaves out each top-level
+`const` in `src/models/` and `src/rules/` that no browser module reads. `npm run build:backend` bundles every entry that
 `src/backend/app/host/backend-entry.ts` registers into a generation folder, `dist/backend/<hash of its bytes>/app/`, each behind an `<entry>.js` file beside `app/` that
 turns on Node's compile cache; packages stay in `node_modules`. `dist/backend/current` names the published generation. Only `buildRelay` writes `dist/backend`, and only while it holds
 the profile launcher bind; any other build goes to a private folder outside `dist/backend`. `npm run dashboard:prod` and `relay.cmd` run
