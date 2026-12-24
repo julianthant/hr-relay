@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent, type ReactNode } from "react";
+import { useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
 import { DASHBOARD_LOGS_REGION_ID, DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -35,6 +35,8 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
   const { workflowCatalog, canStartRun } = catalog;
   const { activeWorkflowId } = rows;
   const { openStartFor } = launch;
+  const latestSelect = useRef(select);
+  latestSelect.current = select;
   const profile = useMemo(() => ({
     onSettings: () => openSettings(),
     sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
@@ -43,10 +45,10 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
     workflows: workflowCatalog,
     counts: servedCounts,
     active: activeWorkflowId,
-    onSelect: (id: string) => { select(id); },
+    onSelect: (id: string) => { latestSelect.current(id); },
     onStart: openStartFor,
     canStart: canStartRun,
-  }), [workflowCatalog, servedCounts, activeWorkflowId, select, openStartFor, canStartRun]);
+  }), [workflowCatalog, servedCounts, activeWorkflowId, openStartFor, canStartRun]);
   const notificationScope = useMemo(() => ({ route: workspace.route, scope: workspace.commandScope.scope }),
     [workspace.route, workspace.commandScope.scope]);
   return <WorkspaceRail rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
