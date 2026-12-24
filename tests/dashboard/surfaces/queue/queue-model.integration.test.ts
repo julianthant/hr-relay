@@ -278,7 +278,8 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3 of 3 done");
     assert_m1.equal(group.querySelectorAll('tr[data-demo-row-id]').length, 3);
     assert_m1.equal(group.querySelectorAll('[data-queue-member-word]').length, 2);
-    const heading = group.querySelector('.queue-row-lines'); assert_m1.ok(heading);
+    const heading = group.querySelector('.queue-row-lines');
+    assert_m1.ok(heading);
     for (const row of rows) assert_m1.ok(!group.textContent?.includes(row.traceId));
     assert_m1.equal(heading.querySelectorAll('button:not([data-queue-chevron])').length, 0);
     for (const label of ["Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));

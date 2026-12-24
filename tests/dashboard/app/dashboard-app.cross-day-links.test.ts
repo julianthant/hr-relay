@@ -67,7 +67,8 @@ it('authenticates a child-only OCR destination after midnight when every approve
   assert.equal(f.host.textContent?.includes('Run unavailable'),false);
   await vi.waitFor(() => assert.equal(f.host.querySelector('[aria-label="Selected run logs"] h2')?.textContent,f.child.title));
   assert.ok(f.host.querySelector(`[data-demo-row-id="${f.child.runId}"]`));
-  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label^="Open parent run "]');assert.ok(back);
+  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label^="Open parent run "]');
+  assert.ok(back);
   await act(async () => back.click());
   await vi.waitFor(() => assert.equal(new URLSearchParams(window.location.search).get('run'),f.parent.runId));
   assert.equal(new URLSearchParams(window.location.search).get('day'),f.parentDay);

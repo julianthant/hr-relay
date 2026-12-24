@@ -57,7 +57,8 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
     for (let tick = 0; tick < 10; tick += 1) {
       monotonic += 1000;
       await act(async () => { vi.advanceTimersByTime(1000); });
-      seen.push(durations()); named.push(gateNames());
+      seen.push(durations());
+      named.push(gateNames());
     }
     assert.equal(parentRenders - parentDrawn, 10);
     assert.equal(rowRenders, drawn, "a tick re-rendered a queue row whose data did not change");
