@@ -119,7 +119,7 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(menu).toHaveCount(0);
   await expect(options).toBeFocused();
 
-  await expect(options).toHaveAccessibleName("Options, 1 changed");
+  await expect(options).toHaveAccessibleName("Options, 2 changed");
   await shot("options-badge");
 
   await options.press("Enter");

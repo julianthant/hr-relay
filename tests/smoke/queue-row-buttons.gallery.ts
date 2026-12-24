@@ -9,7 +9,7 @@ const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
   .evaluateAll(groups => groups.filter(group => getComputedStyle(group).opacity === "1")
     .flatMap(group => [...group.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))));
 const rowOf = (page: Page, title: string) =>
-  page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-queue-title-head]", { hasText: title }) });
+  page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-demo-row-title]", { hasText: title }) });
 
 const recordTaps = (page: Page) => page.evaluate(() => {
   document.addEventListener("click", event => {
