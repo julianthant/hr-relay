@@ -316,7 +316,10 @@ function rowSources(input: DayBuildInput, rows: ReturnType<typeof readDayRows>, 
   const runIds = new Set([...relationships.keys(), ...sharedRuns]);
   const reusable = new Set<string>();
   for (const surface of rows.surfaces) {
-    if (isReusable(input, rows.read, surface)) reusable.add(surface.runId);
+    const run = rows.read.knownRun(surface.runId);
+    const earlier = run === undefined ? undefined : input.deps.authority.earlierSaveRunId?.(run);
+    if (earlier !== undefined) runIds.add(earlier);
+    else if (isReusable(input, rows.read, surface)) reusable.add(surface.runId);
     if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) continue;
     for (const runId of surface.recordMembers.runIds) runIds.add(runId);
     for (const member of surface.recordMembers.members) {
