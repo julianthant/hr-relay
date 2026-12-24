@@ -1,16 +1,18 @@
 import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
-import { CommandResultSchema } from "../../../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
 import type { RunStartStage } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
-import type { LaunchActivity, LaunchRecovery, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import type { LaunchActivity, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { PreflightCheckIdSchema } from "../../../../../../src/models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { RerunValuesResponseSchema } from "../../../../../../src/models/dashboard/rerun-values.js";
 import type { StartRefusalCode } from "../../../../../../src/models/run/start-refusal.js";
 import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/run-start/run-checks-model.js";
 import {
-  RUN_DIALOG_ACTOR, RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG, RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG, RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, RUN_DIALOG_WORKFLOW,
+  RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG,
+  RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
+  RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED,
   never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning, runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
   RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
 } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
@@ -41,10 +43,10 @@ async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = R
   }
 }
 
-interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void>; readonly before?: () => void }
+interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void> }
 const scene = (title: string, client: () => DashboardClient, stage: RunStartStage, extra: Partial<Story> & SceneOptions = {}): Story => {
-  const { rerun = false, then, before, catalog, workflowId, typed, ...story } = extra;
-  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} {...(before === undefined ? {} : { before })} />, ready: '[role="dialog"]',
+  const { rerun = false, then, catalog, workflowId, typed, ...story } = extra;
+  return { title, render: () => <DialogScene client={client()} rerun={rerun} {...(catalog === undefined ? {} : { catalog })} {...(workflowId === undefined ? {} : { workflowId })} />, ready: '[role="dialog"]',
     play: async page => { await reach(page, stage, rerun, typed); await then?.(page);
       await page.mouse.move(0, 0); }, ...story };
 };
@@ -144,19 +146,16 @@ const REFUSAL = {
 } satisfies Record<StartRefusalCode, Story>;
 
 const ANSWER = {
-  conflict: stage("The start answered with a version conflict", planning({ executeCommand: async () => RUN_DIALOG_CONFLICT }), "Start", { then: start }),
+  conflict: stage("The start answered with a version conflict", planning({
+    executeCommand: async input => CommandResultSchema.parse({ ...RUN_DIALOG_CONFLICT, commandId: StartCommandRequestSchema.parse(input).commandId }),
+  }), "Start", { then: start }),
+  lost: stage("The answer was lost, Relay not reached yet", planning({
+    executeCommand: async () => { throw new DashboardClientError({ kind: "network", message: "offline", retryable: true }); }, startCommandResult: never,
+  }), "Start", { then: async page => {
+    await start(page);
+    await dialog(page).getByText("Relay has not answered yet").waitFor();
+  } }),
 } satisfies Record<string, Story>;
-
-const RETAINED_KEY = `hrauto:run-launch:v1:${RUN_DIALOG_ACTOR}`;
-const retainedCommand = () => JSON.stringify({ version: 1, command: { commandId: "3a000000-0000-4000-8000-0000000000aa", requestedAt: "2026-08-26T21:00:00.000Z", requestedBy: RUN_DIALOG_ACTOR,
-  source: "dashboard", family: "start", type: "start-run", target: { workflowId: RUN_DIALOG_WORKFLOW, startPlanId: "5a000000-0000-4000-8000-000000000001", expectedVersion: 4 },
-  payload: { descriptorFingerprint: "a".repeat(64), configFingerprint: "a".repeat(64), ingressSchemaHash: "a".repeat(64), canonicalInputSchemaHash: "a".repeat(64), inputFingerprint: "a".repeat(64) } } });
-const saved = (value: string | null) => () => { if (value === null) window.sessionStorage.removeItem(RETAINED_KEY); else window.sessionStorage.setItem(RETAINED_KEY, value); };
-const RECOVERY = {
-  none: stage("Nothing saved from an earlier start", () => runDialogClient(), "Input", { before: saved(null) }),
-  unreadable: stage("A saved start that cannot be read", () => runDialogClient(), "Input", { before: saved("not json") }),
-  retained: stage("A start sent earlier and not confirmed", planning({ executeCommand: never }), "Input", { before: saved(retainedCommand()) }),
-} satisfies Record<LaunchRecovery["state"], Story>;
 
 type OptionsControl = "priority" | "dry-run" | "browser-mode";
 const OPTIONS = {
@@ -295,5 +294,6 @@ const SEPARATIONS_STEPS = {
 
 export const RUN_DIALOG_STORIES = defineSurface("run-dialog", {
   "separations-steps": SEPARATIONS_STEPS,
-  stage: STAGE, checks: CHECKS, "check-combination": CHECK_COMBINATION, "rerun-load": RERUN_LOAD, activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, recovery: RECOVERY, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS,
+  stage: STAGE, checks: CHECKS, "check-combination": CHECK_COMBINATION, "rerun-load": RERUN_LOAD,
+  activity: ACTIVITY, refusal: REFUSAL, answer: ANSWER, options: OPTIONS, pdf: PDF, reference: REFERENCE, "saved-rows": SAVED_ROWS,
 });

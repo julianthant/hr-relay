@@ -379,7 +379,7 @@ unavailable rather than looking like a successful receipt.
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
-activation, and refusal/recovery stays visible inside the launcher.
+activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
 explains why a spreadsheet has no compatible worksheet. For a single required field, it names

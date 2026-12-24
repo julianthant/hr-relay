@@ -102,8 +102,8 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
   closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
   const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
-  const { lifecycle, checks, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
-  const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
+  const { lifecycle, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
+  const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps } = lifecycle;
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
@@ -121,13 +121,12 @@ export function RunStartDialog(props: RunStartDialogProps) {
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
             <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)} />
-            {notice === null && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
+            {notice === null && !dialogView.unanswered && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
             <RunStartSections
               reportRef={reportRef}
               view={dialogView}
               actions={{
                 update, setCustomizeSteps, fixCheck, recheck, retrySource: retrySourceOf(lifecycle),
-                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
               }}
             />
           </div>

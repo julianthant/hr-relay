@@ -3,9 +3,9 @@ import type { StartPlanResponse } from "../../client/commands/start-commands.js"
 import type { TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { failedCheckSentence, type RunChecksState } from "./run-checks-model.js";
 import type { AuthorityCheck, LaunchGates, RunDialogEvent, RunDialogState } from "./run-dialog-model.js";
-import type { LaunchFinalCommand } from "./run-launch-recovery.js";
+import type { LaunchFinalCommand } from "./run-launch-readback.js";
 import { continueRefusal, startRefusal } from "./run-dialog-refusals.js";
-import { shownRepeatWarning } from "./run-dialog-state.js";
+import { shownRepeatWarning, startUnanswered } from "./run-dialog-state.js";
 import { planRefusalNotice, submittedPreviewEntries, type BrowserMode, type StartPriority } from "./run-start-model.js";
 import type { RunStartInputView } from "./run-start-input.js";
 import type { runStartGates } from "./run-start-gates.js";
@@ -37,7 +37,6 @@ type RunDialogViewInput = Readonly<{
   input: RunStartInputView;
   stepsView: RunStartStepsView;
   isRerun: boolean;
-  workflows: readonly RunStartWorkflow[];
   steps: RunStartWorkflow["steps"];
   customizeSteps: boolean;
   defaultStepKeys: readonly string[];
@@ -51,8 +50,6 @@ type RunDialogViewInput = Readonly<{
   checks: RunChecksState;
   typedDeclaration: TypedInputSurface | undefined;
   sourceError: string | null;
-  recoveryError: string | null;
-  readback: boolean;
   error: string | null;
   sentOmittedSteps: readonly string[];
   planOmittedSteps: readonly string[];
@@ -106,7 +103,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   return {
     ...display, currentStage, onLastStage, ...stages, plan, planRefusal,
     warning: shownRepeatWarning(view, fingerprint) ?? null, expiredPlan: view.shown?.expired ?? false,
-    omissionMismatch: gates.omissionMismatch, primary,
+    omissionMismatch: gates.omissionMismatch, unanswered: startUnanswered(view), primary,
     footer: footerView(hint, onLastStage || stages.showChecks, checks, primary.loading),
   };
 }

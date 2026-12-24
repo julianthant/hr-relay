@@ -17,7 +17,7 @@ import { buildRerunPlan, RerunRefusedError } from "../start/rerun.js";
 import { applied, type CommandApplication } from "./command-application.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
-import { lifecycleRefusal, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
+import { lifecycleRefusal, refuseRunAfterPlan, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { PreflightAdmissionRefusal } from "../../../rules/preflight/preflight-admission.js";
 import { selectedWorkbooks } from "./start-workbooks.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -243,6 +243,7 @@ export function executeStartRun(
   }
   dependencies.preflight?.assertReady(workflowPreflightScope(descriptor, plan));
   assertOcrStartReady(repositories, descriptor, plan, dependencies.ocrProviderAvailable);
+  if (descriptor.enqueue === "reject-active") refuseRunAfterPlan(repositories, request, plan);
   verifyContinuation(dependencies, repositories, request, plan);
   const { affectedTargets, versionChanges } = consumePlan(repositories, request, now, plan);
   const fanOut = fanOutQueuedRuns(
