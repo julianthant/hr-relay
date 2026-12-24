@@ -83,7 +83,8 @@ const header = (title: string, changed: boolean, play?: Story["play"], { ready, 
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
-    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
+    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, group: changed ? "time" : "status", onGroup: noop,
+      active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();
@@ -92,9 +93,9 @@ const openOptions: Story["play"] = async page => {
 const HEADER = {
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
-  "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),
+  "options-open": header("The Options menu open: Date, Group by, Sort by, Status, Attention first, Reset", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
-  "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
+  "options-changed-open": header("The Options menu open with Date, Group by, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
 
 type LauncherState = "corner" | "focus" | "moved" | "held";

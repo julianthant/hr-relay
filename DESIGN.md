@@ -234,7 +234,7 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   13px secondary at the right, a count 12px muted with tabular figures. A choice list puts a 14px check
   at the left 8px and starts its text at 30px; a group label is 11px medium muted at the same inset;
   separators are the inset 1px hairline. A row is one line with no description. The Queue options menu
-  is 240px wide and its Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
+  is 240px wide and its Group by, Sort by and Status lists fit their rows (`surfaces/shell/permanent-shell.css`).
 - The search field is a full pill; a body-page row group uses `--ds-row-radius`.
 
 ## Components
@@ -303,9 +303,11 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - `StatusPill`'s `label` override is for non-status records only; never rename the status words.
 - `DS_ATTENTION_STATUSES` is `waiting` and `failed`. A displayed status confers no command
   permission; served actions decide which controls show (`src/dashboard/AGENTS.md`).
-- The queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
+- Grouped by status, the queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
   An empty section has no heading. Waiting runs, reviews and unclear saves sit under Needs you, and a
   group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`).
+- Grouped by time, each section is the hour in which its runs started ("7 AM"), with its count, in the order Sort by gives.
+  Needs you stays on top while Attention first is on. Group by is in the Queue options, Status is its default, and Reset to defaults sets it again.
 
 ### Pointer and hover labels
 
@@ -491,9 +493,9 @@ The Baton mark appears in the loader, the setup title and an empty chat. In the 
 
 ### Mac window
 
-The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). The Queue panel and Logs are the same panels as in a browser. With the sidebar open both start at the same line, 12 px from the top, and take the full height. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The centre of the window buttons is 34 px from the top, on one line with the Queue's title and the run's title. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
+The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). The Queue panel and Logs are the same panels as in a browser. With the sidebar open both start at the same line, 12 px from the top, and take the full height. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle, the notifications bell and, at its right end, Back and Forward. The centre of the window buttons is 34 px from the top, on one line with the Queue's title and the run's title. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
 
-A collapsed sidebar is gone, with no narrow version. A row then stands above the Queue panel only, on the same 34 px line: the window buttons, the toggle directly after them and the bell above Start run. It holds nothing else. The Queue panel starts under it, 56 px from the top, and Logs keeps the full height. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after a wait of 200 ms. Nothing moves under it, and it is the way to another workflow. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The sidebar and the Queue panel slide together for `--ds-dur-move`, which is 0 with reduced motion.
+A collapsed sidebar is gone, with no narrow version. A row then stands above the Queue panel only, on the same 34 px line: the window buttons, the toggle, the bell and, above Start run, Forward with Back before it. It holds nothing else. The Queue panel starts under it, 56 px from the top, and Logs keeps the full height. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow after a wait of 200 ms. Nothing moves under it, and it is the way to another workflow. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The sidebar and the Queue panel slide together for `--ds-dur-move`, which is 0 with reduced motion.
 
 Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
 

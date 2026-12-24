@@ -8,7 +8,7 @@ import { cn } from "../../lib/class-names.js";
 import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { DashboardActionHandler } from "../shared/actions/actions.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
-import type { QueueOrder, QueueSortKey } from "./queue-bands-model.js";
+import type { QueueGrouping, QueueOrder, QueueSortKey } from "./queue-bands-model.js";
 import { NO_ACTIONS, queueMemberKey, type QueueActionsOf } from "./queue-members-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
@@ -43,6 +43,7 @@ export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: st
 interface QueueListing {
   sort?: QueueSortKey;
   order?: QueueOrder;
+  group?: QueueGrouping;
   sortNowIso?: string;
   filter?: QueueFilterScope;
   scope?: string;
@@ -75,7 +76,7 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter, scope } = {},
+  listing: { sort = "attention", order, group, sortNowIso = state.nowIso, filter, scope } = {},
   panel: { panelLabel, onStartRun },
   renderBody,
 }: {
@@ -91,12 +92,12 @@ export const QueuePanel = memo(function QueuePanel({
 }) {
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
   const { displayTop, itemByRunId } = useMemo(() => queueItemLayout(top), [top]);
-  const { held, hold, release } = useHeldPlaces(JSON.stringify([scope, sort, order, filter, state.panelWorkflowId]));
+  const { held, hold, release } = useHeldPlaces(JSON.stringify([scope, sort, order, group, filter, state.panelWorkflowId]));
   const [kept, setKept] = useState<KeptSelection>();
   const [doneOpen, setDoneOpen] = useState(false);
   const { selectedRunId, selectedMember } = state;
   const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
-  const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), nowIso: sortNowIso }), held);
+  const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), ...(group === undefined ? {} : { group }), nowIso: sortNowIso }), held);
   const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);

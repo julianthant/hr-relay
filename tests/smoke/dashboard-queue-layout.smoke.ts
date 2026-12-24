@@ -97,13 +97,19 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByRole("button", { name: "Log out" })).toHaveCount(0);
 
   await checkDate(page, menu, shot);
-  for (const [name, label, frame] of [[/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
+  for (const [name, label, frame] of [[/^Group by/, "Group by", "options-group"], [/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
     if (await menu.count() === 0) { await options.focus(); await page.keyboard.press("Enter"); }
     await menu.getByRole("menuitem", { name }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("menu", { name: label })).toBeVisible();
     await shot(frame);
     if (frame === "options-status") await expect(page.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toBeVisible();
+    if (frame === "options-group") {
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      await expect(page.locator('[data-queue-band^="hour:"]').first()).toHaveText(/^\d{1,2} [AP]M\d+$/u);
+      await shot("grouped-by-time");
+    }
     if (frame === "options-sort") await page.getByRole("menu", { name: label }).getByRole("menuitemradio", { name: "Oldest first" }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu", { name: label })).toHaveCount(0);

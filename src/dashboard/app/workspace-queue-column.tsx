@@ -49,7 +49,8 @@ export function WorkspaceQueueColumn({ workspace }: { workspace: Workspace }) {
     <QueueHeader title={activeLabel} startId={RUN_START_DOOR_ID} onStartRun={launch.openStart}
       dayMark={kept !== undefined ? <KeptDayMark /> : undefined}
       days={{ day, today, onDay: next => setRoute({ ...route, day: next, run: undefined }) }}
-      options={{ sort: queueView.sort, order: queueView.order, onSort: queueView.onSort, active: queueView.filter, counts: workflow.statusBuckets, onFilter: queueView.onFilter }} />
+      options={{ sort: queueView.sort, order: queueView.order, onSort: queueView.onSort, group: queueView.group, onGroup: queueView.onGroup,
+        active: queueView.filter, counts: workflow.statusBuckets, onFilter: queueView.onFilter }} />
     <WorkspaceQueue workspace={workspace} />
   </div>;
 }

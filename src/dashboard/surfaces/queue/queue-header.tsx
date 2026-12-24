@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { parseDate } from "@internationalized/date";
-import { ArrowDownUp, CalendarDays, ListFilter, Plus } from "lucide-react";
+import { ArrowDownUp, CalendarDays, ListFilter, Plus, Rows3 } from "lucide-react";
 import { BareButton, Calendar, IconButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -9,7 +9,7 @@ import {
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
-import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { QUEUE_SORTS, type QueueGrouping, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { needsYouCount, statusCount, totalCount, type StatusBucket, type StatusCountWire } from "../shell/shell-model.js";
 import { nonDefaultOptionCount, QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter } from "./queue-filter-model.js";
 import { formatMonthDay } from "../../lib/date-format.js";
@@ -42,6 +42,19 @@ function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; 
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
         <div className="queue-date-footer"><BareButton type="button" className={cn("queue-date-today", dsFocus)} onClick={() => onDay(today)}>Today</BareButton><span>Runs from this day</span></div>
       </div>
+    </DropdownMenuSubContent>
+  </DropdownMenuSub>;
+}
+
+const GROUPINGS: Readonly<Record<QueueGrouping, string>> = { status: "Status", time: "Time" };
+
+function GroupMenu({ group, onGroup }: Readonly<{ group: QueueGrouping; onGroup: (next: QueueGrouping) => void }>) {
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger><Rows3 aria-hidden />Group by<span className="queue-options-value">{GROUPINGS[group]}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubContent aria-label="Group by" className="queue-options-sub">
+      <DropdownMenuRadioGroup value={group} onValueChange={value => onGroup(value as QueueGrouping)}>
+        {Object.entries(GROUPINGS).map(([key, label]) => <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>)}
+      </DropdownMenuRadioGroup>
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
 }
@@ -90,16 +103,22 @@ export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day
 
 export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
+  group: QueueGrouping; onGroup: (next: QueueGrouping) => void;
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: grouped, onSort, active, counts, onFilter } }: Readonly<{
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: chosen, onSort, group, onGroup, active, counts, onFilter } }: Readonly<{
   title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
-  const order = sort === "attention" ? grouped : sort;
-  const changed = nonDefaultOptionCount({ day, today, sort, order, active });
-  const reset = () => { if (day !== today) onDay(today); onFilter(["all"]); onSort("attention", "newest"); };
+  const order = sort === "attention" ? chosen : sort;
+  const changed = nonDefaultOptionCount({ day, today, sort, order, group, active });
+  const reset = () => {
+    if (day !== today) onDay(today);
+    onFilter(["all"]);
+    onGroup("status");
+    onSort("attention", "newest");
+  };
   return <header aria-label="Queue header" className="queue-header">
     <Tooltip content={title} whenCut variant="wrap"><h2 className="queue-header-title">{title}</h2></Tooltip>
     {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
@@ -109,6 +128,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
           <DateMenu day={day} today={today} onDay={onDay} />
+          <GroupMenu group={group} onGroup={onGroup} />
           <SortMenu sort={sort} order={order} onSort={onSort} />
           <StatusMenu active={active} counts={counts} onFilter={onFilter} />
           <DropdownMenuSeparator />
