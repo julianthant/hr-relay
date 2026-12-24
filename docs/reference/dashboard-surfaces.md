@@ -389,7 +389,12 @@ ancestor is stopped, the choice reads only "Not saved" and says that it files no
 write from the operator's statement alone. Every choice uses its served command confirmation and
 binds the run version, intent, generation, write attempt, binding proof digest and occurrence key
 digest. Superseded choices refuse before dispatch.
-Mark as failed is the last choice on every waiting save and is never recommended. It sends
+
+Cancel run ends a run waiting for a save answer. The cancelled row carries “Save unclear” in
+`cardLine` until the save is settled. Logs keep the question beside the cancellation. Answering
+it never restarts the run. The [save rules](write-safety.md#attempt-attribution) govern later runs.
+
+Mark as failed is the last choice while the run is open and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
 A failure after a write the run settled offers Mark as failed, which sends `annotate-failure`

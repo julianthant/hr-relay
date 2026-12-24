@@ -84,6 +84,11 @@ under stopped custody, before shared admission for
 the Person Lookup subject check. The [release procedure](../../scripts/release/README.md) owns approval.
 
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
+For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks the answer and
+`src/backend/runtime/writes/cancelled-save-inputs.ts` checks the original inputs.
+`src/backend/storage/sqlite/cancelled-save.ts` authenticates the claim.
+`src/backend/storage/sqlite/authority-database/cancelled-save-settlement.ts` records the answer.
+`src/backend/runs/trust/cancelled-save-receipt.ts` verifies the original receipt after settlement.
 
 `src/backend/storage/sqlite/write-answer-authority.ts` distinguishes an audit mismatch from other read errors and authenticates a parked write answer against its
 run, attempt and command journals for cascade admission, Stop admission, Retry replacements, startup repair and a recorded Mark as failed, which the clean-close proof also reads.

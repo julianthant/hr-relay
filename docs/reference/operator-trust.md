@@ -257,6 +257,10 @@ The compatibility checks compare workflow identity, descriptor version, canonica
 graph, terminal dependency set, and declared evidence. Each reports `held`, `moved`, or
 `not-evaluated`; no waiver authorizes replacing an incompatible receipt.
 
+A cancelled run keeps the receipt issued before a later save answer. Relay authenticates the
+[answer and its evidence](write-safety.md#attempt-attribution) before comparing the original
+intent, attempts and checkpoints. The answer and its time appear in Logs.
+
 ### Facts, decisions, and write proof
 
 Every evidence row has an `EvidenceEntryId`. Satisfied facts contain their declared local value and
