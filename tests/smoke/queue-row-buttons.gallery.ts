@@ -5,8 +5,11 @@ import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke
 const STORY = "queue/row/buttons";
 const RUNNING = "Alexandria Montgomery-Rivera, rehire eligibility";
 
-const shownButtons = (page: Page) => page.locator("[data-queue-row-actions] button:visible")
-  .evaluateAll(buttons => buttons.map(button => button.getAttribute("aria-label")));
+const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
+  .evaluateAll(groups => groups.filter(group => getComputedStyle(group).opacity === "1")
+    .flatMap(group => [...group.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))));
+const rowOf = (page: Page, title: string) =>
+  page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-queue-title-head]", { hasText: title }) });
 
 const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title-head], [data-queue-line], [data-queue-members] tr")
   .evaluateAll(parts => parts.map(part => {
@@ -18,7 +21,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test(`row buttons take the place of the time and move nothing at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
     await mount(STORY);
-    const row = (title: string) => page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-queue-title-head]", { hasText: title }) });
+    const row = (title: string) => rowOf(page, title);
     await expect(row(RUNNING)).toBeVisible();
     const resting = await boxes(page);
     expect(await shownButtons(page)).toEqual([]);
@@ -36,12 +39,16 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await row("Blake Moreno").hover();
     expect(await shownButtons(page)).toEqual([]);
     await expect(row("Blake Moreno").locator("[data-queue-time]")).toBeVisible();
-    await page.locator("[data-queue-members] tr", { hasText: "Okafor, Chinedu" }).hover();
+    const person = page.locator("[data-queue-members] tr", { hasText: "Okafor, Chinedu" });
+    await person.hover();
     expect(await shownButtons(page)).toEqual(["Cancel run"]);
+    await expect(person.locator("[data-queue-member-word] svg"), "the state mark stays beside the buttons").toBeVisible();
+    const [mark, press] = await Promise.all([person.locator("[data-queue-member-word] svg").boundingBox(), person.locator("[data-queue-row-actions]").boundingBox()]);
+    expect((mark?.x ?? 0) + (mark?.width ?? 0)).toBeLessThanOrEqual(press?.x ?? 0);
     expect(await boxes(page)).toEqual(resting);
 
     await page.mouse.move(0, 0);
-    await expect(page.locator("[data-queue-row-actions] button:visible")).toHaveCount(0);
+    await expect.poll(() => shownButtons(page)).toEqual([]);
     await row(RUNNING).locator("[data-queue-open]").focus();
     await page.keyboard.press("Shift+Tab");
     await page.keyboard.press("Tab");
@@ -49,7 +56,35 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await page.keyboard.press("Tab");
     await expect(row(RUNNING).getByRole("button", { name: "Pause" })).toBeFocused();
     await page.keyboard.press("Tab");
-    await expect(row(RUNNING).getByRole("button", { name: "Cancel run" })).toBeFocused();
+    const cancel = row(RUNNING).getByRole("button", { name: "Cancel run" });
+    await expect(cancel).toBeFocused();
     expect(await boxes(page)).toEqual(resting);
+    await cancel.blur();
+    await expect.poll(() => shownButtons(page)).toEqual([]);
+    await cancel.focus();
+    await expect(cancel, "a closing dialog can give the focus back").toBeFocused();
+    expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
   });
 }
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true, isMobile: true });
+
+  test("the first tap reaches the row, and only the selected row shows its buttons", async ({ mount, page }) => {
+    await mount(STORY);
+    await expect(rowOf(page, RUNNING)).toBeVisible();
+    await page.evaluate(() => {
+      document.addEventListener("click", event => {
+        const button = event.target instanceof Element ? event.target.closest("button") : null;
+        document.body.dataset.tapped = button?.getAttribute("aria-label") ?? "row";
+      }, true);
+    });
+    const time = await rowOf(page, RUNNING).locator("[data-queue-time]").boundingBox();
+    expect(time).not.toBeNull();
+    await page.touchscreen.tap((time?.x ?? 0) + (time?.width ?? 0) / 2, (time?.y ?? 0) + (time?.height ?? 0) / 2);
+    await expect(page.locator("body")).toHaveAttribute("data-tapped", "row");
+    expect(await shownButtons(page)).toEqual([]);
+    await mount("queue/row/assistant-started-live");
+    await expect.poll(() => shownButtons(page)).toEqual(["Cancel run"]);
+  });
+});

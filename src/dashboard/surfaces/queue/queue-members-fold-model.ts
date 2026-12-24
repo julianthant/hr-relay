@@ -17,10 +17,11 @@ export function recordOf(line: QueueMemberLine | undefined): RecordMember | unde
   return line?.kind === "record" && line.member.kind === "record" ? line.member : undefined;
 }
 
-const FILING_TROUBLE_STATUSES: readonly string[] = ["failed", "awaiting-approval", "blocked"];
+const STOPPED_STATUSES: readonly string[] = ["failed", "interrupted", "awaiting-approval", "blocked"];
 
 export function memberTarget(member: QueueRecordMember): QueueRecordMember {
-  if (member.kind !== "record" || member.filing === undefined || !FILING_TROUBLE_STATUSES.includes(queueMemberStatus(member).status)) return member;
+  if (member.kind !== "record" || member.filing === undefined || STOPPED_STATUSES.includes(member.status)) return member;
+  if (!STOPPED_STATUSES.includes(queueMemberStatus(member).status)) return member;
   return { ...member, target: member.filing.current };
 }
 

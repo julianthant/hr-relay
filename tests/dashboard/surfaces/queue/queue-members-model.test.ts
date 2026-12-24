@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { memberTarget } from "../../../../src/dashboard/surfaces/queue/queue-members-fold-model.js";
 import { queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { QueueSurfaceWireSchema, type QueueRecordMember } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY, FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-day.js";
@@ -96,6 +97,24 @@ describe("queue member status", () => {
     assert.equal(view.tone, tone);
     assert.doesNotMatch(view.iconClass, /verified-done/u);
     assert.equal(view.accessibleName, `Example, Avery, Emergency Contact, ${view.statusLabel.toLowerCase()}`);
+  });
+
+  it.each([
+    ["a failed person whose filing waits", { status: "failed", statusLabel: "Failed", state: "queued" }, "own"],
+    ["a blocked person whose filing is retried", { status: "blocked", statusLabel: "Blocked", state: "retrying" }, "own"],
+    ["a person who failed after the filing", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "filed" }, "own"],
+    ["a failed person whose filing failed too", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "own"],
+    ["an interrupted person with a filing to check", { status: "interrupted", statusLabel: "Interrupted", state: "verification" }, "own"],
+    ["a person stopped with the filing", { status: "cancelled", statusLabel: "Cancelled", state: "cancelled" }, "own"],
+    ["a saved person whose filing runs", { ...SAVED, state: "filing" }, "own"],
+    ["a saved person whose filing failed", { ...SAVED, state: "failed" }, "filing"],
+    ["a saved person whose filing needs review", { ...SAVED, state: "review" }, "filing"],
+    ["a saved person whose filing must be checked", { ...SAVED, state: "verification" }, "filing"],
+    ["a saved person whose filing was stopped", { ...SAVED, state: "cancelled" }, "filing"],
+  ])("opens the run that needs the operator for %s", (_story, served, opened) => {
+    const member = person(served);
+    assert.ok(member.kind === "record" && member.filing !== undefined);
+    assert.equal(memberTarget(member).target.runId, opened === "own" ? member.target.runId : member.filing.current.runId);
   });
 
   it("counts only people whose one status is finished", () => {

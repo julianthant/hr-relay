@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { it } from "vitest";
 import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
-import type { QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
+import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { group, NOW, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
 const { host, show } = queueSectionsHost();
@@ -17,16 +17,21 @@ const CANCEL = command("cancel", "Cancel run", "cancel", "destructive");
 const RERUN = { key: "rerun", label: "Rerun", icon: "retry", intent: "primary", kind: "navigation", navigate: { kind: "rerun", expectedVersion: 1 }, placement: ["footer"] };
 
 const calls: string[] = [];
+let answer: Promise<void> | undefined;
 
 async function draw(surfaces: readonly QueueSurfaceWire[], wells: readonly string[] = []): Promise<void> {
   calls.length = 0;
+  answer = undefined;
   await show(createElement(QueuePanel, {
     surfaces, panel: { panelLabel: "Sections fixture" }, state: { nowIso: NOW, openWells: new Set<string>(wells) },
     actionsOf: surface => surface.actions, workflowLabelOf: () => "Sections fixture",
     handlers: {
       onSelect: id => { calls.push(`select ${id}`); },
       onToggleWell: () => { calls.push("toggle"); },
-      onAction: (action, target) => { calls.push(`${action.key} ${target.runId}`); },
+      onAction: (action, target) => {
+        calls.push(`${action.key} ${target.runId}`);
+        return answer;
+      },
     },
   }));
 }
@@ -61,4 +66,36 @@ it("presses a person's own button without opening the person or folding the grou
   assert.ok(button);
   await act(async () => button.click());
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
+});
+
+it("gives a person of a document batch the buttons of their own run, and none before that run exists", async () => {
+  const [parent, ann] = group(10, "Contact form", "running", [["Ann", "running"]]);
+  assert.ok(parent && ann);
+  const person = (page: number, title: string, runId: string) => ({ kind: "record", record: { runId: uuid(10), recordId: `${"a".repeat(64)}#emergency-contact#${String(page)}` },
+    title, status: "running", statusLabel: "Saving", childRunIds: runId === uuid(10) ? [] : [runId],
+    target: { partitionDay: "2026-08-03", panelKind: "member", section: "logs", runId, workflowId: "sections-fixture", label: "Contacts", status: "running" } });
+  const batch = QueueSurfaceWireSchema.parse({ ...parent, actions: [CANCEL],
+    recordMembers: { runIds: [uuid(11)], members: [person(1, "Ann", uuid(11)), person(2, "Ben", uuid(10))] } });
+  await draw([batch, run(11, "Ann", "running", { parent: ann.parent, actions: [PAUSE, CANCEL] })], [queueItemKey(batch)]);
+  const buttons = (page: number) => [...host.querySelectorAll<HTMLButtonElement>(`tr[data-queue-record-id$="#${String(page)}"] [data-queue-row-actions] button`)];
+  assert.deepEqual(buttons(1).map(button => button.getAttribute("aria-label")), ["Pause", "Cancel run"]);
+  assert.deepEqual(buttons(2), []);
+  await act(async () => buttons(1)[1]?.click());
+  assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
+});
+
+it("retries every failed person once when Retry is clicked again before the answer", async () => {
+  const retry = { ...command("retry-member", "Retry", "retry"), command: "retry" };
+  const [parent, ann, ben] = group(10, "August", "failed", [["Ann", "failed"], ["Ben", "failed"]]);
+  assert.ok(parent && ann && ben);
+  await draw([parent, run(11, "Ann", "failed", { parent: ann.parent, actions: [retry] }), run(12, "Ben", "failed", { parent: ben.parent, actions: [retry] })]);
+  const sent = Promise.withResolvers<void>();
+  answer = sent.promise;
+  const button = () => host.querySelector<HTMLButtonElement>('button[aria-label="Retry 2 failed"]');
+  await act(async () => button()?.click());
+  await act(async () => button()?.click());
+  assert.deepEqual(calls, [`retry-member ${uuid(11)}`, `retry-member ${uuid(12)}`]);
+  assert.equal(button()?.disabled, true);
+  await act(async () => sent.resolve());
+  assert.equal(button()?.disabled, false);
 });

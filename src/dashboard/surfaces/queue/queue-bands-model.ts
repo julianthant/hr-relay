@@ -1,4 +1,4 @@
-import { formatTime } from "../../lib/date-format.js";
+import { formatDay, formatDayTime, formatTime } from "../../lib/date-format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { QueueSurfaceWire } from "./queue-model.js";
 
@@ -87,8 +87,10 @@ export function hourGroups<Row extends QueueSortRow>(
   rows: readonly Row[], order: QueueOrder, nowIso: string, needsYou: (row: Row) => boolean,
 ): readonly DisplayGroup<Row>[] {
   const hours = Map.groupBy(sortQueueBand(rows.filter(row => !needsYou(row)), order, nowIso), row => new Date(row.startedAt).setMinutes(0, 0, 0));
+  const latest = Math.max(...hours.keys());
+  const label = (hour: Date) => formatDay(hour) === formatDay(new Date(latest)) ? formatTime(hour) : formatDayTime(hour, undefined, new Date(nowIso));
   return [
     { key: "attention", label: BAND_LABEL.attention, rows: sortQueueBand(rows.filter(needsYou), order, nowIso) },
-    ...[...hours].map(([hour, started]) => ({ key: `hour:${hour}` as const, label: formatTime(new Date(hour)).replace(":00", ""), rows: started })),
+    ...[...hours].map(([hour, started]) => ({ key: `hour:${hour}` as const, label: label(new Date(hour)).replace(":00", ""), rows: started })),
   ];
 }

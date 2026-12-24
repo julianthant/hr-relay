@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { formatTime } from "../../../../src/dashboard/lib/date-format.js";
+import { formatDayTime, formatTime } from "../../../../src/dashboard/lib/date-format.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { group, NOW, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
@@ -40,6 +40,15 @@ it("counts a group once at its own time and lifts it to Needs you for one waitin
   assert.deepEqual(drawn(), [heading("17:00", 1), "August"]);
   await render(people("awaiting-approval"), { listing: { sort: "attention", group: "time" } });
   assert.equal(drawn()[0], "# Needs you 1");
+});
+
+it("names the day of an earlier day's hour, so a day never shows the same heading twice", async () => {
+  const startedAt = "2026-08-02T14:10:00.000Z";
+  const session = { state: "present", itemScope: "workflow", sessionId: uuid(700), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt } };
+  const rows = [run(1, "Early", "done", at("14:30")), run(2, "Ann", "done", { session, ...at("16:20") })];
+  await render(rows, { listing: { sort: "newest", order: "newest", group: "time" } });
+  const earlier = formatDayTime("2026-08-02T14:00:00.000Z", undefined, new Date(NOW)).replace(":00", "");
+  assert.deepEqual(drawn().filter(text => text?.startsWith("#")), [heading("14:00", 1), `# ${earlier} 1`]);
 });
 
 it("steps through the runs in the order the hours draw them", () => {

@@ -19,8 +19,9 @@ import { QueueButtons } from "./queue-row-actions.js";
 import { linkedRunPresentation } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, actionsOf, onAction }: {
+function MemberLine({ line, run, groupWaits, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, actionsOf, onAction }: {
   line: QueueMemberLine;
+  run?: QueueSurfaceWire;
   groupWaits: boolean;
   workflowLabel: string;
   selectedRunId?: string;
@@ -52,7 +53,7 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <MemberStatusCell view={view} word={word} actions={view.native === undefined ? [] : actionsOf(view.native.surface)} onAction={onAction} />
+    <MemberStatusCell view={view} word={word} surface={run} actions={run === undefined ? [] : actionsOf(run)} onAction={onAction} />
   </tr>;
 }
 
@@ -64,11 +65,10 @@ export function SoloWord({ line }: { line: QueueMemberLine | undefined }) {
   return <span className={cn("shrink-0 whitespace-nowrap", view.tone)}>{view.statusLabel}</span>;
 }
 
-function MemberStatusCell({ view, word, actions, onAction }: {
-  view: MemberView; word?: string; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
+function MemberStatusCell({ view, word, surface, actions, onAction }: {
+  view: MemberView; word?: string; surface?: QueueSurfaceWire; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
 }) {
   const Icon = view.icon;
-  const surface = view.native?.surface;
   return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right", view.tone)}>
     <span className="queue-row-end">
       {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
@@ -89,13 +89,16 @@ const disclosureLink = cn(
 
 type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
 type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
-type RowsProps = Readonly<{ actionsOf: QueueActionsOf; groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
+type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
 
-function RecordMemberLine({ line, actionsOf, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
+function RecordMemberLine({ line, runs, actionsOf, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
-  return <MemberLine line={line} groupWaits={groupWaits} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
+  const { member } = line;
+  const owner = member.kind === "record" ? member.record.runId : member.ownerRunId;
+  const run = member.target.runId === owner ? undefined : runs.get(member.target.runId);
+  return <MemberLine line={line} run={run} groupWaits={groupWaits} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
     actionsOf={actionsOf} onAction={handlers.onAction}
-    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
+    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(member))} />;
 }
 
 function ItemMemberLine({ line, actionsOf, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
@@ -103,7 +106,7 @@ function ItemMemberLine({ line, actionsOf, groupWaits, workflowLabel, state, han
   const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
   return <>
-    <MemberLine line={line} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
+    <MemberLine line={line} run={visible} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
       onSelect={() => handlers.onSelect(String(visible.runId))}
       onSelectRun={handlers.onSelect} actionsOf={actionsOf} onAction={handlers.onAction} />
     {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
@@ -176,6 +179,7 @@ export function GroupMemberList({
   const { works, waits } = groupPhase(dsStatusOf(surface.status), status);
   const shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
+  const runs = new Map([members, ...membersOf?.values() ?? []].flat().map(row => [String(row.runId), row] as const));
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
   return <div data-queue-members={group.fold} className="-ml-4 mt-[var(--ds-space-tight)] flex min-w-0 flex-col border-l border-[color:var(--ds-border)] pl-[11px]">
@@ -186,7 +190,7 @@ export function GroupMemberList({
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
         <thead className="sr-only"><tr><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
         <tbody>
-          <MemberRows ordered={shown} actionsOf={actionsOf} groupWaits={waits} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
+          <MemberRows ordered={shown} runs={runs} actionsOf={actionsOf} groupWaits={waits} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
         </tbody>
       </table>
     </div>

@@ -1,5 +1,5 @@
 import { RotateCcw } from "lucide-react";
-import { Children, type ReactNode } from "react";
+import { Children, useState, type ReactNode } from "react";
 import { actionsAt, type ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
@@ -21,19 +21,29 @@ export function QueueButtons({ name, surface, actions, onAction, children }: {
   </span>;
 }
 
-export function QueueRowActions({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+type Retries = readonly (() => Promise<void | boolean> | void)[];
+
+function RetryFailed({ retries }: { retries: Retries }) {
   const reason = useDashboardReadOnlyReason();
+  const [sent, setSent] = useState(false);
+  return <IconActionButton tone="primary" icon={<RotateCcw aria-hidden className={dsIcon.md} />}
+    disabled={reason !== undefined} pending={sent} label={`Retry ${retries.length} failed`}
+    onClick={() => {
+      setSent(true);
+      void Promise.all(retries.map(retry => retry())).finally(() => setSent(false));
+    }} />;
+}
+
+export function QueueRowActions({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, batch, itemGroup, handlers } = row;
   const { onAction } = handlers;
   if (batch !== undefined) return null;
-  const retryFailed: readonly (() => void)[] = surface.surfaceKind !== "operation" ? [] : derived.members.flatMap(member => derived.actionsOf(member)
+  const retryFailed: Retries = surface.surfaceKind !== "operation" ? [] : derived.members.flatMap(member => derived.actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
     .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
   return <QueueButtons name={derived.title} surface={surface} actions={derived.actions} onAction={onAction}>
     {itemGroup !== undefined && itemGroup.attempts.length > 1 && <QueueAttemptSelector title={derived.title} surface={surface} item={itemGroup}
       selectedRunId={String(surface.runId)} onSelect={handlers.onSelect} />}
-    {retryFailed.length > 0 && <IconActionButton tone="primary" icon={<RotateCcw aria-hidden className={dsIcon.md} />}
-      disabled={reason !== undefined} label={`Retry ${retryFailed.length} failed`}
-      onClick={() => { retryFailed.forEach(run => run()); }} />}
+    {retryFailed.length > 0 && <RetryFailed retries={retryFailed} />}
   </QueueButtons>;
 }
