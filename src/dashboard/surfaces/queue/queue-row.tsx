@@ -5,13 +5,14 @@ import { dsFocus, dsMotion } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { allMembersKey, memberNeed, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, memberNeed, memberTarget, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
 import {
   NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import { CutTitleButton } from "./queue-focus.js";
-import { RowDetails } from "./queue-row-details.js";
+import { RowLine, RowMembers } from "./queue-row-details.js";
+import { QueueRowActions } from "./queue-row-actions.js";
 import { RowHeading } from "./queue-row-header.js";
 import { rollupLine, rowPresentation, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
@@ -110,7 +111,7 @@ function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowP
 }
 
 function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | undefined): void {
-  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(solo.member);
+  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(memberTarget(solo.member));
   else handlers.onSelect(surface.runId);
 }
 
@@ -146,7 +147,7 @@ export function QueueRow(row: QueueRowProps) {
         data-queue-record-id={recordOf(solo)?.record.recordId}
         data-selected={selected ? "" : undefined}
         className={cn(
-          "group relative flex min-w-0 cursor-pointer flex-col rounded-[10px]",
+          "queue-row group relative flex min-w-0 cursor-pointer flex-col rounded-[10px]",
           dsMotion.base,
           selected && "bg-[var(--ds-surface-selected)]",
           !selected && "hover:bg-[var(--ds-surface-3)]",
@@ -161,9 +162,13 @@ export function QueueRow(row: QueueRowProps) {
             openRow(row, solo);
           }}
           className={cn("pointer-events-none absolute inset-0 rounded-[inherit] [--ds-focus-ring-offset:-2px]", dsFocus)} />}
-        <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-hair)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)]">
-          <RowHeading row={row} derived={derived} />
-          <RowDetails row={row} derived={derived} />
+        <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-hair)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)]">
+          <div className="queue-row-lines relative flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
+            <RowHeading row={row} derived={derived} />
+            <RowLine row={row} derived={derived} />
+            <QueueRowActions row={row} derived={derived} />
+          </div>
+          <RowMembers row={row} derived={derived} />
         </div>
       </QueueRowGroup>
     </div>

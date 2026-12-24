@@ -8,7 +8,7 @@ import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../mode
 import { OutcomeActionButton } from "../shared/actions/actions.js";
 import { runTiming } from "../shared/status/format.js";
 import { LinkedRunChip, OpenRunChip, ParentBackChip } from "./queue-chips.js";
-import { GroupMemberList, SoloFiling } from "./queue-members.js";
+import { GroupMemberList, SoloWord } from "./queue-members.js";
 import { queueGateAge, queueRowTitle } from "./queue-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
@@ -64,7 +64,7 @@ function hasSelectedDetails({ surface, batch }: QueueRowProps, { solo }: RowDeri
 }
 
 function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, handlers: { onAction, onOpenMember } } = row;
+  const { surface, handlers: { onAction } } = row;
   const operator = useContext(OperatorLabelContext);
   const facts = selectedFacts(row, derived);
   const lead = [elsewhereLabel(row, derived.workflowLabel), derived.line].filter(part => part !== undefined && part !== "");
@@ -76,7 +76,7 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
   const time = duration(row);
   if (shown.length === 0 && time === null && linkedRuns.length === 0 && !hasSelectedDetails(row, derived)) return null;
   return <div data-queue-row-footer className={cn(dsText.meta, "flex min-h-4 min-w-0 items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]")}>
-    <SoloFiling line={derived.solo} onOpenMember={onOpenMember} />
+    <SoloWord line={derived.solo} />
     <Tooltip content={full} whenCut variant="wrap"><span data-queue-line className="min-w-0 flex-1 truncate">
       {rollup === undefined ? shown.join(" · ") : <>
         {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{[...rollup.rest, ...facts].map(part => ` · ${part}`)}
@@ -91,20 +91,24 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
       className="shrink-0"
       omitKeys={OMIT_KEYS[derived.view.badge.status] ?? []}
     />
-    {time}
+    <span className="queue-row-end">{time}</span>
   </div>;
 }
 
-export function RowDetails({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+export function RowLine({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  return <div className="min-w-0 pl-6"><StatusLine row={row} derived={derived} /></div>;
+}
+
+export function RowMembers({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, batch, membersOf, state, handlers, workflowLabelOf } = row;
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   return <div className="flex min-w-0 flex-col pl-6">
-    <StatusLine row={row} derived={derived} />
     {memberSurface !== undefined && derived.group !== undefined && <GroupMemberList
       surface={memberSurface}
       status={derived.view.status}
       group={derived.group}
       members={derived.members}
+      actionsOf={derived.actionsOf}
       membersOf={membersOf}
       state={state}
       handlers={handlers}

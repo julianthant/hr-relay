@@ -6,7 +6,6 @@ import { dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { QueueMark } from "./queue-mark.js";
 import { queueRowTitleTooltip } from "./queue-model.js";
-import { QueueRowActions } from "./queue-row-actions.js";
 import { splitRowTitle, type RowTag } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
@@ -53,8 +52,7 @@ export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowD
     <RowTitle row={row} derived={derived} />
     {derived.group !== undefined && <GroupChevron group={derived.group} title={derived.title} onToggle={row.handlers.onToggleWell} />}
     {tag !== undefined && <QueueTag tag={tag} />}
-    <div className="ml-auto flex shrink-0 items-center gap-[var(--ds-space-snug)]">
-      <QueueRowActions row={row} derived={derived} />
+    <div className="queue-row-end ml-auto">
       <time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
         {formatTime((row.batch ?? row.surface).startedAt)}
       </time>

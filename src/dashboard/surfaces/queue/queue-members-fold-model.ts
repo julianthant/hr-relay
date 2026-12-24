@@ -1,4 +1,4 @@
-import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
+import { isTerminalQueueStatus, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
@@ -15,6 +15,13 @@ export function allMembersKey(key: string): string {
 
 export function recordOf(line: QueueMemberLine | undefined): RecordMember | undefined {
   return line?.kind === "record" && line.member.kind === "record" ? line.member : undefined;
+}
+
+const FILING_TROUBLE_STATUSES: readonly string[] = ["failed", "awaiting-approval", "blocked"];
+
+export function memberTarget(member: QueueRecordMember): QueueRecordMember {
+  if (member.kind !== "record" || member.filing === undefined || !FILING_TROUBLE_STATUSES.includes(queueMemberStatus(member).status)) return member;
+  return { ...member, target: member.filing.current };
 }
 
 export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
