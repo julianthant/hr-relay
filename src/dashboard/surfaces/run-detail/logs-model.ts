@@ -38,7 +38,12 @@ function logCursorIdentity(cursor: string, runId: NotePage["runId"]): LogCursorI
   return { digest, offset: Number(offsetText) };
 }
 
-export function appendLogPage(page: NotePage, requestedCursor: string, next: NotePage): NotePage {
+function lastSequence(pages: readonly NotePage[]): number {
+  return Math.max(...(pages.findLast(page => page.rows?.length)?.rows ?? []).map(row => row.sequence));
+}
+
+export function addLogPage(pages: NotePage[], requestedCursor: string, next: NotePage): void {
+  const page = pages[pages.length - 1];
   if (page.nextCursor.state !== "present" || page.nextCursor.value !== requestedCursor) {
     const ownedCursor = page.nextCursor.state === "present" ? page.nextCursor.value : page.nextCursor.reason;
     throw new Error(
@@ -56,26 +61,23 @@ export function appendLogPage(page: NotePage, requestedCursor: string, next: Not
       );
     }
   }
-  const existing = logRowsOf(page, `current-before-${requestedCursor}`);
-  const appended = requireLiveLogRows(next, requestedCursor);
-  const seen = new Set(existing.map((row) => row.sequence));
-  let previousSequence = requested.offset - 1;
-  const currentLastRow = existing.at(-1);
-  if (currentLastRow !== undefined && currentLastRow.sequence > previousSequence) {
-    previousSequence = currentLastRow.sequence;
-  }
-  for (const row of appended) {
-    if (seen.has(row.sequence)) throw new Error(`duplicate log sequence ${String(row.sequence)} in append page`);
-    if (previousSequence !== undefined && row.sequence <= previousSequence) {
+  let previousSequence = Math.max(requested.offset - 1, lastSequence(pages));
+  for (const row of requireLiveLogRows(next, requestedCursor)) {
+    if (row.sequence === previousSequence) throw new Error(`duplicate log sequence ${String(row.sequence)} in append page`);
+    if (row.sequence < previousSequence) {
       throw new Error(
         `log continuation for run ${String(page.runId)} at cursor ${requestedCursor} must strictly increase `
         + `after sequence ${String(previousSequence)}; received ${String(row.sequence)}`,
       );
     }
-    seen.add(row.sequence);
     previousSequence = row.sequence;
   }
-  const rows = [...existing, ...appended];
-  const notes = rows.flatMap((row) => row.kind === "note" ? [row.note] : []);
-  return { runId: page.runId, rows, notes, nextCursor: next.nextCursor };
+  pages.push(next);
+}
+
+export function joinLogPages(pages: readonly NotePage[]): NotePage {
+  const last = pages[pages.length - 1];
+  if (pages.length === 1) return last;
+  const rows = pages.flatMap((page, index) => logRowsOf(page, `page-${String(index)}`));
+  return { runId: last.runId, rows, notes: rows.flatMap(row => row.kind === "note" ? [row.note] : []), nextCursor: last.nextCursor };
 }

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, createElement, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DecisionAnswerWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
@@ -25,6 +25,7 @@ vi.mock("react-virtuoso", () => ({ Virtuoso: (props: {
   list.initialTop = props.initialScrollTop;
   return null;
 } }));
+beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();

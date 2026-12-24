@@ -9,7 +9,7 @@ import { projectRunLogs, useRunWiring } from "../../../src/dashboard/state/run-w
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { LogPreview } from "../../support/fixtures/dashboard/log-preview/log-preview.js";
 import { RunDetailWireSchema, NotePageSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
-import { appendLogPage } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { addLogPage } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
 import { FIXTURE_RUN_DETAILS, FIXTURE_SECTIONS } from "../../support/helpers/dashboard/mock-world/fixture-detail.js";
 import { FIXTURE_START_PICKER_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
@@ -148,7 +148,7 @@ describe("served Logs wiring", () => {
   });
   it("refuses to append another run's cursor page", () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
-    assert.throws(() => appendLogPage(page(RUN, 0, cursor), cursor, page(OTHER, 1)), /cannot append logs/);
+    assert.throws(() => addLogPage([page(RUN, 0, cursor)], cursor, page(OTHER, 1)), /cannot append logs/);
   });
   it("serves gate approvals without a choice and offers no rejection the gate did not serve", () => {
     const fixtures = runIdentityFixtures();
