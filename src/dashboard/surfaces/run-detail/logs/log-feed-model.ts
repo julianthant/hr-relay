@@ -79,6 +79,19 @@ export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
   });
 }
 
+export type KeptEntries = Map<string, readonly [content: string, entry: LogEntry]>;
+
+export function keepUnchangedEntries(steps: readonly LogStep[], kept: KeptEntries): readonly LogStep[] {
+  const before = new Map(kept);
+  kept.clear();
+  return steps.map(step => ({ ...step, entries: step.entries.map(entry => {
+    const content = JSON.stringify(entry), held = before.get(entry.id);
+    const same = held?.[0] === content ? held[1] : entry;
+    kept.set(entry.id, [content, same]);
+    return same;
+  }) }));
+}
+
 export function logEntryText(entry: LogEntry): string {
   switch (entry.kind) {
     case "fields": return [entry.title, ...entry.fields.map(field => `${field.time} ${field.label} ${field.value}${field.mark === undefined ? "" : ` ${field.mark}`}`), entry.result].filter(Boolean).join(" ");

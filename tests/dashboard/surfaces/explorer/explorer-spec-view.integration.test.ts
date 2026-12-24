@@ -4,7 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { resolveExplorer } from "../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
+import { resolveExplorer, visible } from "../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
 import { ExplorerPage, ExplorerSpecView } from "../../../../src/dashboard/surfaces/explorer/explorer-spec-view.js";
 import { ExplorerReviewSpecSchema } from "../../../../src/models/dashboard/explorer-review-spec.js";
 import { FIXTURE_EXPLORER_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-explorer.js";
@@ -33,12 +33,15 @@ async function choose(host: HTMLElement, trigger: string, value: string) {
   await click(document.querySelector(`[role="option"][data-value="${value}"]`));
 }
 
-it("shows the served spec: heading, run options, the unlisted-failure line once, the sessions step and numbered steps", async () => {
+it("shows the served spec: heading, run options, no explaining sentence, the sessions step and numbered steps", async () => {
   const host = await mount();
   assert.equal(host.querySelector(".ds-page-heading-copy")?.textContent, "Explorer");
   assert.ok(host.querySelector('[aria-label="Explorer workflow"]'));
   assert.ok(host.querySelector("#run-options"));
-  assert.equal((host.textContent ?? "").split(spec.unlistedFailure).length - 1, 1);
+  const { steps, values } = resolveExplorer(spec, {}, {});
+  const notes = steps.flatMap(step => [...visible(step.description, values), ...visible(step.checks, values)].map(line => line.text));
+  for (const sentence of [spec.unlistedFailure, ...notes]) assert.equal(host.textContent?.includes(sentence), false, sentence);
+  assert.ok(host.querySelector(`button[aria-label="About ${steps[0].title}"]`));
   assert.equal(titles(host)[0], "Open browser sessions");
   assert.deepEqual(titles(host).slice(1), resolveExplorer(spec, {}, {}).steps.map(step => step.title));
   assert.match(host.textContent ?? "", /Open browser sessions.*UCPath.*CRM/su);
@@ -109,6 +112,18 @@ it("hides the later steps and states the stop once when an outcome stops the run
   await choose(host, '[aria-label="Search result"]', failing.value);
   assert.ok(titles(host).length < before);
   assert.equal((host.textContent ?? "").split(failing.then).length - 1, 1);
+});
+
+it("describes a decision with what happens next, also after another choice", async () => {
+  const host = await mount();
+  const decision = spec.steps.flatMap(step => step.blocks).find(block => block.kind === "decision" && block.id === "search-result");
+  assert.ok(decision?.kind === "decision");
+  const described = () => host.querySelector('[aria-label="Search result"]')?.getAttribute("aria-description");
+  const failing = decision.outcomes.find(outcome => outcome.stops)!;
+  assert.equal(described(), decision.outcomes[0].then);
+  assert.notEqual(failing.then, decision.outcomes[0].then);
+  await choose(host, '[aria-label="Search result"]', failing.value);
+  assert.equal(described(), failing.then);
 });
 
 it("opens a fill value's source and returns focus to its arrow when Escape closes it", async () => {

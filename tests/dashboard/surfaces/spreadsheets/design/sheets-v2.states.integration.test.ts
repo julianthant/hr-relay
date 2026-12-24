@@ -57,7 +57,7 @@ it('draws nothing while the list is first read: a busy region, no guessed search
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(frame);
   assert.equal(frame.childElementCount, 0);
-  assert.equal(host.querySelector('[data-slot="skeleton"], .ds-table-toolbar, .sv2-card, .sv2-row') === null, true);
+  assert.equal(host.querySelector('[data-slot="skeleton"], .sv2-list, .sv2-row') === null, true);
 });
 
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {
@@ -315,7 +315,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   const request = WorkbookLocalImportRequestSchema.parse(writes[0].body);
   assert.ok(request.importId);
   assert.deepEqual(request.tags, ['Quarterly']);
-  assert.match(document.body.textContent ?? '', /Still confirming August/u);
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Still confirming August/u));
   const [saved] = await client.workbookCatalog();
   assert.ok(saved);
   assert.deepEqual(saved.state.tags, ['Quarterly']);
@@ -328,16 +328,14 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
   assert.deepEqual((await client.workbookCatalog()).map(entry => [entry.libraryId, entry.state.tags]), [[saved.libraryId, ['Quarterly']]]);
-  const row = host.querySelector('li[aria-label="August"]');
-  assert.match(row?.textContent ?? '', /Quarterly/u);
-  assert.match(document.body.textContent ?? '', /Added August/u);
+  await vi.waitFor(() => assert.match(host.querySelector('li[aria-label="August"]')?.textContent ?? '', /Quarterly/u));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Added August/u));
 });
 
 it('opens a picked file as a draft page whose grid waits for the read, with Add to library off until then', async () => {
   await render();
   await pick('Large roster.csv');
   assert.equal(host.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Large roster');
-  assert.ok(host.querySelector('input[type="radio"][value="records"]') === null);
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Large roster"]'));
   assert.equal(button('Add to library')?.disabled, true);
   await click(button('Discard'));

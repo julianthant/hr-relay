@@ -69,3 +69,23 @@ it("keeps all selected rows in the totals while paging deterministic rows", () =
   expect(new Set([...first.rows, ...second.rows].map(({ id }) => id)).size).toBe(101);
   expect(DailyRecordsQuerySchema.safeParse({ ...query, offset: 100 }).success).toBe(false);
 });
+
+it("aggregates an off-page record once across two pages and refreshes totals for a new selection", () => {
+  let visits = 0;
+  const last = { ...row, id: "zz" };
+  Object.defineProperty(last, "identityRestricted", {
+    get() {
+      visits++;
+      return undefined;
+    },
+  });
+  const rows = [...Array.from({ length: 200 }, (_, index) => ({ ...row, id: String(index) })), last];
+  const selected = checkedDailyRecordsSelection(source, query, rows);
+  const first = readDailyRecordsSelection(source, query, selected, []);
+  const next = readDailyRecordsSelection(source, { ...query, offset: 100, selectionDigest: first.selectionDigest }, selected, []);
+  expect(visits).toBe(1);
+  expect(next.totals).toEqual(first.totals);
+  expect(next.totals).toMatchObject({ records: 201, identified: 201, distinctPeople: 1 });
+  expect(readSelection({ ...source, generation: 1 }, query, [row]).totals.records).toBe(1);
+  expect(readSelection(source, { ...query, outcome: "preview" }, rows).totals.records).toBe(0);
+});

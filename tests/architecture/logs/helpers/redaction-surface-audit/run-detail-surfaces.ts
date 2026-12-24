@@ -61,13 +61,15 @@ const ANSWER_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["optionId", "repository-authored"], ["label", "captured-hr-value"], ["actor.name", "operator-authored"], ["actor.onBehalfOf.name", "operator-authored"],
 ];
 const DECISION_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
-  ...["choiceLabel", "strip.label", "options[].id", "options[].label", "options[].hint", "options[].confirm.body", "options[].confirm.confirmLabel", "options[].confirm.title",
+  ...["choiceLabel", "spreadsheetDifferences[].rows[].label", "options[].id", "options[].label", "options[].hint", "options[].confirm.body",
+    "options[].confirm.confirmLabel", "options[].confirm.title",
     "options[].input.label", "options[].input.pattern", "options[].input.placeholder",
     "options[].input.table.columns[].id", "options[].input.table.columns[].label", "options[].input.table.rows[].cells[].columnId",
     "options[].input.table.typed.label", "options[].input.table.typed.pattern", "options[].input.table.typed.placeholder",
     "options[].send.actionKey", "options[].send.arm", "options[].send.family", "options[].send.gateNodeId",
     "options[].send.type"].map(path => [path, "repository-authored"] as const),
-  ...["title", "context", "strip.value", "strip.outcome", "options[].input.prefill", "options[].input.table.title", "options[].input.table.rows[].cells[].value", "options[].input.table.rows[].id",
+  ...["title", "context", "spreadsheetDifferences[].source", "spreadsheetDifferences[].rows[].run", "spreadsheetDifferences[].rows[].spreadsheet",
+    "options[].input.prefill", "options[].input.table.title", "options[].input.table.rows[].cells[].value", "options[].input.table.rows[].id",
     "options[].input.table.rows[].name", "options[].input.table.rows[].rowId", "options[].input.table.rows[].sheetId"].map(path => [path, "captured-hr-value"] as const),
   ...ANSWER_LEAF_ORIGINS.map(([path, origin]) => [`answer.${path}`, origin] as const),
 ];

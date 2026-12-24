@@ -3,7 +3,7 @@ import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { logPlainText, visualLogSteps, type LogStep } from "./log-feed-model.js";
+import { keepUnchangedEntries, logPlainText, visualLogSteps, type KeptEntries, type LogStep } from "./log-feed-model.js";
 import type { DecisionAnswerHandler } from "./log-decision.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
 import { LogEntryView } from "./log-feed-entry.js";
@@ -64,20 +64,20 @@ function track<T>(targets: RefObject<Map<string, T>>, key: string, node: T | nul
 
 function stepEntry(step: LogStep, entry: LogStep["entries"][number], first: boolean, [, , , scroll, , , , onDecision, onCancelRun]: FeedContext) {
   const answered = entry.kind === "decision" && entry.decision.answered;
+  const handlers = entry.kind === "decision" ? { onDecision, onCancelRun } : undefined;
   const focusable = entry.kind === "decision" && !answered || step.header === false && first;
   return <div key={entry.id}
     ref={node => track(scroll.entryTargets, JSON.stringify([step.id, entry.id]), node)}
     tabIndex={focusable ? -1 : undefined}
     className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
-    <LogEntryView entry={entry} onDecision={onDecision} onCancelRun={onCancelRun} timeInStep={first} />
+    <LogEntryView entry={entry} {...handlers} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
   </div>;
 }
 
 function feedStep(index: number, step: LogStep, ctx: FeedContext) {
   const [id, count, windowed, scroll, search, timeNote, afterStep] = ctx;
-  const noteOnly = step.header === false && step.entries[0]?.kind === "note";
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <StepFrame key={step.id} leading={noteOnly ? undefined : <>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system}
+  return <StepFrame key={step.id} leading={<>{step.time}{timeNote?.(step.id)}</>} title={step.title} system={step.system}
     titleId={`${id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(scroll.headings, step.id, node)}
     className={cn(index < count - 1 && "border-b", windowed && index > 0 && "first:pt-5", dimmed && "opacity-45")}
     after={afterStep?.(step.id)}>
@@ -120,7 +120,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const [drafts] = useState<NonNullable<ContextType<typeof ServedDraftsContext>>>(() => new Map());
-  const visual = useMemo(() => visualLogSteps(steps), [steps]);
+  const [kept] = useState<KeptEntries>(() => new Map());
+  const visual = useMemo(() => keepUnchangedEntries(visualLogSteps(steps), kept), [steps, kept]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
   const openingStepId = openingReady ? initialStepId ?? visual.findLast(step =>

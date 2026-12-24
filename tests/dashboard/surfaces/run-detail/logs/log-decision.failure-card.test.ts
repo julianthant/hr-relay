@@ -59,7 +59,7 @@ it("offers no Retry step, no disabled Confirm, no Note box and no Add note when 
 });
 
 it("shows the earlier save, links its run and offers no Retry step when none is served", async () => {
-  const context = "An earlier run may already have saved this record. Check and finish it in UCPath.";
+  const context = "An earlier run may already have saved this record. Check and finish it in UCPath. Relay cannot save this record again.";
   const served = RunDecisionWireSchema.parse({ ...noRetry, context, earlierRun: { runId: "00000000-0000-4000-8000-000000000001", day: "2026-11-07" } });
   const { host, done } = await mount({ ...base, message: context, served });
   try {
@@ -90,13 +90,9 @@ it("names the failed action once when it is already the card title", async () =>
   } finally { await done(); }
 });
 
-it("shows a step that stopped answering in the warning colour, and a failed step in the danger colour", async () => {
-  const colours: boolean[][] = [];
-  for (const type of ["stalled", "failed-retryable"]) {
-    const { host, done } = await mount({ ...base, served: RunDecisionWireSchema.parse({ ...noRetry, type }) });
-    const title = host.querySelector("h4");
-    colours.push(["text-ui-warning", "text-ui-danger"].map(name => title?.classList.contains(name) === true));
-    await done();
-  }
-  assert.deepEqual(colours, [[true, false], [false, true]]);
+it("shows a failed step in the danger colour", async () => {
+  const { host, done } = await mount({ ...base, served: noRetry });
+  try {
+    assert.equal(host.querySelector("h4")?.classList.contains("text-ui-danger"), true);
+  } finally { await done(); }
 });

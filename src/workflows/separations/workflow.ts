@@ -12,7 +12,7 @@ import { defineReferenceCheck } from "../../workflow-kit/reference-check.js";
 import { EID_PATTERN, EidSchema } from "../../rules/identity/ids.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
-import { APPROVAL_NODE, DEPARTMENT_NODE, EMPLOYMENT_NODE, GATE_NODE, JOB_SUMMARY_NODE, separationsIdentityCheckDefinition } from "./steps/identity-check/step.js";
+import { APPROVAL_NODE, DEPARTMENT_NODE, EMPLOYMENT_NODE, JOB_SUMMARY_NODE, separationsIdentityCheckDefinition } from "./steps/identity-check/step.js";
 import { DATES_NODE, separationsKronosTimecardDefinition } from "./steps/kronos-timecard/step.js";
 import { ACTION_NODE, TERMINATION_TYPE_NODE, separationsKualiReadDefinition } from "./steps/kuali-extraction/step.js";
 import { FINALIZE_NODE, KUALI_FINALIZATION_STEP, separationsKualiFinalizationDefinition } from "./steps/kuali-finalization/step.js";
@@ -99,7 +99,6 @@ export const separationsWorkflow = defineWorkflow({
     nodeId: ACTION_NODE, code: "document-not-in-action-list", inputField: "documentNumber",
     label: "Document number", actionLabel: "Enter document number", pattern: z.toJSONSchema(KualiDocumentNumberSchema).pattern
   }],
-  gateCorrections: [{ gateId: GATE_NODE, inputField: "operatorEmployeeId", label: "Employee ID", placeholder: "8 digits", pattern: EID_PATTERN.source }],
   protectedInputs: [{ inputPath: "timekeeperName", name: "timekeeperName" }],
   inputSubject: "document",
   surface: { shape: "single" },

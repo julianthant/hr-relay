@@ -42,6 +42,14 @@ for (const table of ["deleted_runs", "artifacts"] as const) it(`preserves ${tabl
   assert.equal(source.tables.find(value => value.name === table)?.rows.length, 1);
 });
 
+it("proves the source of a deleted run with the rest of its record", () => {
+  const rowsWith = (receipt: object) => readRestoreWriteFences(reader({ deleted_runs: [{ run_id: "middle", receipt_json: JSON.stringify(receipt) }] }))
+    .tables.find(table => table.name === "deleted_runs")?.rows;
+  assert.deepEqual(rowsWith({ runId: "middle", sourceRunId: "first" })?.map(row => JSON.parse(row)),
+    [{ run_id: "middle", receipt_json: JSON.stringify({ runId: "middle", sourceRunId: "first" }) }]);
+  assert.notDeepEqual(rowsWith({ runId: "middle", sourceRunId: "first" }), rowsWith({ runId: "middle" }));
+});
+
 it("reads the stored lifecycle wrapper and refuses a hidden parked state", () => {
   assert.doesNotThrow(() => readRestoreWriteFences(reader({ runs: [{ id: "run", state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "queued" } }) }] })));
   assert.throws(() => readRestoreWriteFences(reader({ runs: [{ id: "run", state: "queued", lifecycle_json: JSON.stringify({ lifecycle: { state: "parked-write", writeIntentId: WRITE_ATTEMPT.writeIntentId } }) }] })), /run-fence-record-invalid/u);

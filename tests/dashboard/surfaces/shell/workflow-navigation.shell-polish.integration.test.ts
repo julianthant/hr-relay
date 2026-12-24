@@ -64,7 +64,7 @@ it("names every rail start button Start run: <workflow>, matching its tooltip", 
 it("offers Reload when a saved setup stage has no server draft", async () => {
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => { throw new Error("not called"); } });
   const host = await mount(createElement(Onboarding, { step: "ready", port: createServedOnboardingPort(client, () => {}),
-    onCancelled: () => assert.fail("cannot cancel without a draft"), onDashboard: () => assert.fail("cannot finish without a draft") }));
+    onDashboard: () => assert.fail("cannot finish without a draft") }));
   assert.equal(host.querySelector("h1")?.textContent, "Recovery unavailable");
   assert.equal(host.querySelector("main button")?.textContent, "Reload");
   assert.equal(host.querySelector("form") === null, true);

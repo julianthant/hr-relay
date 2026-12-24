@@ -9,6 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
@@ -448,9 +449,54 @@ Worker Remove and Retry control a worker process and its browser custody. Neithe
 resolution evidence for a write. The parked-write commands retain that authority.
 
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
-Rerun leaves the original intent and attempt intact. The transaction check still refuses another
-submission of the same record with `EARLIER_SAVE_UNRESOLVED`.
-An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
+Rerun leaves the original intent and attempt intact. The new run can read. Before the first
+external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
+`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
+stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
+
+- another run of the same workflow and item
+- a run in the new run's Rerun source chain, including batch parents and their sources
+- another run of an item found in that chain
+- another Rerun of a source in that chain, even with a different item
+- a batch member whose batch, or a source of it, is in that chain
+- a run linked through another run of one of these items: Relay follows that run's sources, and the
+  sources of every run of each item it finds, for the new run and for the run with the save. A deleted
+  run counts too, because its deletion record keeps the run it was started from
+
+The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
+people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
+other only for the same item. A changed item, a corrected date or consent to repeat a completed step cannot
+bypass the check.
+
+The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
+the write fence, so the later of two saves that start together stops. It also runs after a Not saved
+answer. The run then stays parked, and its card links the run with the other save. Once every
+outstanding save has settled, the usual submission rules still apply, including the permanent key check.
+
+If a source in the new run's chain was deleted, Relay stops with `EARLIER_RUN_DELETED` and the operator
+starts a new run. If a source is missing without a deletion record, Relay stops with `RUN_CONTINUATION_REFUSED`.
+A linked unresolved save takes precedence and is named instead.
+
+Relay refuses to delete a run with `RUN_DELETE_SAVE_UNRESOLVED` while the same check links that run, or
+a run below it, to an unresolved save. The deletion and the check share one transaction. Before a save
+starts, a linking run can be deleted. Its record then carries the link.
+
+The check compares runs and items, not people or documents:
+
+- An ordinary Start with another item for the same person is not stopped if no stored run links the
+  two items, for example a hire or termination started again with another effective date.
+- Two items are not linked when their only connection is a third item that was started from both, or
+  the batch of another run of a found item.
+- Two batches are not linked through a child run that ran under both, for example the same I-9 lookup
+  after an Onboarding start with a corrected email.
+- Deletion records written before Relay kept the starting run name no source. If such a record is the only
+  link between an unresolved save and the new run, the save is not found.
+- A backup restored into a store that holds no save, deletion, generated file or held session can drop
+  runs created after that backup, and their links with them. In every other store Relay refuses a restore
+  that loses a run or a deletion record.
+
+An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
+settles that exact generation. Starting a run grants no permission to repeat the save.
 
 ## 4.1 Parked-write resolution
 
@@ -613,13 +659,13 @@ confirmation time, and proof digest. A delivery failure cannot undo durable writ
 
 The post-gate task verifies the packet digest, approved EID membership, and `chosenFrom` label. It refuses an EID the packet never showed. A document-EID or independently supplied canonical-EID packet cannot consume an operator result. An operator-entered EID cannot proceed without one. Failure correction provenance retains the source run, version, failure ID and input field in the rerun plan and consumed run authorization. The entered EID is classified as a direct identifier; its identity origin and approval requirement are decision facts in receipts and evidence. Rejection is a failed identity verification and cannot reach a write.
 
-`identity-evidence.ts` produces the decision packet, disagreements-first comparisons, and persisted risk `approvalShape`, including `type-the-eid`. The gate projection separately derives its presentation `approvalShape`: `choose-a-candidate` when it shows several approvable EIDs, otherwise `one-click`. Disagreeing fields make the served approval confirmation destructive. The served review carries only display text, masked Employee IDs and opaque gate and candidate refs; the packet, its digest, the result schema hash and node ids stay server-side. The dashboard answers with `answer-identity-gate`, and command ingress resolves its refs against the run's current evidence into the canonical `resolve-gate`, refusing a stale ref. This presentation does not change the canonical packet, approved subject, schema bindings or evidence digest, and requires a fresh operator confirmation. The packet includes the write plan from `write-plan.ts`; its digest binds the planned values as well as identity. New timekeeper inputs bind the admitted profile ID and session epoch in this packet and its digest; caller-supplied names are refused. Kuali receives the exact full display name, including interior accented letters and the combined 129-character profile limit. The shared name validator rejects controls, line separators and padding; it never truncates or transliterates. Staging and save payload checks retain exact readback equality, so an external rejection cannot substitute a different name. Historical protected-store bindings remain immutable evidence. Rerun captures the currently admitted profile identity, while continuation of an existing run preserves its original write evidence.
+`identity-evidence.ts` produces the decision packet, disagreements-first comparisons, and persisted risk `approvalShape`, including `type-the-eid`. The served review names exactly one person. When the packet lists any other set of approvable EIDs, the review is unavailable and takes no answer. Disagreeing fields make the served approval confirmation destructive. The served review carries only display text, masked Employee IDs and opaque gate and person refs; the packet, its digest, the result schema hash and node ids stay server-side. The dashboard answers with `answer-identity-gate`, and command ingress resolves its refs against the run's current evidence into the canonical `resolve-gate`, refusing a stale ref. This presentation does not change the canonical packet, approved subject, schema bindings or evidence digest, and requires a fresh operator confirmation. The packet includes the write plan from `write-plan.ts`; its digest binds the planned values as well as identity. New timekeeper inputs bind the admitted profile ID and session epoch in this packet and its digest; caller-supplied names are refused. Kuali receives the exact full display name, including interior accented letters and the combined 129-character profile limit. The shared name validator rejects controls, line separators and padding; it never truncates or transliterates. Staging and save payload checks retain exact readback equality, so an external rejection cannot substitute a different name. Historical protected-store bindings remain immutable evidence. Rerun captures the currently admitted profile identity, while continuation of an existing run preserves its original write evidence.
 
 The actual `IdentityApprovalResultSchema` carries the decision, selected EID, choice origin, and evidence digest, or a rejection reason. Actor and instant come from the durable `GateResultRecord` written by the command kernel. Approval cannot be inferred from a browser observation. Fresh staged-page binding remains required in both identity branches.
 
 ### 14.6 Approval ceremony risks
 
-Risk 1 is a client that downgrades the server's required identity ceremony to one-click approval. `src/dashboard/surfaces/run-detail/identity/identity-ceremony.ts` accepts the served `one-click` or `choose-a-candidate` shape and refuses unknown or contradictory packets. Candidate choice has no default selection. Operator-entered EIDs use the same served ceremony as name-resolved identities: UCPath's returned person is shown before approval, with no write before the gate is resolved. The dashboard serves and composes approvals only; it offers no rejection. Only the operator's decision is composed locally; the EID origin and evidence digest come from the served packet.
+Risk 1 is a client that approves a person the review did not name. `src/dashboard/app/commands/command-compose-gate.ts` approves the one served person and refuses a review that does not name exactly one. Operator-entered EIDs use the same review as name-resolved identities: UCPath's returned person is shown before approval, with no write before the gate is resolved. The dashboard serves and composes approvals only; it offers no rejection. Only the operator's decision is composed locally; the EID origin and evidence digest come from the served packet.
 
 `src/rules/separations/identity-approval.ts` remains the authority: an unshown EID, changed evidence digest, contradictory origin, rejection, or missing required approval refuses before a write. Fresh page binding separately prevents an approved person from being replaced by a different staged subject.
 

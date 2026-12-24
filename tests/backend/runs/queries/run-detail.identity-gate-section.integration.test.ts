@@ -19,6 +19,7 @@ import { makeWorld, uuidOf, type DashboardWorld } from "../../../support/helpers
 import { checkpointEvents, RUN_ID, NOW, EID, IDENTITY_DESCRIPTOR, RESULT_SCHEMA_HASH, PARKED_GATE_LIFECYCLE, GATE_NODES, packetOf, checkpointOf, putCheckpoint, depsOf, seed, gateSection } from "./identity-gate-world.js";
 
 const HASH = "a".repeat(64);
+const SEARCH_EID = "10800001";
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
 
@@ -40,9 +41,9 @@ function available(payload: ReturnType<typeof gateSection>) {
 
 type ServedGate = ReturnType<typeof available>["value"];
 
-function optionRefOf(value: ServedGate, index = 0): string {
-  const ref = value.options[index]?.ref;
-  if (ref === undefined) throw new Error(`served gate has no option ${String(index)}`);
+function optionRefOf(value: ServedGate): string {
+  const ref = value.options[0]?.ref;
+  if (ref === undefined) throw new Error("served gate names no person");
   return ref;
 }
 
@@ -67,19 +68,6 @@ function accepted(resolution: ReturnType<typeof resolveIdentityGateAnswer>): Com
 function resolvedValue(command: CommandRequest) {
   assert.ok(command.family === "gate" && command.type === "resolve-gate");
   return IdentityApprovalResultSchema.parse(command.payload.result.value);
-}
-
-function assertCandidateTable(payload: ReturnType<typeof available>) {
-  const decision = payload.value.decision;
-  assert.equal(decision?.type, "pick-person");
-  const confirm = decision?.options.find(({ id }) => id === "confirm");
-  const table = confirm?.input?.kind === "candidate" ? confirm.input.table : undefined;
-  assert.deepEqual(table?.rows.map(({ id }) => id), payload.value.options.map(({ ref }) => ref));
-  assert.deepEqual(table?.rows.map(row => row.cells.find(({ columnId }) => columnId === "eid")?.value), payload.value.options.map(({ maskedEid }) => maskedEid));
-  const approve = payload.value.actions.find(action => action.kind === "command" && action.resolution === "approved");
-  assert.deepEqual(confirm?.confirm, approve?.kind === "command" ? approve.confirm : undefined);
-  assert.equal(table?.typed, undefined);
-  assert.equal(payload.value.correction, undefined);
 }
 
 describe("the identity-gate run-detail section (ref write-safety §14.4)", () => {
@@ -144,11 +132,11 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.deepEqual(value.options.map(({ displayName, maskedEid, origin }) => ({ displayName, maskedEid, origin })),
       [{ displayName: packet.ucpathName, maskedEid: "••••3507", origin: IDENTITY_REVIEW_TEXT.origin["name-resolved"] }]);
     assert.equal(packet.approvalShape, "type-the-eid");
-    assert.equal(value.approvalShape, "one-click");
     assert.equal(value.actions[0]?.label, "Approve this person");
     const approve = value.actions[0];
     assert.ok(approve?.kind === "command" && approve.confirm, "the presentation still requires fresh operator confirmation");
-    assert.equal(IdentityGateDetailWireSchema.safeParse({ ...value, approvalShape: "choose-a-candidate" }).success, false);
+    const [person] = value.options;
+    assert.equal(IdentityGateDetailWireSchema.safeParse({ ...value, options: [person, person] }).success, false);
   });
 
   it("reads a pre-existing typed-risk approved subject without rewriting its packet or digest", async () => {
@@ -163,7 +151,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     const payload = gateSection(w);
     assert.equal(payload.state, "available");
     if (payload.state !== "available") throw new Error("gate unavailable");
-    assert.equal(payload.value.approvalShape, "one-click");
     const answered = accepted(resolveIdentityGateAnswer(depsOf(w), answerOf(payload.value, { decision: "approved", gateRef: payload.value.gateRef, optionRef: optionRefOf(payload.value) }), undefined));
     assert.equal(resolvedValue(answered).evidenceDigest, evidenceDigest);
     assert.deepEqual(VerifyIdentityApprovalOutputSchema.parse(JSON.parse(JSON.stringify(storedOutput))), storedOutput);
@@ -216,7 +203,6 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.deepEqual(resolvedValue(accepted(resolveIdentityGateAnswer(depsOf(w),
       answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) }), undefined))),
     { decision: "approved", eid: EID, chosenFrom: "checked", evidenceDigest: deriveIdentityEvidenceDigest(packet) });
-    assert.equal(value.approvalShape, "one-click");
     assert.deepEqual(
       value.actions.map((action) => action.kind === "command" ? action.resolution : undefined),
       ["approved", "rejected"],
@@ -248,15 +234,7 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
       assert.deepEqual(payload.value.comparisons.map(({ label, agrees }) => ({ label, agrees })), fixture.comparisons.map(({ label, agrees }) => ({ label, agrees })));
       assert.deepEqual(payload.value.options.map(({ displayName, maskedEid, origin }) => ({ displayName, maskedEid, origin })),
         fixture.options.map(({ displayName, maskedEid, origin }) => ({ displayName, maskedEid, origin })));
-      assert.equal(payload.value.approvalShape, fixture.approvalShape);
-      const decision = payload.value.decision;
-      if (fixture.approvalShape === "choose-a-candidate") {
-        assertCandidateTable(payload);
-        const cancelKey = w.projection.queueSurface(RUN_ID)?.actions.find(action => action.kind === "command" && action.command === "cancel")?.key;
-        assert.deepEqual(decision?.options.find(({ id }) => id === "cancel-run")?.send, cancelKey === undefined ? undefined : { via: "row-action", actionKey: cancelKey });
-      } else {
-        assert.equal(decision?.type, "identity-mismatch");
-      }
+      assert.equal(payload.value.decision?.type, "identity-mismatch");
       assert.deepEqual(
         JSON.parse(JSON.stringify(payload.value.actions)) as unknown,
         JSON.parse(JSON.stringify(fixture.actions)) as unknown,
@@ -323,6 +301,20 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
     assert.equal(payload.state === "missing" ? payload.reason : "", IDENTITY_REVIEW_TEXT.unavailable);
   });
 
+  it("serves no review and takes no answer when the stored evidence names several people", async () => {
+    const w = await world();
+    seed(w);
+    putCheckpoint(w, checkpointOf(packetOf()));
+    const { value } = available(gateSection(w));
+    const several = await world();
+    seed(several);
+    putCheckpoint(several, checkpointOf(packetOf({ searchEid: SEARCH_EID })));
+    const payload = gateSection(several);
+    assert.equal(payload.state === "missing" ? payload.reason : payload.state, IDENTITY_REVIEW_TEXT.unavailable);
+    const answer = answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) });
+    assert.equal(resolveIdentityGateAnswer(depsOf(several), answer, undefined).state, "refused");
+  });
+
   it("refuses to serve the section for a run that is not parked on a gate", async () => {
     const w = await world();
     seed(w, { lifecycle: { state: "queued" } });
@@ -333,21 +325,17 @@ describe("the identity-gate run-detail section (ref write-safety §14.4)", () =>
   });
 });
 
-const SEARCH_EID = "10800001";
-
-async function chooseWorld() {
+async function reviewWorld() {
   const w = await world();
   seed(w);
-  const packet = packetOf({ searchEid: SEARCH_EID });
+  const packet = packetOf();
   putCheckpoint(w, checkpointOf(packet));
-  const { value } = available(gateSection(w));
-  assert.equal(value.options.length, 2);
-  return { w, packet, value, digest: deriveIdentityEvidenceDigest(packet) };
+  return { w, packet, value: available(gateSection(w)).value };
 }
 
 describe("the served identity review keeps evidence off the wire", () => {
   it("serves no full Employee ID, digest, node id, packet or comparison note", async () => {
-    for (const packet of [packetOf(), packetOf({ searchEid: SEARCH_EID, differentName: true })]) {
+    for (const packet of [packetOf(), packetOf({ differentName: true })]) {
       const w = await world();
       seed(w);
       putCheckpoint(w, checkpointOf(packet));
@@ -366,20 +354,18 @@ describe("the served identity review keeps evidence off the wire", () => {
   });
 
   it("serves option refs that the served gate ref and masked last four digits cannot reverse to an Employee ID", async () => {
-    const { packet, value } = await chooseWorld();
+    const { packet, value } = await reviewWorld();
     for (const eid of packet.approvableEids.map(String)) {
       const option = value.options.find(candidate => candidate.maskedEid === `••••${eid.slice(-4)}`);
       assert.ok(option !== undefined);
       assert.notEqual(option.ref, deriveStableUuid("identity-gate-option", canonicalJsonStringify([value.gateRef, eid])));
-      assert.ok(value.decision?.options.every(decision => decision.input?.kind !== "candidate"
-        || decision.input.table.rows.every(row => row.id !== deriveStableUuid("identity-gate-option", canonicalJsonStringify([value.gateRef, eid])))));
     }
   });
 });
 
 describe("resolving an identity answer", () => {
   it("refuses a stale gate ref, a stale version and an unknown option ref", async () => {
-    const { w, value } = await chooseWorld();
+    const { w, value } = await reviewWorld();
     const optionRef = optionRefOf(value);
     const refusals = [
       answerOf(value, { decision: "approved", gateRef: uuidOf(77), optionRef }),
@@ -394,22 +380,8 @@ describe("resolving an identity answer", () => {
     }
   });
 
-  it("resolves a pick by option ref to that candidate's eid and provenance", async () => {
-    const { w, packet, value, digest } = await chooseWorld();
-    assert.equal(value.approvalShape, "choose-a-candidate");
-    const byMask = (masked: string): string => value.options.find(option => option.maskedEid === masked)?.ref ?? "";
-    const checked = resolvedValue(accepted(resolveIdentityGateAnswer(depsOf(w),
-      answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: byMask(`••••${EID.slice(-4)}`) }), undefined)));
-    assert.deepEqual(checked, { decision: "approved", eid: EID, chosenFrom: "checked", evidenceDigest: digest });
-    const searched = accepted(resolveIdentityGateAnswer(depsOf(w),
-      answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: byMask(`••••${SEARCH_EID.slice(-4)}`) }), undefined));
-    assert.deepEqual(resolvedValue(searched), { decision: "approved", eid: SEARCH_EID, chosenFrom: "name-search", evidenceDigest: digest });
-    assert.equal(searched.family === "gate" ? searched.payload.result.schemaHash : undefined, RESULT_SCHEMA_HASH);
-    assert.equal(digest, deriveIdentityEvidenceDigest(packet));
-  });
-
   it("never answers the gate with a typed Employee ID, even one that names a found candidate", async () => {
-    const { value } = await chooseWorld();
+    const { value } = await reviewWorld();
     for (const typedEid of [SEARCH_EID, EID, "10000000"]) {
       assert.equal(IdentityGateAnswerRequestSchema.safeParse({ ...answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) }),
         payload: { decision: "approved", gateRef: value.gateRef, typedEid } }).success, false);
@@ -435,16 +407,12 @@ describe("resolving an identity answer", () => {
   });
 
   it("replays the journaled command unchanged and refuses a different answer under the same command id", async () => {
-    const { w, value } = await chooseWorld();
-    const answer = answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value, 0) });
+    const { w, value } = await reviewWorld();
+    const answer = answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value) });
     const journaled = accepted(resolveIdentityGateAnswer(depsOf(w), answer, undefined));
     const replay = resolveIdentityGateAnswer(depsOf(w), answer, journaled);
     assert.equal(replay.state, "accepted");
     assert.deepEqual(replay.state === "accepted" ? replay.request : undefined, journaled);
-    const different = resolveIdentityGateAnswer(depsOf(w),
-      answerOf(value, { decision: "approved", gateRef: value.gateRef, optionRef: optionRefOf(value, 1) }), journaled);
-    assert.equal(different.state, "refused");
-    assert.equal(different.state === "refused" ? different.code : undefined, "command-divergent");
     const flipped = resolveIdentityGateAnswer(depsOf(w), answerOf(value, { decision: "rejected", gateRef: value.gateRef }), journaled);
     assert.equal(flipped.state === "refused" ? flipped.code : undefined, "command-divergent");
   });
@@ -453,46 +421,14 @@ describe("resolving an identity answer", () => {
 const SEPARATIONS_GATE_NODES = [{ ...GATE_NODES[0], dependsOn: descriptorRuntimeNodes(separationsDescriptor)
   .flatMap(node => node.kind === "gate" && String(node.id) === "identity-approval" ? node.dependsOn.map(String) : []) }];
 
-describe("the typed Employee ID lookup served with the Separations pick-person gate", () => {
-  async function separationsWorld(packet: IdentityEvidencePacket, attempting: readonly unknown[] = []) {
+describe("the Separations identity review after an Employee ID lookup", () => {
+  async function separationsWorld(packet: IdentityEvidencePacket) {
     const w = await world();
     seed(w, { descriptor: separationsDescriptor });
     putCheckpoint(w, checkpointOf(packet, "comparison", separationsDescriptor));
-    const deps = depsOf(w, SEPARATIONS_GATE_NODES, { descriptor: separationsDescriptor, attemptingWriteIntents: attempting });
+    const deps = depsOf(w, SEPARATIONS_GATE_NODES, { descriptor: separationsDescriptor });
     return { w, value: available(gateSection(w, deps)).value };
   }
-  const confirmTable = (value: ServedGate) => {
-    const input = value.decision?.options.find(({ id }) => id === "confirm")?.input;
-    return input?.kind === "candidate" ? input.table : undefined;
-  };
-
-  it("serves the typed row and the one-field rerun request for several candidates", async () => {
-    const { w, value } = await separationsWorld(packetOf({ searchEid: SEARCH_EID }));
-    const run = w.authority.getRun(RUN_ID);
-    assert.ok(run);
-    const keys = separationsDescriptor.timeline.filter(step => !run.envelope.stepOmissions?.some(omission => omission.step === step.key)).map(step => step.key);
-    assert.equal(value.decision?.type, "pick-person");
-    assert.deepEqual(confirmTable(value)?.typed, { label: "Employee ID", placeholder: "8 digits", pattern: "^10\\d{6}$", lookup: true });
-    assert.deepEqual(value.correction, { inputField: "operatorEmployeeId", label: "Employee ID", placeholder: "8 digits", pattern: "^10\\d{6}$",
-      expectedVersion: 4, confirm: { ...IDENTITY_REVIEW_TEXT.lookup, tone: "neutral" },
-      request: { workflowId: "separations",
-        rerunSource: { runId: RUN_ID, expectedVersion: 4, intent: "rerun", selectedStepKeys: keys,
-          gateCorrection: { gateId: "identity-approval", inputField: "operatorEmployeeId" } },
-        submissions: [{}], selectedStepKeys: keys, dryRun: run.envelope.dryRun, browserMode: run.envelope.browserMode ?? "headless",
-        captureBrowserScreenshots: run.envelope.captureBrowserScreenshots ?? false, priority: run.envelope.priority } });
-    assert.ok(keys.length > 0);
-    assert.equal(IdentityGateDetailWireSchema.safeParse(value).success, true);
-    assert.deepEqual(value.correction?.request.submissions, [{}]);
-    for (const eid of [EID, SEARCH_EID]) assert.equal(JSON.stringify(value).includes(eid), false, `full EID ${eid} is served`);
-  });
-
-  it("serves no typed row or correction for one candidate", async () => {
-    const { value } = await separationsWorld(packetOf());
-    assert.equal(value.decision?.type, "identity-mismatch");
-    assert.equal(JSON.stringify(value.decision).includes("typed"), false);
-    assert.equal(value.correction, undefined);
-  });
-
   it("serves Employee ID lookup proof alongside a separate name disagreement", async () => {
     const packet = packetOf({ source: "operator-entered", searchedEmployeeId: EID, differentName: true });
     const retained = packetOf({ source: "operator-entered", differentName: true });
@@ -508,7 +444,6 @@ describe("the typed Employee ID lookup served with the Separations pick-person g
     assert.deepEqual(retainedValue.comparisons.find(({ label }) => label === "Name search"), {
       label: "Name search", request: "Exampleperson, Maria", ucpath: "Exampleperson, Maria · ••••3507", agrees: true,
     });
-    assert.equal(value.approvalShape, retainedValue.approvalShape);
     assert.deepEqual(value.decision, retainedValue.decision);
     const gate = descriptorRuntimeNodes(separationsDescriptor).find(node => String(node.id) === "identity-approval");
     assert.ok(gate?.kind === "gate" && "when" in gate);
@@ -538,18 +473,8 @@ describe("the typed Employee ID lookup served with the Separations pick-person g
     assert.equal(value.decision?.type, "identity-mismatch");
     assert.deepEqual(value.decision?.options.map(({ id }) => id), ["approve", "reject"]);
     assert.equal(JSON.stringify(value.decision).includes("typed"), false);
-    assert.equal(value.correction, undefined);
     assert.equal(value.reason, IDENTITY_REVIEW_TEXT.reason["eid-entered"]);
     assert.equal(JSON.stringify(value).includes(typed), false, "the typed EID is served in full");
     assert.match(JSON.stringify(value), /••••0002/u);
-  });
-
-  it("serves the candidates but no typed row or correction while a write intent is attempting", async () => {
-    const { value } = await separationsWorld(packetOf({ searchEid: SEARCH_EID }), [{ intentId: uuidOf(77) }]);
-    assert.equal(value.decision?.type, "pick-person");
-    assert.equal(value.options.length, 2);
-    assert.equal(confirmTable(value)?.rows.length, 2);
-    assert.equal(confirmTable(value)?.typed, undefined);
-    assert.equal(value.correction, undefined);
   });
 });

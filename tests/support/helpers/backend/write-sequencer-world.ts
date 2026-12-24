@@ -48,6 +48,7 @@ interface Harness {
 const retainedWriteSequencerOwners = new Set<object>();
 
 type SequencerOptions = Readonly<{
+  commit?: Parameters<typeof buildWriteFixtureRegistry>[1];
   onCapture?: (boundary: "step" | "before-submit" | "after-submit" | undefined) => Promise<void>;
   captureFailure?: "before-submit" | "after-submit" | "probe" | "prepare" | "verify";
   log?: ReturnType<typeof recordingLogger>["log"];
@@ -91,7 +92,7 @@ async function openSequencer(options: SequencerOptions, held: HeldOwner, dispose
   };
   admitWorker(1);
   const world = createWriteFixtureWorld();
-  const registry = buildWriteFixtureRegistry(world);
+  const registry = buildWriteFixtureRegistry(world, options.commit);
   const sessions = writeFixtureSessions(world);
   return { profile, database, admitWorker, world, registry, sessions, clock };
 }

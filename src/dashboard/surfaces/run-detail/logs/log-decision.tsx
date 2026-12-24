@@ -1,10 +1,9 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
-import { useState, type ReactNode } from "react";
-import { Check, EqualNot, ImageOff } from "lucide-react";
-import { Banner, FailureNotice, Table, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
+import { Fragment, useState, type ReactNode } from "react";
+import { Check, ImageOff } from "lucide-react";
+import { Banner, FailureNotice, Table, TableDiffers, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
-import { cn } from "../../../lib/class-names.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
@@ -27,28 +26,25 @@ function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setA
   }
 }
 
-type ComparisonRow = NonNullable<LogDecision["comparison"]>[number];
+type ComparedRow = Readonly<{ label: string; values: readonly [string, string]; differs: boolean }>;
 
-const COMPARE_CELL = "border-ui-stroke py-2 pl-0 pr-4 align-baseline [overflow-wrap:anywhere] group-last/row:border-b-0";
-const COMPARE_HEAD = "border-ui-stroke pb-1.5 pl-0 pr-4 pt-0";
-
-function compareRow({ label, expected, observed }: ComparisonRow) {
-  const differs = expected !== observed;
-  return <TR key={label} className="group/row h-auto">
-    <TH scope="row" className={COMPARE_CELL}>{label}</TH>
-    <TD data-label="Request" className={cn(COMPARE_CELL, "tabular-nums text-ui-primary")}>{expected}</TD>
-    <TD data-label="UCPath" className={cn(COMPARE_CELL, "relative pl-6 pr-0 tabular-nums", differs ? "font-semibold text-ui-warning" : "text-ui-primary")}>
-      {differs && <EqualNot aria-hidden className="log-compare-mark" />}{observed}{differs && <span className="sr-only"> (differs)</span>}
-    </TD>
-  </TR>;
+function compare([left, right]: readonly [string, string], rows: readonly ComparedRow[], source?: string) {
+  return <Table label={[`${left} and ${right} values`, source].filter(Boolean).join(", ")} kind="compare" on="panel" density="tight">
+    <THead><TR><TH><span className="sr-only">Field</span></TH><TH>{left}</TH><TH>{right}</TH></TR></THead>
+    <TBody>{rows.map(({ label, values, differs }, index) => <TR key={index}>
+      <TH scope="row">{label}</TH>
+      <TD data-label={left}>{values[0]}</TD>
+      <TD data-label={right} tone={differs ? "attention" : undefined}>{differs ? <TableDiffers>{values[1]}</TableDiffers> : values[1]}</TD>
+    </TR>)}</TBody>
+  </Table>;
 }
 
-const compare = (rows: readonly ComparisonRow[]) => <Table label="Request and UCPath values" layout="fixed" className="log-compare">
-  <THead className="static bg-transparent"><TR className="h-auto">
-    <TH className={cn(COMPARE_HEAD, "w-28")}><span className="sr-only">Field</span></TH><TH className={COMPARE_HEAD}>Request</TH><TH className={cn(COMPARE_HEAD, "pl-6 pr-0")}>UCPath</TH>
-  </TR></THead>
-  <TBody>{rows.map(compareRow)}</TBody>
-</Table>;
+type SpreadsheetDifferences = NonNullable<RunDecisionWire["spreadsheetDifferences"]>;
+
+const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={index}>
+  {index > 0 && <p className="m-0 text-body text-ui-secondary">{source}</p>}
+  {compare(["Run", "Spreadsheet"], rows.map(({ label, run, spreadsheet }) => ({ label, values: [run, spreadsheet || "Blank"], differs: true })), source)}
+</Fragment>);
 
 type RunTarget = NonNullable<RunDecisionWire["earlierRun"]>;
 
@@ -64,21 +60,25 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
   };
 };
 
-const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
+const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? served?.spreadsheetDifferences?.[0].source
+  ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
 
 function decisionBody(decision: LogDecision, fieldLabel?: string) {
-  const strip = decision.served?.strip ?? decision.field;
+  const { field, comparison, served } = decision;
   return <>
     {decision.attemptedAction && decision.attemptedAction !== decision.title && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {strip && <div className="log-failed-field"><span>{fieldLabel ?? strip.label}</span><strong>{strip.value}</strong><span>{strip.outcome}</span></div>}
-    {decision.comparison && compare(decision.comparison)}
+    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+    {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
+    {comparison && compare(["Request", "UCPath"], comparison.map(({ label, expected, observed }) => (
+      { label, values: [expected, observed], differs: expected !== observed })))}
     {decision.unavailableCapture && <div className="log-capture-unavailable"><ImageOff aria-hidden className="size-4" />{decision.unavailableCapture}</div>}
   </>;
 }
 
-const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-person", "pick-row", "workbook-row"]);
-const openContext = (decision: LogDecision, served: RunDecisionWire, inline: boolean) => inline && SELF_EXPLAINED_PICKS.has(served.type) ? undefined : decisionContext(decision, served);
+const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-row", "workbook-row"]);
+const cardHead = (decision: LogDecision, served: RunDecisionWire, option: DecisionOptionWire | undefined) =>
+  option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
 
 const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
   choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
@@ -109,9 +109,8 @@ function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   const [openedRefused] = useState(command?.state === "refused");
   const disabled = onAnswer === undefined;
   const valid = option !== undefined && decisionAnswerValid(option, answer);
-  const inline = option?.input?.kind === "candidate";
   return frame(decision, undefined,
-    <DecisionCard title={decision.title} context={openContext(decision, served, inline)} state={served.type === "stalled" ? "interrupted" : decision.state} inline={inline}
+    <DecisionCard title={decision.title} {...cardHead(decision, served, option)} failed={decision.state === "failed"}
       confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
         extra: answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
@@ -128,7 +127,7 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
   const line = answeredLine({ ...decision, answered });
   const fieldLabel = decision.field?.label === "Approving employee" ? (line.kind === "rejected" ? "Rejected" : "Approved") : undefined;
   return frame(decision, line.kind,
-    <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} state={decision.state} answered={line}>
+    <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} failed={decision.state === "failed"} answered={line}>
       {decisionBody(decision, fieldLabel)}
     </DecisionCard>);
 }
@@ -136,7 +135,7 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
 function previewDecision(decision: LogDecision) {
   const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
   return frame(decision, undefined,
-    <DecisionCard title={decision.title} context={context} state={decision.state} preview>
+    <DecisionCard title={decision.title} context={context} failed={decision.state === "failed"} preview>
       {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : decisionBody(decision)}
     </DecisionCard>);
 }

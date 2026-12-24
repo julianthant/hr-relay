@@ -8,7 +8,10 @@ import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
-import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
+import {
+  cellAt, cellsOf, matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll,
+  type Cell, type CellPick, type Dataset, type Mapping, type previewWindow,
+} from './sheets-v2-dataset-model.js';
 import { keepPanelFocus, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
 import {
   Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
@@ -21,12 +24,14 @@ const Highlight = ({ text, query }: { text: string; query: string }) => {
   const at = query ? text.toLowerCase().indexOf(query) : -1;
   return at < 0 ? <>{text}</> : <>{text.slice(0, at)}<mark className="rounded-sm bg-[color-mix(in_srgb,var(--ds-fg)_22%,transparent)] text-inherit">{text.slice(at, at + query.length)}</mark>{text.slice(at + query.length)}</>;
 };
+const matchingRows = (headers: Dataset['headers'], rows: Dataset['rows'], query: string): readonly number[] =>
+  rows.flatMap((row, index) => headers.some((_, column) => cellAt(row, column).text.toLowerCase().includes(query)) ? [index] : []);
 type PreviewWindow = ReturnType<typeof previewWindow>;
 type HeaderReview = Readonly<{ original: readonly string[]; competing?: ReadonlyMap<number, string>; invalid?: string }>;
 type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
   rowIndex: (index: number) => number; heads: { current: (HTMLTableCellElement | null)[] }; viewport: { current: HTMLDivElement | null }; pick: CellPick; query: string; headerReview?: HeaderReview }>;
 function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, headers }: { grid: GridView; headers: readonly string[] }) {
-  return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-table`}><tr aria-rowindex={windowed ? 1 : undefined}><th className={`w-9 px-2 py-1.5 ${headerReview?.competing?.size ? 'h-12' : ''}`} />
+  return <thead className={`sticky top-0 ${dsLayer.sticky} bg-ui-panel`}><tr aria-rowindex={windowed ? 1 : undefined}><th className={`w-9 px-2 py-1.5 ${headerReview?.competing?.size ? 'h-12' : ''}`} />
     {columns.before > 0 && <th aria-hidden="true" />}
     {headers.map((header, offset) => {
       const c = columns.start + offset;
@@ -37,7 +42,7 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
       return <Tooltip key={header} content={original || header} whenCut variant="wrap"><th
         ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
         aria-colindex={windowed ? c + 2 : undefined}
-        className="whitespace-nowrap px-2.5 py-1.5 text-left align-top ds-text-meta font-medium text-ui-muted">
+        className="whitespace-nowrap px-2.5 py-1.5 text-left align-top font-normal text-ui-muted">
         <span className={windowed ? 'block truncate whitespace-pre' : 'whitespace-pre'}>{label}</span>
         {issue && <span className="block truncate text-[color:var(--warning)]">{issue}</span>}
       </th></Tooltip>;
@@ -48,9 +53,9 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
 function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, query }, r, i }: { grid: GridView; r: number; i: number }) {
   const line = 'border-t border-ui-stroke', gap = <td aria-hidden="true" className={line} />;
   return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
-    <td className={`px-2 text-right ds-text-meta tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
+    <td className={`px-2 text-right tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
     {columns.before > 0 && gap}
-    {dataset.rows[i].slice(columns.start, columns.end).map((cell, offset) => {
+    {cellsOf(dataset.rows[i], columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
       return <td key={c} onMouseDown={event => {
         const container = viewport.current;
@@ -86,7 +91,6 @@ function GridTable({ grid }: { grid: GridView }) {
         <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
       </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
-      {rows.before > 0 && rows.start % 2 === 0 && <tr aria-hidden="true" hidden />}
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
         const r = rows.start + offset, i = grid.rowIndex(r);
         return <GridRow key={i} grid={grid} r={r} i={i} />;
@@ -112,12 +116,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const matches = useMemo(() => {
-    if (!q) return undefined;
-    const indices: number[] = [];
-    dataset.rows.forEach((row, index) => { if (row.some(cell => cell.text.toLowerCase().includes(q))) indices.push(index); });
-    return indices;
-  }, [dataset.rows, q]);
+  const matches = useMemo(() => q ? matchingRows(dataset.headers, dataset.rows, q) : undefined, [dataset.headers, dataset.rows, q]);
   const rowCount = matches?.length ?? dataset.rows.length;
   const columnCount = dataset.headers.length;
   const windowed = dataset.rows.length > 32 || columnCount > 16;
@@ -136,7 +135,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const copyCells = async () => {
     if (!box) return;
     const cellCount = (box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1);
-    const rows = Array.from({ length: box.r1 - box.r0 + 1 }, (_, offset) => dataset.rows[rowIndex(box.r0 + offset)].slice(box.c0, box.c1 + 1));
+    const rows = Array.from({ length: box.r1 - box.r0 + 1 }, (_, offset) => cellsOf(dataset.rows[rowIndex(box.r0 + offset)], box.c0, box.c1 + 1));
     const html = `<table>${rows.map(row => `<tr>${row.map(cell => `<td style="${style(cell)}">${esc(cell.text)}</td>`).join('')}</tr>`).join('')}</table>`;
     const text = rows.map(row => row.map(cell => cell.text).join('\t')).join('\n');
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast({ tone: 'success', title: `Copied ${cellCount === 1 ? '1 cell' : `${cellCount} cells`}` }); }
@@ -180,7 +179,7 @@ function FieldRow({ field, dataset, value, used, on, onOpen, onChange, competing
     setOpen(next);
     if (next) onOpen();
   }}><DropdownMenuTrigger aria-disabled={!onChange || undefined} render={<button ref={trigger} type="button" aria-label={`${field.label} column, ${value ?? 'not mapped'}`} data-on={on || undefined} data-mapping-field={pickerId}
-    className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-hover'}`}>
+    className={`${PANEL_ROW} gap-2 ${on ? 'bg-[var(--ds-accent-quiet)]' : 'hover:bg-ui-fill'}`}>
     <span className="min-w-0 truncate">{field.label}</span>
     <span className={`inline-flex min-w-0 items-center gap-1 ds-text-body ${value ? 'text-[color:var(--ds-fg-secondary)]' : 'text-ui-muted'}`}><span className="truncate">{value ?? 'Choose'}</span><ChevronDown aria-hidden className={`${dsIcon.sm} shrink-0`} /></span>
   </button>} />

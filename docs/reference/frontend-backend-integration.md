@@ -150,7 +150,7 @@ resolved at its owning contract before workflow execution.
 | Feature intent | Read data and action | Persistence / completion rule | Frontend acceptance evidence |
 | --- | --- | --- | --- |
 | Choose and follow a workflow | Catalog capability → day/run snapshot → ordered events. Select exact run/attempt; issue only served action descriptors. | Authoritative run identity, status and revision come from the service. Local overlays must settle against the original command; refused/unknown results cannot invent success. | `tests/dashboard/surfaces/workflows/workflow-catalog-model.test.ts`, `tests/dashboard/app/commands/command-dispatch.test.ts`, and `tests/dashboard/client/subscriptions/subscription.test.ts`. |
-| Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; uncertain recovery reads the original operation. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-launch-recovery.integration.test.ts`. |
+| Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; a lost answer is looked up by command ID and never starts a second run. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-start.lost-answer.integration.test.ts`. |
 | Inspect a log or act on a decision | Ordered steps, observations and evidence → the Logs body holds run commands and decision cards. The header keeps navigation, search and More. OCR Review opens the Records dialog through the route owner. Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `logs-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
 | Correct OCR and match a person | Immutable source/page identity + editable extracted fields + included records → approve the reviewed input. Spreadsheet bindings supply canonical fields for matching; unresolved identity needs Person Lookup or operator resolution. | Bind approval to exact source, corrected record set and revision. Multiple/no matches remain explicit; never select a plausible identity silently. Approved inputs are immutable; parent/child joins and independent outcomes remain visible. Match policy belongs to the intake owner. | `spreadsheet-fields-model.test.ts`; OCR record/toolbar browser specs. |
 | Replace extraction or a reading step with manual input | PDF `ocrMode` selects extraction or manual review and retains the delegated review gate. | Persist mode and declared manual values in the accepted plan with their schema and provenance. The review binds corrections and selected membership to its exact source and revision. | `start-plan-contract.test.ts`, `workflow.manual-entry.integration.test.ts` under `tests/workflows/emergency-contact/`, and `review.test.ts`. |
@@ -201,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`, `startCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/start-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -322,6 +322,29 @@ and on Check outcome. A recorded rejection settles the attempt as refused, relea
 toasts once. A recorded success still needs exact served readback. A command with no audit, or one
 whose recorded request differs, stays uncertain.
 
+Read-only `/api/v1/start-commands/:commandId` returns a local-operator Start's journaled request and
+audited result, or `pending` while the command has no audit. A Start that Relay has accepted and not
+journaled yet, because another Start of its workflow is still being prepared, is also `pending`. It
+returns `unavailable` when Relay does not have such a Start for the local operator: the command never
+arrived, it ended before it was journaled, or it belongs to another operator, another command family or a
+workflow that is no longer registered.
+
+The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
+current client after a backend restart. A recorded start closes the dialog as an answered one does, and
+a recorded refusal shows as an answered refusal does. The dialog stays locked, and can be closed, while
+the record is `pending` or cannot be read. For that time it shows one line, "Relay has not answered yet.
+Check the Queue before you start this again." A one-click Rerun shows its dialog in the same state. The
+line goes when the lookup ends. The dialog unlocks with its input and without a message only when the
+last read after every wait is `unavailable`. Start with the same reviewed plan then sends the same
+command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
+again: if that start ran, the dialog closes with its result and sends nothing. The browser keeps nothing
+of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
+
+In a workflow that allows one active run per item, a Start is refused with `RUN_START_ITEM_RAN_AGAIN`
+when a run of its item was created after the plan and has ended. An active run of the item refuses the
+Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
+allow parallel runs have no such check.
+
 Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
 and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume
 readback confirms only when the reported runs equal those changes, the selected run's change starts
@@ -402,15 +425,16 @@ Replay preserves the marker in `already-applied`. Unmarked empty results, tagged
 and marker claims for other requests refuse validation.
 
 A Start's applied result returns once its runs commit and never carries `workerStartup`; worker
-startup runs after the reply. Confirmed readback closes the Start dialog, clears the retained
-submission and shows the started toast. A startup that fails later shows on the workflow's worker
+startup runs after the reply. Confirmed readback closes the Start dialog
+and shows the started toast. A startup that fails later shows on the workflow's worker
 cards and in the sticky queued-run notice. A queueing Resume or Retry keeps its applied result
 and run targets when worker startup fails; its `workerStartup` field distinguishes refused startup from
 unknown startup without changing enqueue authority. Startup failure remains a terminal diagnostic.
 
 A pre-dispatch validation failure can say Nothing was sent. A failure after dispatch is unknown:
 the backend may have recorded the command. Retain the original request/command identity and check
-that attempt before another submission. Unknown external writes remain parked and offer
+that attempt before another submission. A Start follows its own read-only lookup above and blocks no
+other start. Unknown external writes remain parked and offer
 `recheck-write` or `resolve-write-absent` with exact intent identity. Recheck reads the real system;
 the operator does not supply completion proof. A matching record settles
 the write only with declared [attempt attribution](write-safety.md#attempt-attribution), or, when the
@@ -655,10 +679,10 @@ while the notice and linked run revisions and their display evidence still match
 
 An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
 recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
-after a stored message, reply, queue or chat change, a run notice, a new task, a task step, a stop or
-cross-check progress. A run that a chat started or watches also reports the chat within about a second
-of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
-dashboard reads the chat list with the attention count. When the number of the open chat changes, it
+after a stored message, reply, queue or chat change, a run notice, a new task, a task step or a stop.
+A run that a chat started or watches also reports the chat within about a second of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
+dashboard reads the chat list with the attention count. A chat list or chat that was just loaded is not
+read again while its number stays the same. When the number of the open chat changes, it
 also reads that chat, even with the panel closed. A hidden window reads once on return. A new server ID
 makes the dashboard read the list and the open chat again. When the row lists 20 chats and the open
 one is not among them, the dashboard reads the open chat after every change, because a dropped chat has

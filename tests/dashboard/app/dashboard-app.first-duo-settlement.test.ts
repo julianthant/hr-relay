@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { it, vi } from "vitest";
+import { setupScreen } from "../../../src/dashboard/app/workspace-signals-model.js";
 import { SETTINGS_READ_DEADLINE_MS } from "../../../src/dashboard/client/read-deadline.js";
 import { firstDuoIdle, firstDuoKeyReadback, firstDuoReady } from "../../support/fixtures/dashboard/first-duo-ceremony.js";
 import { settingsStoryServer } from "../../support/fixtures/dashboard/settings-story-fixtures.js";
@@ -45,6 +46,7 @@ async function mount(answers: Record<string, ReadAnswer>, ceremony: Record<strin
     assert.deepEqual(JSON.parse(init.body), body);
     return reply();
   }, "/?settings=account");
+  await act(async () => setupScreen.preload());
   return {
     ...app,
     click: (label: string) => act(async () => button(app.host, label).click()),

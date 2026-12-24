@@ -16,6 +16,9 @@ Derive public types from their schema. Keep nested storage and wire objects stri
 smallest owning schema so importing a leaf does not start a larger registration graph. Keep these
 modules safe to load in the browser and put decisions and effects in their rule or runtime owners.
 
+The dashboard build drops a top-level `const` here or in `src/rules/` when no browser module reads it, together with the
+call that makes its value. Write a load-time check or registration that must always run as its own statement.
+
 Preserve the full delegation policy and entry vocabulary during cleanup. Keep supported join, cardinality, await, failure, cancellation, retry and visibility arms available for workflow ports. Keep the term run for workflow executions and reserve process and PID for operating-system concepts.
 
 ## Checks

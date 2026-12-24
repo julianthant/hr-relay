@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { z } from "zod";
 import sources from "../../../config/dashboard-workflow-sources.json" with { type: "json" };
 import { seedScenarios } from "../../../scripts/seeds/scenarios.js";
-import { inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
+import { foldRows, inboxProjection } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
 import { GateDecisionWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { WORKFLOW_MODULES } from "../../../src/backend/app/registries/workflow-registry.js";
@@ -33,7 +33,7 @@ const ReadbackSchema = z.strictObject({
 
 function needsYouSentences(notices: readonly unknown[]) {
   const wires = NotificationWireSchema.array().parse(notices);
-  const projected = inboxProjection(wires, "2026-11-24T20:00:00.000Z");
+  const projected = inboxProjection(foldRows(wires), "2026-11-24T20:00:00.000Z");
   if (projected.state.state !== "ready") throw new Error("seeded inbox was not ready");
   return projected.state.items.filter(item => item.standing === true || (item.priority === true && item.read === false));
 }
@@ -76,8 +76,7 @@ it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through 
     expect(workbooks).toHaveLength(7);
     expect(referenceGate).toMatchObject({ state: "open", decision: {
       title: "Legal name differs from the spreadsheet",
-      context: "Sample reference roster › Spring 2026, row 14",
-      strip: { label: "Legal name", value: "Synthetic Casey", outcome: "Spreadsheet: Synthetic Case" },
+      spreadsheetDifferences: [{ source: "Sample reference roster › Spring 2026, row 14", rows: [{ label: "Legal name", run: "Synthetic Casey", spreadsheet: "Synthetic Case" }] }],
       options: [expect.objectContaining({ label: "Continue anyway" }), expect.objectContaining({ label: "Cancel run" })],
     } });
     expect(messageKinds).toEqual(["turn", "answer", "turn", "proposal"]);

@@ -3,7 +3,7 @@ import { cn } from "../../lib/class-names.js";
 import { Tooltip } from "./primitives-core.js";
 import { ShadcnBadge } from "./shadcn-badge.js";
 import { dsClip, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
-import { DS_STATUS, dsStatusAccessibleName, type DsStatus, type DsStatusSpec } from "./status-model.js";
+import { DS_STATUS, dsStatusAccessibleName, statusExplanation, type DsStatus, type DsStatusSpec } from "./status-model.js";
 
 export type DsStatusPillSize = "sm" | "md";
 
@@ -14,8 +14,6 @@ const PILL_SIZE: Record<DsStatusPillSize, string> = {
 
 const AGELESS_STATUSES: readonly DsStatus[] = ["verifiedDone", "doneWarnings", "waiting", "parked"];
 
-const EXPLAINED_STATUSES: readonly DsStatus[] = ["doneWarnings", "parked", "interrupted", "cancelled"];
-
 type PillPause = "requested" | "paused" | undefined;
 
 function pillSpec(status: DsStatus, pause: PillPause): DsStatusSpec {
@@ -25,7 +23,7 @@ function pillSpec(status: DsStatus, pause: PillPause): DsStatusSpec {
 }
 
 function pillExplanation(status: DsStatus, pause: PillPause, spec: DsStatusSpec): string | undefined {
-  return pause !== undefined || EXPLAINED_STATUSES.includes(status) ? spec.meaning : undefined;
+  return pause === undefined ? statusExplanation(status) : spec.meaning;
 }
 
 function pillTones(status: DsStatus, pause: PillPause, queue: boolean, spec: DsStatusSpec) {

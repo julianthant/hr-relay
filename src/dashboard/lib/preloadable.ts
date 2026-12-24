@@ -15,5 +15,5 @@ export function preloadable<Props extends object>(load: () => Promise<ComponentT
     const [Shown] = useState<ComponentType<Props> | typeof Lazy>(() => loaded ?? Lazy);
     return createElement(Shown, props);
   }
-  return { Component: Preloadable, preload };
+  return { Component: Preloadable, preload, ready: () => loaded !== undefined };
 }

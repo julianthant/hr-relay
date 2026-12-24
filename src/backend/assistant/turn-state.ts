@@ -84,7 +84,6 @@ type LiveTurn = { readonly messageId: string; readonly controller: AbortControll
 export function serviceState(options: AssistantM1ServiceOptions) {
   const references = createAssistantReferences(), live = new Map<string, LiveTurn>();
   const steered = new Map<string, string>();
-  const crossChecks = new Map<string, () => NonNullable<AssistantM1ConversationWire["crossCheck"]>>();
   const checks = createCheckMemory();
   const draining = new Set<Promise<void>>();
   const liveAnswers = new Map<string, string>();
@@ -95,7 +94,7 @@ export function serviceState(options: AssistantM1ServiceOptions) {
   const answerCommand = (text: string) => options.proposals !== undefined && (isTypedYes(text) || isIncludeAnyway(text))
     || options.chains !== undefined && isChainRetry(text);
   const failure = (error: unknown, signal: AbortSignal) => failureCode(options, error, signal);
-  return { options, references, live, steered, crossChecks, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
+  return { options, references, live, steered, checks, draining, liveAnswers, operatorStop, atomic, skipped, now,
     answerCommand, failure, queueClosed: false, staging: false };
 }
 

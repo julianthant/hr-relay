@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import type { DecisionOptionWire } from "../../../../models/dashboard/run-decision.js";
 import { ClickLine } from "../../shared/steps/click-line.js";
@@ -51,25 +51,31 @@ function fieldsEntry(entry: EntryOf<"fields">) {
   </PageCard>;
 }
 
-const noteEntry = (entry: EntryOf<"note">) => <TimedRow time={entry.time}>
-  <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
+function noteEntry(entry: EntryOf<"note">, timeInStep: boolean) {
+  const note = <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
     {logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
-  </div>
-</TimedRow>;
+  </div>;
+  return timeInStep ? note : <TimedRow time={entry.time}>{note}</TimedRow>;
+}
 
 function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {
     case "decision": return decisionEntry(entry, timeInStep, onDecision, onCancelRun);
     case "fields": return fieldsEntry(entry);
     case "click": return <ClickLine label={entry.label} />;
-    case "note": return noteEntry(entry);
+    case "note": return noteEntry(entry, timeInStep);
   }
 }
 
-export function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean; onDecision?: DecisionHandler; onCancelRun?: CancelHandler }) {
+export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: {
+  entry: LogEntry;
+  timeInStep: boolean;
+  onDecision?: DecisionHandler;
+  onCancelRun?: CancelHandler;
+}) {
   const screenshots = entry.kind === "fields" || entry.kind === "click" ? entry.screenshots : undefined;
   return <>
     {entryBody(entry, timeInStep, onDecision, onCancelRun)}
     {screenshots && <LogScreenshots screenshots={screenshots} presentation={submitPresentation(screenshots)} />}
   </>;
-}
+});

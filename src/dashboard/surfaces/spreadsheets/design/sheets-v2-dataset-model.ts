@@ -1,7 +1,7 @@
 import { useWorksheetCapture } from './sheets-v2-capture-model.js';
 import { useEffect, useLayoutEffect, useRef, useState, type UIEvent } from 'react';
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
-import type { EditableSheet, EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
+import type { EditableSheet, EditableWorkbook, SheetRow } from '../../../../rules/spreadsheets/workbook-io.js';
 import { columnName, spreadsheetSaveMatches } from '../spreadsheet-editor-model.js';
 import { spreadsheetHeaderRow } from '../../../../rules/spreadsheets/column-mapping.js';
 import { setSpreadsheetColumnField } from '../spreadsheet-column-import-model.js';
@@ -12,7 +12,8 @@ export type Mapping = Readonly<Record<string, string | null>>;
 export interface Cell { readonly text: string; readonly fill?: string; readonly align?: 'right' }
 type PreviewAuthority = Pick<SpreadsheetDraft, 'opened' | 'intent'>;
 type WorksheetLayout = Readonly<{ sheet: EditableSheet; authority?: PreviewAuthority }>;
-export interface Dataset { readonly headers: readonly string[]; readonly rows: readonly (readonly Cell[])[]; readonly layout?: WorksheetLayout }
+type SheetCells = Pick<SheetRow, 'cells'>;
+export interface Dataset { readonly headers: readonly string[]; readonly rows: readonly SheetCells[]; readonly layout?: WorksheetLayout }
 
 export function mappingHeadersOf(sheet: EditableSheet): readonly string[] {
   const cells = sheet.rows[spreadsheetHeaderRow(sheet) - 1].cells;
@@ -30,13 +31,12 @@ export function mappingHeadersOf(sheet: EditableSheet): readonly string[] {
   });
 }
 
-export function datasetOf(sheet: EditableSheet): Dataset {
-  const header = spreadsheetHeaderRow(sheet), headers = mappingHeadersOf(sheet);
-  return { headers, rows: sheet.rows.slice(header).map(row => headers.map((_, column): Cell => {
-    const cell = row.cells[column], value = cell?.value;
-    return { text: cell ? cellText(cell) : '', fill: cell?.background, align: typeof value === 'number' ? 'right' : undefined };
-  })) };
+export const datasetOf = (sheet: EditableSheet): Dataset => ({ headers: mappingHeadersOf(sheet), rows: sheet.rows.slice(spreadsheetHeaderRow(sheet)) });
+export function cellAt({ cells }: SheetCells, column: number): Cell {
+  const cell = cells[column];
+  return { text: cell ? cellText(cell) : '', fill: cell?.background, align: typeof cell?.value === 'number' ? 'right' : undefined };
 }
+export const cellsOf = (row: SheetCells, start: number, end: number): readonly Cell[] => Array.from({ length: end - start }, (_, offset) => cellAt(row, start + offset));
 export const mappingOf = (sheet: EditableSheet, fields: readonly Field[]): Mapping => {
   const headers = mappingHeadersOf(sheet);
   return Object.fromEntries(fields.map(field => {
@@ -57,8 +57,8 @@ export const withSheetMapping = (document: EditableWorkbook, sheetId: string, pa
 export function samplesOf(dataset: Dataset, column: number): string {
   const samples: string[] = [];
   for (const row of dataset.rows) {
-    if (row[column].text) samples.push(row[column].text);
-    if (samples.length === 2) break;
+    const { text } = cellAt(row, column);
+    if (text && samples.push(text) === 2) break;
   }
   return samples.join(', ');
 }
@@ -67,6 +67,7 @@ export const matchedCount = (fields: readonly Field[], mapping: Mapping): number
 export const PREVIEW_ROW_HEIGHT = 28;
 export const PREVIEW_GUTTER_WIDTH = 60;
 
+const windowStep = (offset: number, size: number) => Math.floor(offset / size) * size;
 export function previewWindow(length: number, offset: number, viewport: number, size: number) {
   const start = Math.min(length, Math.max(0, Math.floor(offset / size) - 2));
   const end = Math.min(length, start + Math.ceil(viewport / size) + 5);
@@ -101,8 +102,7 @@ function sameColumn(before: Dataset, after: Dataset, column: number): boolean {
 }
 
 const sourceRowAt = ({ layout }: Dataset, row: number) => layout?.sheet.rows[row + (layout.sheet.headerRow ?? 1)];
-const sameCell = (a: Cell | undefined, b: Cell | undefined) =>
-  !!a && !!b && a.text === b.text && a.fill === b.fill && a.align === b.align;
+const sameCell = (a: Cell, b: Cell) => a.text === b.text && a.fill === b.fill && a.align === b.align;
 const displayRowIndex = ({ matches }: DisplayLayout, row: number) => matches ? matches[row] : row;
 
 function sameDisplayRow(before: DisplayLayout, after: DisplayLayout, row: number, box: Range): boolean {
@@ -113,7 +113,7 @@ function sameDisplayRow(before: DisplayLayout, after: DisplayLayout, row: number
   const oldRow = sourceRowAt(before.dataset, from), newRow = sourceRowAt(after.dataset, to);
   if (oldRow?.id !== newRow?.id || oldRow?.sourceRow !== newRow?.sourceRow) return false;
   for (let column = box.c0; column <= box.c1; column++) {
-    if (!sameCell(previous[column], current[column])) return false;
+    if (!sameCell(cellAt(previous, column), cellAt(current, column))) return false;
   }
   return true;
 }
@@ -163,7 +163,7 @@ export function useCellSelection(layout: DisplayLayout) {
 }
 
 export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount, columnCount }: { rowCount: number; columnCount: number }) {
-  const [scroll, setScroll] = useState({ top: 0, left: 0 });
+  const [top, setTop] = useState(0), [left, setLeft] = useState(0);
   const [viewportWidth, setViewportWidth] = useState(1024);
   const wrap = useRef<HTMLDivElement>(null), heads = useRef<(HTMLTableCellElement | null)[]>([]);
   useLayoutEffect(() => {
@@ -180,19 +180,21 @@ export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount
     if (!box || column < 0) return;
     if (windowed) {
       box.scrollLeft = Math.max(0, PREVIEW_GUTTER_WIDTH + column * columnWidth - (box.clientWidth - columnWidth) / 2);
-      const left = box.scrollLeft;
-      setScroll(current => ({ ...current, left }));
+      setLeft(windowStep(box.scrollLeft, columnWidth));
     } else {
       const head = heads.current[column];
       if (head) box.scrollLeft = head.offsetLeft - (box.clientWidth - head.offsetWidth) / 2;
     }
   };
   return { wrap, heads, toColumn,
-    rows: windowed ? previewWindow(rowCount, scroll.top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
-    columns: previewWindow(columnCount, windowed ? scroll.left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
-    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => setScroll({ top: currentTarget.scrollTop, left: currentTarget.scrollLeft }),
+    rows: windowed ? previewWindow(rowCount, top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
+    columns: previewWindow(columnCount, windowed ? left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
+    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => {
+      setTop(windowStep(currentTarget.scrollTop, PREVIEW_ROW_HEIGHT));
+      setLeft(windowStep(currentTarget.scrollLeft, columnWidth));
+    },
     toTop: () => {
       if (wrap.current) wrap.current.scrollTop = 0;
-      setScroll(current => ({ ...current, top: 0 }));
+      setTop(0);
     } };
 }

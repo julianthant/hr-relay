@@ -489,12 +489,16 @@ Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
 `src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
-`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+`src/backend/app/composition/worker-closure.ts` stops new evidence writes and waits for pending
+files and diagnostic stages before closing the database and releasing runtime custody.
 Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
+After workers and commands stop, the dashboard closes evidence writes for the profile and waits
+for them before checking file custody. These waits share the existing shutdown limits.
+A second hard link still blocks the custody check.
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal

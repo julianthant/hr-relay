@@ -7,6 +7,7 @@ import { createDashboardClient } from '../../../../src/dashboard/client/index.js
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import type { AssistantMessage } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import type { ComposerDraftPort } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
@@ -32,12 +33,15 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function mountPanel(initialText: string, enqueue: () => Promise<void>, draft?: ComposerDraftPort) {
+type Enqueue = NonNullable<ReturnType<typeof useAssistantController>['queue']>['enqueue'];
+
+async function mountPanel(initialText: string, enqueue: Enqueue, draft?: ComposerDraftPort) {
+  const toast = vi.fn(() => 'toast');
   function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
-    const served = useAssistantController(client, 'profile', { shellMounted: false });
+    const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
     return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
       ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
-      queue: { displayedRevision: () => 0, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
+      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue, editQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -59,7 +63,7 @@ async function mountPanel(initialText: string, enqueue: () => Promise<void>, dra
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(textarea, text);
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
   });
-  return { host, show, send, edit, text: () => host.querySelector('textarea')?.value };
+  return { host, toast, show, send, edit, text: () => host.querySelector('textarea')?.value };
 }
 
 it.each(['while the send is pending', 'after the send is refused'])('keeps a queued draft when a stored reply replaces the local one %s', async order => {
@@ -73,7 +77,7 @@ it.each(['while the send is pending', 'after the send is refused'])('keeps a que
   await panel.show([STORED_REPLY]);
   if (order === 'while the send is pending') await refuse();
   assert.equal(panel.text(), 'Check again');
-  assert.match(panel.host.textContent ?? '', /Synthetic refusal/u);
+  assert.deepEqual(panel.toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: 'Synthetic refusal' }]]);
 });
 
 it('clears a setup command when its local reply arrives beside a served queue', async () => {
@@ -109,6 +113,23 @@ it('clears the retained draft when a queued send succeeds after unmount', async 
   const remounted = await mountPanel('Check again', enqueue, draft);
   assert.equal(remounted.text(), '');
   assert.equal(other.read().text, 'Other draft');
+  assert.equal(enqueue.mock.calls.length, 1);
+});
+
+it('clears the retained draft of a closed chat when its unclear message turns out to be received', async () => {
+  const { draft, other } = sessionDraft();
+  const enqueue = vi.fn<Enqueue>(async () => { throw new AssistantTurnDeliveryUnknown(); });
+  const panel = await mountPanel('Check again', enqueue, draft);
+  await panel.send();
+  assert.equal(panel.text(), 'Check again');
+  await unmountPanel();
+  assert.equal(draft.read().text, 'Check again');
+  const context = enqueue.mock.calls[0]?.[3] ?? assert.fail();
+  await act(async () => context.onReceived?.());
+  assert.equal(draft.read().text, '');
+  assert.equal(other.read().text, 'Other draft');
+  const reopened = await mountPanel('', enqueue, draft);
+  assert.equal(reopened.text(), '');
   assert.equal(enqueue.mock.calls.length, 1);
 });
 
@@ -165,4 +186,27 @@ it.each(['Synthetic refusal', 'Delivery unknown'])('keeps a reopened draft when 
   await act(async () => gate.reject(new Error(message)));
   assert.equal(reopened.text(), 'Check again');
   assert.equal(draft.read().text, 'Check again');
+});
+
+it.each([
+  ['the sent text', 'Check again', 'succeeds', ''],
+  ['another text', 'Next question', 'succeeds', 'Next question'],
+  ['the sent text', 'Check again', 'has an unclear result', 'Check again'],
+])('comes back from another chat with %s (%s) while a held send %s', async (_, text, result, left) => {
+  const gate = Promise.withResolvers<void>();
+  const { draft, other } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await unmountPanel();
+  assert.equal((await mountPanel('', unexpected, other)).text(), 'Other draft');
+  await unmountPanel();
+  const reopened = await mountPanel('', unexpected, draft);
+  if (text !== 'Check again') await reopened.edit(text);
+  await act(async () => {
+    if (result === 'succeeds') gate.resolve();
+    else gate.reject(new AssistantTurnDeliveryUnknown());
+  });
+  assert.equal(reopened.text(), left);
+  assert.equal(draft.read().text, left);
+  assert.equal(other.read().text, 'Other draft');
 });

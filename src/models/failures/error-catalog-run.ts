@@ -19,8 +19,13 @@ export const RUN_ERRORS = Object.freeze({
     "A saved value has no display text. Update the workflow first.",
     EmptyParametersSchema,
   ),
+  RUN_DELETE_SAVE_UNRESOLVED: catalogEntry("A save linked to this run is still unresolved. Resolve that save first.", EmptyParametersSchema),
   RUN_START_PLAN_EXPIRED: catalogEntry(
     "This plan expired. Review a fresh plan before starting.",
+    EmptyParametersSchema,
+  ),
+  RUN_START_ITEM_RAN_AGAIN: catalogEntry(
+    "This item ran again after you reviewed the plan. Review a fresh plan before starting.",
     EmptyParametersSchema,
   ),
   RUN_START_RESTART_REQUIRED: catalogEntry("Restart Relay before starting this run.", EmptyParametersSchema),

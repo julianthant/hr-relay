@@ -5,7 +5,7 @@ import { noBannedText, type StateRuleContext } from "./state-rules.js";
 
 export const WORKFLOW_LABELS = ["Person Lookup", "Search Smart HR Transactions", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact"] as const;
 const QUIET_MS = 300;
-export const DATA_PAGE_LABELS = ["Spreadsheets", "Explorer", "Analytics"] as const;
+export const DATA_PAGE_LABELS = ["Spreadsheets", "Records", "Explorer", "Analytics"] as const;
 
 export const DESKTOP_VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }] as const;
 

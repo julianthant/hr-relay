@@ -57,7 +57,7 @@ function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, 
     <TooltipProvider>
       <TooltipPrimitive.Root open={open ?? shown} onOpenChange={next => { if (!forced) setShown(next); }}>
         <TooltipPrimitive.Trigger ref={trigger} asChild data-hover-label={typeof content === "string" ? content : undefined}
-          onPointerMove={refuse} onFocus={event => { if (!event.target.matches(":focus-visible")) event.preventDefault(); else refuse(event); }}>
+          onPointerMove={refuse} onFocus={event => { if (!event.target.matches(":focus-visible:not([data-opened-focus])")) event.preventDefault(); else refuse(event); }}>
           {children}
         </TooltipPrimitive.Trigger>
         <TooltipPrimitive.Portal>

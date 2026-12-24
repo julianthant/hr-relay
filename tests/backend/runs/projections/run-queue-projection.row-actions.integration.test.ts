@@ -53,6 +53,10 @@ it.each(["failed", "cancelled"] as const)("offers Rerun and withholds Delete on 
     return w.projection.queueSurface(uuidOf(1))?.actions.map(action => action.key);
   };
   assert.deepEqual(offered(), ["rerun", "rename"]);
+  let attempting = true;
+  Object.assign(w.authority, { writeInFlight: (runId: string) => attempting && runId === uuidOf(1) });
+  assert.deepEqual(offered(), ["rename"]);
+  attempting = false;
   unresolved = false;
   assert.deepEqual(offered(), ["rerun", "rename", "delete"]);
 });

@@ -35,17 +35,17 @@ function buildIdentityGatePayload(deps: RunDetailQueryDeps, authority: RunRecord
   if (read.state === "missing") return read;
   const { facts } = read;
   const actions = ActionDescriptorWireSchema.array().parse(identityGateActions(facts));
-  return identityDetail(deps, authority, facts, actions);
+  return identityDetail(facts, actions);
 }
 
 function identityGateActions(facts: IdentityGateFacts): unknown[] {
-  const { packet, options, rejected } = facts;
+  const { packet, rejected } = facts;
   const agreed = packet.comparisons.every(({ agrees }) => agrees);
   const { confirm } = IDENTITY_REVIEW_TEXT;
   return [
     {
       key: "resolve-gate-approved",
-      label: options.length === 1 ? "Approve this person" : "Approve the chosen person",
+      label: "Approve this person",
       intent: "primary",
       icon: "resolve",
       placement: ["banner", "footer"],
@@ -55,7 +55,7 @@ function identityGateActions(facts: IdentityGateFacts): unknown[] {
       resolution: "approved",
       confirm: {
         title: "Approve this identity",
-        body: agreed ? confirm.agreed : `${identityReviewReason(packet, options.length)} ${confirm.disagreed}`,
+        body: agreed ? confirm.agreed : `${identityReviewReason(packet)} ${confirm.disagreed}`,
         confirmLabel: "Approve",
         tone: agreed ? "neutral" : "destructive",
       },

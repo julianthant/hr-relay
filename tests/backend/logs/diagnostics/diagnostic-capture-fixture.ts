@@ -44,6 +44,7 @@ export function recordingArtifacts(): DiagnosticArtifactWriter & { readonly puts
       let published = false;
       return Promise.resolve({ ref, get published() { return published; },
         publish: () => { published = true; stored.set(ref.sha256, source); puts.push(metadata.mediaType); return ref; },
+        release: () => {},
         dispose: () => {},
       });
     },

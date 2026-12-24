@@ -1,10 +1,12 @@
 import { projectDecision, type ServedOption } from "../../../../src/backend/runs/decisions/project-decision.js";
-import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } from "../../../../src/models/dashboard/run-decision.js";
+import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType, type RunDecisionWire } from "../../../../src/models/dashboard/run-decision.js";
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import type { UcpathFoundPresentation } from "../../../../src/dashboard/surfaces/run-detail/logs/ucpath-found-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
 import { contactSelectionBlockers } from "../../../../src/dashboard/surfaces/run-detail/review/review-contact-address.js";
+import { runDecisionStep } from "../../../../src/dashboard/state/run-log-notes.js";
 import { ocrReviewPageFixture } from "./ocr-review.js";
 import { decisionScenarios, separationLogs } from "./log-preview/log-fixture.js";
 import { logDecisionExamples } from "./log-preview/log-decision-fixture.js";
@@ -33,7 +35,7 @@ export function exampleDecision(id: string): LogDecision {
 
 const LONG_PEOPLE: CandidateTableWire = {
   title: "Search results",
-  columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }, { id: "status", label: "HR status" }],
+  columns: [{ id: "name", label: "Name" }, { id: "status", label: "HR status" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }],
   rows: ([["Morgan, Alex A.", "10000001", "Campus Dining Operations", "Active"], ["Hernandez, Christopher", "10000042", "Environmental Services", "Active"],
     ["Christopherson, Maximiliano", "10000077", "Telecommunications Administration", "On leave"]] as const).map(([name, eid, department, status]) => ({ id: eid, name, eid, cells: [
     { columnId: "name", value: name }, { columnId: "eid", value: eid }, { columnId: "department", value: department },
@@ -41,19 +43,43 @@ const LONG_PEOPLE: CandidateTableWire = {
   typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
 };
 
-export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { title: "Which Alex Morgan is this run about?", context: "3 UCPath name matches" }));
 
-export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: { ...LONG_PEOPLE, rows: LONG_PEOPLE.rows.slice(0, 1) } } })],
   { title: "Which Alex Morgan is this run about?", context: "1 UCPath name matches" }));
+
+const HIRE_MATCHES: CandidateTableWire = {
+  title: "UCPath matches",
+  columns: [{ id: "name", label: "Name" }, { id: "check", label: "UCPath check" }, { id: "eid", label: "Employee ID" }],
+  rows: LONG_PEOPLE.rows.map(({ id, name, eid }) => ({ id, name, eid, cells: [
+    { columnId: "name", value: name },
+    { columnId: "eid", value: `••••${id.slice(-4)}` },
+    { columnId: "check", value: "No Person Org record", tone: "attention" },
+  ] })),
+};
 
 export const HIRE_REVIEW_CONTEXT = "Legal: Alex Morgan · UCPath: 3 matches, 0 confirmed · Searched: name, DOB";
 export const HIRE_REVIEW = decision("Review before writing", "review", projectDecision("review-before-write", [
   { id: "existing-person", label: "Use existing employee", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "existing-person" },
-    input: { kind: "candidate", table: { ...LONG_PEOPLE, title: "UCPath matches", typed: undefined } } },
+    input: { kind: "candidate", table: HIRE_MATCHES } },
   { id: "new-hire", label: "File as a new hire", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "new-hire" } },
 ], { context: HIRE_REVIEW_CONTEXT }));
+
+type FoundPresentation = Extract<UcpathFoundPresentation, { state: "found" }>;
+type FoundRow = FoundPresentation["rows"][number];
+const foundRow = (transactionNumber: string, person: string, employeeId: string, state: Pick<FoundRow, "match" | "detailVerified">): FoundRow => ({
+  transactionNumber, person, employeeId, ...state,
+  transactionType: state.match === "different" ? "Data Change" : "Termination", effectiveDate: "12/31/2026", submittedAt: "12/21/2026 09:31",
+});
+export const FOUND_TRANSACTIONS: FoundPresentation = { state: "found", complete: true, authoritative: true, rows: [
+  foundRow("T009000001", "Morgan, Alex A.", "10000001", { match: "exact", detailVerified: true }),
+  foundRow("T009000002", "Hernandez, Christopher", "10000042", { match: "ambiguous", detailVerified: true }),
+  foundRow("T009000003", "Christopherson, Maximiliano", "10000077", { match: "different", detailVerified: true }),
+  foundRow("T009000004", "Morgan, Alex A.", "10000001", { match: "ambiguous", detailVerified: false }),
+  foundRow("T009000005", "Morgan, Alexandria", "10000002", { match: "different", detailVerified: true }),
+] };
 
 type Comparison = NonNullable<LogDecision["comparison"]>;
 const comparing = (comparison: Comparison): LogDecision => ({ ...exampleDecision("review-identity"), screenshots: undefined, comparison });
@@ -65,11 +91,25 @@ const LONG_COMPARISON: Comparison = [
 ];
 const TEN_COMPARISONS: Comparison = ["Name", "Employee ID", "Department", "Job title", "Start date", "End date", "Supervisor", "Work location", "Employment", "Name search"]
   .map((label, index) => ({ label, expected: `Sample value ${String(index + 1)}`, observed: index === 3 ? "Another value" : `Sample value ${String(index + 1)}` }));
-export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row": comparing(LONG_COMPARISON.slice(1, 2)), "ten-rows": comparing(TEN_COMPARISONS) };
+const differing = (title: string, spreadsheetDifferences: NonNullable<RunDecisionWire["spreadsheetDifferences"]>): LogDecision => decision(title, "review",
+  projectDecision("review-before-write", [
+    { id: "continue", label: "Continue anyway", send: { via: "gate-arm", gateNodeId: "reference-field-review", expectedVersion: 3, arm: "continue" } },
+    { ...rowAction("cancel-run", "cancel"), label: "Cancel run" },
+  ], { title, spreadsheetDifferences }));
+const ROSTER_ROW = "Sample reference roster › Spring 2026, row 14";
+const SPREADSHEET_DIFFERENCES = {
+  "spreadsheet-one-field": differing("Legal name differs from the spreadsheet", [{ source: ROSTER_ROW, rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }] }]),
+  "spreadsheet-several-fields": differing("3 values differ from the spreadsheet", [{ source: ROSTER_ROW, rows: [
+    { label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }, { label: "Start date", run: "09/01/2026", spreadsheet: "08/25/2026" },
+    { label: "Department", run: "Campus Services", spreadsheet: "" },
+  ] }]),
+  "spreadsheet-two-worksheets": differing("2 values differ from the spreadsheet", [{ source: ROSTER_ROW, rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Alexis Morgan" }] },
+    { source: "Sample reference roster › Fall 2026, row 3", rows: [{ label: "Legal name", run: "Alex Morgan", spreadsheet: "Morgan, A." }] }]),
+};
+export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row": comparing(LONG_COMPARISON.slice(1, 2)), "ten-rows": comparing(TEN_COMPARISONS), ...SPREADSHEET_DIFFERENCES };
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
-  "pick-person": exampleDecision("review-candidates"),
   "pick-row": decision("Pick a row", "review", projectDecision("pick-row", [action("confirm", { input: { kind: "candidate", table: PEOPLE } })],
     { context: "Two rows match Alex Morgan in the work-study sheet." })),
   "review-before-write": decision("Review before writing", "review", projectDecision("review-before-write", [
@@ -90,8 +130,7 @@ export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
     { id: "reopen-browser", label: "Reopen browser", send: { via: "command", family: "worker-browser", type: "reopen-browser" } },
   ] }), "UCPath signed this browser out."),
   paused: decision("Run paused", "held", projectDecision("paused", [rowAction("resume", "resume"), rowAction("cancel-run", "cancel")])),
-  stalled: decision("Run interrupted", "held", projectDecision("stalled", [rowAction("rerun", "rerun"), rowAction("cancel-run", "cancel")]),
-    "No step has finished in 10 minutes."),
+  stalled: decision("Run interrupted", "held", projectDecision("stalled", [])),
   refused: decision("Request refused", "failed", RunDecisionWireSchema.parse({ type: "refused", title: "Request refused", options: [] }),
     "The run changed before Relay could send this. Reload and try again."),
   cancelling: decision("Cancelling", "recorded", projectDecision("cancelling", []), "Relay stops after the current step."),
@@ -101,6 +140,8 @@ export function decisionSteps(entryId: string, value: LogDecision): readonly Log
   const entry: LogEntry = { id: entryId, kind: "decision", time: "09:32:39", decision: value };
   return [...separationLogs.slice(0, 6), { id: "run-decision", time: "09:32:39", title: "Run decision", header: false, entries: [entry] }];
 }
+
+export const INTERRUPTED_STEPS: readonly LogStep[] = [...separationLogs.slice(0, 6), ...runDecisionStep(RUN_DECISIONS.stalled.served, "09:32:39")];
 
 export function exampleScenario(id: string) {
   const scenario = decisionScenarios.find(candidate => candidate.id === id);

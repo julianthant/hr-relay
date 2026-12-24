@@ -100,6 +100,10 @@ function proposalStart(parts: readonly AssistantReplyPart[], { label, chain, sav
 }
 
 type ViewedMessage = AssistantM1ConversationView["messages"][number];
+export function chainRequest(drafts: readonly Pick<AssistantProposalDraft, "reply">[]): AssistantReplyPart {
+  return (drafts.length === 1 ? drafts[0].reply?.at(-1) : undefined) ?? plain("Reply yes to approve these steps.");
+}
+
 export function acceptedAnswer(message: ViewedMessage | undefined): { messageId: string; at: string } | undefined {
   const recording = message?.payload.recording;
   return recording?.kind === "accepted-turn" ? { messageId: recording.acceptedTurn.messageId, at: recording.acceptedTurn.acceptedAt } : undefined;

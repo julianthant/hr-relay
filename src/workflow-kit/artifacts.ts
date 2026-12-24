@@ -9,6 +9,7 @@ export interface ContentAddressedArtifactWriter {
 export interface StagedDiagnosticArtifact {
   readonly ref: ArtifactRef;
   publish(): ArtifactRef;
+  release(): void;
   dispose(): void;
   readonly published: boolean;
 }

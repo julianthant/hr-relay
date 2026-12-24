@@ -8,7 +8,6 @@ import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../.
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
-import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RetryNotice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
@@ -31,7 +30,6 @@ export type RunStartInputView = {
   preview: RunInputPreview;
   busy: boolean;
   sending: boolean;
-  recovery: LaunchFinalCommand | null;
   spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
 };
@@ -43,7 +41,7 @@ function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly Workbo
   const runCount = workbookRowsRunCount(rows, preview), skipped = rows.length - runCount;
   return <>
     <p role="status">{`${runCount} ${runCount === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}`}</p>
-    <Table label="Saved spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+    <Table label="Saved spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
       <TD>{choice.sourceLabel}</TD>
       <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
   </>;

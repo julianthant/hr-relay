@@ -1,8 +1,8 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
 The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
@@ -28,6 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
+| Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records and exports through `client/queries/daily-records-queries.ts` |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -219,7 +220,8 @@ Its single footer also uses `FooterActions` for the explicitly selected person's
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
-served. An ended run with an unclear save keeps Rerun where available. Retry and Delete stay hidden.
+served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
+Delete on a run that links to another run's unresolved save is refused.
 There is no grouping toggle. Queue section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
@@ -264,7 +266,10 @@ review sends no command. Child retries, batch retries and value corrections keep
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
 the save waits for an answer there, eligible retries stay available. If that run ends with the save
 unresolved, the failure card, Queue and Logs header stop offering Retry, including for batch and OCR
-members already on screen. The failure names the system in which to finish the record. If another
+members already on screen. The failure names the system in which to finish the record and says that
+Relay cannot save it again. A run stopped because its source was deleted asks for a new run and offers no Retry
+in the failure card, Queue or Logs header.
+A parked save links another run whose unresolved save also blocks it. If another
 change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
@@ -322,7 +327,7 @@ append a result note and may continue a preview timeline; those transitions are 
 
 `LogTimelineStage` has stable ID, label, state, optional time/duration/step target, and substeps.
 States are `completed`, `active`, `waiting`, `failed`, `pending`, `skipped`, and `cancelled`.
-The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time.
+The timeline strip sits under the Logs header: one equal-width bar per planned step, the waiting bar hatched in the warning colour. A claimed run shows it with the first step's heading before any step logs; a Duo wait shows "Duo" and the wait time under the step's time. A paused run marks the step it stopped in, or the last finished step, "Paused".
 
 The screenshot workspace retains selected image, dimensions, availability, zoom, and navigation.
 Loading, unavailable bytes, and a verified image are different states. Controls stay clear of
@@ -341,8 +346,12 @@ record/source set, corrected values, and revision. A completed command requires 
 an optimistic click or navigation cannot certify it.
 
 A reference spreadsheet review names the differing field or the number of mismatches. The card
-shows the first mismatch's source, worksheet and row, then the run and spreadsheet values in the
-value strip. Continue anyway answers the review. Cancel run uses the served queue action.
+shows every mismatch from `spreadsheetDifferences`. Each group names its workbook, worksheet and
+row, then compares the run and spreadsheet values field by field. An empty spreadsheet value reads
+Blank. Continue anyway answers the review. Cancel run uses the served queue action.
+
+An interrupted run is served as a line without options. Logs end with Run interrupted and its
+time. The run header and the Queue row offer Rerun from the served row actions.
 
 A served parked decision asks `Did the <record> save in <system>?` with the record, system and
 next step declared per write task in the decision catalog. Check again appears only when the held
@@ -379,7 +388,7 @@ unavailable rather than looking like a successful receipt.
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
-activation, and refusal/recovery stays visible inside the launcher.
+activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
 explains why a spreadsheet has no compatible worksheet. For a single required field, it names
@@ -678,11 +687,14 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
+same text sent later is a new message. A Send pressed before that read is still the earlier message and
+sends nothing. Spreadsheets are saved to the library. Attached files upload
+when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
-one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
+is left out with the same mark and stays until the message is sent. Any other read failure or a
+refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
 A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
@@ -697,8 +709,9 @@ unchanged sent draft, even when the chat is reopened before the send finishes. A
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits or a run from the chat is live, it is also read two seconds after the
-last read, even when the panel is closed. An idle chat has no timer, and a hidden window reads nothing.
+returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
+closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
+no timer, and a hidden window reads nothing.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
@@ -719,7 +732,7 @@ are retained within the mounted page. Unsaved and uncertain settings drafts part
 | Group | Pages |
 | --- | --- |
 | Workspace | `general` General, `account` Account |
-| Data | `spreadsheets` Spreadsheets, `explorer` Explorer, `activity` Analytics |
+| Data | `spreadsheets` Spreadsheets, `records` Records, `explorer` Explorer, `activity` Analytics |
 | Help | `keyboard` Keyboard |
 
 General holds the editable settings that earlier builds split into Display, Performance, Paths, Routes
@@ -845,16 +858,17 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
-Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
+Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
+`surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
 
-The URL retains the selected view, workflow, month, dates and result for Back from Logs. Records
-saves its initial dates in its own history entry, and opening Records from References starts
+The URL retains the page, workflow, month, dates and result for Back from Logs. Records
+saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
 "Choose dates through today (Pacific)." without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
@@ -869,9 +883,8 @@ export keeps them. An unreadable run failure displays the short run ID and the w
 when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow and result, even from an
-empty day. Exports require an installed dashboard and verify the attachment against the current
-selection digest before saving. Switching back to References retains its open workbook, search and
-filters. OCR Records remains in run review.
+empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
+selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
 available with write access. Field pickers return after readback confirms the saved setup.
@@ -1196,10 +1209,10 @@ answer keeps Full access only while it stays on. `authorization.ts` compares set
 between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
-dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
-command. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
+dry runs when the turn and profile allow Full access. The chat links each started run
+and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
-lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
@@ -1247,7 +1260,7 @@ The result stays in memory until Relay restarts or the chat is cleared.
   Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
 - OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
-  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  admits only transaction-free reads, in the same waves of 20 with the same Stop as the cross-check
   (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
   refuse the group. That group and later groups remain unchecked. A found document does not show
   that Relay filed it.

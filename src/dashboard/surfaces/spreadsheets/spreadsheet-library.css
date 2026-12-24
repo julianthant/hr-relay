@@ -7,27 +7,17 @@ html[data-motion=off] .hub-sheets-library :not(.ds-segment-thumb) { transform:no
 html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 @media (prefers-reduced-motion:reduce) { .hub-sheets-library button { translate:none!important; } }
 
-.records-frame { --records-top:0px; --records-person-w:170px; scroll-padding-left:var(--records-person-w); }
-.records-frame:not([tabindex]) { --records-top:calc(-1 * var(--ds-space-page)); }
-.records-frame thead th { position:sticky; top:var(--records-top); z-index:10; border-bottom:0; box-shadow:inset 0 -1px var(--ds-soft-border); background:var(--ds-card-bg); }
-.records-frame tbody:not(:last-child) > tr:last-child { border-bottom:1px solid var(--ui-stroke); }
-.records-frame :is(td, .records-person) { height:auto; padding-block:11px; vertical-align:top; font-size:var(--ds-row-title); line-height:var(--ds-row-title-lh); }
-.records-frame td.ds-usage-chevron { padding-block:8px 0; }
-.records-frame .records-person { position:sticky; left:0; min-width:var(--records-person-w); padding-right:8px; border-bottom:0; z-index:1; background:linear-gradient(var(--records-tint) 0 0), var(--ds-card-bg); }
-.records-frame .records-person > span { position:sticky; top:calc(var(--records-top) + var(--ds-row-head-h) + 11px); display:block; }
-.records-frame thead th:first-child { left:0; z-index:11; }
-.records-frame[tabindex] .records-person { box-shadow:inset -1px 0 var(--ds-soft-border); }
-.records-frame[tabindex] thead th:first-child { box-shadow:inset -1px -1px var(--ds-soft-border); }
-.records-frame tbody tr { --records-tint:transparent; }
-.records-frame tbody tr:is(:hover, :focus-within) { --records-tint:var(--ui-hover); }
-.records-frame tbody tr[data-open] { --records-tint:var(--ds-picker-bg); }
-.records-frame .records-person[data-several] { background:var(--ds-card-bg); cursor:default; }
-.records-frame tbody tr:has(> .records-person[data-several]:hover):not([data-open]) { background:none; }
-.records-frame tbody button { scroll-margin-top:calc(var(--ds-row-head-h) + var(--ds-row-pad-y)); }
-.record-dates.record-dates .ds-date-picker--inline { width:auto; padding-block:0; gap:4px; }
-.record-dates .ds-date-picker .ds-date-segments { padding-inline:6px 0; }
-.records-choices { container-type:inline-size; }
-@container (max-width: 728px) { .record-dates { flex-basis:100%; } }
+.records-frame { --table-top: 0px; --table-hold: 170px; }
+.records-frame:not([tabindex]) { --table-top: calc(-1 * var(--ds-space-page)); }
+.records-frame:not([tabindex]) .ds-table-held { left: auto; }
+.ds-table-scroll.records-frame:not([tabindex]) .ds-table-held::after { content: none; }
+.records-frame .records-person[data-several] + .ds-table-mark { background-position: 100% 100%; background-size: calc(100% - 8px) 1px; }
+.records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child { background-size: 100% 1px; }
+.records-frame .records-person { font-weight: 500; }
+.records-frame .records-person[data-group] { cursor: default; }
+.records-frame .records-person > span { position: sticky; top: calc(var(--table-top) + 47px); display: block; }
+.records-frame .records-person[data-several] + .ds-table-mark { border-radius: 6px 0 0 6px; }
+.records-frame tbody button { scroll-margin-top: 47px; }
 
 .sv2-row button[aria-pressed=false] { opacity:0; }
 .sv2-row:is(:hover, :focus-within) button[aria-pressed=false] { opacity:1; }

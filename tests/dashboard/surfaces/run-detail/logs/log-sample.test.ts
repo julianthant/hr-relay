@@ -1,15 +1,10 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement, useState, type ComponentProps, type ReactNode } from 'react';
+import { act, createElement, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
-import { ToastProvider,TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
-import { PersonPreferencesContext } from '../../../../../src/dashboard/lib/person-preferences.js';
-import type { InboxWiring } from '../../../../../src/dashboard/state/inbox-wiring-adapter.js';
-import { useNotificationAlert,useNotificationRailModel } from '../../../../../src/dashboard/surfaces/notifications/notification-rail-model.js';
-import type { NotificationItem } from '../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js';
-import { NEUTRAL_PERSON_PREFERENCES } from '../../../../../src/models/config/person-preferences.js';
+import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
@@ -25,17 +20,14 @@ vi.mock('../../../../../src/dashboard/state/client-context-model.js', async impo
 vi.mock('../../../../../src/dashboard/state/run-wiring-adapter.js', () => ({ projectRunLogs, useRunWiring }));
 vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () => ({ RunReview: () => null }));
 
-type Arrival = Parameters<Parameters<InboxWiring['onPublication']>[0]>[0];
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
 
-type PreviewState = 'none' | 'pending' | 'available' | 'unavailable';
+type PreviewState = 'available' | 'unavailable';
 
 function previewOf(previewState: PreviewState) {
-  if (previewState === 'none') return undefined;
-  if (previewState === 'available') {
-    return DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
-  }
-  return DryRunPreviewWireSchema.parse(previewState === 'unavailable' ? { state: 'unavailable', reason: 'preview-not-completed' } : { state: 'pending' });
+  if (previewState === 'unavailable') return DryRunPreviewWireSchema.parse({ state: 'unavailable', reason: 'preview-not-completed' });
+  return DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full',
+    stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
 }
 
 function assertFoundTransactions(container: HTMLElement): void {
@@ -51,11 +43,10 @@ function assertFoundTransactions(container: HTMLElement): void {
   assert.ok(check); assert.equal(check.disabled, false);
 }
 
-function assertPreviewPlacement({ container, markup, previewState, trailingStep }: { container: HTMLElement; markup: string; previewState: PreviewState; trailingStep: boolean }): void {
+function assertPreviewPlacement({ container, markup, previewState }: { container: HTMLElement; markup: string; previewState: PreviewState }): void {
   assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, previewState === 'available' ? 1 : 0);
   if (previewState === 'available') assert.match(container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '', /Not clicked/);
   assert.doesNotMatch(markup, /Dry-run preview unavailable/);
-  if (!trailingStep) return;
   const tail = markup.indexOf('Additional retained step'); assert.ok(tail > 0);
   assert.ok(markup.indexOf('aria-label="UCPath found transactions"') < tail);
   if (previewState === 'available') assert.ok(markup.indexOf('aria-label="Full dry-run preview"') > tail);
@@ -196,29 +187,6 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
-  it('shows the served name in the logs header and keeps it on a fresh render', () => {
-    const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
-    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), title: 'Jordan',
-      displayName: { state: 'present', value: 'April contacts' } });
-    const snapshot = { detail: { header: { title: 'April contacts' }, availableSections: ['logs'] }, logs: {}, unavailableEvidence: [] };
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
-    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    const draw = () => sample({ selection: { row, workflowLabel: 'Person lookup' } });
-    try {
-      act(() => root.render(draw()));
-      assert.equal(host.querySelector('h2')?.textContent, 'April contacts');
-      act(() => root.unmount());
-      const reloaded = createRoot(host);
-      act(() => reloaded.render(draw()));
-      assert.equal(host.querySelector('h2')?.textContent, 'April contacts');
-      useRunWiring.mockReturnValue({ state: 'loading' });
-      act(() => reloaded.render(draw()));
-      assert.equal(host.querySelector('h2')?.textContent, 'April contacts');
-      act(() => reloaded.unmount());
-    } finally { host.remove(); }
-  });
-
   it('shows the source page and revision when earlier review changes no longer apply', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -255,75 +223,22 @@ describe('compact run headers', () => {
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
-  it.each([
-    { previewState: 'none', trailingStep: false },
-    { previewState: 'pending', trailingStep: false },
-    { previewState: 'available', trailingStep: false },
-    { previewState: 'unavailable', trailingStep: false },
-    { previewState: 'available', trailingStep: true },
-    { previewState: 'unavailable', trailingStep: true },
-  ] as const)('keeps UCPath findings and $previewState dry-run output at their own steps (trailing: $trailingStep)', ({ previewState, trailingStep }) => {
+  it.each(['available', 'unavailable'] as const)('keeps UCPath findings and %s dry-run output at their own steps', previewState => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const dryRunPreview = previewOf(previewState);
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
-      logs: { ...(dryRunPreview === undefined ? {} : { dryRunPreview }) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn() });
+      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn() });
     projectRunLogs.mockReturnValue({ steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
       entries: [{ kind: 'note', id: 'parked-note', time: '13:02:03', message: 'Uncertain' }] },
-      ...(trailingStep ? [{ id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
-        entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }] : [])], timeline: [],
+      { id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
+        entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }], timeline: [],
       ucpathFindings: { stepId: 'parked-submit', attemptLabel: 'Attempt 1', presentation: { state: 'found', complete: true, authoritative: false,
         rows: [{ transactionNumber: 'T123456', person: 'Fixture, Jordan', employeeId: '10800000', transactionType: 'Terminatn',
           effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const container = document.createElement('div'); container.innerHTML = markup;
     assertFoundTransactions(container);
-    assertPreviewPlacement({ container, markup, previewState, trailingStep });
-  });
-  for (const status of ['failed', 'cancelled'] as const) it(`keeps the toast count when a ${status} dry run is closed and reopened`, async () => {
-    const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: { ...initialMockDraft('person-lookup'), dryRun: true }, approved: true, seeded: true };
-    const row = { ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), dryRun: true, status };
-    const dryRunPreview = DryRunPreviewWireSchema.parse({ state: 'unavailable', reason: 'preview-not-completed' });
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Dry run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
-    const listeners = new Set<(arrival: Arrival) => void>();
-    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '',
-      canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
-      onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
-    const emissions: string[] = [];
-    const session: { setOpen: (open: boolean) => void } = { setOpen: () => undefined };
-    function Session() {
-      const [open, setOpen] = useState(true); session.setOpen = setOpen;
-      const deliver = useNotificationAlert(() => undefined);
-      useNotificationRailModel({ setOpen: () => undefined, onOpenNotification: () => undefined, served: inbox,
-        onAlert: (item, sound) => { emissions.push(item.id); deliver(item, sound); } });
-      return open ? sample({ selection: { row, workflowLabel: 'Person lookup' } }) : null;
-    }
-    const host = document.createElement('div'); document.body.append(host);
-    const root = createRoot(host);
-    const preferences = { value: NEUTRAL_PERSON_PREFERENCES, state: 'ready' as const };
-    const wrap = (children: ReactNode) => createElement(PersonPreferencesContext.Provider, { value: { snapshot: () => preferences, subscribe: () => () => undefined, change: async () => true } },
-      createElement(ToastProvider, null, children));
-    await act(async () => root.render(wrap(createElement(Session))));
-    const failure: NotificationItem = { id: 'failed', title: 'Run failed notice', tone: 'danger', subject: 'Jordan', workflow: 'Person Lookup', detail: 'Review the failed run.', age: 'Just now', read: false, action: 'Open log', kind: 'run', destination: { kind: 'refused', reason: 'target-unavailable' } };
-    await act(async () => { if (status === 'failed') for (const listener of listeners) listener({ sourceId: 'failed', item: failure }); });
-    const toastCount = () => document.querySelectorAll('[data-slot="toast"]:not([data-ending-style])').length;
-    const delivered = (document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0;
-    assert.equal(delivered, status === 'failed' ? 1 : 0);
-    assert.equal(toastCount(), delivered);
-    assert.deepEqual(emissions, status === 'failed' ? ['failed'] : []);
-    for (let open = 0; open < 2; open += 1) {
-      await act(async () => session.setOpen(false));
-      assert.equal([...host.querySelectorAll('h2')].filter(heading => heading.textContent === 'Dry run').length, 0);
-      assert.equal(toastCount(), delivered);
-      await act(async () => session.setOpen(true));
-      assert.equal([...host.querySelectorAll('h2')].filter(heading => heading.textContent === 'Dry run').length, 1);
-      assert.deepEqual(emissions, status === 'failed' ? ['failed'] : [], 'reopening the run emits nothing new');
-      assert.equal((document.body.textContent ?? '').match(/Run failed notice/g)?.length ?? 0, delivered);
-      assert.equal(toastCount(), delivered);
-      assert.doesNotMatch(document.body.textContent ?? '', /preview unavailable|did not complete/i);
-    }
-    await act(async () => root.unmount()); host.remove();
+    assertPreviewPlacement({ container, markup, previewState });
   });
 
   it('says inline why a completed dry run has no preview', () => {

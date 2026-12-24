@@ -17,7 +17,7 @@ import { LogNotices, LogsNotLoaded, RunNotices } from "../../../../../../src/das
 import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import type { LogDecisionCommand, LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
-import { pauseTimeline } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
+import { pauseTimeline, runStatusTimeline } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
 import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { createDashboardClient } from "../../../../../../src/dashboard/client/index.js";
@@ -28,10 +28,11 @@ import { ocrReviewPageFixture } from "../../../../fixtures/dashboard/ocr-review.
 import { RunDetailWireSchema } from "../../../../../../src/models/dashboard/run-detail.js";
 import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import {
-  COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
+  COMPARISONS, HIRE_REVIEW, LONG_PICK, ONE_PICK, REVIEW_CARDS, INTERRUPTED_STEPS, RUN_DECISIONS, captureImage, captureOf, captureStep, decisionSteps, exampleDecision, exampleScenario,
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -98,7 +99,6 @@ const PAUSE = {
 
 const DECISION: Record<RunDecisionType, Story> = {
   "identity-mismatch": exampleStory("One matching person, awaiting approval", "review-identity"),
-  "pick-person": exampleStory("Several candidates to pick from", "review-candidates"),
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
   "review-before-write": panel("Review before the write", {
     steps: decisionSteps("run-decision-entry", RUN_DECISIONS["review-before-write"]), timeline: logTimelineSample("waiting"),
@@ -113,7 +113,8 @@ const DECISION: Record<RunDecisionType, Story> = {
   "workbook-row": decisionStory("Pick the row to write", RUN_DECISIONS["workbook-row"]),
   "sign-in": decisionStory("The worker browser signed out", RUN_DECISIONS["sign-in"]),
   paused: decisionStory("A paused run offers Resume", RUN_DECISIONS.paused),
-  stalled: decisionStory("A run that stopped responding", RUN_DECISIONS.stalled),
+  stalled: panel("An interrupted run", { steps: INTERRUPTED_STEPS, timeline: runStatusTimeline(reading, "interrupted", undefined), status: <RunStateChips row={queueStoryRow("interrupted", 39)} />,
+    rerun: { label: "Rerun", run: noop } }),
   refused: decisionStory("A command the server refused", RUN_DECISIONS.refused),
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
@@ -128,6 +129,9 @@ const COMPARE = {
   "long-values": decisionStory("A match with long and empty values", COMPARISONS["long-values"]),
   "one-row": decisionStory("A match with one value to compare", COMPARISONS["one-row"]),
   "ten-rows": decisionStory("A match with ten values to compare", COMPARISONS["ten-rows"]),
+  "spreadsheet-one-field": decisionStory("One value that differs from the spreadsheet", COMPARISONS["spreadsheet-one-field"]),
+  "spreadsheet-several-fields": decisionStory("Several values that differ from the spreadsheet", COMPARISONS["spreadsheet-several-fields"]),
+  "spreadsheet-two-worksheets": decisionStory("Values that differ in two worksheet rows", COMPARISONS["spreadsheet-two-worksheets"]),
 } satisfies Record<keyof typeof COMPARISONS, Story>;
 
 const CARD: Record<LogDecision["state"], Story> = {
@@ -289,7 +293,7 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, compare: COMPARE, card: CARD,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

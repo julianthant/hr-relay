@@ -2,12 +2,14 @@ import {
   ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantHistoryOperation, type AssistantHistoryResult,
   type AssistantHistoryView, type AssistantHistoryWire,
 } from '../../../models/dashboard/assistant.js';
+import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries } from '../../client/index.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
 import { assistantNeeds } from '../shell/assistant-launcher-model.js';
 import { createHistoryWatch } from './assistant-history-watch.js';
 
 export type HistoryClient = Required<Pick<AssistantQueries, 'assistantHistory' | 'assistantConversation' | 'assistantHistoryWrite'>>;
+export type FreshRead = Readonly<{ changes: AssistantChanges | undefined }>;
 export type DraftEntry = { inFlight: boolean; next?: { draft: string; composer: string } };
 
 export interface HistoryStore {
@@ -19,6 +21,7 @@ export interface HistoryStore {
   readonly drafts: Map<string, DraftEntry>;
   readonly listeners: Set<() => void>;
   readonly watch: ReturnType<typeof createHistoryWatch>;
+  readonly fresh: Map<string, FreshRead>;
   view: AssistantHistoryView;
   lists: Promise<unknown>;
   notice: string;
@@ -27,7 +30,7 @@ export interface HistoryStore {
 
 export function createHistoryStore(client: HistoryClient, profileId: string, signal: AbortSignal, readOnlyReason?: string): HistoryStore {
   return {
-    client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId),
+    client, profileId, signal, readOnlyReason, conversations: new Map(), drafts: new Map(), listeners: new Set(), watch: createHistoryWatch(profileId), fresh: new Map(),
     view: { chats: [], selectedId: null }, lists: Promise.resolve(), notice: '', blocked: false,
   };
 }
@@ -102,11 +105,13 @@ async function readChats(store: HistoryStore, all: boolean): Promise<void> {
   store.view = store.readOnlyReason !== undefined && selected !== null && list.chats.some(chat => chat.id === selected) ? { ...list, selectedId: selected } : list;
   reportServed(store, list);
   const open = store.view.selectedId ?? store.view.chats[0]?.id;
-  const wanted = store.view.chats.filter(({ id }) => all || id === open || conversations.has(id));
+  const { chats } = store.view;
+  const wanted = chats.filter(({ id, revision }) => all || (id === open || conversations.has(id)) && conversations.get(id)?.revision !== revision);
   const loaded = await Promise.all(wanted.map(({ id }) => readBounded(store, current => client.assistantConversation(id, current))));
   signal.throwIfAborted();
-  conversations.clear();
+  for (const id of conversations.keys()) if (!chats.some(chat => chat.id === id)) conversations.delete(id);
   for (const conversation of loaded) conversations.set(conversation.id, conversation);
+  if (!store.blocked && store.notice === ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE) store.notice = '';
   changed(store);
 }
 

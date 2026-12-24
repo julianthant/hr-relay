@@ -7,7 +7,7 @@ import { assistantOpen, focusAssistantLauncher, useAssistantOpen } from "./assis
 import { createLocalHubChatsPort, useHubChats, useHubPanelPosition, useLogsTop, type HubChatsPort } from "./hub-shell-model.js";
 import { useHubAssistant } from "./hub-assistant-model.js";
 import { FirstScreenRevealedContext } from "../../app/startup/first-screen.js";
-import type { AssistantHistory, useAssistantHistory } from "../assistant/assistant-history-model.js";
+import { useAssistantHistory, type AssistantHistory } from "../assistant/assistant-history-model.js";
 import type { AssistantDataTarget } from "../../../models/dashboard/assistant.js";
 import { shortcutActionForEvent, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import type { HubShellProps } from "./hub-shell.js";
@@ -57,15 +57,20 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   return [opened, element, reset] as const;
 }
 
-export function useHistoryList() {
-  const [list, setList] = useState(false);
+export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown, rows: Parameters<typeof useAssistantHistory>[3]) {
+  return [useAssistantHistory(client, true, authority, rows), useState(false)] as const;
+}
+
+export function useHistoryList([listed, keepListed]: readonly [boolean, (listed: boolean) => void]) {
+  const [list, setList] = useState(listed);
   const listHeading = useRef<HTMLDivElement>(null);
   const leavingToTrigger = useRef(false);
   useLayoutEffect(() => {
     if (list) listHeading.current?.focus();
     else if (leavingToTrigger.current) document.querySelector<HTMLElement>('#hub-shell-assistant .hub-panel-header [aria-label="History"]')?.focus();
     leavingToTrigger.current = false;
-  }, [list]);
+    if (!list) keepListed(false);
+  }, [list, keepListed]);
   const [tab, setTab] = useState<"chats" | "activity">("chats");
   const [query, setQuery] = useState("");
   const back = () => {

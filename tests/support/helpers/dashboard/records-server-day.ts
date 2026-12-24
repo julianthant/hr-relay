@@ -12,7 +12,7 @@ import { chooseRecordDates } from "./records-dates.js";
 
 export const recordDateValue = (host: HTMLElement, field: "from" | "to") => host.querySelector<HTMLInputElement>(`input[name="${field}"]`)?.value;
 
-export const datesStatus = (host: HTMLElement) => host.querySelector('.records-choices > [role="status"]:not(.sr-only)')?.textContent;
+export const datesStatus = (host: HTMLElement) => host.querySelector('.ds-toolbar-row > [role="status"]:not(.sr-only)')?.textContent;
 
 export const alertText = (host: HTMLElement) => host.querySelector('[role="alert"]')?.textContent;
 
@@ -29,7 +29,7 @@ export function stubRecordsDom(scrolled: (label: string | null, options?: boolea
 }
 
 type ServerDayPage = {
-  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>; midnight: (day: string) => Promise<void>;
+  host: HTMLElement; reads: () => string[]; server: (day: string, broken?: boolean) => void; press: () => Promise<void>; hold: () => () => Promise<void>; midnight: (day: string) => Promise<void>;
 };
 
 function movableClock(instant: string) {
@@ -61,7 +61,9 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
   const { client } = sheetsStoryServer();
   let serverDay = firstServerDay;
   let failing = false;
+  let answered = Promise.resolve();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
+    await answered;
     if (query.to > serverDay) throw RECORDS_FUTURE;
     if (failing && query.to === serverDay) throw new Error("read failed");
     const fixture = dailyRecordsFixture(query);
@@ -81,6 +83,11 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
         failing = broken;
       },
       press: () => chooseRecordDates(host, "Today"),
+      hold: () => {
+        const { promise, resolve } = Promise.withResolvers<void>();
+        answered = promise;
+        return () => act(async () => resolve());
+      },
       midnight: day => act(async () => move(`${day}T08:00:01Z`)),
     });
   } finally {

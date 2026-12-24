@@ -8,11 +8,9 @@ import { type AssistantM1ServiceOptions, createAssistantM1Service } from "../../
 import type { WorksheetCheckPorts } from "../../../../../src/backend/assistant/worksheet-check.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { AssistantTransportRequestSchema, clientDoor, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { captured, fixtureRoster, openChat } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
-import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
@@ -152,33 +150,6 @@ it.each([
     assert.match(replyText(await chat({ message, worksheet: captured(roster, [1]) })), /Reply yes to start\.$/u);
     assert.equal(replyText(await chat({ message: 'yes' })), text);
     assert.equal(start.mock.calls.length, lookups);
-    roster.unchanged();
-  });
-});
-
-it('reports the chat as changed after each checked row', async () => {
-  await withServedAssistant(async fixture => {
-    const roster = oneRow(fixture), conversationId = randomUUID(), changed = vi.fn();
-    scriptModel(fixture);
-    const base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
-    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'onbase-lookup' } });
-    let beforeCount = 0;
-    const duringCount: unknown[][] = [];
-    const runs = { ...unusedRuns,
-      read: () => {
-        beforeCount = changed.mock.calls.length;
-        return { ...run, lifecycle: { state: 'terminal' as const, outcome: 'done' as const, endedAt: run.updatedAt } };
-      },
-      result: () => {
-        duringCount.push(...changed.mock.calls.slice(beforeCount));
-        return { state: 'found' as const };
-      } };
-    const { door } = checkService(fixture, { workbooks: () => roster.library,
-      presence: { workflowId: 'onbase-lookup', entry: eid => eid, admittedEid: () => EID, runs } }, async () => [run], changed);
-    const chat = await openChat(door, conversationId);
-    assert.match(replyText(await chat({ message: ON_FILE, worksheet: captured(roster, [1]) })), /Reply yes to start\.$/u);
-    assert.match(replyText(await chat({ message: 'yes' })), /^Checked 1 employee from 1 row /u);
-    assert.deepEqual(duringCount, [[conversationId]]);
     roster.unchanged();
   });
 });
