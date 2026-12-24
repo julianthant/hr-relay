@@ -159,8 +159,8 @@ export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failur
     request } };
 }
 
-export function correctionStartRequest(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, descriptor: AnyWorkflowDescriptor, run: RunRecord,
-  correction: Readonly<{ failureCorrection: { failureId: string; inputField: string } }> | Readonly<{ gateCorrection: { gateId: string; inputField: string } }>): StartPlanRequest | undefined {
+function correctionStartRequest(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, descriptor: AnyWorkflowDescriptor, run: RunRecord,
+  correction: Readonly<{ failureCorrection: { failureId: string; inputField: string } }>): StartPlanRequest | undefined {
   const source = { runId: run.envelope.runId, expectedVersion: run.version, intent: "rerun" as const,
     selectedStepKeys: descriptor.timeline.filter(step => !run.envelope.stepOmissions?.some(omission => omission.step === step.key)).map(step => step.key),
     ...correction };

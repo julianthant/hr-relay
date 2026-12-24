@@ -1,6 +1,5 @@
 import { WorkbookActiveSelectionSchema } from "./workbook-library.js";
 import { PlannedRunOutputSchema } from "./run-outputs.js";
-/** The start-plan wire: ONE owner for what the browser sends, what the server admits and what it answers — three schemas, one shape, browser-bundle-safe on purpose. */
 import { RerunSourceSchema, PublicRerunPlanSchema } from "../run/rerun.js";
 import { StartSupersedeTargetsSchema } from "../run/start-supersede.js";
 import { z } from "zod";
@@ -20,19 +19,16 @@ import { StepOmissionsSchema } from "../workflow/step-omission.js";
 import { WorkbookReferenceSnapshotSchema } from "./workbooks.js";
 import { StartTestSubjectSchema } from "../config/test-data.js";
 
-/** The leaves both sides agree on verbatim. */
 const SHARED_REQUEST_LEAVES = {
   workflowId: WorkflowIdSchema,
   testSubject: StartTestSubjectSchema.optional(),
-  rerunSource: RerunSourceSchema.optional(),
+  rerunSource: RerunSourceSchema.omit({ gateCorrection: true }).optional(),
   warningAcknowledgment: FingerprintSchema.optional(),
   submissions: z.array(JsonValueSchema),
   dryRun: z.boolean(),
-  /** The surface may request `bulk` explicitly; the server stamps the default. */
   priority: RunPrioritySchema.optional(),
   requestedInstance: InstanceSelectionSchema.optional(),
   selectedStepKeys: z.array(z.string().min(1)).optional(),
-    /* Typed facts for each omitted step; a request carrying omissions without an explicit `selectedStepKeys` is refused, because which steps run is the operator's statement. */
   stepOmissions: StepOmissionsSchema.optional(),
   workbookReferences: z.array(WorkbookActiveSelectionSchema).optional(),
 } as const;
@@ -52,11 +48,8 @@ export type StartPlanRequest = z.infer<typeof StartPlanRequestSchema>;
 
 export const StartPlanIngressSchema = z.strictObject({
   ...SHARED_REQUEST_LEAVES,
-  // Historical/programmatic request callers retain the established headless
-  // default; every dashboard submission sends an explicit value.
   browserMode: BrowserPresentationModeSchema.default("headless"),
   captureBrowserScreenshots: z.boolean().default(false),
-  /** Trusted server stamp; the surface may request `bulk` explicitly. */
   priority: RunPrioritySchema.default("interactive"),
 }).refine(hasStartInput, { path: ["submissions"], message: "Provide at least one submission or a Rerun source." })
   .refine(hasStartSelection, { path: ["selectedStepKeys"], message: "Select at least one step to start." });
@@ -66,18 +59,15 @@ export const StartPlanWireSchema = z.strictObject({
   wireVersion: z.literal(1),
   startPlanId: StartPlanIdSchema,
   workflowId: WorkflowIdSchema,
-  /** The CAS token the `start-run` command target carries. */
   expectedVersion: z.number().int().positive(),
   expiresAt: IsoInstantSchema,
   dryRun: z.boolean(),
   browserMode: BrowserPresentationModeSchema.optional(),
   captureBrowserScreenshots: z.boolean().optional(),
-  /** The omitted step KEYS, in timeline order, and never the facts. */
   omittedSteps: z.array(TimelineCategoryKeySchema).min(1).optional(),
   priority: RunPrioritySchema,
   plannedBy: ActorIdSchema,
   configSnapshotId: ConfigSnapshotIdSchema,
-  /** Everything the `start-run` command payload must echo back, verbatim. */
   fingerprints: z.strictObject({
     descriptorFingerprint: FingerprintSchema,
     configFingerprint: FingerprintSchema,

@@ -150,13 +150,13 @@ describe("served Logs wiring", () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
     assert.throws(() => appendLogPage(page(RUN, 0, cursor), cursor, page(OTHER, 1)), /cannot append logs/);
   });
-  it("serves gate approvals as a pick or a confirm and offers no rejection the gate did not serve", () => {
+  it("serves gate approvals without a choice and offers no rejection the gate did not serve", () => {
     const fixtures = runIdentityFixtures();
-    for (const packet of [fixtures.ONE_CLICK, fixtures.CHOOSE, fixtures.NAME_MISMATCH]) {
+    for (const packet of [fixtures.ONE_CLICK, fixtures.NAME_MISMATCH]) {
       const gate = fixtures.gateDetail(packet);
       const option = gate.decision?.options[0];
-      if (gate.approvalShape === "choose-a-candidate") assert.equal(option?.input?.kind, "candidate");
-      else assert.equal(option?.input, undefined);
+      assert.ok(option);
+      assert.equal(option.input, undefined);
       assert.equal(gate.decision?.options.some(candidate => candidate.id === "reject"), false);
     }
   });
@@ -212,7 +212,7 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /No actions yet/);
   });
   it("retains supplied notes and locks decision controls when gate/capture authority is omitted", async () => {
-    const { gate, selected, open, bind, mount: mountGate } = prepareGate("CHOOSE");
+    const { gate, selected, open, bind, mount: mountGate } = prepareGate("NAME_MISMATCH");
     for (const omitted of ["node", "capture"] as const) {
       const incomplete = RunDetailWireSchema.parse({ ...open, captures: omitted === "capture" ? undefined : open.captures,
         gate: { state: "open", gateId: NOTE, ...(omitted === "node" ? {} : { nodeId: GATE_NODE }), label: gate.label, openedAt: AT, revision: 1 } });
