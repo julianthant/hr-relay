@@ -6,17 +6,18 @@ import { dsFocus, dsMotion } from "../theme/tokens.js";
 export type DsTableKind = "list" | "compare";
 export type DsTablePlace = "page" | "panel" | "card";
 
-export function Table({ label, kind = "list", on = "card", density = "normal", layout = "auto", rowCount, className, children }: {
+export function Table({ label, kind = "list", on = "card", density = "normal", layout = "auto", opens, rowCount, className, children }: {
   label: string;
   kind?: DsTableKind;
   on?: DsTablePlace;
   density?: "normal" | "tight";
   layout?: "auto" | "fixed";
+  opens?: boolean;
   rowCount?: number;
   className?: string;
   children: ReactNode;
 }) {
-  const table = <table aria-label={label} aria-rowcount={rowCount} data-kind={kind} data-on={on} data-density={density}
+  const table = <table aria-label={label} aria-rowcount={rowCount} data-kind={kind} data-on={on} data-density={density} data-opens={opens || undefined}
     className={cn("ds-table", layout === "fixed" && "table-fixed", className)}>{children}</table>;
   return kind === "compare" ? <div className="ds-table-fit">{table}</div> : table;
 }
