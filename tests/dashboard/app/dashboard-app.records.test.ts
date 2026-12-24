@@ -51,9 +51,8 @@ it("opens shared-lookup records through real routes and keyboard selection witho
       return Response.json(path.endsWith("/review") ? { section: "review", payload: page } : path.endsWith("/logs") ? { section: "logs", payload: logs } : detail);
     }
     if (url.includes("/events/v1?")) return new Response(new ReadableStream<Uint8Array>({ start(controller) {
-      // The stream carries the selected run's panel, as the server's snapshot row does.
       const opened = new URL(url).searchParams.get("topics")?.includes(`run:${owner.runId}`) === true;
-      const rows = opened ? [{ model: "run-panel", key: owner.runId, value: { state: "available", detail, logs, sections: [] } }] : [];
+      const rows = opened ? [{ model: "run-panel", key: owner.runId, value: { state: "available", detail, logs: { runId: logs.runId, rows: [], nextCursor: logs.nextCursor }, sections: [] } }] : [];
       const messages = [{ type: "hello", wireVersion: 1, descriptorHash: day.descriptorHash, projectionGeneration: day.projectionGeneration, cursor: day.snapshotCursor },
         { type: "snapshot", topic: "dashboard-day", rows, position: 0, cursor: day.snapshotCursor, payload: day }];
       for (const message of messages) controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(message)}\n\n`));
@@ -78,7 +77,6 @@ it("opens shared-lookup records through real routes and keyboard selection witho
       return parseViewRoute(query.get("view"))?.queueMember;
     };
     assert.deepEqual(readSelection(), { kind: "record", record: { runId: owner.runId, recordId: records[0].recordId } });
-    // Review records is a dialog; queue shortcuts resume once it closes.
     await act(async () => document.activeElement?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     await vi.waitFor(() => assert.equal(document.querySelector('[role="dialog"][data-state="open"]') === null, true));
     await act(async () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true })));

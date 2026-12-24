@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
 import { availableSections, buildRunDetail, buildRunSection, readRunPanel, resolveSavedWriteAnswer,
   type RunDetailQueryDeps, type RunDetailWriteContractView } from "../../../../src/backend/runs/queries/run-detail.js";
+import { snapshotOfPanel } from "../../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../../src/dashboard/state/run-wiring-adapter.js";
 import { ParkedWriteDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { RepeatOccurrenceSchema, repeatOccurrenceKey } from "../../../../src/models/run/rerun.js";
@@ -273,7 +274,7 @@ describe("the parked-write run-detail section (ref write-safety §4.1)", () => {
       assert.equal(panel.detail.header.workflowId, "unavailable-workflow");
       assert.doesNotMatch(JSON.stringify([panel.detail.header, parked.payload]), new RegExp(`person-lookup|displaySuffix|${SUBJECT_PROOF.proofId}`, "u"));
       assert.equal(ParkedWriteDetailWireSchema.safeParse({ ...parked.payload, workflowUnavailable: undefined }).success, false);
-      const projection = projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => assert.fail("no artifacts were recorded") });
+      const projection = projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => assert.fail("no artifacts were recorded") });
       const entry = projection.steps.find(step => step.id === INTENT_ID)?.entries[0];
       assert.ok(entry?.kind === "decision");
       assert.equal(entry.decision.served, undefined);

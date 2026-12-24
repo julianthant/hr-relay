@@ -642,7 +642,10 @@ order. A full queue still resets the connection if the next entry cannot replace
 A `run:<runId>` topic adds that run's `run-panel` row: the run detail, the
 whole log as one page, and the available captures, identity-gate, parked-write, failure and
 workbook-writes sections, read by the same queries the run routes serve, or `refused` with the wire
-error the route would have answered. The row rides every envelope that carries the run's queue row,
+error the route would have answered. Both the stream and the panel batch require `logs.rows`
+and reject a separate `logs.notes` array. Each note travels in its row. The browser derives the
+note list from those rows when it builds the Logs snapshot. Paged sections retain their note
+list and `run-notes` still carries committed notes. The row rides every envelope that carries the run's queue row,
 the handoff, and a rows-only `change` when the projection folds records that still need a full panel
 refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
