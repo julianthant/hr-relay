@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
@@ -9,6 +9,8 @@ import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admi
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
+import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
@@ -46,6 +48,8 @@ try {
   try {
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
+      if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
       const driver = healthyUcpathDriver();
       return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) {
         await held();

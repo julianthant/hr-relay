@@ -118,7 +118,8 @@ function assertFailures({ database, options, drivers }: Review, result: Result, 
       manifest.pages.filter(page => options.manualPageFailure?.(page.sourcePage) === true)
         .map(() => ({ nodeId: "manual-reading", taskId: ReadManualOcrReading.id, code: "INCONSISTENT_INPUTS" })));
   } else {
-    assert.deepEqual(failures.filter(failure => !((failedPage && failure.nodeId === "manual-reading" && failure.code === "INCONSISTENT_INPUTS")
+    const pageCode = options.earlierWriteIntentId === undefined ? "INCONSISTENT_INPUTS" : "EARLIER_SAVE_UNRESOLVED";
+    assert.deepEqual(failures.filter(failure => !((failedPage && failure.nodeId === "manual-reading" && failure.code === pageCode)
       || (failedSigner && failure.nodeId === "lookup-source" && failure.code === "I9_LOOKUP_FAILED"))), [],
       `OCR fixture execution failed: ${JSON.stringify(failures)}`);
     assert.equal(failures.length, Number(failedPage) + Number(failedSigner));

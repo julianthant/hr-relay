@@ -1,3 +1,4 @@
+import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -11,7 +12,8 @@ import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
 
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
-export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
+export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run =>
+  run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
 function assistantRunLookup(database: AuthorityDatabase) {
   const commandsHint = database.changes.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.changes.trackAuthorityTables(["commands"]);
@@ -26,10 +28,19 @@ function assistantRunLookup(database: AuthorityDatabase) {
   };
 }
 
-function writeFacts(database: AuthorityDatabase): Pick<ProjectionAuthority, "writeInFlight" | "writeUnresolved"> {
+function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
+  "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  const { database, descriptors } = input;
   return {
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
+    requiresDaySnapshot: queueDaySnapshotRun,
+    earlierSave: failure => {
+      const earlier = earlierSaveOf(input, failure);
+      return { runId: earlier?.run?.runId, blocksRetry: earlierSaveBlocksRetry(earlier) };
+    },
+    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
+    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };
 }
 
@@ -41,11 +52,8 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
   const assistantStarted = assistantRunLookup(database);
   const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   return {
-    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
-    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
-    requiresDaySnapshot: queueDaySnapshotRun,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: database.authority, reader: input.reader },
       run, children, id => descriptors.resolve(id))),
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
@@ -71,7 +79,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     listRunBatches: () => database.authority.runSessions.list(),
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
-    ...writeFacts(database),
+    ...writeFacts(input),
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),

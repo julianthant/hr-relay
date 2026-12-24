@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { composeCommandRequest } from "../../../../src/dashboard/app/commands/command-dispatch.js";
+import { RunDetailSectionResponseSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { SavedWorkbookWireSchema, WorkbookImportResultSchema } from "../../../../src/models/dashboard/editable-workbook.js";
 import { StartPlanWireSchema, type StartPlanRequest } from "../../../../src/models/dashboard/start-plan.js";
 import { CommandResultSchema } from "../../../../src/rules/commands/commands.js";
@@ -54,6 +56,24 @@ async function spreadsheetRows(origin: string, libraryId: string) {
 
 export function journeyRequests(origin: string) {
   return {
+    async markFailed(runId: string) {
+      const request = await openSession(origin);
+      const section = RunDetailSectionResponseSchema.parse(await request(`runs/${runId}/parked-write`));
+      assert.ok(section.section === "parked-write");
+      const parkedWrite = section.payload;
+      const action = parkedWrite.actions.find(candidate => candidate.key === "fail-read-back");
+      assert.ok(action?.kind === "command");
+      const command = composeCommandRequest(action, { runId, expectedVersion: action.expectedVersion }, { actorId: "local-operator", source: "run-detail", parkedWrite });
+      assert.ok(command.state === "ready");
+      const result = CommandResultSchema.parse(await request("commands", command.request));
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    },
+    async groupBatch(target: { batchId: string; expectedVersion: number }) {
+      const request = await openSession(origin);
+      const result = CommandResultSchema.parse(await request("commands", { commandId: randomUUID(), family: "workflow-batch", type: "set-batch-grouping",
+        requestedAt: systemClock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", target, payload: { groupInQueue: true } }));
+      assert.equal(result.state, "applied", JSON.stringify(result));
+    },
     start: async (workflowId: string, submission: Submission, options: StartOptions = {}) => (await startRuns(origin, workflowId, [submission], options))[0],
     startBatch: (workflowId: string, submissions: readonly Submission[]) => startRuns(origin, workflowId, submissions, {}),
     importSpreadsheet: (spreadsheet: Spreadsheet) => importSpreadsheet(origin, spreadsheet),
