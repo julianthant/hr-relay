@@ -1,8 +1,8 @@
 import type { AssistantModelPreference } from '../../../models/config/assistant-model-preference.js';
 import type { AssistantQueries } from '../../client/index.js';
-import { choosePreference, stageAttachment, stopSession } from './assistant-controller-commands.js';
+import { choosePreference, stageAttachment } from './assistant-controller-commands.js';
 import {
-  abortTurn, bindController, createControllerContext, refreshProgress, refreshSessions, retire, subscribe,
+  abortTurn, bindController, createControllerContext, refreshProgress, retire, subscribe,
   type AssistantControllerHistory, type Binding,
 } from './assistant-controller-state.js';
 import type { AssistantAction } from './assistant-model.js';
@@ -25,9 +25,7 @@ export function buildAssistantController(
       const owner = ctx.binding;
       return refreshProgress(ctx, signal, () => !ctx.retired && ctx.binding === owner && ctx.outstanding === undefined);
     },
-    refreshSessions: (signal?: AbortSignal) => refreshSessions(ctx, signal),
     retire: () => retire(ctx),
-    stop: (stop: Parameters<typeof stopSession>[1]) => stopSession(ctx, stop),
     stage: (file: Parameters<typeof stageAttachment>[1]) => stageAttachment(ctx, file),
     choose: (preference: AssistantModelPreference) => choosePreference(ctx, preference),
     bind: (next: Binding) => bindController(ctx, next),

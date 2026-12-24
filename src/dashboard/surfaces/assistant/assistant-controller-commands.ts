@@ -2,9 +2,7 @@ import type { createAssistantController } from "./assistant-controller-model.js"
 import type { AccountAccess } from "./assistant-account-model.js";
 import type { AssistantAction } from "./assistant-model.js";
 import { commandAttemptView } from '../../app/commands/command-outcome.js';
-import { composeCommandRequest } from '../../app/commands/command-dispatch.js';
 import { AssistantModelPreferenceCommandRequestSchema } from '../../../rules/commands/commands.js';
-import { parseCommand } from '../../../rules/commands/parse-command.js';
 import { LOCAL_OPERATOR_ACTOR_ID } from '../../../rules/identity/ids.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
@@ -12,8 +10,7 @@ import {
   ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, type AssistantStageResult,
 } from '../../../models/dashboard/assistant.js';
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from '../../../models/failures/error-catalog.js';
-import type { SessionStop } from './assistant-reply-parts-model.js';
-import { refreshSessions, type ControllerContext, type Outstanding } from './assistant-controller-state.js';
+import type { ControllerContext, Outstanding } from './assistant-controller-state.js';
 
 type PreferenceOwner = Pick<Outstanding, 'binding' | 'abort'>;
 type PreferenceSave = { kind: "saved"; view: AssistantModelPreferenceView } | { kind: "uncertain" } | { kind: "refused"; text: string };
@@ -57,8 +54,8 @@ export async function savePreference(
   return { kind: "saved", view: actual };
 }
 
-function dispatchFailure(code: 'COMMAND_DISPATCH_FAILED' | 'COMMAND_REFUSED', cause: unknown) {
-  return { kind: 'failed' as const, commandId: '', cause, feedback: formatErrorCatalogFailure(createErrorCatalogFailure(code, {})) };
+function dispatchFailure(cause: unknown) {
+  return { kind: 'failed' as const, commandId: '', cause, feedback: formatErrorCatalogFailure(createErrorCatalogFailure('COMMAND_DISPATCH_FAILED', {})) };
 }
 
 export async function choosePreference(ctx: ControllerContext, preference: AssistantModelPreference): Promise<void> {
@@ -68,35 +65,8 @@ export async function choosePreference(ctx: ControllerContext, preference: Assis
   try {
     await savePreference(ctx, preference, { binding, abort: new AbortController() }, current);
   } catch (cause) {
-    if (current()) ctx.commands?.feedback(dispatchFailure('COMMAND_DISPATCH_FAILED', cause));
+    if (current()) ctx.commands?.feedback(dispatchFailure(cause));
   }
-}
-
-const sessionOf = (ctx: ControllerContext, runId: string) => ctx.state.sessions?.find(session => session.runId === runId);
-
-export async function stopSession(ctx: ControllerContext, { runId }: SessionStop): Promise<void> {
-  if (ctx.retired || ctx.commands === undefined) return;
-  await refreshSessions(ctx);
-  const { commands } = ctx;
-  const before = sessionOf(ctx, runId);
-  if (ctx.retired || commands === undefined || !before?.stop) return;
-  const { scope, feedback, executor } = commands;
-  const { descriptor, runId: target } = before.stop;
-  const composed = composeCommandRequest(descriptor, { runId: target, expectedVersion: descriptor.expectedVersion }, { actorId: scope.actorId, source: 'queue' });
-  if (composed.state === 'refused') {
-    feedback(dispatchFailure('COMMAND_REFUSED', composed.reason));
-    return;
-  }
-  const outcome = await executor.execute(parseCommand(composed.request), {
-    scope, publish: feedback,
-    readback: async (_request, reply) => {
-      await refreshSessions(ctx);
-      const after = sessionOf(ctx, runId);
-      const applied = "state" in reply && (reply.state === "applied" || reply.state === "already-applied");
-      return { state: applied && (after?.stop == null || after.rowRevision !== before.rowRevision) ? "matched" : "mismatch", evidence: after ?? null };
-    },
-  });
-  if (outcome.kind !== 'confirmed') await refreshSessions(ctx);
 }
 
 export async function stageAttachment(ctx: ControllerContext, file: Readonly<{ name: string; mediaType: string; bytes: Uint8Array }>): Promise<AssistantStageResult> {
@@ -108,7 +78,6 @@ export function controllerActions(controller: ReturnType<typeof createAssistantC
   const writable = readOnlyReason === undefined;
   return {
     stageAttachment: (file: Parameters<ReturnType<typeof createAssistantController>["stage"]>[0]) => writable ? controller.stage(file) : Promise.reject(Error(readOnlyReason)),
-    stop: (target: Parameters<ReturnType<typeof createAssistantController>["stop"]>[0]) => writable ? controller.stop(target) : Promise.resolve(),
     chooseModel: (preference: AssistantModelPreference) => !writable || readChecking() ? Promise.resolve() : controller.choose(preference),
     onAction: (action: AssistantAction) => {
       if (writable && (!readChecking() || action.type !== 'send' && action.type !== 'retry')) controller.action(action);

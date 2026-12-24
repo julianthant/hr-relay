@@ -1,7 +1,6 @@
 import { ASSISTANT_CHANGED_CHATS_MAX, type AssistantChanges } from '../../../models/dashboard/subscription.js';
-import { TERMINAL_QUEUE_STATUSES } from '../../../models/dashboard/projection.js';
 import type { RowStore } from '../../client/index.js';
-import { sessionRunIds, type AssistantState } from './assistant-model.js';
+import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import type { ProgressTimer } from './assistant-respond-model.js';
 
 const MISSING_RUN_READS = 3;
@@ -23,11 +22,14 @@ function chatVersion(changes: AssistantChanges | undefined, chatId: string): str
   return `${serverId}:${String(listed ?? (chats.length < ASSISTANT_CHANGED_CHATS_MAX ? 0 : change))}`;
 }
 
-function runsToFollow(state: AssistantState): 'live' | 'missing' | 'none' {
-  const ids = new Set(sessionRunIds(state).split(',').filter(id => id !== ''));
-  const shown = state.sessions?.filter(view => ids.has(view.runId)) ?? [];
-  if (shown.some(view => !TERMINAL_QUEUE_STATUSES.has(view.state))) return 'live';
-  return shown.length < ids.size ? 'missing' : 'none';
+function startedRunIds({ parts, proposal }: AssistantMessage): string[] {
+  const approved = proposal?.state === 'answered' ? proposal.started?.runs : undefined;
+  return [...parts ?? [], ...approved ?? []].flatMap(part => part.kind === 'session' ? [part.runId] : []);
+}
+
+function missingRunIds(state: AssistantState): string {
+  const served = new Set<string>(state.sessions?.map(view => view.runId));
+  return state.messages.flatMap(startedRunIds).filter(runId => !served.has(runId)).join(',');
 }
 
 const replyWaits = ({ turnQueue }: AssistantState) => turnQueue !== undefined && (turnQueue.activeId !== null || turnQueue.items.length > 0);
@@ -36,17 +38,18 @@ const isHidden = () => document.visibilityState === 'hidden';
 function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
   let missingRuns = '';
   let missingReads = 0;
+  const isNew = (runIds: string) => runIds !== '' && runIds !== missingRuns;
   return {
     follows: () => {
       const state = snapshot();
-      const runs = runsToFollow(state);
-      return replyWaits(state) || runs === 'live' || runs === 'missing' && (missingRuns !== sessionRunIds(state) || missingReads < MISSING_RUN_READS);
+      const runIds = missingRunIds(state);
+      return replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
     },
-    newRuns: () => runsToFollow(snapshot()) === 'missing' && missingRuns !== sessionRunIds(snapshot()),
+    newRuns: () => isNew(missingRunIds(snapshot())),
     countRead: () => {
-      const ids = sessionRunIds(snapshot());
-      missingReads = missingRuns === ids ? missingReads + 1 : 1;
-      missingRuns = ids;
+      const runIds = missingRunIds(snapshot());
+      missingReads = missingRuns === runIds ? missingReads + 1 : 1;
+      missingRuns = runIds;
     },
   };
 }

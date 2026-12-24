@@ -9,8 +9,7 @@ import { RerunValuesSnapshotSchema, type RerunValuesSnapshot } from "../../../mo
 import { StartPlanRequestSchema, StartPlanWireSchema, type StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { DashboardClient } from "../../client/index.js";
 import { launchPlanIdentityMismatch, previewPlan } from "./run-launch-plan-check.js";
-import { verifyRunLaunchReadback } from "./run-launch-readback.js";
-import type { LaunchVerificationPlan } from "./run-launch-recovery.js";
+import { verifyRunLaunchReadback, type LaunchVerificationPlan } from "./run-launch-readback.js";
 import { START_DOOR_ABSENCE } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 import type { WorkflowBootstrapPrimitive } from "../shell/shell-model.js";
@@ -184,7 +183,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   });
 }
 
-export function runLaunchAppliedToast(input: Readonly<{ label: string; count?: number; rerun: boolean }>) {
-  return { tone: "success" as const, title: input.count === undefined ? "Run submission confirmed" : input.rerun ? "Rerun queued" : "Run started",
-    description: input.count === undefined || input.rerun ? input.label : `${String(input.count)} ${input.label} ${input.count === 1 ? "run" : "runs"} created.` };
+export function runLaunchAppliedToast(input: Readonly<{ label: string; count: number; rerun: boolean }>) {
+  return { tone: "success" as const, title: input.rerun ? "Rerun queued" : "Run started",
+    description: input.rerun ? input.label : `${String(input.count)} ${input.label} ${input.count === 1 ? "run" : "runs"} created.` };
 }

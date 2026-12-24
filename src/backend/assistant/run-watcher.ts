@@ -70,7 +70,7 @@ export function createAssistantRunWatcher(options: WatcherOptions) {
       for (const observed of store.pending(at)) options.atomic(() => {
         const { id, conversationId, runId, runNumber, workflow, enqueuedAt, outcome, state } = observed;
         const number = runNumber === null ? "" : ` #${String(runNumber)}`;
-        const status = outcome === "parked" ? "needs you" : outcome === "done" ? "finished" : outcome === "failed" ? "failed" : `ended (${outcome})`;
+        const status = outcome === "parked" ? "needs you" : outcome === "done" ? "done" : outcome === "failed" ? "failed" : `ended (${outcome})`;
         const event = AssistantRunWatchEventSchema.parse({ id, conversationId, state, at: observed.at,
           title: `${options.label(workflow)}${number} ${status}`,
           target: { kind: "run", runId, day: searchPartitionDay(new Date(enqueuedAt)), section: "logs" } });

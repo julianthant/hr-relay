@@ -144,9 +144,31 @@ async function sessionStop(timing: "finished" | "waiting") {
     return;
   }
   assert.equal(stateAtStop, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
 }
+
+it.each([{ count: 21, more: "1 more run is in Queue." }, { count: 22, more: "2 more runs are in Queue." }])("serves a stopped plan that started $count runs", ({ count, more }) => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, conversationId, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+    runs: { read: runId => ({ state: "present", run: RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, runId } }), disposition: "live" }) },
+  });
+  const operation = { kind: "session" as const, workflow: "person-lookup", entries: [["Synthetic lookup"]] };
+  const chain = repository.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
+    steps: [1, 2, 3].map(() => ({ id: randomUUID(), kind: "read-only", operation })) });
+  const runIds = Array.from({ length: count }, () => RunIdSchema.parse(randomUUID()));
+  const started = [runIds.slice(0, 20), runIds.slice(20)];
+  const parts = chains.render({ ...chain, state: "stopped", steps: chain.steps.map((step, index) => index === 2 ? { ...step, state: "stopped" as const }
+    : { ...step, state: "done" as const, events: [{ phase: "runs" as const, at: IsoInstantSchema.parse(at), runIds: started[index] }] }) });
+  assert.equal(AssistantChainProgressSchema.safeParse({ id: chain.id, state: "stopped", parts }).success, true);
+  assert.deepEqual(parts.map(({ kind }) => kind), ["plan", ...Array.from({ length: 20 }, () => "session"), "text", "text"]);
+  assert.deepEqual(parts.slice(-2), [more, "Stopped."].map(text => ({ kind: "text", runs: [{ kind: "plain", text }] })));
+});
 
 it("keeps the file stop visible when 40 runs have started", () => {
   const fixture = chainFixture();
@@ -273,7 +295,7 @@ async function saveStop(timing: "completed" | "approval" | "result" | "correctio
   assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
   assert.equal(stepAtStop, stateAtStop);
   assert.equal(chains.latest(conversationId)?.state, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
 }
 
