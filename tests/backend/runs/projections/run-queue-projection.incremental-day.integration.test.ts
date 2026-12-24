@@ -10,18 +10,27 @@ import { createDebugEventWriter } from "../../../../src/backend/logs/debug-event
 import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
 import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { checkQueueDaySources } from "../../../../src/backend/storage/sqlite/authority-database/queue-day-reads.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint, type SettingsPatch } from "../../../../src/models/config/settings.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
 import { APP_VERSION, DAY, DESCRIPTOR_SET_HASH, notificationRecordOf, queuedEventOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { runningWorkerView } from "../../../support/helpers/backend/fake-worker-port.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
+import { createImportedHistoryFixture } from "../../../support/helpers/storage/imported-history-fixture.js";
 import { createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
 
 const { world, cleanup } = createRunQueueProjectionTestWorld();
-afterEach(cleanup);
+const importClock = manualClock(new Date("2026-11-25T12:00:00.000Z"));
+const importCleanups: (() => void | Promise<void>)[] = [];
+const importedCopy = createImportedHistoryFixture(importCleanups, importClock);
+afterEach(async () => {
+  vi.restoreAllMocks();
+  for (const close of importCleanups.splice(0).reverse()) await close();
+  await cleanup();
+});
 
 async function fixture({ cancelledTarget = false, withWorkerAndNotices = false } = {}) {
   const w = await world();
@@ -326,50 +335,46 @@ it("visits only the changed Queue family with a thousand unrelated runs", async 
 });
 
 it("reads each half of attached Queue history once for relationships and once for days", async () => {
-  const { w, independent, target, rename } = await fixture();
-  const through = w.database.dashboard.checkQueueDaySources(DAY)?.through;
+  const day = searchPartitionDay(importClock.now());
+  const { copy, history, archivedId, archivedItemId } = await importedCopy("2026-11-24T12:00:00.000Z");
+  const independent = runRecordOf({ seed: 885, enqueuedAt: importClock.now().toISOString() });
+  const target = runRecordOf({ seed: 886, enqueuedAt: importClock.now().toISOString() });
+  target.envelope.itemId = archivedItemId;
+  copy.database.authority.runs.enqueue(independent);
+  copy.database.authority.runs.enqueue(target);
+  const { runId, workflow } = target.envelope;
+  const through = history.dashboard.checkQueueDaySources(day)?.through;
   assert.ok(through);
-  assert.equal(rename().state, "applied");
-  const highWater = w.database.dashboard.checkQueueDaySources(DAY)?.through;
-  assert.ok(highWater);
-  using db = new DatabaseSync(join(w.stateRoot, "state.db"));
-  const peer = uuidOf(8);
+  const service = new RunRecordService({ database: copy.database, clock: importClock, ids: { uuid: randomUUID }, publishQueued: () => {} });
+  assert.equal(service.transition({ commandId: uuidOf(887), runId, expectedVersion: 1, displayName: "New title" }).state, "applied");
+  const relationships = [{ runId, parentId: null, workflowId: workflow, itemId: archivedItemId, day }];
+
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  const result = history.dashboard.checkQueueDaySources(day, {
+    through, retryConfigFingerprint: undefined, runIds: [runId], workerIds: [], relationships,
+    month: { from: day, to: day, counts: [] },
+  });
+  assert.equal(result?.kind, "runs");
+  assert.deepEqual(new Set(result.runIds), new Set([runId, archivedId]));
+  assert.deepEqual(result.dayRunIds, [runId]);
+  assert.deepEqual(result.countDays, [day]);
+
+  const index = prepare.mock.calls.findIndex(([sql]) => sql.includes("AS count_family"));
+  const connection = prepare.mock.contexts[index];
+  const statement = prepare.mock.calls[index]?.[0];
+  assert.ok(connection instanceof DatabaseSync);
+  assert.ok(statement);
   const visits = new Map<string, number>();
-  db.function("visit", id => {
+  connection.function("visit", id => {
     const key = String(id);
     visits.set(key, (visits.get(key) ?? 0) + 1);
     return 1;
   });
-  db.exec("ATTACH DATABASE ':memory:' AS history");
-  db.prepare(`CREATE TABLE history.runs AS SELECT ? AS id, NULL AS parent_id, workflow, item_id, '2026-08-04' AS local_day
-    FROM main.runs WHERE id = ?`).run(peer, target.runId);
-  db.exec(`CREATE TEMP VIEW runs AS
-    SELECT id,parent_id,workflow,item_id,local_day FROM main.runs WHERE visit(id)
+  connection.exec(`DROP VIEW temp.runs;
+    CREATE TEMP VIEW runs AS SELECT * FROM main.runs WHERE visit(id)
     UNION ALL SELECT * FROM history.runs WHERE visit(id)`);
-  const connection = {
-    mode: () => "read" as const,
-    readSnapshot: <T>(read: () => T) => read(),
-    validateExternalSources: () => undefined,
-    highWater: () => highWater,
-    runDayIndex: () => "",
-    readSettings: () => undefined,
-    calendarIntervalClear: () => false,
-    readCounts: () => assert.fail("expected a related change"),
-    prepare(sql: string) {
-      if (sql.includes("AS count_family")) visits.clear();
-      return db.prepare(sql);
-    },
-  };
-  const result = checkQueueDaySources(connection, DAY, {
-    through, retryConfigFingerprint: undefined, runIds: [target.runId], workerIds: [],
-    relationships: [{ runId: target.runId, parentId: null, workflowId: target.workflow, itemId: target.itemId, day: DAY }],
-    month: { from: DAY, to: DAY, counts: [] },
-  });
-  assert.equal(result?.kind, "runs");
-  assert.deepEqual(new Set(result.runIds), new Set([target.runId, peer]));
-  assert.deepEqual(result.dayRunIds, [target.runId]);
-  assert.deepEqual(result.countDays, [DAY]);
-  assert.deepEqual(visits, new Map([[independent.runId, 2], [target.runId, 2], [peer, 2]]));
+  assert.deepEqual(new Set(connection.prepare(statement).all(JSON.stringify(relationships), through).map(row => row.id)), new Set([runId, archivedId]));
+  assert.deepEqual(visits, new Map([[independent.envelope.runId, 2], [runId, 2], [archivedId, 2]]));
 });
 
 it.each(["reparented child", "unknown change"] as const)("matches a full Queue rebuild with a %s and off-day peers", async change => {
