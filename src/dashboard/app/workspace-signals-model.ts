@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { preloadable } from "../lib/preloadable.js";
 import type { DashboardClient } from "../client/index.js";
+import { readWithDeadline } from "../client/read-deadline.js";
+import { observeResource } from "../state/async-resource.js";
 import { buildSettingsNav, resolveSettingsSection } from "../surfaces/settings/settings-model.js";
 import { assistantNeeds } from "../surfaces/shell/assistant-launcher-model.js";
 import { preflightAttentionToast } from "./commands/preflight-attention-toast.js";
@@ -32,20 +34,28 @@ export function useDialogPreload(revealed: boolean): void {
   }, [revealed]);
 }
 
-export function useSetupCode(wanted: boolean): "loading" | "ready" | "failed" {
-  const [settled, setSettled] = useState<"ready" | "failed">();
-  useEffect(() => {
-    if (!wanted) return;
-    const fail = (error: unknown): void => {
-      window.reportError(error);
-      setSettled("failed");
-    };
-    const timer = setTimeout(() => fail(new Error(`Setup code did not load within ${STARTUP_READ_DEADLINE_MS} ms`)), STARTUP_READ_DEADLINE_MS);
-    void setupScreen.preload().then(() => setSettled("ready"), fail).finally(() => clearTimeout(timer));
-    return () => clearTimeout(timer);
-  }, [wanted]);
-  if (setupScreen.ready()) return "ready";
-  return settled === "failed" ? "failed" : "loading";
+type SetupCode = "loading" | "ready" | "failed";
+
+const loadSetupCode = () => readWithDeadline(() => setupScreen.preload(), "DASHBOARD_READ_FAILED", STARTUP_READ_DEADLINE_MS);
+const subscribeToNothing = () => () => undefined;
+
+function createSetupCode() {
+  let failed = false;
+  const snapshot = (): SetupCode => {
+    if (setupScreen.ready()) return "ready";
+    return failed ? "failed" : "loading";
+  };
+  const subscribe = (changed: () => void) => observeResource(loadSetupCode, changed, error => {
+    window.reportError(error);
+    failed = true;
+    changed();
+  });
+  return { snapshot, subscribe };
+}
+
+export function useSetupCode(wanted: boolean): SetupCode {
+  const [code] = useState(createSetupCode);
+  return useSyncExternalStore(wanted ? code.subscribe : subscribeToNothing, code.snapshot);
 }
 
 export function usePreflightAttention(client: DashboardClient, toast: ShowToast): void {

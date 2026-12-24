@@ -17,7 +17,7 @@ afterEach(() => {
 });
 
 it.each([
-  ["never arrives", () => new Promise<never>(() => {}), /did not load within/u],
+  ["never arrives", () => new Promise<never>(() => {}), /This could not load/u],
   ["fails to load", () => Promise.reject(new Error("Synthetic code failure")), /Synthetic code failure/u],
 ])("keeps one loader for a sign-in whose setup code %s, then announces the failure with Reload", async (_case, load, cause) => {
   vi.useFakeTimers();
