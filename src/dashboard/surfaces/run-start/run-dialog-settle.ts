@@ -3,12 +3,12 @@ import type { StartPlanRequest } from "../../../models/dashboard/start-plan.js";
 import type { CommandResult } from "../../../rules/commands/commands.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
 import type { DetachedRequest, Planned, RunDialogEffect, RunDialogEvent, RunDialogState, RunDialogStep } from "./run-dialog-model.js";
-import { IDLE, NONE, closeState, cleared, step, withWarning, withoutAnswer } from "./run-dialog-state.js";
+import { IDLE, answered, closeState, cleared, step, withWarning } from "./run-dialog-state.js";
 
 type Submitting = Extract<DetachedRequest, { kind: "submitting" }>;
 type SubmitSettled = Extract<RunDialogEvent, { type: "submit-settled" }>;
 
-export function findOwner(state: RunDialogState, request: number, kinds: readonly DetachedRequest["kind"][]): DetachedRequest | undefined {
+function findOwner(state: RunDialogState, request: number, kinds: readonly DetachedRequest["kind"][]): DetachedRequest | undefined {
   const found = state.activity.kind !== "idle" && state.activity.request === request ? state.activity : state.detached.find(entry => entry.request === request);
   return found !== undefined && kinds.includes(found.kind) ? found : undefined;
 }
@@ -39,7 +39,7 @@ function cleanPlan(plan: StartPlanResponse, request: StartPlanRequest): boolean 
 }
 
 function planShown(state: RunDialogState, planned: Planned, effectsWhenClean: readonly RunDialogEffect[]): RunDialogStep {
-  const base = { ...state, shown: planned, recovery: withoutAnswer(state.recovery) };
+  const base = { ...state, shown: planned };
   const rerun = planned.plan.rerun;
   if (rerun !== undefined && rerun.warnings.length > 0 && rerun.acknowledgment !== rerun.warningDigest && state.source.kind === "rerun" && state.source.load.state === "ready") {
     return step({ ...cleared(base, ["shown"]), source: withWarning(state.source, { workflowId: planned.plan.workflowId, rerun }, planned.for) });
@@ -65,38 +65,33 @@ export function warningsSettled(state: RunDialogState, warning: RerunWarningWire
 
 export function settledFailure(state: RunDialogState, event: Extract<RunDialogEvent, { type: "warnings-failed" | "plan-failed" }>, fingerprint: string): RunDialogStep {
   if (event.type === "plan-failed" && findOwner(state, event.request, ["replanning"]) !== undefined) {
-    return settle(state, [event.request, fingerprint], ["replanning"], released => {
-      const { next, effects } = closeState(released);
-      return step(next, [...effects, { kind: "close-dialog" }, { kind: "refusal-toast" }]);
-    });
+    return settle(state, [event.request, fingerprint], ["replanning"], released => step(closeState(released), [{ kind: "close-dialog" }, { kind: "refusal-toast" }]));
   }
   return settle(state, [event.request, fingerprint], [event.type === "plan-failed" ? "planning" : "checking-warnings"],
     released => step({ ...released, problem: event.message }));
 }
 
-function appliedEffect(request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
+function appliedEffect({ sent }: RunDialogState, request: Submitting, reply: CommandResult | undefined): RunDialogEffect {
   const applied = reply !== undefined && (reply.state === "applied" || reply.state === "already-applied") ? reply : undefined;
   const workerStartup = applied?.workerStartup;
   const runId = applied?.affectedTargets.find(target => target.family === "run")?.runId;
-  return { kind: "applied", workflowId: request.command.target.workflowId, ...(runId === undefined ? {} : { runId }),
-    ...(request.plannedCount === undefined ? {} : { count: request.plannedCount }), ...(workerStartup === undefined ? {} : { workerStartup }) };
+  return { kind: "applied", workflowId: request.command.target.workflowId, count: sent?.find(({ command }) => command.commandId === applied?.commandId)?.items.length ?? request.plannedCount,
+    ...(runId === undefined ? {} : { runId }), ...(workerStartup === undefined ? {} : { workerStartup }) };
 }
 
 function settledSubmit(released: RunDialogState, event: SubmitSettled, request: Submitting): RunDialogStep {
-  const closed = { ...cleared(released, ["shown", "problem", "prepared", "unattended"]), stage: "Input" as const, activity: IDLE, detached: [], recovery: NONE };
+  const closed = closeState(released);
   const { view } = event;
   switch (view.view) {
     case "landed":
-      return step(closed, [{ kind: "dismiss-recovery", command: request.command }, { kind: "feedback" }, appliedEffect(request, event.reply), { kind: "close-dialog" }]);
+      return step(closed, [{ kind: "feedback" }, appliedEffect(released, request, event.reply), { kind: "close-dialog" }]);
     case "rejected": case "conflict":
-      return step(closed, [{ kind: "dismiss-recovery", command: request.command }, { kind: "feedback" }, { kind: "close-dialog" }]);
-    case "confirmation-required": {
-      const { reply } = event;
-      const recovery = released.recovery.state === "retained" && reply !== undefined && reply.state !== "pending"
-        ? { ...released.recovery, answer: { reply, for: request.for } } : released.recovery;
-      return step({ ...released, problem: view.feedback.text, recovery }, [{ kind: "feedback" }]);
-    }
-    case "superseded": case "unknown": case "call-refused": case "not-sent":
+      return step(closed, [{ kind: "feedback" }, { kind: "close-dialog" }]);
+    case "confirmation-required":
+      return step({ ...answered(released, request.command.commandId), problem: view.feedback.text }, [{ kind: "feedback" }]);
+    case "unknown":
+      return step(released);
+    case "superseded": case "call-refused": case "not-sent":
       return step({ ...released, problem: view.feedback.text }, [{ kind: "feedback" }]);
     case "pending": case "bulk":
       throw new Error(`a start command settled as ${view.view}, which a single start never produces`);
@@ -106,15 +101,20 @@ function settledSubmit(released: RunDialogState, event: SubmitSettled, request: 
 export function submitSettled(state: RunDialogState, event: SubmitSettled, fingerprint: string): RunDialogStep {
   const owner = findOwner(state, event.request, ["submitting"]);
   if (owner === undefined || owner.kind !== "submitting") return { refused: "superseded" };
-  const request = owner;
   const { view } = event;
-  const expiryRequest = request.expiryRequest;
-  if (request.for === fingerprint && view.view === "rejected" && view.code === "RUN_START_PLAN_EXPIRED" && expiryRequest !== undefined) {
-    const replanning: DetachedRequest = { kind: "replanning", request: event.request, for: request.for, planRequest: expiryRequest };
-    return step({ ...cleared(replaceOwner(state, owner, replanning), ["shown", "prepared"]), recovery: NONE },
-      [{ kind: "dismiss-recovery", command: request.command }, { kind: "request-plan", request: event.request, planRequest: expiryRequest }]);
+  if (owner.for === fingerprint && view.view === "rejected" && view.code === "RUN_START_PLAN_EXPIRED") {
+    const planRequest = owner.expiryRequest;
+    const replanning: DetachedRequest = { kind: "replanning", request: event.request, for: owner.for, planRequest };
+    return step(answered(replaceOwner(state, owner, replanning), owner.command.commandId), [{ kind: "request-plan", request: event.request, planRequest }]);
   }
-  return settle(state, [event.request, fingerprint], ["submitting"], released => settledSubmit(released, event, request));
+  return settle(state, [event.request, fingerprint], ["submitting"], released => settledSubmit(released, event, owner));
+}
+
+export function submitUnanswered(state: RunDialogState, { request, waiting }: Extract<RunDialogEvent, { type: "submit-unanswered" }>): RunDialogStep {
+  const owner = findOwner(state, request, ["submitting"]);
+  if (owner?.kind !== "submitting" || (owner.unanswered ?? false) === waiting) return { refused: "superseded" };
+  const next = replaceOwner(state, owner, { ...owner, unanswered: waiting });
+  return step(waiting ? cleared(next, ["unattended"]) : next);
 }
 
 export function submitThrew(state: RunDialogState, event: Extract<RunDialogEvent, { type: "submit-threw" }>, fingerprint: string): RunDialogStep {

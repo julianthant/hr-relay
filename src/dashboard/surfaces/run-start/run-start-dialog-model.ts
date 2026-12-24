@@ -68,7 +68,7 @@ export type RunStartDialogProps = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied?: (workflowId: string, count?: number, runId?: string) => void;
+  onApplied?: (workflowId: string, count: number, runId?: string) => void;
   onCloseAutoFocus?: (event: Event) => void;
   rerun?: RunStartRerun | undefined;
 };
@@ -136,5 +136,5 @@ export function useRunStartDialog(props: RunStartDialogProps) {
   const refusable = canRefuseStart(options, explicit, checks, derived);
   autoStart.current = allowed && continuing.current ? submit : refusedStart(refusable && submit !== null, derived, send);
   useEnterToSubmit(lifecycle.drawn, derived.dialogView.onLastStage, submitRef);
-  return { lifecycle, checks, fixCheck, recheck, submit, ...derived };
+  return { lifecycle, fixCheck, recheck, submit, ...derived };
 }
