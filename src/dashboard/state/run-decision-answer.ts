@@ -1,9 +1,8 @@
 import type { RunDecisionWire } from "../../models/dashboard/run-decision.js";
 import type { IdentityGateDetailWire, ParkedWriteDetailWire } from "../../models/dashboard/run-detail.js";
-import type { CommandAction } from "../app/commands/command-dispatch.js";
-import { answeredRow, lookupTyped } from "../surfaces/run-detail/logs/log-decision-model.js";
+import { answeredRow } from "../surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceChoiceId, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
-import { actionOption, chosenAction, composeAnswer, confirmAnswer, decisionEnvelope, prepareCorrection, servedOption, type DecisionAnswerContext, type PickedOption } from "./run-answer-send.js";
+import { actionOption, chosenAction, composeAnswer, confirmAnswer, decisionEnvelope, servedOption, type DecisionAnswerContext, type PickedOption } from "./run-answer-send.js";
 import { dispatchIfDecisionCurrent, dispatchRunCommand } from "./run-command-send.js";
 import { answerFailure } from "./run-failure-answer.js";
 import { gateOpen } from "./run-log-decisions.js";
@@ -66,24 +65,10 @@ function answerIdentityGate(context: DecisionAnswerContext, gate: IdentityGateDe
   const option = actionOption(gate.decision, pick);
   const descriptor = chosenAction(option, gate.actions);
   if (option === undefined || descriptor === undefined) return;
-  const typed = option.input?.kind === "candidate" && pick.answer.typed !== undefined ? lookupTyped(option.input.table, pick.answer.typed) : undefined;
-  if (typed !== undefined) {
-    lookUpTyped(context, gate, descriptor, typed);
-    return;
-  }
-  const optionRef = answeredRow(option, pick.answer)?.id;
-  const envelope = composeAnswer(session, binding, descriptor, { expectedVersion: gate.expectedVersion, gate: facts.gate, gateId: detail.gate.nodeId,
-    ...(optionRef === undefined ? {} : { gateAnswer: { decision: "approved", optionRef } }) });
+  const envelope = composeAnswer(session, binding, descriptor, { expectedVersion: gate.expectedVersion, gate: facts.gate, gateId: detail.gate.nodeId });
   if (envelope === undefined) return;
   if (descriptor.confirm === undefined) dispatchRunCommand(session, envelope);
   else confirmAnswer(context, descriptor, envelope, gate.expectedVersion);
-}
-
-function lookUpTyped(context: DecisionAnswerContext, gate: IdentityGateDetailWire, descriptor: CommandAction, typed: string): void {
-  const { correction } = gate;
-  if (correction === undefined || correction.expectedVersion !== context.session.row.rowRevision || context.confirm === undefined) return;
-  prepareCorrection(context, { ...correction.request, submissions: [{ [correction.inputField]: typed }] }, gate.gateRef, envelope =>
-    confirmAnswer(context, { ...descriptor, label: correction.confirm.confirmLabel, confirm: correction.confirm }, envelope));
 }
 
 export function answerDecision(context: DecisionAnswerContext, id: string, pick: PickedOption): void {

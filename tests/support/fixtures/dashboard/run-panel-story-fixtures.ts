@@ -43,10 +43,10 @@ const LONG_PEOPLE: CandidateTableWire = {
   typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
 };
 
-export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { title: "Which Alex Morgan is this run about?", context: "3 UCPath name matches" }));
 
-export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: { ...LONG_PEOPLE, rows: LONG_PEOPLE.rows.slice(0, 1) } } })],
   { title: "Which Alex Morgan is this run about?", context: "1 UCPath name matches" }));
 
@@ -110,7 +110,6 @@ export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
-  "pick-person": exampleDecision("review-candidates"),
   "pick-row": decision("Pick a row", "review", projectDecision("pick-row", [action("confirm", { input: { kind: "candidate", table: PEOPLE } })],
     { context: "Two rows match Alex Morgan in the work-study sheet." })),
   "review-before-write": decision("Review before writing", "review", projectDecision("review-before-write", [

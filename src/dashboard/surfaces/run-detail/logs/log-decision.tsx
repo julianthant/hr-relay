@@ -76,7 +76,7 @@ function decisionBody(decision: LogDecision, fieldLabel?: string) {
   </>;
 }
 
-const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-person", "pick-row", "workbook-row"]);
+const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-row", "workbook-row"]);
 const cardHead = (decision: LogDecision, served: RunDecisionWire, option: DecisionOptionWire | undefined) =>
   option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
 

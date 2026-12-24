@@ -2,7 +2,7 @@ import type { Locator } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
-const STORIES = ["run-panel/pick/long-values", "run-panel/decision/pick-person"] as const;
+const STORY = "run-panel/pick/long-values";
 
 function readValues(group: Locator) {
   return group.evaluate(element => {
@@ -32,15 +32,15 @@ function readValues(group: Locator) {
   });
 }
 
-for (const viewport of DESKTOP_VIEWPORTS) for (const story of STORIES) {
-  test(`every value of ${story} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
+for (const viewport of DESKTOP_VIEWPORTS) {
+  test(`every value of ${STORY} can be read beside the name at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
-    await mount(story);
+    await mount(STORY);
     const group = page.getByRole("radiogroup", { name: "Search results" });
     await expect(group.getByRole("radio")).toHaveCount(4);
     const { cut, split } = await readValues(group);
     expect(cut, "values that never fit beside the held columns").toEqual([]);
     expect(split, "words broken over two lines").toEqual([]);
-    await saveStateFrame(page, story, viewport.width);
+    await saveStateFrame(page, STORY, viewport.width);
   });
 }

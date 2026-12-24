@@ -224,7 +224,7 @@ for (const destination of ['confirm', 'other-run', 'no-run', 'sample-refused'] a
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
   const sent: DashboardCommandRequest[] = [];
-  const oneClick = IdentityGateDetailWireSchema.parse({ ...FIXTURE_IDENTITY_GATE, approvalShape: 'one-click' });
+  const oneClick = IdentityGateDetailWireSchema.parse(FIXTURE_IDENTITY_GATE);
   const client: DashboardClient = { ...transport,
     runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal), captures: { state: 'absent', reason: 'not-captured' } }),
     runSection: async (runId, section, page) => runId === run.runId && section === 'identity-gate'

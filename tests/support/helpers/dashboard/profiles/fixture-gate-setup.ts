@@ -58,7 +58,7 @@ hdh: false,
     return [
       {
         key: "resolve-gate-approved",
-        label: packet.approvableEids.length === 1 ? "Approve this person" : "Approve the chosen person",
+        label: "Approve this person",
         intent: "primary",
         icon: "resolve",
         placement: ["banner", "footer"],

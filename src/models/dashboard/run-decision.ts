@@ -4,7 +4,7 @@ import { ActionConfirmWireSchema } from "./actions.js";
 import { IdentityApprovalChoiceSchema } from "../workflows/separations/identity-approval-choice.js";
 
 export const RunDecisionTypeSchema = z.enum([
-  "identity-mismatch", "pick-person", "pick-row", "review-before-write",
+  "identity-mismatch", "pick-row", "review-before-write",
   "write-parked", "write-unknown", "read-back-failed", "failed-retryable", "failed-after-write",
   "member-failed", "correct-value", "workbook-row", "sign-in",
   "paused", "stalled", "refused", "cancelling",
@@ -41,7 +41,7 @@ export const CandidateTableWireSchema = z.strictObject({
     rowNumber: z.number().int().positive().optional(),
     cells: z.array(z.strictObject({ columnId: Text, value: z.string(), tone: z.literal("attention").optional() })).min(1),
   })).min(1),
-  typed: z.strictObject({ label: Text, placeholder: Text, pattern: Pattern, lookup: z.literal(true).optional() }).optional(),
+  typed: z.strictObject({ label: Text, placeholder: Text, pattern: Pattern }).optional(),
 }).superRefine((table, context) => {
   const columns = new Set(table.columns.map(({ id }) => id));
   if (columns.size !== table.columns.length) context.addIssue({ code: "custom", path: ["columns"], message: "candidate columns must be unique" });
