@@ -13,9 +13,9 @@ function stepTitle(step: OnboardingStep, keyAdded: boolean): string {
 function duoDescription(port: ServedOnboardingPort, { browser }: DuoWindow): string {
   const keyState = port.onboarding?.methods.key.state;
   if (keyState === "complete") return "Your security key is confirmed";
-  if (keyState === "unknown") return "Relay could not confirm your security key. In Duo, remove any device you do not recognize, then start over.";
+  if (keyState === "unknown") return "In Duo, remove any device you do not recognize, then start over.";
   if (keyState === "pending") return "Finish adding your security key in the setup browser.";
-  if (keyState === "unavailable") return "Relay cannot verify your security key. Open the setup browser.";
+  if (keyState === "unavailable") return "Open the setup browser to check your security key.";
   return browser.status === "error" ? "Could not show the setup browser. Reopen it." : "Add your security key";
 }
 
