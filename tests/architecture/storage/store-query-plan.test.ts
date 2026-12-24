@@ -156,6 +156,8 @@ const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
   [/^SELECT \* FROM run_failures WHERE fingerprint = \? ORDER BY created_at, id$/u, /SEARCH run_failures USING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT count\(\*\) AS count FROM run_failures WHERE fingerprint = \?$/u, /SEARCH run_failures USING COVERING INDEX failures_fingerprint_idx \(fingerprint=\?\)/u],
   [/^SELECT \* FROM ocr_approved_snapshots WHERE run_id=\? ORDER BY created_at,id$/u, /SEARCH ocr_approved_snapshots USING INDEX ocr_approved_run_idx \(run_id=\?\)/u],
+  [/^SELECT \* FROM write_intents WHERE status IN \('attempting', \?\) ORDER BY created_at, id$/u,
+    /SEARCH write_intents USING INDEX write_intents_\w+ \(status=\?\)/u, "bounded: it orders only the unresolved saves, normally none or a few"],
   [/^SELECT 1 FROM commands WHERE family IN \('settings','settings-initialization'\) LIMIT 1$/u, /SEARCH commands USING (?:COVERING )?INDEX commands_\w+ \(family=\?\)/u],
 ];
 
@@ -167,6 +169,7 @@ async function shippedStatements(): Promise<readonly string[]> {
     assert.ok(workflow !== undefined);
     for (const work of [(): unknown => fixture.reader.authority.runs.listPage({ offset: 0, limit: 50 }),
       () => fixture.reader.authority.runs.listPage({ workflow, offset: 0, limit: 50 }),
+      () => fixture.reader.authority.writeIntents.listUnresolved(),
       () => fixture.reader.authority.failures.listByFingerprint("0".repeat(64))]) {
       for (const { sql } of traceSqliteStatements(work).statements) statements.add(normalizeSql(sql));
     }

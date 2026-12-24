@@ -107,9 +107,8 @@ function endedRun(h: World, queued: RunRecord) {
 }
 
 function fenceSave(h: Stored, { envelope }: RunRecord, key: string) {
-  const { intent, attempt } = attemptingIntentFixture(envelope.runId);
-  const owner = { runId: envelope.runId, runAttempt: envelope.attempt };
-  assert.equal(fenceWriteFixture(h.database, { attempt: { ...attempt, ...owner }, intent: { ...intent, ...owner, itemId: envelope.itemId,
+  const { intent, attempt } = attemptingIntentFixture(envelope.runId, { runAttempt: envelope.attempt });
+  assert.equal(fenceWriteFixture(h.database, { attempt, intent: { ...intent, itemId: envelope.itemId,
     idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }).state, "fenced");
   return intent.writeIntentId;
 }
@@ -117,9 +116,10 @@ function fenceSave(h: Stored, { envelope }: RunRecord, key: string) {
 function storeMemberSave(h: Stored, member: RunRecord | undefined, key: string) {
   assert.ok(member);
   const { runId, itemId } = member.envelope;
-  const { intent, attempt } = attemptingIntentFixture(runId);
-  seedCorruptWriteFenceFixture(h.database, { attempt, intent: { ...intent, itemId, idempotencyKey: key,
-    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }, DatabaseSync);
+  const { intent, attempt } = attemptingIntentFixture(runId, { intentId: randomUUID() });
+  const writeAttemptId = randomUUID();
+  seedCorruptWriteFenceFixture(h.database, { attempt: { ...attempt, writeAttemptId }, intent: { ...intent, itemId, currentAttemptId: writeAttemptId,
+    idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }, DatabaseSync);
   return intent.writeIntentId;
 }
 
@@ -131,12 +131,18 @@ function parkSave(h: Stored, run: RunRecord, key: string) {
 }
 
 function countedReads({ database: { authority } }: Stored) {
-  const reads = { runs: 0, deletedRuns: 0, unresolved: 0 };
+  const reads = { runs: 0, items: 0, deletedRuns: 0, unresolved: 0 };
   const repositories: EarlierSaveRepositories = {
-    runs: { get: runId => {
-      reads.runs += 1;
-      return authority.runs.get(runId);
-    } },
+    runs: {
+      get: runId => {
+        reads.runs += 1;
+        return authority.runs.get(runId);
+      },
+      listByItem: item => {
+        reads.items += 1;
+        return authority.runs.listByItem(item);
+      },
+    },
     deletedRuns: { get: runId => {
       reads.deletedRuns += 1;
       return authority.deletedRuns.get(runId);
@@ -239,7 +245,7 @@ it("allows a different save only after the operator answers the earlier attempt"
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });
 
-it("stops a new batch member after reading a source batch of 100 stored members only three times", async () => {
+it("stops a new batch member with the same few reads for a source batch of 100 stored members", async () => {
   const h = await harness();
   const sourceBatch = storedBatch(h, queuedRun());
   const members = Array.from({ length: 100 }, () => memberOf(sourceBatch, queuedRun()));
@@ -247,13 +253,29 @@ it("stops a new batch member after reading a source batch of 100 stored members 
   assert.equal(h.database.authority.runs.listChildren(sourceBatch.envelope.runId).length, 100);
   const nextBatch = storedBatch(h, rerun(sourceBatch));
   const own = memberOf(nextBatch, queuedRun());
-  assert.equal(checkEarlierSaves(h.database.authority, own).state, "clear");
+  const settled = countedReads(h);
+  assert.equal(checkEarlierSaves(settled.repositories, own).state, "clear");
+  assert.deepEqual(settled.reads, { runs: 2, items: 0, deletedRuns: 0, unresolved: 1 });
   const id = storeMemberSave(h, members.at(-1), "original-member-save");
   const { reads, repositories } = countedReads(h);
   const check = checkEarlierSaves(repositories, own);
   assert.ok(check.state === "unresolved");
   assert.equal(check.save.writeIntentId, id);
-  assert.deepEqual(reads, { runs: 3, deletedRuns: 0, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 3, items: 4, deletedRuns: 0, unresolved: 1 });
+});
+
+it("reads each run and item once while it compares ten unresolved saves of one batch", async () => {
+  const h = await harness();
+  const batch = storedBatch(h, queuedRun());
+  const members = Array.from({ length: 10 }, () => memberOf(batch, queuedRun()));
+  for (const [index, member] of members.entries()) {
+    assert.equal(h.database.authority.runs.enqueue(member).state, "inserted");
+    storeMemberSave(h, member, `member-save-${String(index)}`);
+  }
+  assert.equal(h.database.authority.writeIntents.listUnresolved().length, 10);
+  const { reads, repositories } = countedReads(h);
+  assert.equal(checkEarlierSaves(repositories, queuedRun()).state, "clear");
+  assert.deepEqual(reads, { runs: 11, items: 12, deletedRuns: 0, unresolved: 1 });
 });
 
 it("stops the new batch member before staging", async () => {
@@ -296,6 +318,95 @@ it("stops a changed-item Rerun of an ordinary run whose item has an unclear save
   const ordinary = endedRun(h, queuedRun(first.run.envelope.itemId, 2));
   const { run, claim } = claimRunning(h.database, h.clock, rerun(ordinary));
   assert.notEqual(run.envelope.itemId, first.run.envelope.itemId);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
+function endedRerun(h: World, source: RunRecord) {
+  return endedRun(h, rerun(source));
+}
+
+function endedRestart(h: World, source: RunRecord) {
+  return endedRun(h, queuedRun(source.envelope.itemId, 2));
+}
+
+function parkedRestart(h: World, source: RunRecord) {
+  const { run } = claimRunning(h.database, h.clock, queuedRun(source.envelope.itemId, 2));
+  return parkSave(h, run, "corrected-date");
+}
+
+function retryOf({ envelope }: RunRecord) {
+  const queued = queuedRun(envelope.itemId, envelope.attempt + 1);
+  return RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, retryOf: envelope.runId } });
+}
+
+function deleteRun(h: World, { envelope, version }: RunRecord) {
+  return testRunService(h.database, h.clock).delete({ runId: envelope.runId, commandId: randomUUID(), expectedVersion: version });
+}
+
+it.each([
+  { start: "Retry", link: "one Rerun", next: retryOf, between: endedRerun },
+  { start: "Rerun with a new date", link: "one Rerun", next: rerun, between: endedRerun },
+  { start: "Rerun with a new date", link: "two Reruns joined by an ordinary run", next: rerun,
+    between: (h: World, source: RunRecord) => endedRerun(h, endedRestart(h, endedRerun(h, source))) },
+])("stops a $start of the first run while an ordinary Start of the corrected item has an unclear save, linked by $link", async ({ next, between }) => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const corrected = between(h, first);
+  const id = parkedRestart(h, corrected);
+  const { run, claim } = claimRunning(h.database, h.clock, next(first));
+  assert.notEqual(run.envelope.itemId, corrected.envelope.itemId);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
+it("stops an ordinary Start of a corrected item whose stopped Rerun came from the run with the unclear save", async () => {
+  const h = await harness();
+  const first = claimRunning(h.database, h.clock, queuedRun());
+  const id = parkSave(h, first.run, "first-date");
+  const corrected = endedRun(h, rerun(first.run));
+  const { run, claim } = claimRunning(h.database, h.clock, queuedRun(corrected.envelope.itemId, 2));
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+  assert.equal(checkEarlierSaves(h.database.authority, rerun(run)).state, "unresolved");
+});
+
+it("does not stop a person whose earlier run only shared a batch and document with an unclear save", async () => {
+  const h = await harness();
+  const batch = storedBatch(h, queuedRun());
+  const saved = memberOf(batch, queuedRun());
+  const other = memberOf(batch, queuedRun());
+  for (const member of [saved, other]) assert.equal(h.database.authority.runs.enqueue(member).state, "inserted");
+  storeMemberSave(h, saved, "another-person");
+  assert.equal(checkEarlierSaves(h.database.authority, queuedRun(other.envelope.itemId, 2)).state, "clear");
+  assert.equal(checkEarlierSaves(h.database.authority, queuedRun(saved.envelope.itemId, 2)).state, "unresolved");
+});
+
+it("refuses to delete a run that links an unclear save to an earlier run", async () => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const middle = endedRerun(h, first);
+  const unrelated = endedRun(h, queuedRun());
+  const { run } = claimRunning(h.database, h.clock, rerun(middle));
+  parkSave(h, run, "corrected-date");
+  for (const linked of [middle, first]) {
+    assert.deepEqual(deleteRun(h, linked), { state: "refused", refusal: { reason: "unresolved-write" } });
+    assert.equal(h.database.authority.runs.get(linked.envelope.runId)?.version, linked.version);
+  }
+  assert.equal(deleteRun(h, unrelated).state, "deleted");
+});
+
+it("keeps the link through a source that was deleted before the save started", async () => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const middle = endedRerun(h, first);
+  assert.equal(deleteRun(h, first).state, "deleted");
+  const id = parkedRestart(h, middle);
+  assert.deepEqual(deleteRun(h, middle), { state: "refused", refusal: { reason: "unresolved-write" } });
+  const { run, claim } = claimRunning(h.database, h.clock, queuedRun(first.envelope.itemId, 2));
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
   assert.deepEqual(h.world.events, []);
