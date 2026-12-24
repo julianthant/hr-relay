@@ -100,13 +100,13 @@ it("retains two distinct snapshots per run and expires only the oldest cursor", 
 });
 
 it("validates each protected panel observation once and masks its value and display field", async () => {
-  const f = await observedRun(["90123456", "retired"]);
-  const run = { ...f.run, input: { ...f.run.input, parsed: { ...f.run.input.parsed, value: { emplId: "90123456" }, protectedBindings: [
+  const f = await observedRun(["10800000", "retired"]);
+  const run = { ...f.run, input: { ...f.run.input, parsed: { ...f.run.input.parsed, value: { emplId: "10800000" }, protectedBindings: [
     { kind: "test-data-local" as const, inputPath: "emplId", name: "personLookupCanaryEid" as const, sourceId: uuidOf(99) },
   ] } } };
   const validated = vi.spyOn(ObservedLogRowWireSchema._zod, "run");
   const { payload } = buildRunLogsWhole(f.depsWith("Check status"), run.envelope.runId, undefined, run);
-  assert.doesNotMatch(JSON.stringify(payload), /90123456|undeclared value/u);
+  assert.doesNotMatch(JSON.stringify(payload), /10800000|undeclared value/u);
   assert.deepEqual(payload.rows?.map(row => row.kind === "observed" && row.displayFields?.[0]), [
     { direction: "read", label: "Status", value: "Redacted" },
     { direction: "read", label: "Status", value: "retired" },
