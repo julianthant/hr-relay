@@ -86,7 +86,8 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
       const launch = () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef, undefined, inOneClick);
       return createElement("main", { id: "launch-main", tabIndex: -1 },
         createElement("button", { onClick: launch }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
-        bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
+        bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, children: createElement(RunLaunchHost, {
+          controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
           onOpenIntake: () => { throw new Error("unexpected intake"); } }) }) : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
           panelWorkflowId: h.descriptor.id, actorId,
           onOpenIntake: () => { throw new Error("unexpected intake"); } }));

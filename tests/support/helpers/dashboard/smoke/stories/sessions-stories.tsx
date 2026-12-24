@@ -51,7 +51,8 @@ const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast
   render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
 const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, named = false }: { open?: boolean; count?: number; play?: Story["play"]; named?: boolean } = {}): Story => {
   const base = bar(title, data, { open });
-  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame><RaiseToast count={count} named={named} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
+  return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame>
+    <RaiseToast count={count} named={named} /><SessionsView data={data} open={open} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> };
 };
 const ready = (...workers: readonly SessionWorker[]): SessionsViewState => ({ state: "ready", workers });
 
@@ -132,7 +133,8 @@ const TOAST = {
   "one-row": withToast("A result toast over one idle card", ready(QUIET_IDLE[0])),
   several: withToast("A result toast over several cards", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   stack: withToast("Three toasts stacked at rest over the open panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600) }),
-  "stack-named": withToast("Three toasts with a long, a short and a long file name, stacked over the open panel", ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), named: true }),
+  "stack-named": withToast("Three toasts with a long, a short and a long file name, stacked over the open panel",
+    ready(SESSION_WORKER_BY_STATE.failed, SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: page => page.waitForTimeout(600), named: true }),
   "stack-hover": withToast("Three toasts expanded on hover, clear of the panel", ready(SESSION_WORKER_BY_STATE.running, ...QUIET_IDLE), { open: true, count: 3, play: async page => { await page.locator('[data-slot="toast"]').first().hover(); await page.waitForTimeout(600); } }),
   "error-stack": errorStack("dark"),
   "error-stack-light": errorStack("light"),

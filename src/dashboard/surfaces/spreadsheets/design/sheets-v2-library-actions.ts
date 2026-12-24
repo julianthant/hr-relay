@@ -23,7 +23,9 @@ function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: 
   return false;
 }
 
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: SheetNavigation & { pending: readonly string[] }, sheetToasts: SheetToasts) {
+type LibraryNavigation = SheetNavigation & { pending: readonly string[] };
+
+export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: LibraryNavigation, sheetToasts: SheetToasts) {
   const [unclearIds, setUnclearIds] = useState<ReadonlySet<string>>(new Set());
   const toasts = { ...sheetToasts, unclear: (id: string, known: boolean) => setUnclearIds(held => new Set([...held].filter(item => item !== id).concat(known ? [] : [id]))) };
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();

@@ -16,7 +16,8 @@ describe("toast sentences", () => {
   });
 
   it("reports a long sentence, a full stop and a second sentence", () => {
-    const planted = 'toast({ tone: "danger", title: ok ? "This sentence is much too long to fit on one toast line" : `Could not sync ${name}.` }); <Notice tone="warning" title="Failed. Try again" />;';
+    const planted = 'toast({ tone: "danger", title: ok ? "This sentence is much too long to fit on one toast line" : `Could not sync ${name}.` });'
+      + '<Notice tone="warning" title="Failed. Try again" />;';
     const problems = toastSentencesIn("planted.tsx", planted).flatMap(sentence => toastSentenceProblems(sentence, TOAST_SENTENCE_MAX));
     assert.deepEqual(problems.map(problem => problem.split(":")[2]?.trim().split(",")[0]), ["55 characters", "ends with a full stop", "holds more than one sentence"]);
   });
