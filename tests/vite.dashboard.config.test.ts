@@ -1,4 +1,8 @@
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { build, type Rolldown } from "vite";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
 import { DASHBOARD_BUILD_STAMP_META, DashboardBuildStampSchema } from "../src/models/dashboard/environment.js";
@@ -98,15 +102,11 @@ describe("the dashboard dev server's launch-owner middleware", () => {
 
     assert.equal(nexts, 0);
     assert.equal(response.statusCode, 404);
-    // An empty body, and no headers: a dev server somebody started by hand
-    // publishes NOTHING an occupant check could read as ownership.
     assert.deepEqual(response.ended, [""]);
     assert.equal(response.headers.size, 0);
   });
 
   it("refuses to load at all when the environment carries a malformed nonce", async () => {
-    // The nonce is parsed at module load, so a truncated or non-hex value fails
-    // the config itself rather than becoming a value this path would publish.
     await assert.rejects(
       loadOwnerMiddleware({ [DASHBOARD_LAUNCH_NONCE_ENV]: "not-a-nonce" }),
       { name: "ZodError" },
@@ -189,5 +189,59 @@ describe("the dashboard build stamp", () => {
     const stamp = DashboardBuildStampSchema.parse(JSON.parse(tag.attrs.content));
     assert.equal(stamp.branch, "origin/review");
     assert.match(stamp.commit ?? "", /^[0-9a-f]{7,40}$/u);
+  });
+});
+
+const MODEL_SOURCE = `
+import { seal } from "../lib/seal.js";
+export const USED = seal({ label: "read by the page" });
+export const UNUSED = seal({ label: "never read by the page" });
+seal({ label: "standalone statement" });
+export function admit(total: number): number {
+  seal({ label: "check inside a function" });
+  return total;
+}
+`;
+
+const LIBRARY_SOURCE = `
+export const LIBRARY = seal({ label: "outside the models" });
+export function seal<Value>(value: Value): Value {
+  Reflect.set(globalThis, "sealed", value);
+  return value;
+}
+`;
+
+const PAGE_SOURCE = `
+import { USED, admit } from "./models/totals.js";
+document.title = USED.label + admit(1);
+`;
+
+async function builtPage(root: string): Promise<string> {
+  const plugin = dashboardConfig.plugins?.find(candidate => candidate !== null && typeof candidate === "object" && "name" in candidate
+    && candidate.name === "hrauto-dashboard-drop-unused-model-constants");
+  assert(plugin, "the dashboard build does not drop unused model constants");
+  await mkdir(join(root, "src/models"), { recursive: true });
+  await mkdir(join(root, "src/lib"));
+  await writeFile(join(root, "src/models/totals.ts"), MODEL_SOURCE);
+  await writeFile(join(root, "src/lib/seal.ts"), LIBRARY_SOURCE);
+  await writeFile(join(root, "src/page.ts"), PAGE_SOURCE);
+  const result = await build({
+    root, configFile: false, envDir: false, logLevel: "silent", plugins: [plugin],
+    build: { write: false, rolldownOptions: { input: join(root, "src/page.ts") } },
+  }) as Rolldown.RolldownOutput;
+  return result.output.map(file => file.type === "chunk" ? file.code : "").join("\n");
+}
+
+describe("the dashboard build's unused model constants", () => {
+  it("leaves out only the top-level model constants the page never reads", async () => {
+    const root = await mkdtemp(join(tmpdir(), "dashboard-unused-models-"));
+    try {
+      const script = await builtPage(root);
+      const kept = ["read by the page", "never read by the page", "standalone statement", "check inside a function", "outside the models"]
+        .filter(label => script.includes(`\`${label}\``) || script.includes(`"${label}"`));
+      assert.deepEqual(kept, ["read by the page", "standalone statement", "check inside a function", "outside the models"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });
