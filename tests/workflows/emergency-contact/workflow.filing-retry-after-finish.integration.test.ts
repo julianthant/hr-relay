@@ -313,7 +313,7 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(f.filing.imports(), 0);
   });
 
-  it("holds an UNKNOWN Import on the scoped attempt and refuses a second Retry or Stop", async () => {
+  it("holds an UNKNOWN Import on the scoped attempt, refuses a second Retry, and keeps the question after Cancel", async () => {
     const { root, member, filing } = stoppedAncestors();
     const before = ancestorEvidence([root, member]);
     assert.equal(f.canonical.kernel.execute(command(filing)).state, "applied");
@@ -322,9 +322,31 @@ describe("Stop while a joined filing is held", () => {
     const current = f.current(stepped.run.envelope.runId);
     assert.equal(current.lifecycle.state, "parked-write");
     assert.equal(current.envelope.retryOf, filing.envelope.runId);
+    assert.equal(current.envelope.workflow, "onbase");
+    const intents = f.database.authority.writeIntents.listByRun(current.envelope.runId);
+    assert.equal(intents.length, 1);
+    assert.equal(intents[0]?.runId, current.envelope.runId);
+    assert.equal(intents[0]?.status, "parked");
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId).filter(intent => intent.status === "parked"), []);
+    assert.deepEqual(f.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.equal(available(current), false);
     assert.equal(f.canonical.kernel.execute(command(current)).state, "rejected");
-    assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "rejected");
+    assert.equal(f.canonical.kernel.execute({ ...command(current), type: "cancel" }).state, "applied");
+    const cancelled = f.current(current.envelope.runId);
+    assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+    assert.equal(f.filing.imports(), 1);
+    assert.equal(ancestorEvidence([root, member]), before);
+    const original = intents[0];
+    assert.ok(original);
+    assert.deepEqual(f.database.authority.writeIntents.get(original.writeIntentId), original);
+    await f.raw.step(f.parentRun, signal()).catch(() => undefined);
+    assert.equal(f.filing.imports(), 1);
+    const parked = f.database.authority.writeIntents.get(original.writeIntentId);
+    assert.ok(parked?.status === "parked");
+    assert.equal(f.canonical.kernel.execute({ commandId: randomUUID(), family: "run", source: "run-detail", type: "resolve-write-absent",
+      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), payload: { occurrenceKeyDigest: parked.idempotencyKeyDigest },
+      target: { runId: cancelled.envelope.runId, expectedVersion: cancelled.version, writeIntentId: parked.writeIntentId,
+        writeAttemptId: parked.currentAttemptId, intentGeneration: parked.generation, bindingProofDigest: parked.bindingProofDigest } }).state, "applied");
     assert.equal(f.filing.imports(), 1);
     assert.equal(ancestorEvidence([root, member]), before);
   });

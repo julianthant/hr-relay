@@ -1,0 +1,150 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, it } from "vitest";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
+import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
+import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
+import { childWriteRecoveryFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
+import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
+import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { childWriteRecoveryRoot as root } from "../../../support/fixtures/child-execution-write-workflow.js";
+
+const profiles = createProfileFixtureSet();
+afterAll(() => profiles.close());
+const world = createRunExecutorTestWorld(profiles.create);
+afterEach(world.cleanup);
+
+function childLogs(f: Awaited<ReturnType<typeof childWriteRecoveryFixture>>, runId: string) {
+  const reader = createTrustRunReader(f.database, f.clock);
+  const descriptors = {
+    resolve: (workflowId: string) => {
+      if (workflowId === writeFixtureDescriptor.id) return writeFixtureDescriptor;
+      if (workflowId === root.descriptor.id) return root.descriptor;
+      return undefined;
+    },
+  };
+  const projection = createOperatorProjection({
+    database: f.database, stateRoot: f.profile.stateRoot, clock: f.clock, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.database.authority),
+    descriptors, reader,
+  });
+  const deps: RunDetailQueryDeps = {
+    runReader: reader,
+    timeline: f.database.authority.timelineEvents,
+    stateRoot: f.profile.stateRoot,
+    projection,
+    authority: {
+      getRun: id => f.database.authority.runs.get(id),
+      getWriteIntent: id => f.database.authority.writeIntents.get(id),
+      latestCheckpoint: () => undefined,
+      listCheckpoints: () => [],
+      listGateResults: () => [],
+    },
+    descriptors,
+    canonical: { reader, database: f.database, descriptors },
+  };
+  return buildGateParkSection(deps, runId, "parked-write");
+}
+
+it("retains an UNKNOWN child write as parked without retry, parent settlement or redispatch", async () => {
+  const f = await childWriteRecoveryFixture(world);
+  f.driver.probeResults.push(absentProbeEvidence(f.clock.now().toISOString()));
+  f.driver.commitThrows = new Error("synthetic commit failed after the actual write fence");
+  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
+  const child = await f.execution.step(f.run, world.SIGNAL);
+  assert.equal(child.outcome.state, "parked-write");
+  const parked = f.database.authority.runs.get(child.run.envelope.runId);
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  assert.ok(intent);
+  assert.equal(intent.status, "parked");
+  assert.equal(intent.runId, parked.envelope.runId);
+  assert.equal(f.database.authority.runs.get(f.run.envelope.runId)?.lifecycle.state, "queued");
+  assert.equal(f.database.authority.runResults.get(parked.envelope.runId), undefined);
+  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 0);
+  const parent = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(parent);
+  for (const type of ["retry", "cancel"] as const) {
+    const result = f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard",
+      requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+      target: { runId: parent.envelope.runId, expectedVersion: parent.version } });
+    assert.equal(result.state, "rejected");
+    assert.ok(result.state === "rejected");
+    assert.equal(result.code, "invalid-state");
+  }
+  const retryChild = f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "retry", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId: parked.envelope.runId, expectedVersion: parked.version } });
+  assert.equal(retryChild.state, "rejected");
+  assert.ok(retryChild.state === "rejected");
+  assert.equal(retryChild.code, "invalid-state");
+  const owner = testWorkerLifetime(f.database, f.run.envelope.workflow, 1);
+  const active = f.database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const beforeClaim = f.database.getMeta().authorityGeneration;
+  const next = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId: owner.workerId,
+    runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision,
+      settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } });
+  assert.deepEqual(next, { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.equal(f.database.getMeta().authorityGeneration, beforeClaim);
+  assert.equal(f.database.authority.dependencies.listByParentRun(f.run.envelope.runId).length, 1);
+  assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId).length, 1);
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.version, intent.version);
+  assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
+  const live = f.database.authority.runs.get(parked.envelope.runId);
+  assert.ok(live);
+  const cancelledResult = f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(),
+    target: { runId: live.envelope.runId, expectedVersion: live.version } });
+  assert.equal(cancelledResult.state, "applied");
+  const cancelled = f.database.authority.runs.get(parked.envelope.runId);
+  assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  const section = childLogs(f, cancelled.envelope.runId);
+  assert.ok(section.section === "parked-write");
+  assert.ok(section.payload.actions.some(action => action.kind === "command" && action.command === "resolve-write-absent"));
+  assert.ok(section.payload.decision?.options.some(option => option.id === "not-saved"));
+  assert.ok(section.payload.decision?.options.some(option => option.id === "saved"));
+  await f.execution.step(f.run, world.SIGNAL).catch(() => undefined);
+  const after = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(after);
+  assert.equal(after.lifecycle.state === "terminal" && after.lifecycle.outcome === "done", false);
+  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
+  assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId).length, 1);
+  assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId)[0]?.envelope.runId, parked.envelope.runId);
+  assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
+  assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 0);
+  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  const dependencies = f.database.authority.dependencies.listByParentRun(f.run.envelope.runId);
+  const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId);
+  const generation = f.database.getMeta().authorityGeneration;
+  stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
+  stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
+  assert.equal(f.database.getMeta().authorityGeneration, generation);
+  f.closeDatabase();
+  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, { clock: f.clock });
+  try {
+    assert.equal(reopened.getMeta().authorityGeneration, generation);
+    assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(reopened.authority.dependencies.listByParentRun(f.run.envelope.runId), dependencies);
+    assert.deepEqual(reopened.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId), invocations);
+    assert.deepEqual(reopened.authority.runs.get(cancelled.envelope.runId), cancelled);
+    assert.equal(reopened.authority.runs.listChildren(f.run.envelope.runId).length, 1);
+    assert.equal(reopened.authority.runResults.get(f.run.envelope.runId), undefined);
+    assert.equal(reopened.authority.runResults.get(cancelled.envelope.runId), undefined);
+    const parent = reopened.authority.runs.get(f.run.envelope.runId);
+    assert.ok(parent);
+    assert.equal(parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done", false);
+  } finally {
+    reopened.close();
+  }
+});
