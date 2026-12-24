@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { RunLogSearchResponse } from "../../../../models/dashboard/run-detail.js";
 import { matchRanges, type LogStep } from "./log-feed-model.js";
 
@@ -24,15 +24,18 @@ function searchLog(root: HTMLElement | null, needle: string, served: ServedSearc
     const id = range.startContainer.parentElement?.closest<HTMLElement>("[data-log-note-message]")?.dataset.logNoteMessage;
     return id === undefined || !indexed.has(id) || matched.has(id);
   });
-  const stepIds = new Set([...headings].filter(([, heading]) => {
-    const section = heading.closest("section");
-    return visible.some(range => section?.contains(range.startContainer));
-  }).map(([stepId]) => stepId));
+  const sections = new Set(visible.map(range => range.startContainer.parentElement?.closest("section")));
+  const stepIds = new Set([...headings].filter(([, heading]) => sections.has(heading.closest("section"))).map(([stepId]) => stepId));
   return visible.length ? { ranges: visible, stepIds } : NOTHING_FOUND;
 }
 
+const indexedNotes = (steps: readonly LogStep[]): string => steps.flatMap(step => step.entries.flatMap(entry =>
+  entry.kind === "note" && entry.indexedMessage ? [entry.id] : [])).join();
+
 function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes: SearchLogNotes | undefined) {
   const [servedSearch, setServedSearch] = useState<ServedSearch>();
+  const searched = needle !== "";
+  const noteIds = useMemo(() => searched ? indexedNotes(steps) : "", [searched, steps]);
   useEffect(() => {
     if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined) return;
     const controller = new AbortController();
@@ -42,7 +45,7 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
       if (!controller.signal.aborted) setServedSearch({ query: needle });
     });
     return () => controller.abort();
-  }, [needle, searchNotes, steps]);
+  }, [needle, searchNotes, noteIds]);
   return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
 }
 
