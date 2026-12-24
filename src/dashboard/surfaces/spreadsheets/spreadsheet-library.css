@@ -13,6 +13,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .ds-table-scroll.records-frame:not([tabindex]) .ds-table-held::after { content: none; }
 .records-frame .records-person[data-several] + .ds-table-mark { background-position: 100% 100%; background-size: calc(100% - 8px) 1px; }
 .records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child { background-size: 100% 1px; }
+.records-frame tbody tr:last-child:not(:first-child, :hover) > .ds-table-cell:first-child { border-radius: 0; }
 .records-frame .records-person { font-weight: 500; }
 .records-frame .records-person[data-group] { cursor: default; }
 .records-frame .records-person > span { position: sticky; top: calc(var(--table-top) + 47px); display: block; }
@@ -20,5 +21,6 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .records-frame tbody button { scroll-margin-top: 47px; }
 
 .sv2-row button[aria-pressed=false] { opacity:0; }
+.sv2-row:is(:hover, :focus-within) { --ds-recess-bg:var(--ui-selected); }
 .sv2-row:is(:hover, :focus-within) button[aria-pressed=false] { opacity:1; }
 @media (hover:none) { .sv2-row button[aria-pressed=false] { opacity:1; } }
