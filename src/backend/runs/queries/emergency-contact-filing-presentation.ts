@@ -12,6 +12,7 @@ import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-l
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
+import { earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 
@@ -124,6 +125,6 @@ export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run
     const filingAttempts = readFilingAttempts(repositories, run);
     const retryAvailable = ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
       || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
-    return { filingAttempts, retryAvailable };
+    return { filingAttempts, retryAvailable: retryAvailable && !earlierSaveBlocksRetry(memberEarlierSave(canonical, run)) };
   });
 }

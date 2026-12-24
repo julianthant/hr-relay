@@ -8,6 +8,7 @@ import { isDirectExecution } from "./scope-files.js";
 const shardSeconds = 300;
 const shardLimit = 2;
 const landingLimit = 6;
+const landingJobSeconds = 1800;
 const durationsSchema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
 const globalInputs = [
   "vitest.config.ts",
@@ -118,12 +119,13 @@ function packInOrder(files: readonly string[], weight: (file: string) => number)
   return shards;
 }
 
-function packCoder(files: readonly string[], weight: (file: string) => number, limit: number, distances: ReadonlyMap<string, number>) {
+function packByDistance(files: readonly string[], weight: (file: string) => number, limit: number, distances: ReadonlyMap<string, number>) {
+  const budget = limit === landingLimit ? landingJobSeconds : shardSeconds;
   const bins = Array.from({ length: limit }, () => ({ files: [] as string[], load: 0 }));
   const pastCap: string[] = [];
   for (const file of files) {
     const seconds = weight(file);
-    let bin = bins.find(candidate => candidate.load + seconds <= shardSeconds);
+    let bin = bins.find(candidate => candidate.load + seconds <= budget);
     if (!bin && distances.get(file) === 0) {
       bin = bins.reduce((lightest, candidate) => candidate.load < lightest.load ? candidate : lightest);
     }
@@ -161,14 +163,18 @@ function pack(files: readonly string[], durations: Readonly<Record<string, numbe
     : Object.values(durations);
   const measured = samples.filter(seconds => seconds > 0).sort((a, b) => a - b);
   const middle = (measured.length - 1) / 2;
-  const fallback = ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
+  const fallback = landing && measured.length > 0
+    ? measured.reduce((sum, seconds) => sum + seconds, 0) / measured.length
+    : ((measured[Math.floor(middle)] ?? 1) + (measured[Math.ceil(middle)] ?? 1)) / 2;
   const weight = (file: string) => Math.max(0.1, durations[file] ?? fallback);
-  if (limit <= shardLimit) return packCoder(files, weight, limit, distances);
-  const shards = packInOrder(files, weight);
-  if (landing && shards.length > 0) {
-    const shardCount = Math.min(limit, shards.length);
-    return { shards: spreadLanding(files, shardCount, weight, durations), shardCount, pastCap: [] };
+  if (limit <= shardLimit) return packByDistance(files, weight, limit, distances);
+  if (landing) {
+    const { shards, pastCap } = packByDistance(files, weight, limit, distances);
+    const selected = shards.flat();
+    const shardCount = Math.min(limit, packInOrder(selected, weight).length);
+    return { shards: shardCount ? spreadLanding(selected, shardCount, weight, durations) : [], shardCount, pastCap };
   }
+  const shards = packInOrder(files, weight);
   return { shards: shards.slice(0, limit), shardCount: shards.length, pastCap: shards.slice(limit).flat() };
 }
 

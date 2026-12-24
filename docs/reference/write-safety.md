@@ -512,6 +512,9 @@ blocks the resume. The worker runs the read again for later steps, even within i
 freshness limit. A stale checkpoint still blocks a dependent submission.
 After a Saved answer or Check again, a stale checkpoint blocks a later save only through a path
 that has no write retained by the recheck. Reads used only by those writes do not block it.
+Once the check confirms the save, the worker repeats each expired read that a later save needs, before any later step starts.
+The new result must match the one the save was filed with, apart from when it was read. If it differs or the
+read fails, the run fails and no later save starts. The confirmed save stays committed and is not sent again.
 Later steps keep their usual admission checks.
 
 Mark as failed sends `fail-read-back` for any waiting save. The operator is its only source. The command
