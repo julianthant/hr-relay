@@ -58,3 +58,17 @@ it("leaves a repeat that arrived after the list was drawn unread when its folded
   assert.deepEqual(h.commands.map(command => "notificationId" in command.target ? command.target.notificationId : ""), [id]);
   assert.equal(firstItem(h.value).read, false);
 });
+
+it("keeps the rows for one failed read, then shows only the message until a read works", async () => {
+  const h = await harness();
+  await h.failList();
+  assert.equal(firstItem(h.value).id, id);
+  assert.equal(h.value.canAct(id), false);
+  await h.failList();
+  assert.equal(h.value.state.state, "unavailable");
+  assert.equal(h.value.notice, "", "the panel's own message is the only one");
+  h.setRows([row("verified-done")]);
+  await h.render();
+  assert.equal(firstItem(h.value).title, "Run completed");
+  assert.equal(h.value.canAct(id), true);
+});

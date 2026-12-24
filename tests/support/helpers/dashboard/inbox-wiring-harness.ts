@@ -197,6 +197,7 @@ function controls(server: FixtureServer, feed: DayFeed, store: RowStoreWriter, m
   });
   return { client: mounted.client, binding: mounted.binding, requests: server.requests, commands: server.commands, get listeners() { return publishers(); }, render: mounted.render, status: mounted.status,
     get refreshes() { return feed.refreshes; }, get value() { assert(mounted.sink.value); return mounted.sink.value; }, feedbacks: mounted.feedbacks,
+    failList: () => act(async () => { store.apply([{ model: "notification-list", key: ActorIdSchema.parse("local-operator"), value: { state: "unavailable", error: ERROR } }]); }),
     setRows: (next: readonly NotificationWire[]) => { server.rows = next; feed.served = next; },
     serveDay: (next: readonly NotificationWire[]) => { feed.served = next; }, lose: () => { server.lose = true; }, refuseTarget: () => { server.refuseTarget = true; },
     connect: (next: SubscriptionState["state"]) => { feed.connection = { state: next }; }, reload: (next: boolean) => { feed.reloading = next; },
