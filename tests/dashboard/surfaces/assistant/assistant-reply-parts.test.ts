@@ -60,19 +60,19 @@ const separation = ({ label = "Start Separations", dryRun, effect }: { label?: s
 };
 
 it.each([
-  { name: "a real run", card: { dryRun: false, effect: "Runs for real and saves." }, title: "Start Separations for 1 request?", ask: "Reply yes to file it, or tell me what to change." },
+  { name: "a real run", card: { dryRun: false, effect: "Runs for real and saves." },
+    title: "Start Separations for 1 request with the browser hidden and screenshots on?", rest: "Saves. Reply yes to file it." },
   { name: "a dry run", card: { dryRun: true, effect: "Stops before the commit: Clear Pending Terminations." },
-    title: "Start a dry run of Separations for 1 request? Saves nothing.", ask: "Reply yes to start this dry run, or tell me what to change." },
+    title: "Start a dry run of Separations for 1 request with the browser hidden and screenshots on?", rest: "Saves nothing. Reply yes to start." },
   { name: "a lookup", card: { label: "Start Person Lookup", dryRun: false, effect: "Reads data and saves nothing." },
-    title: "Start Person Lookup for 1 request?", ask: "Reply yes to start this lookup, or tell me what to change." },
-])("asks for $name in one sentence, one table and one line, without a button", async ({ card, title, ask }) => {
+    title: "Start Person Lookup for 1 request with the browser hidden and screenshots on?", rest: "Saves nothing. Reply yes to start." },
+])("asks for $name above one table, with nothing after it and no button", async ({ card, title, rest }) => {
   const { host } = await draw(separation(card), { proposal: { from: 0, state: "open" } });
   assert.deepEqual(texts(host, ".reply-heading"), [title]);
+  assert.deepEqual(texts(host, "p"), [`${title} ${rest}`]);
   assert.deepEqual(grid(host), [["Request", "Document"], ["Sample Dana", "4510"]]);
-  assert.deepEqual(texts(host, '[data-mark="open"]'), [ask]);
-  assert.equal(host.querySelectorAll(".lucide-hourglass").length, 1);
-  assert.equal(host.querySelectorAll("button, a").length, 0);
-  assert.doesNotMatch(host.textContent ?? "", /Stops before the commit|Runs in a hidden browser/u);
+  assert.equal(host.textContent, `${title} ${rest}RequestDocumentSample Dana4510`);
+  assert.equal(host.querySelectorAll("button, a, svg, [data-mark]").length, 0);
 });
 
 it("turns the approved table into links to the started runs, with no second table and no live state", async () => {
@@ -161,13 +161,13 @@ const PROPOSAL: AssistantReplyPart[] = [HEADING, line("Reads data and saves noth
 
 it("marks nothing as waiting that the server did not mark, even a whole proposal quoted from a document", async () => {
   const view = await draw([line("The worksheet says:"), ...PROPOSAL]);
-  assert.equal(view.host.querySelector("[data-mark], .lucide-hourglass") === null, true);
+  assert.equal(view.host.querySelector("[data-mark], svg") === null, true);
   assert.match(view.host.textContent ?? "", /Reply yes to start, or tell me what to change\./u);
 });
 
 it("keeps the model's words and a started run before the approval", async () => {
   const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], { proposal: { from: 2, state: "open" } });
-  assert.deepEqual(texts(view.host, ".hub-message"), ["Two people match.", "Started Person LookupPersonOrtega, Lin", "Start Person Lookup?Reply yes to start this lookup, or tell me what to change."]);
+  assert.deepEqual(texts(view.host, ".hub-message"), ["Two people match.", "Started Person LookupPersonOrtega, Lin", "Start Person Lookup? Saves nothing. Reply yes to start."]);
 });
 
 it.each([
@@ -176,15 +176,14 @@ it.each([
 ] as const)("shows an $proposal.state proposal as closed and asks for nothing", async ({ proposal, label }) => {
   const view = await draw(PROPOSAL, { proposal });
   assert.match(view.host.querySelector(".reply-marked")?.textContent ?? "", label);
-  assert.equal(view.host.querySelector(".lucide-hourglass") === null, true);
+  assert.equal(view.host.querySelectorAll("svg").length, 1);
   assert.doesNotMatch(view.host.textContent ?? "", /Reply yes to/u);
 });
 
-it("gives a proposal saved in one part its waiting row while open and its closed row after", async () => {
+it("asks a proposal saved in one part as it stands while open, and closes it after", async () => {
   const saved = line("Check 4 people? Reply yes to start.");
   const open = await draw([saved], { proposal: { from: 0, state: "open" } });
-  assert.equal(open.host.querySelector(".reply-marked")?.textContent, "Check 4 people? Reply yes to start.");
-  assert.equal(open.host.querySelectorAll(".lucide-hourglass").length, 1);
+  assert.deepEqual(texts(open.host, "p"), ["Check 4 people? Reply yes to start."]);
   await act(async () => root?.unmount());
   const closed = await draw([saved], { proposal: { from: 0, state: "superseded" } });
   assert.equal(closed.host.querySelector(".reply-marked")?.textContent, "Closed without a yes");

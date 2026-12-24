@@ -1,5 +1,5 @@
 import { Fragment, useId, useState, type MouseEvent } from "react";
-import { Ban, Check, ChevronRight, CircleAlert, Copy, Hourglass } from "lucide-react";
+import { Ban, Check, ChevronRight, CircleAlert, Copy } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { systemClock } from "../../../rules/time/clock.js";
@@ -48,11 +48,11 @@ function AnswerRow({ cells: [first, ...others], onOpen }: { cells: ReplyTable["r
   </tr>;
 }
 
-function AnswerTable({ table: { title, names, rows }, whole = false, onOpen }: { table: ReplyTable; whole?: boolean; onOpen: OnOpen }) {
+function AnswerTable({ table: { title, note, names, rows }, whole = false, onOpen }: { table: ReplyTable; whole?: boolean; onOpen: OnOpen }) {
   const id = useId(), [all, setAll] = useState(false);
   const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS);
   return <div className="reply-list">
-    {title !== undefined && <p id={id} className="reply-text reply-heading">{title}</p>}
+    {title !== undefined && <p className="reply-text"><span id={id} className="reply-heading">{title}</span>{note && ` ${note}`}</p>}
     <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
       <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
         <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
@@ -84,20 +84,16 @@ function SaidParts({ parts, whole = false, onOpen }: { parts: readonly ApprovalB
   return <>{parts.map((part, at) => <Said key={at} part={part} whole={whole} onOpen={onOpen} />)}</>;
 }
 
-const PROPOSAL_ICON = { open: Hourglass, answered: Check, superseded: Ban } as const satisfies Record<ReplyProposal["state"], unknown>;
 const repliedYes = (at: string) => `You replied yes · ${formatTime(at)}`;
 
 function Approval({ said, request, proposal, sessions, onOpen }: {
   said: readonly SaidPart[]; request: SaidPart | undefined; proposal: ReplyProposal; sessions: Sessions | undefined; onOpen: OnOpen;
 }) {
-  const Icon = PROPOSAL_ICON[proposal.state], { blocks, linked, browser, ask } = approvalView(said, request, proposal, sessions);
-  const asked = ask === undefined ? request && <Said part={request} onOpen={onOpen} /> : <p className="reply-text">{ask}</p>;
-  const line = proposal.state === "open" ? asked
-    : !linked && <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p>;
+  const { blocks, linked } = approvalView(said, request, proposal, sessions), Icon = proposal.state === "answered" ? Check : Ban;
   return <AssistantReply>
     <SaidParts parts={blocks} whole={proposal.state === "open"} onOpen={onOpen} />
-    {browser && <Facts facts={[browser]} onOpen={onOpen} />}
-    {line && <div className="reply-marked" data-mark={proposal.state}><Icon aria-hidden />{line}</div>}
+    {proposal.state !== "open" && !linked && <div className="reply-marked" data-mark={proposal.state}><Icon aria-hidden />
+      <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p></div>}
   </AssistantReply>;
 }
 

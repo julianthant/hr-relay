@@ -117,8 +117,9 @@ catalog text.
   [`src/backend/assistant/plugins/`](../../src/backend/assistant/plugins), one per area: runs,
   people, workflows, spreadsheets, notifications, sessions, settings and more.
 - A proposal is text until I answer it with a short, explicit yes. Relay reads that yes itself; a
-  model call can never count as one. A dry-run proposal names the step where it stops and asks me
-  to start the dry run. A read-only run asks me to start the read.
+  model call can never count as one. Everything stands above the table: what starts, whether the
+  browser is hidden, whether screenshots are taken, "Saves." or "Saves nothing.", and the words to
+  reply. Nothing follows the table. To change something, I say so instead of yes.
 - Each row is claimed once and must still match the plan I reviewed. Relay checks that again at the
   moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow

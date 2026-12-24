@@ -41,9 +41,8 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-list+.reply-list{margin-top:16px}
 .reply-marked{display:flex;align-items:flex-start;gap:8px;color:var(--ui-secondary)}
 .reply-marked svg{width:14px;height:14px;flex:none;margin-top:3px}
-.reply-marked:is([data-mark=open],[data-mark=refusal]){color:inherit}
+.reply-marked[data-mark=refusal]{color:inherit}
 .reply-marked[data-mark=refusal]>svg{color:var(--ui-danger)}
-.reply-marked[data-mark=open]>svg{color:var(--ui-warning)}
 .reply-marked[data-mark=answered]>svg{color:var(--ui-positive)}
 .reply-bold,.reply-value,.reply-failure,.reply-link{font-weight:500}
 .reply-value{color:var(--ui-primary);font-variant-numeric:tabular-nums}

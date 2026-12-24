@@ -6,7 +6,7 @@ export type SessionPart = Extract<AssistantReplyPart, { kind: "session" }>;
 export type Sessions = ReadonlyMap<string, AssistantSessionView>;
 type Bullets = Extract<AssistantReplyPart, { kind: "bullets" }>;
 export type ReplyFact = Readonly<{ label: string; value: Runs }>;
-export type ReplyTable = Readonly<{ title?: string; names: readonly string[]; rows: readonly (readonly Runs[])[] }>;
+export type ReplyTable = Readonly<{ title?: string; note?: string; names: readonly string[]; rows: readonly (readonly Runs[])[] }>;
 
 export const SKIPPED = "Skipped";
 export const EMPLOYEE_ID = "Employee ID";

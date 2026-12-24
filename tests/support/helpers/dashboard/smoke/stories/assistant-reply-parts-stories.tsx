@@ -71,6 +71,7 @@ const PROPOSAL = {
   "dry-run": scene("A proposal for a dry run", [
     say(plain("Dry run, saves nothing. "), { kind: "bold", text: "Start Separations" }),
     list([[{ kind: "value", value: "Rivera, Alex" }, plain(" · Document "), { kind: "value", value: "4510" }]]),
+    say(plain("Runs in a hidden browser, screenshots off.")),
     say(plain("Stops before the commit: Clear Pending Terminations.")), say(plain("Reply yes to start this dry run, or tell me what to change."))], undefined, { proposal: { from: 0, state: "open" } }),
   started: scene("A proposal the operator said yes to, with its run", PROPOSED, view("Sample, Avery"), { proposal: { from: 0, state: "answered", answer: { messageId: ID, at: AT }, started: { runs: [SESSION], whole: true } } }),
   "many-rows": scene("A proposal with more than eight rows", [say({ kind: "bold", text: "Start Person Lookup" }),
