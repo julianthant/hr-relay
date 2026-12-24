@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
+import { peopleRecordsFixture } from "../../../../fixtures/dashboard/daily-records-people-fixture.js";
 import { dailyRecordsFixture, longNameRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
 import { SpreadsheetsHost } from "./spreadsheets-story-host.js";
 
@@ -129,7 +130,13 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names";
+type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
+
+const PEOPLE_STATES: ReadonlySet<RecordsState> = new Set(["people", "row-open", "search", "search-none"]);
+
+const searchRecords = (text: string) => async (page: Page): Promise<void> => {
+  await page.getByRole("searchbox", { name: "Search records" }).fill(text);
+};
 
 const showRecords = async (page: Page): Promise<void> => {
   await page.getByRole("region", { name: "Daily records" }).waitFor();
@@ -159,6 +166,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
         if (query.to > "2026-12-21") throw RECORDS_FUTURE;
         if (state === "long-names") return longNameRecordsFixture(query);
+        if (PEOPLE_STATES.has(state)) return peopleRecordsFixture(query);
         const population = state === "empty" || (state === "no-match" && query.outcome === "failed") ? state : "records";
         const records = dailyRecordsFixture(query, population);
         return state === "future-date" ? { ...records, today: "2026-12-22" } : records;
@@ -174,6 +182,12 @@ const RECORDS = {
   loading: { ...recordsScene("loading", '[aria-label="Loading records"]'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   "long-names": recordsScene("long-names", '[aria-label="Daily record worksheet"]'),
+  people: recordsScene("people", 'text="8 records · 6 people"'),
+  "row-open": recordsScene("row-open", 'text="Employment record 0"', async page => {
+    await page.getByRole("button", { name: /^Show evidence for Sample Avery Lin/u }).first().click();
+  }),
+  search: recordsScene("search", 'text="3 records · 2 people"', searchRecords("avery")),
+  "search-none": recordsScene("search-none", 'text="No records found"', searchRecords("nobody")),
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
   empty: recordsScene("empty", 'text="No records yet"'),
   "no-match": recordsScene("no-match", 'text="No records match these filters"', then(chooseWorkbook, chooseFailed)),

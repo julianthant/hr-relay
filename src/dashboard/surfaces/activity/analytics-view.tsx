@@ -1,8 +1,8 @@
-import { ArrowUpRight, ChevronDown, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, StatusDot, Table, TableMark, TBody, TD, TH, THead, TR, type DsStatus,
+  DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, TR, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
@@ -96,7 +96,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
   const details = workflowDetails(row);
   const cols = Math.max(...details.map(detail => detail.values.length));
   const unavailable = openRunsState === "unavailable";
-  return <TR><td className="ds-table-cell rounded-none" /><TD colSpan={6} className="pt-1 pb-4 pl-0">
+  return <TableDetails columns={6}>
     <dl className="ds-usage-details" style={{ "--usage-cols": cols + 1 } as CSSProperties}>
       {details.map(detail => <Fragment key={detail.label}>
         <dt>{detail.label}</dt>
@@ -108,7 +108,7 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
       aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
       onKeyDown={unavailable ? preventRunActivation : undefined}
       onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>}
-  </TD></TR>;
+  </TableDetails>;
 }
 
 function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Readonly<{
@@ -117,12 +117,7 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
   const runs = finished(row);
   return <>
     <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
-      <TableMark className="[&>span]:-ml-1.5"><IconButton size="xs" label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} aria-expanded={isOpen}
-        icon={<ChevronRight aria-hidden className={`size-4 transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />}
-        onClick={event => {
-          event.stopPropagation();
-          onToggle(row.id);
-        }} /></TableMark>
+      <TableOpener label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} open={isOpen} onToggle={() => onToggle(row.id)} />
       <TD className="font-medium">{row.label}</TD><TD align="right">{runs}</TD>
       <TD><span aria-hidden className="flex h-[18px] items-center gap-0.5">
         {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
@@ -137,7 +132,7 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readonly<{
   rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
-  return <Table label="Workflows" on="page" layout="fixed">
+  return <Table label="Workflows" on="page" layout="fixed" opens>
     <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[180px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[124px]" /></colgroup>
     <THead><TR>
       <TH className="ds-table-mark"><span className="sr-only">Details</span></TH>
