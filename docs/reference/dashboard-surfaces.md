@@ -980,8 +980,11 @@ Opening a field picker scrolls to its mapped column when it has one. Choosing a 
 that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
 current focus.
 
-A tag change shows at once and saves in order. If it is refused, the served tags return and a toast says so.
-A library change that stays unconfirmed shows as a row at the top of the page until a read settles it.
+A tag change shows at once and saves in order. If it is refused, the served tags return and a toast says what to do next.
+A refused SharePoint import keeps its dialog open with the reason in it. A refused column save says in the line under
+the spreadsheet name to go back and discard the changes.
+A library change that stays unconfirmed shows as a row at the top of the page until a read settles it, also after
+leaving Spreadsheets and returning.
 Retry in that row reads the result without sending the change again. The page also checks it before the
 next change to that spreadsheet.
 

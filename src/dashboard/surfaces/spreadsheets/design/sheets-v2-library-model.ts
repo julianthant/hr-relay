@@ -1,9 +1,9 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
-import { closeDraft, copyMapping, dropImport, editMapping, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
+import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
 import { toastSentence, useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { fieldsOf, refusalSentence, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -66,19 +66,15 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
 
 const notAdded = ({ failed }: SheetToasts, reason: string) => failed(toastSentence(reason, "Could not add the spreadsheet"));
 
-async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean) {
+async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | undefined> {
   const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
     state: 'uncertain' as const,
     message: 'The spreadsheet may not have been added. Check the list before trying again.',
   }));
-  if (!current()) return 'failed' as const;
-  if (result.state === 'uncertain') return 'unclear' as const;
-  if (result.state !== 'confirmed') {
-    notAdded(toasts, result.message);
-    return 'failed' as const;
-  }
-  toasts.added(`Added ${name}`, { name });
-  return 'added' as const;
+  if (result.state === 'uncertain') return `${name} may already be added; check the list first`;
+  if (result.state !== 'confirmed') return result.message.replace(/\.$/u, '');
+  if (current()) toasts.added(`Added ${name}`, { name });
+  return undefined;
 }
 
 async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, document, tags }: { importId: string; document: EditableWorkbook; tags: readonly string[] }) {
@@ -87,7 +83,7 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
     toasts.added(`Added ${outcome.name}`, { name: outcome.name });
     return { saved: true };
   }
-  if (outcome.state === 'pending') return { saved: false, pendingNote: `Still confirming ${pendingImportName(adapter)}; choose Add to library to check` };
+  if (outcome.state === 'pending') return { saved: false, pendingNote: `Not confirmed yet, choose Add to library to check ${pendingImportName(adapter)}` };
   notAdded(toasts, outcome.reason);
   return { saved: false };
 }
@@ -144,7 +140,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),
       onAdd: (source: { url: string; name: string }, current: () => boolean) =>
-        canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve('failed' as const),
+        canEdit() ? addSharePoint(adapter, toasts, source, () => current() && canEdit()) : Promise.resolve(changesUnavailable.message),
     },
   };
 }
@@ -157,6 +153,8 @@ function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshi
   return undefined;
 }
 
+const CHANGED_ELSEWHERE = 'Changed elsewhere, reopen this spreadsheet';
+
 export function useOpenSheetActions(adapter: Adapter, openId: string | null, { setOpenId, access: { canEdit } }: SheetNavigation, toasts: SheetToasts) {
   const { added, failed } = toasts;
   const { back, resetBack, discardOnBack } = useBackNavigation(adapter, openId, setOpenId, toasts);
@@ -166,7 +164,9 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     resetBack();
     void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
       if (result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
-        failed(toastSentence(result.reason, "Could not save the columns"));
+        const held = adapter.draft(openId);
+        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet' : 'Could not save the columns, try again';
+        failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure }));
       }
     });
   };
@@ -174,7 +174,7 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     if (!canEdit() || !openId) return;
     void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
       if (result.state === 'confirmed') added('Columns copied');
-      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed(toastSentence(result.message, "Could not copy the columns"));
+      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed(refusalSentence(result.message, { conflict: CHANGED_ELSEWHERE, failure: 'Columns not copied, reopen this spreadsheet' }));
     });
   };
   return { back, resetBack, discardOnBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };

@@ -71,7 +71,7 @@ export function editMapping(
   if (patch !== null) {
     const headers = mappingHeadersOf(sheet);
     if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
-      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The selected column is unavailable. Open the worksheet again and review its columns.' } });
+      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
     }
   }
   adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
@@ -129,12 +129,12 @@ async function settleEarlier(adapter: Adapter, id: string): Promise<LibraryChang
 
 async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
   const entry = adapter.snapshot().catalog.find(item => item.libraryId === id);
-  if (!entry) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
+  if (!entry) return { state: 'refused', message: 'The library changed, try again' };
   const result = await adapter.changeLibrary(entry, change);
   return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
-export const changesUnavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
+export const changesUnavailable = { state: 'refused', message: 'The library is not ready, try again later' } as const;
 
 export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change'], canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);

@@ -94,7 +94,7 @@ export async function settleLibrary(library: SpreadsheetLibrary, libraryId: stri
 
 function changeRefusal(library: SpreadsheetLibrary, entry: WorkbookLibraryEntry, change: WorkbookLibraryAction['change']): string | undefined {
   const { snapshot, drafts } = library, current = snapshot.catalog.find(candidate => candidate.libraryId === entry.libraryId);
-  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed. Refresh it and review the action again.';
+  if (snapshot.catalogLoading || snapshot.catalogRefreshing || snapshot.catalogError || current?.state.revision !== entry.state.revision || current.version !== entry.version) return 'The library changed, try again';
   const draft = drafts.get(draftKey(library, entry.libraryId));
   return DATA_CHANGES.has(change.kind) && draft && (draftHasUnsavedWork(draft) || draftHoldsSave(draft)) ? 'Save or close the open draft first.' : undefined;
 }

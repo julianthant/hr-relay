@@ -35,7 +35,7 @@ export function ToastProvider({ children, hold = false }: { children: ReactNode;
   </ToastPrimitive.Provider></ToastContext.Provider>;
 }
 
-export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "tone" | "title" | "name" | "sticky">) {
+export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "tone" | "title" | "description" | "name" | "sticky">) {
   const toasts = useContext(ToastContext);
   useEffect(() => {
     if (toasts === null) return;
@@ -48,14 +48,12 @@ export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "ton
 
 function ToastSentence({ title, name }: Pick<DsToast, "title" | "name">) {
   const line = toastLine(title, name);
-  return <Tooltip content={title} whenCut variant="wrap">
-    {line === undefined ? <BaseToastTitle className="truncate">{title}</BaseToastTitle>
-      : <BaseToastTitle aria-label={title} className="flex overflow-hidden whitespace-pre">
-        <span className="shrink-0">{line.before}</span>
-        <span className="min-w-0 overflow-hidden text-ellipsis">{line.shrinks}</span>
-        <span className="shrink-0">{line.after}</span>
-      </BaseToastTitle>}
-  </Tooltip>;
+  if (line === undefined) return <BaseToastTitle className="truncate">{title}</BaseToastTitle>;
+  return <BaseToastTitle aria-label={title} className="flex overflow-hidden whitespace-pre">
+    <span className="shrink-0">{line.before}</span>
+    <span className="min-w-0 overflow-hidden text-ellipsis">{line.shrinks}</span>
+    <span className="shrink-0">{line.after}</span>
+  </BaseToastTitle>;
 }
 
 function ToastViewport() {
@@ -90,13 +88,14 @@ function ToastViewport() {
   }, [stackBottom, published]);
   return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined}>
     {toasts.map(item => {
-      return <BaseToast key={item.id} toast={item} role={item.type === "error" ? "alert" : "status"} data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
+      const title = typeof item.title === "string" ? item.title : "";
+      return <Tooltip key={item.id} content={title} whenCut variant="wrap"><BaseToast toast={item} role={item.type === "error" ? "alert" : "status"} data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
         onClick={() => close(item.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === "Escape" || event.key === " ") close(item.id); }}
         className={cn(inert && "pointer-events-none")}>
         <BaseToastContent><BaseToastIcon type={item.type} />
-          <ToastSentence title={typeof item.title === "string" ? item.title : ""} name={item.data?.name} />
+          <ToastSentence title={title} name={item.data?.name} />
         </BaseToastContent>
-      </BaseToast>;
+      </BaseToast></Tooltip>;
     })}
   </BaseToastViewport>;
 }

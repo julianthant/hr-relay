@@ -378,9 +378,11 @@ when it changes what the operator should do.
   (`tests/architecture/dashboard/dashboard-consistency.test.ts`).
 - Warnings and one-off results are toasts through `useToasts` or `Notice`. A toast is one line: an icon and
   one short sentence without a full stop, at most 45 characters without a file or person name. A reason that
-  helps is the sentence ("Hiring tracker.xlsx is not a supported workbook"); without one it says what failed
-  ("Could not sync Hiring tracker.xlsx"). A success takes two or three words. `name` marks the part that is
-  shortened in its middle; the whole sentence is the hover label and what a screen reader reads. Codes and ids
+  helps is the sentence ("Hiring tracker.xlsx is not a workbook, change its link"); without one it says what failed.
+  A refused tag, sync or column save also says what to do next ("Could not sync Hiring tracker.xlsx, try again").
+  A success takes two or three words. `name` marks the part that is shortened, at its end only and with one ellipsis;
+  the words around it stay whole. Hover or keyboard focus on the toast opens the whole sentence, and a screen reader
+  reads it. While a dialog is open, its reason stands in the dialog and no toast shows. Codes and ids
   stay in diagnostics. What the operator needs later (an unclear save, a possible second submission, a refused
   start) is a row on its page or in its dialog, never a second line.
   Toasts sit top centre, 12px from the top and 400px wide, never wider than the window; at most three show.
@@ -687,7 +689,7 @@ Everything in the panel is conversation: sentences and bullets. Links in text ar
 - **A stopped run** is the reason in one sentence (the failure word red), then a question ("Want me to retry from Read timecard?"); the operator replies yes.
 - **A failure** is "Failed: <what>. Nothing was saved." followed by a question ("Want me to try again?"), never a link.
 - **A choice** lists the options as bullets and asks for a reply ("Reply with its number."); ids may link to the record they name.
-- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message that surely did not reach Relay is a toast "Message not sent"; its text and files stay in the composer. When Send again is not enough, the reason is the toast ("This chat is too long"). When that is unknown, a notice says so until Relay has checked what it received.
+- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message that surely did not reach Relay is a toast "Message not sent"; its text and files stay in the composer. When Send again is not enough, the reason stands as the one-line notice above the composer ("This chat is too long"). When that is unknown, a notice says so until Relay has checked what it received.
 - **Several matches for a navigation** ("Open today's EC failures"): Relay filters the Queue to them and opens the first in Logs, and the chat lists each one as a bullet link.
 
 - **A notice about the chat itself** (account, usage limit, model, not saved, outcome unknown) is one line about 40px high, 8px above the composer, with the fill and radius of the queue card: a thin icon, the text, and at most one action at the far right. Retry is an icon; any other action is a short text button. One shows at a time, the most important first. In a narrow panel the text is cut and stays on one line.

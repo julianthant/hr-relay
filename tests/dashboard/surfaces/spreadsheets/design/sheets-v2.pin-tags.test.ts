@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
+import { ERROR_CATALOG } from '../../../../../src/models/failures/error-catalog.js';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
@@ -117,10 +118,10 @@ it('keeps the tag filter and clears a selection whose only tag was removed', asy
 });
 
 it('shows a toast when the command is refused', async () => {
-  wiring.changeLibrary = vi.fn(async () => ({ state: 'refused', message: 'The library changed.' }));
+  wiring.changeLibrary = vi.fn(async () => ({ state: 'refused', message: 'The library changed, try again' }));
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /The library changed/u);
+  assert.match(document.body.textContent ?? '', /The library changed, try again/u);
   assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
 });
 
@@ -142,15 +143,19 @@ it('shows a tag at once and says nothing when it saves', async () => {
   assert.doesNotMatch(document.body.textContent ?? '', /Could not|confirmed/u);
 });
 
-it('reverts the tag and shows a toast when the save is refused', async () => {
+it.each([
+  ['The library changed, try again', /The library changed, try again/u],
+  [ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text, /Changed elsewhere, try again/u],
+  [ERROR_CATALOG.WORKBOOK_NOT_FOUND.text, /Could not save the tags, try again/u],
+])('reverts the tag and says what to do next when the save is refused with %s', async (message, sentence) => {
   const answer = Promise.withResolvers<{ state: string; message: string }>();
   wiring.changeLibrary = vi.fn(() => answer.promise);
   await render();
   await addFall();
   assert.match(row(), /Fall/u);
-  await act(async () => answer.resolve({ state: 'refused', message: 'The library changed.' }));
+  await act(async () => answer.resolve({ state: 'refused', message }));
   assert.doesNotMatch(row(), /Fall/u);
-  assert.match(document.body.textContent ?? '', /Could not save the tags/u);
+  assert.match(document.body.textContent ?? '', sentence);
 });
 
 it('sends a second tag change after the first and keeps the newest shown', async () => {

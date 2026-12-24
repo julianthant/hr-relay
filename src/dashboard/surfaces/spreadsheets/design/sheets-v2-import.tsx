@@ -35,7 +35,7 @@ function DraftNote({ pending, unusable }: { pending: string | undefined; unusabl
   if (pending === undefined && unusable === 0) return null;
   const sentence = pending ?? `${unusable} ${unusable === 1 ? 'row' : 'rows'} without a usable employee ID`;
   return <>
-    <span role={pending === undefined ? 'status' : 'alert'} title={sentence} className="flex min-h-6 max-w-full shrink-0 items-center gap-2">
+    <span role={pending === undefined ? 'status' : 'alert'} title={sentence} className="flex min-h-6 min-w-0 items-center gap-2">
       <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
       <span className="truncate">{sentence}</span>
     </span>
@@ -81,12 +81,12 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
 
 export function SharePointImport({ onClose, onAdd }: {
   onClose: () => void;
-  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<'added' | 'failed' | 'unclear'>;
+  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<string | undefined>;
 }) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
-  const [unclearName, setUnclearName] = useState<string>();
+  const [problem, setProblem] = useState<string>();
   const active = useRef<HTMLDivElement>(null);
   const close = () => {
     active.current = null;
@@ -95,21 +95,21 @@ export function SharePointImport({ onClose, onAdd }: {
   const add = async () => {
     const current = () => active.current !== null;
     setWorking(true);
-    setUnclearName(undefined);
-    const outcome = await onAdd({ url: link.trim(), name: name.trim() }, current);
+    setProblem(undefined);
+    const answer = await onAdd({ url: link.trim(), name: name.trim() }, current);
     if (!current()) return;
-    if (outcome === 'added') {
+    if (answer === undefined) {
       close();
       return;
     }
     setWorking(false);
-    if (outcome === 'unclear') setUnclearName(name.trim());
+    setProblem(answer);
   };
   const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
   return <SpreadsheetDialog title="Add a SharePoint link" sharePoint onClose={close} footer={footer}>
     <div ref={active} className="grid gap-3">
-      {unclearName !== undefined && <FailureNotice form="row" sentence={`${unclearName} may already be added; check the list first`} />}
+      {problem !== undefined && <FailureNotice form="row" sentence={problem} />}
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div>

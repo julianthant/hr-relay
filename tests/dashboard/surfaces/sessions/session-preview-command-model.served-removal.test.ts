@@ -165,7 +165,8 @@ it.each(["pending", "lost", "applied"] as const)("follows a Remove still in flig
       if (outcome === "applied") assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0, "its own applied reply confirms once served");
       else {
         assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1, "a served removal is no proof for a command with no applied reply");
-        assert.match(text(), /Could not remove this worker/u);
+        assert.match(text(), /Removal not confirmed/u);
+        assert.doesNotMatch(text(), /Could not remove/u);
       }
     });
     assert.equal(h.sent.length, 1);

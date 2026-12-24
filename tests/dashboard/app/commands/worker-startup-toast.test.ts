@@ -86,8 +86,8 @@ describe("stopped worker toast", () => {
 
   it("names the stopped worker while its workflow has queued runs no worker can take", () => {
     assert.ok(topLevel.length > 1 && children.length > 0);
-    assert.deepEqual(stoppedWorkerToasts(day("crashed"), label), [{ tone: "warning", title: "Person Lookup worker crashed, retry it in Sessions" }]);
-    assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", title: "Person Lookup worker stopped by you, retry it in Sessions" }]);
+    assert.deepEqual(stoppedWorkerToasts(day("crashed"), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker crashed, open Sessions" }]);
+    assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker stopped by you, open Sessions" }]);
   });
 
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
@@ -104,7 +104,7 @@ describe("stopped worker toast", () => {
       workerCards: FIXTURE_DAY_WIRE.workerCards.filter(card => card.workflowId !== "person-lookup"),
       workerAuthority: { ...FIXTURE_DAY_WIRE.workerAuthority, state: authority, members: FIXTURE_DAY_WIRE.workerAuthority.members.filter(member => member.workflow !== "person-lookup"),
         ...(authority === "present" ? {} : { reason: "Worker membership is unavailable." }) } });
-    assert.deepEqual(stoppedWorkerToasts(none(), label), [{ tone: "warning", title: "Person Lookup has no worker, open Sessions" }]);
+    assert.deepEqual(stoppedWorkerToasts(none(), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup has no worker, open Sessions" }]);
     assert.deepEqual(stoppedWorkerToasts(none(queued.filter(row => row.surfaceKind === "preview")), label), []);
     assert.deepEqual(stoppedWorkerToasts(none(queued, "unavailable"), label), []);
   });

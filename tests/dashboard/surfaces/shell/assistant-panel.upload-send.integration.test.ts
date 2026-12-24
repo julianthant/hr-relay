@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-import { toastSentence } from '../../../../src/dashboard/ds/primitives/toast-model.js';
 import assert from 'node:assert/strict';
 import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -17,7 +16,7 @@ import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
 const ACTIVE = '5b7f1f0e-6a3c-4a55-9a0e-0c1f6f1f2a10';
-const notSent = (description?: string) => ({ tone: 'warning', title: toastSentence(description ?? '', '') || 'Message not sent' });
+const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
 const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
 const unexpected = async () => { throw new Error('unexpected queue change'); };
@@ -101,7 +100,7 @@ it('says that the message was not sent when the chat closes during the upload', 
   await act(async () => root?.unmount());
   await release();
   await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledTimes(1));
-  expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat to send your message again'));
+  expect(panel.toast).toHaveBeenCalledWith({ ...NOT_SENT, title: 'Message not sent, open the chat to retry' });
   expect(panel.queued).not.toHaveBeenCalled();
 });
 
@@ -140,7 +139,7 @@ it('uploads expired copies again only once for one Send', async () => {
     throw expired;
   });
   await panel.press('Send message');
-  await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[notSent()]]));
+  await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
   expect(panel.queued).toHaveBeenCalledTimes(2);
@@ -214,7 +213,7 @@ it('says that the message was not sent when the chat closes while expired copies
   await vi.waitFor(() => expect(uploads).toBe(3));
   await act(async () => root?.unmount());
   await act(async () => { gate.resolve(); });
-  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith(notSent('Open the chat to send your message again')));
+  await vi.waitFor(() => expect(panel.toast).toHaveBeenCalledWith({ ...NOT_SENT, title: 'Message not sent, open the chat to retry' }));
   expect(panel.queued).toHaveBeenCalledTimes(1);
 });
 
@@ -224,7 +223,7 @@ it('keeps new text and the files when a message surely did not reach Relay', asy
   await panel.press('Send message');
   await type(panel.host, 'Check these today');
   await act(async () => { gate.reject(new CatalogedError('ASSISTANT_CONVERSATION_STALE', { disposition: 'refused', retryable: false, wireText: 'catalog' })); });
-  expect(panel.toast.mock.calls).toEqual([[notSent()]]);
+  expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]);
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these today');
   expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
 });
@@ -232,7 +231,7 @@ it('keeps new text and the files when a message surely did not reach Relay', asy
 it('says on the tile which file stopped the message', async () => {
   const panel = await mountPanel(async name => name === 'b.pdf' ? { state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' } : staged(name), async () => undefined);
   await panel.press('Send message');
-  expect(panel.toast).toHaveBeenCalledWith(notSent());
+  expect(panel.toast).toHaveBeenCalledWith(NOT_SENT);
   expect([...panel.host.querySelectorAll('.hub-file [role="status"]')].map(line => line.textContent)).toEqual(['Damaged file']);
   expect(panel.host.querySelector('[aria-label="Retry b.pdf"]')).toBeNull();
   expect(panel.queued).not.toHaveBeenCalled();

@@ -81,7 +81,7 @@ const OUTCOME = {
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Could not save the change/' } }),
   pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Change to Onboarding list.xlsx is not confirmed yet/' } }),
   "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")),
-    story: { ready: "text=/Hiring tracker.xlsx is not a supported workbook/" } }),
+    story: { ready: "text=/Hiring tracker.xlsx is not a workbook, change its link/" } }),
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Synced Hiring tracker.xlsx/' } }),
 } satisfies Record<Outcome, Story>;
 
@@ -103,7 +103,7 @@ const DETAIL = {
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="Could not open this spreadsheet"` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
   "mapping-saved": scene("A column mapping saved", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: mapped } }),
-  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: 'text="The saved workbook changed"' } }),
+  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: 'text="Columns not saved, go back to discard them"' } }),
   worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), openWorksheets)), story: { ready: "role=menu" } }),
   "worksheets-many": scene("A read-only spreadsheet with 20 worksheets", { sample: true, server: { seed: "many" },
     ...OPEN(), story: { ready: 'button[aria-label="Worksheet"]' } }),

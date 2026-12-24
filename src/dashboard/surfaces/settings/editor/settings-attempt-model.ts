@@ -17,7 +17,7 @@ export type SettingsSaveState =
   | { readonly state: "saving" }
   | { readonly state: "applied"; readonly replayed: boolean }
   | { readonly state: "refused" | "conflict" | "unconfirmed"; readonly message: string; readonly code?: ErrorCatalogCode };
-export type SettingsSaveNotice = Readonly<{ title: string; description?: string; key?: string }>;
+export type SettingsSaveNotice = Readonly<{ title: string; key?: string }>;
 export type SettingsSaveListener = (notice: SettingsSaveNotice) => void;
 export type SettingsSaveProblem = SettingsSaveNotice & Readonly<{ tone: "danger" | "warning" }>;
 export type SettingsSaveProblemListener = (notice: SettingsSaveProblem) => void;

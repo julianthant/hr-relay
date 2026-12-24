@@ -3,8 +3,7 @@ import { useState } from 'react';
 import { changesUnavailable, writeLibrary, writeTags } from './sheets-v2-writes.js';
 import type { LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { WorkbookLibraryAction } from '../../../../models/dashboard/workbook-library.js';
-import { syncFailureSentence, type Sheet } from './sheets-v2-model.js';
-import { toastSentence } from '../../../ds/primitives/toast-model.js';
+import { refusalSentence, syncFailureSentence, type Sheet } from './sheets-v2-model.js';
 import type { DialogKind } from './sheets-v2-dialogs.js';
 import type { MenuAction } from './sheets-v2-ui.js';
 import type { Adapter, SheetNavigation, SheetToasts } from './sheets-v2-library-model.js';
@@ -23,6 +22,9 @@ function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: 
   else if (result.state === 'recorded') added('Change recorded, then the library changed', { key: 'sheets-recorded' });
   return false;
 }
+
+const changeFailure = (result: LibraryChangeResult, failure: string) =>
+  'message' in result ? refusalSentence(result.message, { conflict: 'Changed elsewhere, try again', failure }) : failure;
 
 type DialogDeps = Readonly<{ adapter: Adapter; toasts: SheetToasts; canChange: () => boolean; setOpenId: SheetNavigation['setOpenId'];
   submit: (id: string, edit: Edit, after?: { done?: string; name?: string; after?: () => void }) => Promise<string | undefined> }>;
@@ -48,7 +50,7 @@ function dialogActions({ id, name: shown }: Sheet, { adapter, toasts, canChange,
 type LibraryNavigation = SheetNavigation & { pending: readonly string[] };
 
 export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: LibraryNavigation, sheetToasts: SheetToasts) {
-  const [unclearIds, setUnclearIds] = useState<ReadonlySet<string>>(new Set());
+  const [unclearIds, setUnclearIds] = useState<ReadonlySet<string>>(() => new Set(pending));
   const toasts = { ...sheetToasts, unclear: (id: string, known: boolean) => setUnclearIds(held => new Set([...held].filter(item => item !== id).concat(known ? [] : [id]))) };
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   if (readOnly && dialog) setDialog(undefined);
@@ -56,16 +58,15 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     canChange() ? writeLibrary(adapter, id, edit, canChange) : Promise.resolve(changesUnavailable);
   const change = async (id: string, edit: Edit) => {
     const result = await send(id, edit);
-    const reason = 'message' in result ? toastSentence(result.message, "Could not save the change") : "Could not save the change";
-    return reportChange(toasts, result, { id, failure: reason });
+    return reportChange(toasts, result, { id, failure: changeFailure(result, 'Could not save the change, try again') });
   };
   const sync = async ({ id, name }: Sheet) => {
     const result = await send(id, { kind: 'sync' });
     const sentence = syncFailureSentence(name, 'code' in result ? result.code : undefined);
-    const failure = result.state === 'refused' && result.code === undefined ? toastSentence(result.message, sentence) : sentence;
+    const failure = result.state === 'refused' && result.code === undefined ? changeFailure(result, sentence) : sentence;
     reportChange(toasts, result, { id, name, done: `Synced ${name}`, failure });
   };
-  const recheck = async (id: string) => reportChange(toasts, await adapter.settleLibrary(id), { id, done: 'Change confirmed', failure: 'The change was not saved' });
+  const recheck = async (id: string) => reportChange(toasts, await adapter.settleLibrary(id), { id, done: 'Change confirmed', failure: 'The change was not saved, make it again' });
   const submit = async (id: string, edit: Edit, { done, name, after }: { done?: string; name?: string; after?: () => void } = {}) => {
     const result = await send(id, edit);
     if (result.state === 'refused') return result.message;
@@ -74,7 +75,7 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
   };
   const setTags = async (id: string, tags: readonly string[]) => {
     const result = canChange() ? await writeTags(adapter, id, { tags, canEdit: canChange }) : changesUnavailable;
-    if (result && result.state !== 'recorded') reportChange(toasts, result, { id, failure: "Could not save the tags" });
+    if (result && result.state !== 'recorded') reportChange(toasts, result, { id, failure: changeFailure(result, 'Could not save the tags, try again') });
   };
   const menu = (id: string, action: MenuAction) => {
     const sheet = sheets.find(item => item.id === id);

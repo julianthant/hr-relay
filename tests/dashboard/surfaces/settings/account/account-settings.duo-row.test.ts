@@ -155,6 +155,25 @@ describe("Settings > Account Security group", () => {
     assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
   });
 
+  it("keeps the row of an unproven change to one key while a change to another key is proven", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const other = { ...key, id: "b".repeat(64), name: "Spare Key" };
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key, other] }), change: async change => {
+      if (change.keyId === key.id) throw new Error("reply lost");
+      return { state: "changed", snapshot: { revision: 2, keys: [key] } };
+    } } });
+    try {
+      await confirmRemoval();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+      assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+      await confirmRemoval("Spare Key");
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      assert.match(text(), /Security key removed/u);
+      assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+    } finally { vi.useRealTimers(); }
+  });
+
   it("sends a second change after the first, expecting the revision the first left", async () => {
     const other = { ...key, id: "b".repeat(64), name: "Spare Key" };
     const sent: number[] = [];

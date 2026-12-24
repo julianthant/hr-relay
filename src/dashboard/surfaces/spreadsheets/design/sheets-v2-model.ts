@@ -6,6 +6,7 @@ import { spreadsheetField } from '../../../../models/fields/workbook-fields.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { formatDayTime } from '../../../lib/date-format.js';
 import type { ReconcileSaveResult } from '../../../state/spreadsheet-save.js';
+import { toastSentence } from '../../../ds/primitives/toast-model.js';
 import type { Adapter, SheetToasts } from './sheets-v2-library-model.js';
 import { reloadSavedMapping } from './sheets-v2-writes.js';
 
@@ -65,15 +66,26 @@ export function syncFailureWhy(sheet: Sheet): string | undefined {
 }
 
 const SYNC_SENTENCES: Partial<Record<string, (name: string) => string>> = {
-  WORKBOOK_SYNC_IMPORT_FAILED: name => `${name} is not a supported workbook`,
-  WORKBOOK_METADATA_UNSUPPORTED: name => `${name} has content Relay cannot keep`,
-  WORKBOOK_VERSION_CONFLICT: name => `${name} changed before it was synced`,
-  WORKBOOK_SYNC_LAYOUT_CHANGED: name => `${name} no longer matches its spreadsheet type`,
+  WORKBOOK_SYNC_IMPORT_FAILED: name => `${name} is not a workbook, change its link`,
+  WORKBOOK_METADATA_UNSUPPORTED: name => `Save ${name} as plain values, then sync`,
+  WORKBOOK_VERSION_CONFLICT: name => `${name} changed, sync it again`,
+  WORKBOOK_SYNC_LAYOUT_CHANGED: name => `Restore the columns of ${name}, then sync`,
+  WORKBOOK_SYNC_CONTEXT_CHANGED: name => `Settings changed, sync ${name} again`,
   WORKBOOK_SYNC_LINK_REQUIRED: name => `Link ${name} to SharePoint before syncing`,
-  WORKBOOK_SYNC_NOT_APPLIED: name => `Could not apply the synced rows of ${name}`,
+  WORKBOOK_SYNC_NOT_APPLIED: name => `Could not apply ${name}, sync it again`,
+  SHAREPOINT_SIGN_IN_FAILED: name => `SharePoint sign-in failed, sync ${name} again`,
+  SHAREPOINT_LINK_UNSUPPORTED: name => `Give ${name} a direct file link, then sync`,
+  SHAREPOINT_DOWNLOAD_FAILED: name => `Could not download ${name}, sync it again`,
+  SHAREPOINT_DOWNLOAD_TOO_LARGE: name => `Make ${name} smaller than 20 MB, then sync`,
 };
 export const syncFailureSentence = (name: string, code: string | null | undefined): string =>
-  SYNC_SENTENCES[code ?? '']?.(name) ?? `Could not sync ${name}`;
+  SYNC_SENTENCES[code ?? '']?.(name) ?? `Could not sync ${name}, try again`;
+
+const NAMES_A_STEP = /^(?:Wait|Open|Save) |, (?:try again|reopen)/u;
+export function refusalSentence(reason: string, { conflict, failure }: { conflict: string; failure: string }): string {
+  if (reason === ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text) return conflict;
+  return NAMES_A_STEP.test(reason) ? toastSentence(reason, failure) : failure;
+}
 
 export const tableOf = (sheet: Sheet): 'Pinned' | 'Spreadsheets' => sheet.pinned ? 'Pinned' : 'Spreadsheets';
 export const newestFirst = (sheets: readonly Sheet[]): readonly Sheet[] => sheets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
@@ -110,8 +122,8 @@ function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { adde
 }
 
 export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {
-  const [unprovenId, setUnprovenId] = useState<string>();
-  if (unprovenId !== undefined && unprovenId !== openId) setUnprovenId(undefined);
+  const [standing, setStanding] = useState<{ id: string; result: 'unproven' | 'unsettled' }>();
+  if (standing !== undefined && standing.id !== openId) setStanding(undefined);
   const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
   const selected = useRef(selection);
   selected.current = selection;
@@ -127,9 +139,11 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
     const current = () => reloadRequest.current === request && selected.current === selection && canEdit();
     pending.current = undefined;
     setOffer(undefined);
+    setStanding(undefined);
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
-      if (result.state === 'reloaded') setUnprovenId(openId);
+      if (result.state === 'reloaded') setStanding({ id: openId, result: 'unproven' });
+      if (result.state === 'uncertain') setStanding({ id: openId, result: 'unsettled' });
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
       else reportReload(result, toasts, receipt);
     });
@@ -150,11 +164,10 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         pending.current = undefined;
         if (selected.current !== selection || !canEdit()) return;
         setOffer(undefined);
-        if (!discarded) return;
-        setUnprovenId(openId ?? undefined);
-        toasts.added('Opened saved columns', { key: receipt });
+        if (openId) setStanding({ id: openId, result: discarded ? 'unproven' : 'unsettled' });
+        if (discarded) toasts.added('Opened saved columns', { key: receipt });
       });
     },
   };
-  return { reload, discard, unproven: unprovenId !== undefined, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
+  return { reload, discard, standing: standing?.result, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
 }

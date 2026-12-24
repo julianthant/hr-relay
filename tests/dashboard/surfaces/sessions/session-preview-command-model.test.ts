@@ -91,7 +91,7 @@ describe("worker controls", () => {
       check: async request => ({ id: request.id, state: "uncertain", message: "No served effect yet" }), abandon: async request => { abandoned.push(request); } }, problems));
     await act(async () => firstPause(host)?.click());
     await advance(READBACK_MS);
-    assert.deepEqual(problems, ["Could not pause this worker"]);
+    assert.deepEqual(problems, ["Pause not confirmed"]);
     assert.deepEqual(abandoned, sent, "the unproved command's lock is freed");
     assert.equal(host.querySelectorAll('button[aria-label="Resume"]').length, 0);
     assert.equal(firstPause(host)?.disabled, false, "the control works again without a reload");

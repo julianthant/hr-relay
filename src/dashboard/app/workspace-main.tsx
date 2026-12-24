@@ -23,7 +23,7 @@ function WorkspaceNotices({ workspace: { route, takeover, boot, application, day
     {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
-      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} />)}
+      .map(warning => <Notice key={warning.title} sticky tone={warning.tone} title={warning.title} name={warning.name} />)}
   </>;
 }
 

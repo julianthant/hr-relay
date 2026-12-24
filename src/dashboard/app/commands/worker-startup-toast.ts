@@ -10,6 +10,7 @@ const QUEUEING_BULK = new Set(["resume", "retry"]);
 export interface WorkerStartupToast {
   readonly tone: "warning";
   readonly title: string;
+  readonly name?: string;
 }
 
 type StartupRequest = {
@@ -69,10 +70,11 @@ export function stoppedWorkerToasts(day: DashboardDayWire, workflowLabel: (workf
     const runs = waiting.filter(row => row.workflowId === workflowId && (!none || row.surfaceKind !== "preview")).length;
     if (runs === 0 || (stopped === undefined && !none)) return [];
     const refusal = workers.find(card => card.stopReason === "setup-refused")?.failureCode;
+    const name = workflowLabel(workflowId);
     if (stopped !== undefined && refusal !== undefined) {
-      return [{ tone: "warning" as const, title: toastSentence(operatorFailureSentence(refusal), `${workflowLabel(workflowId)} worker could not finish setup`) }];
+      return [{ tone: "warning" as const, name, title: toastSentence(operatorFailureSentence(refusal), `${name} worker could not finish setup`) }];
     }
-    return [{ tone: "warning" as const, title: stopped === undefined ? `${workflowLabel(workflowId)} has no worker, open Sessions`
-      : `${workflowLabel(workflowId)} worker ${WORKER_STOP_REASON_LABEL[stopped]}, retry it in Sessions` }];
+    return [{ tone: "warning" as const, name, title: stopped === undefined ? `${name} has no worker, open Sessions`
+      : `${name} worker ${WORKER_STOP_REASON_LABEL[stopped]}, open Sessions` }];
   });
 }

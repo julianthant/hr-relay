@@ -41,7 +41,7 @@ function ToastButtons() {
       onClick={() =>
         toast({
           tone: "danger",
-          title: "Could not sync Hiring tracker 2027-28 for College Ten.xlsx",
+          title: "Could not sync Hiring tracker 2027-28 for College Ten.xlsx, try again",
           name: "Hiring tracker 2027-28 for College Ten.xlsx",
         })
       }

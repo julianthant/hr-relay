@@ -238,6 +238,7 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.equal([...open.mock.calls].length, 4, 'Reload reads the original revision after both failed readbacks');
     assert.ok(reload());
     assert.equal(discard() === undefined, true, 'The original revision offers no discard action');
+    assert.match(host.querySelector('[data-column-save]')?.textContent ?? '', /Save not confirmed, your edits are kept/u);
     assert.match(panel(), /Employee IDNotes/u);
 
     const conflicting = await client.workbookSave('plain', original.version, original.workbook);

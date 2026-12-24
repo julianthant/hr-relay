@@ -5,11 +5,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
 import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
-import { ERROR_CATALOG } from '../../../../../src/models/failures/error-catalog.js';
+import { ERROR_CATALOG, type ErrorCatalogCode } from '../../../../../src/models/failures/error-catalog.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
@@ -257,28 +258,35 @@ it('shows an unconfirmed Add in place of the employee ID count, because the oper
   await pickFile();
   await vi.waitFor(() => assert.ok(titleLine('status')));
   await click(button('Add to library', host));
-  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Still confirming New hires; choose Add to library to check'));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Not confirmed yet, choose Add to library to check New hires'));
   assert.equal(titleLine('status'), undefined);
   assert.ok(gridUnderTitle());
 });
 
-it('keeps the SharePoint dialog open and says that the spreadsheet may already be added when the answer is lost', async () => {
+const refusedImport = (code: ErrorCatalogCode) => new DashboardClientError({ kind: 'http', code, status: 422, message: ERROR_CATALOG[code].text });
+
+it.each([
+  ['may already be added when the answer is lost', new TypeError('Failed to fetch'), 'Roster 2 may already be added; check the list first'],
+  ['has no direct link', refusedImport('SHAREPOINT_LINK_UNSUPPORTED'), 'Use a direct workbook file link from the SharePoint site'],
+  ['is too large', refusedImport('SHAREPOINT_DOWNLOAD_TOO_LARGE'), 'The SharePoint workbook is over the 20 MiB download limit'],
+])('keeps the SharePoint dialog open without a toast and says there that the spreadsheet %s', async (_case, failure, sentence) => {
   const { client } = sheetsStoryServer();
-  await renderLibrary({ ...client, workbookImport: async () => { throw new TypeError('Failed to fetch'); } }, 'installed');
+  await renderLibrary({ ...client, workbookImport: async () => { throw failure; } }, 'installed');
   await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
   await click(button('Import', host));
   await click([...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith('SharePoint link')));
   await type(document.body.querySelector('input[aria-label="Workbook link"]'), 'https://example.test/roster.xlsx');
   await type(document.body.querySelector('[role="dialog"] input[aria-label="Name"]'), 'Roster 2');
   await click(button('Add', dialog() ?? undefined));
-  await vi.waitFor(() => assert.match(dialog()?.textContent ?? '', /Roster 2 may already be added; check the list first/u));
+  await vi.waitFor(() => assert.match(dialog()?.textContent ?? '', new RegExp(sentence, 'u')));
   assert.deepEqual(toasts(), []);
 });
 
 it('keeps an unconfirmed library change on the page until a read settles it', async () => {
   const { client } = sheetsStoryServer({ action: 'lost' });
   const status = vi.fn<DashboardClient['workbookLibraryActionStatus']>(async () => { throw new TypeError('Failed to fetch'); });
-  await renderLibrary({ ...client, workbookLibraryActionStatus: status }, 'installed');
+  const served = { ...client, workbookLibraryActionStatus: status };
+  await renderLibrary(served, 'installed');
   await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Hiring tracker.xlsx"]')));
   await click(host.querySelector<HTMLElement>('button[aria-label="Pin Hiring tracker.xlsx"]'));
   const row = () => [...host.querySelectorAll('[data-notice]')].find(notice => notice.textContent?.includes('Change to Hiring tracker.xlsx is not confirmed yet'));
@@ -287,10 +295,26 @@ it('keeps an unconfirmed library change on the page until a read settles it', as
   await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
   await vi.waitFor(() => assert.equal(status.mock.calls.length, reads + 1));
   assert.ok(row(), 'a failed read keeps the row');
+  await act(async () => root?.render(null));
+  await renderLibrary(served, 'installed');
+  await vi.waitFor(() => assert.ok(row(), 'the row is back when the operator returns to Spreadsheets'));
   status.mockImplementation(async () => ({ state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }));
   await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
   await vi.waitFor(() => assert.equal(row() === undefined, true));
-  assert.deepEqual(toasts(), ['The change was not saved']);
+  assert.deepEqual(toasts(), ['The change was not saved, make it again']);
+});
+
+it('says in the line under the title what to do after a refused column save', async () => {
+  const { client } = sheetsStoryServer({ save: 'refused' });
+  await renderLibrary(client, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Imported contacts.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Imported contacts.xlsx"] button'));
+  const field = () => [...host.querySelectorAll<HTMLElement>('button[aria-label]')].find(node => /column, not mapped/u.test(node.getAttribute('aria-label') ?? ''));
+  await vi.waitFor(() => assert.ok(field()));
+  await click(field());
+  await click(document.body.querySelector<HTMLElement>('[role="menuitemradio"]'));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Columns not saved, go back to discard them'));
+  assert.deepEqual(toasts(), ['Changed elsewhere, reopen this spreadsheet']);
 });
 
 it('says that a chosen file is over 20 MB without reading it', async () => {

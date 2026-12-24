@@ -25,17 +25,19 @@ function ColumnNotice({ sentence, action }: { sentence: string; action?: { label
   </span>;
 }
 
-type ColumnRecovery = { onReload: () => void; discard: Discard; unproven: boolean };
+type Standing = ReturnType<typeof useMappingReload>['standing'];
+type ColumnRecovery = { onReload: () => void; discard: Discard; standing: Standing };
 
-function settledColumnNotice(phase: SpreadsheetDraft['phase'] | undefined, unproven: boolean) {
-  if (phase === 'edited') return <ColumnNotice sentence="Unsaved column changes" />;
-  return unproven ? <ColumnNotice sentence="Earlier column save not confirmed" /> : undefined;
+function settledColumnNotice(draft: SpreadsheetDraft | undefined, standing: Standing) {
+  if (draft?.phase === 'edited') return <ColumnNotice sentence={draft.refused ? 'Columns not saved, go back to discard them' : 'Unsaved column changes'} />;
+  return standing === 'unproven' ? <ColumnNotice sentence="Earlier column save not confirmed" /> : undefined;
 }
 
-function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, readOnly: boolean, { onReload, discard, unproven }: ColumnRecovery) {
-  if (phase !== 'unconfirmed') return { readOnly, notice: settledColumnNotice(phase, unproven) };
+function columnSavePresentation(draft: SpreadsheetDraft | undefined, readOnly: boolean, { onReload, discard, standing }: ColumnRecovery) {
+  if (draft?.phase !== 'unconfirmed') return { readOnly, notice: settledColumnNotice(draft, standing) };
+  const unsettled = standing === 'unsettled' ? 'Save not confirmed, your edits are kept' : 'Save not confirmed';
   const action = discard ? { label: 'Open it', onClick: () => discard.setOpen(true) } : { label: 'Reload columns', onClick: onReload };
-  return { readOnly: true, notice: <ColumnNotice sentence={discard ? 'Newer version available' : 'Save not confirmed'} action={readOnly ? undefined : action} /> };
+  return { readOnly: true, notice: <ColumnNotice sentence={discard ? 'Newer version available' : unsettled} action={readOnly ? undefined : action} /> };
 }
 
 function UnconfirmedChanges({ sheets, readOnly, onRecheck }: { sheets: readonly Sheet[]; readOnly: boolean; onRecheck: (id: string) => void }) {
@@ -97,7 +99,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     resetBack();
     recovery.reload();
   };
-  const columnSave = columnSavePresentation(draft?.phase, readOnly, { onReload, discard, unproven: recovery.unproven });
+  const columnSave = columnSavePresentation(draft, readOnly, { onReload, discard, standing: recovery.standing });
   const rows: RowActions = {
     open: id => {
       focus.open(id);

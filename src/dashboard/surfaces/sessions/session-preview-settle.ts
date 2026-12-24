@@ -1,6 +1,6 @@
 import { readBack } from "../../app/commands/command-readback.js";
 import { toastSentence } from "../../ds/primitives/toast-model.js";
-import { FAILED, label, type SessionPreviewOperation, type SessionPreviewCommandPort, type SessionPreviewRequest, type SessionPreviewResult } from "./session-preview-contract.js";
+import { FAILED, UNPROVEN, label, type SessionPreviewOperation, type SessionPreviewCommandPort, type SessionPreviewRequest, type SessionPreviewResult } from "./session-preview-contract.js";
 import type { SessionsViewState } from "./sessions-view-model.js";
 
 type Ref<T> = { current: T };
@@ -54,8 +54,12 @@ function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: 
     return;
   }
   deps.drop(request);
+  if (proven === undefined) {
+    deps.onRefused.current?.(UNPROVEN[request.action]);
+    return;
+  }
   const failed = FAILED[request.action];
-  deps.onRefused.current?.(proven === undefined || proven.code === "COMMAND_REFUSED" || request.action === "retry" ? failed : toastSentence(proven.message, failed));
+  deps.onRefused.current?.(proven.code === "COMMAND_REFUSED" || request.action === "retry" ? failed : toastSentence(proven.message, failed));
 }
 
 async function settleOperation(deps: PreviewDeps, request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, { attemptEpoch, snapshot }: Origin): Promise<void> {

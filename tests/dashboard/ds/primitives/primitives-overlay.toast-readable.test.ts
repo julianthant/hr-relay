@@ -12,7 +12,7 @@ class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} di
 const NAME = "Hiring tracker 2027-28 for College Ten.xlsx";
 const SENTENCE = `${NAME} is not a supported workbook`;
 
-it("draws one line that keeps the end of a file name and names the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
+it("draws one line that shortens a file name at its end only and names the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   function Producer() {
@@ -33,10 +33,21 @@ it("draws one line that keeps the end of a file name and names the whole sentenc
     const title = document.querySelector('[data-slot="toast-title"]');
     assert.equal(title?.textContent, SENTENCE);
     assert.equal(title?.getAttribute("aria-label"), SENTENCE, "a screen reader reads the whole sentence");
-    assert.equal(title?.getAttribute("data-hover-label"), SENTENCE, "the whole sentence is the hover label");
     const [, shrinks, end] = [...title?.children ?? []];
-    assert.equal(shrinks?.classList.contains("text-ellipsis"), true, "only the middle of the name gives way");
-    assert.equal(end?.textContent, `${NAME.slice(-10)} is not a supported workbook`);
+    assert.equal(shrinks?.textContent, NAME, "the whole name gives way, at its end");
+    assert.equal(shrinks?.classList.contains("text-ellipsis"), true);
+    assert.equal(end?.textContent, " is not a supported workbook");
+    assert.equal(end?.classList.contains("shrink-0"), true, "the words around the name stay whole");
+    const card = document.querySelector<HTMLElement>('[data-slot="toast"]');
+    assert.ok(card);
+    assert.ok(shrinks);
+    Object.defineProperty(shrinks, "clientWidth", { value: 100 });
+    Object.defineProperty(shrinks, "scrollWidth", { value: 200 });
+    shrinks.setAttribute("style", "overflow-x: hidden");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    await act(async () => card.focus());
+    assert.equal(document.querySelector(".ds-tooltip")?.textContent?.startsWith(SENTENCE), true, "focus on the toast opens the whole sentence");
+    await act(async () => card.blur());
     assert.equal(document.querySelectorAll('[data-slot="toast"] [data-slot]').length, 3, "content, icon and one sentence");
 
     await press("Fail"); await press("Fail");

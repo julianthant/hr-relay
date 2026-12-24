@@ -6,6 +6,7 @@ export interface DsToast {
   id: string;
   tone: DsToastTone;
   title: string;
+  description?: never;
   name?: string;
   duration?: number;
   sticky?: boolean;
@@ -32,11 +33,8 @@ export function toastSentence(text: string, fallback: string): string {
   return sentence.length <= TOAST_SENTENCE_MAX ? sentence : fallback;
 }
 
-const NAME_END = 10;
-
 export function toastLine(title: string, name: string | undefined): { before: string; shrinks: string; after: string } | undefined {
   const at = name === undefined ? -1 : title.indexOf(name);
-  if (name === undefined || at < 0 || name.length <= NAME_END) return undefined;
-  const end = at + name.length - NAME_END;
-  return { before: title.slice(0, at), shrinks: title.slice(at, end), after: title.slice(end) };
+  if (!name || at < 0) return undefined;
+  return { before: title.slice(0, at), shrinks: name, after: title.slice(at + name.length) };
 }
