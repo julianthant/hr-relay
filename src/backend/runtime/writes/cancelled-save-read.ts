@@ -112,10 +112,16 @@ function settle(input: Read, bound: Bound, activity: RecoveryActivity, verdict: 
   });
 }
 
+function anotherWorkerOpened(error: unknown) {
+  if (!(error instanceof RecoveryActivityError) || !(error.cause instanceof Error)) return false;
+  return error.cause.message === "recovery-activity-already-opened" || error.cause.message === "timeline-event-identity-conflict";
+}
+
 export async function readCancelledAnswer(input: Read, answer: Pending) {
   try {
     await checkAnswer(input, answer);
   } catch (error) {
+    if (anotherWorkerOpened(error)) return;
     if (error instanceof BrowserSessionClosureUnprovedError || error instanceof RecoveryActivityError
       || input.database.authority.timelineEvents.get(answerEndId(answer.command.commandId)) === undefined) throw error;
     input.signal.throwIfAborted();
