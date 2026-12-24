@@ -131,7 +131,7 @@ function parkSave(h: Stored, run: RunRecord, key: string) {
 }
 
 function countedReads({ database: { authority } }: Stored) {
-  const reads = { runs: 0, items: 0, deletedRuns: 0, unresolved: 0 };
+  const reads = { runs: 0, items: 0, deletedRuns: 0, deletedItems: 0, unresolved: 0 };
   const repositories: EarlierSaveRepositories = {
     runs: {
       get: runId => {
@@ -143,10 +143,16 @@ function countedReads({ database: { authority } }: Stored) {
         return authority.runs.listByItem(item);
       },
     },
-    deletedRuns: { get: runId => {
-      reads.deletedRuns += 1;
-      return authority.deletedRuns.get(runId);
-    } },
+    deletedRuns: {
+      get: runId => {
+        reads.deletedRuns += 1;
+        return authority.deletedRuns.get(runId);
+      },
+      listByItem: item => {
+        reads.deletedItems += 1;
+        return authority.deletedRuns.listByItem(item);
+      },
+    },
     writeIntents: { listUnresolved: () => {
       reads.unresolved += 1;
       return authority.writeIntents.listUnresolved();
@@ -255,13 +261,13 @@ it("stops a new batch member with the same few reads for a source batch of 100 s
   const own = memberOf(nextBatch, queuedRun());
   const settled = countedReads(h);
   assert.equal(checkEarlierSaves(settled.repositories, own).state, "clear");
-  assert.deepEqual(settled.reads, { runs: 2, items: 0, deletedRuns: 0, unresolved: 1 });
+  assert.deepEqual(settled.reads, { runs: 2, items: 0, deletedRuns: 0, deletedItems: 0, unresolved: 1 });
   const id = storeMemberSave(h, members.at(-1), "original-member-save");
   const { reads, repositories } = countedReads(h);
   const check = checkEarlierSaves(repositories, own);
   assert.ok(check.state === "unresolved");
   assert.equal(check.save.writeIntentId, id);
-  assert.deepEqual(reads, { runs: 3, items: 4, deletedRuns: 0, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 3, items: 4, deletedRuns: 0, deletedItems: 4, unresolved: 1 });
 });
 
 it("reads each run and item once while it compares ten unresolved saves of one batch", async () => {
@@ -275,7 +281,7 @@ it("reads each run and item once while it compares ten unresolved saves of one b
   assert.equal(h.database.authority.writeIntents.listUnresolved().length, 10);
   const { reads, repositories } = countedReads(h);
   assert.equal(checkEarlierSaves(repositories, queuedRun()).state, "clear");
-  assert.deepEqual(reads, { runs: 11, items: 12, deletedRuns: 0, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 11, items: 12, deletedRuns: 0, deletedItems: 12, unresolved: 1 });
 });
 
 it("stops the new batch member before staging", async () => {
@@ -407,6 +413,34 @@ it("keeps the link through a source that was deleted before the save started", a
   const id = parkedRestart(h, middle);
   assert.deepEqual(deleteRun(h, middle), { state: "refused", refusal: { reason: "unresolved-write" } });
   const { run, claim } = claimRunning(h.database, h.clock, queuedRun(first.envelope.itemId, 2));
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
+function ordinaryStart({ envelope }: RunRecord) {
+  return queuedRun(envelope.itemId, envelope.attempt + 1);
+}
+
+it.each([
+  { start: "Retry", kept: "stored", next: retryOf },
+  { start: "Rerun with a new date", kept: "stored", next: rerun },
+  { start: "Retry", kept: "deleted", next: retryOf },
+  { start: "Rerun with a new date", kept: "deleted", next: rerun },
+  { start: "ordinary Start", kept: "deleted", next: ordinaryStart },
+])("stops a $start of a $kept first run after the Rerun that linked it to the unclear save was deleted", async ({ kept, next }) => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const middle = endedRerun(h, first);
+  assert.equal(deleteRun(h, middle).state, "deleted");
+  if (kept === "deleted") assert.equal(deleteRun(h, first).state, "deleted");
+  const { deletedRuns, runs } = h.database.authority;
+  assert.equal(deletedRuns.get(middle.envelope.runId)?.sourceRunId, first.envelope.runId);
+  assert.ok(!("sourceRunId" in (deletedRuns.get(first.envelope.runId) ?? {})));
+  assert.equal(runs.get(first.envelope.runId) === undefined, kept === "deleted");
+  const id = parkedRestart(h, middle);
+  const { run, claim } = claimRunning(h.database, h.clock, next(first));
+  assert.notEqual(run.envelope.itemId, middle.envelope.itemId);
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
   await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
   assert.deepEqual(h.world.events, []);
