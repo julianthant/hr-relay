@@ -41,7 +41,7 @@ it("shows the served spec: heading, run options, no explaining sentence, the ses
   const { steps, values } = resolveExplorer(spec, {}, {});
   const notes = steps.flatMap(step => [...visible(step.description, values), ...visible(step.checks, values)].map(line => line.text));
   for (const sentence of [spec.unlistedFailure, ...notes]) assert.equal(host.textContent?.includes(sentence), false, sentence);
-  assert.ok(host.querySelector(`button[aria-label="About ${steps[0]!.title}"]`));
+  assert.ok(host.querySelector(`button[aria-label="About ${steps[0].title}"]`));
   assert.equal(titles(host)[0], "Open browser sessions");
   assert.deepEqual(titles(host).slice(1), resolveExplorer(spec, {}, {}).steps.map(step => step.title));
   assert.match(host.textContent ?? "", /Open browser sessions.*UCPath.*CRM/su);
@@ -120,8 +120,8 @@ it("describes a decision with what happens next, also after another choice", asy
   assert.ok(decision?.kind === "decision");
   const described = () => host.querySelector('[aria-label="Search result"]')?.getAttribute("aria-description");
   const failing = decision.outcomes.find(outcome => outcome.stops)!;
-  assert.equal(described(), decision.outcomes[0]!.then);
-  assert.notEqual(failing.then, decision.outcomes[0]!.then);
+  assert.equal(described(), decision.outcomes[0].then);
+  assert.notEqual(failing.then, decision.outcomes[0].then);
   await choose(host, '[aria-label="Search result"]', failing.value);
   assert.equal(described(), failing.then);
 });
