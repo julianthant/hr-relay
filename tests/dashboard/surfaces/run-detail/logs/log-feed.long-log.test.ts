@@ -177,7 +177,7 @@ it("names the entries of every block that is not drawn, in order and without a m
 });
 
 it("copies the whole log, drawn or not", async () => {
-  const writeText = vi.fn(async (_text: string) => undefined);
+  const writeText = vi.fn<(text: string) => Promise<void>>(async () => undefined);
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
   await mount(feed(longLog(400)));
   await act(async () => tools?.copy());
