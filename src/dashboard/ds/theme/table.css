@@ -63,6 +63,7 @@
 .ds-table-mark { width: 1px; padding-block: calc((var(--table-row) - 24px) / 2) 0; line-height: 0; white-space: nowrap; }
 .ds-table-mark > * { display: flex; min-width: 16px; height: 24px; align-items: center; }
 .ds-table-header .ds-table-mark { padding-block: calc((var(--table-head) - 24px) / 2) 0; }
+html[data-hub] .ds-table-mark input:focus-visible { outline: var(--ds-focus-ring-w) solid var(--ds-focus-ring) !important; outline-offset: var(--ds-focus-ring-offset); }
 .ds-table-mark + .ds-table-cell { padding-left: 0; }
 .ds-table-status { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
 .ds-table-status > [aria-hidden] { flex: none; }
