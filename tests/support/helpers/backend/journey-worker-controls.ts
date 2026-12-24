@@ -1,4 +1,4 @@
-import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DuoSetupRefusal } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import type { WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
@@ -18,6 +18,7 @@ async function pushApproved(controls: string, signal: AbortSignal) {
 export function journeyWorkerControls(controls: string) {
   return {
     holdSearch() { rmSync(searchReleased(controls)); },
+    searchHeld: () => readdirSync(controls).some(name => name.startsWith("entered-")),
     releaseSearch() { writeFileSync(searchReleased(controls), ""); },
     askForDuo() { writeFileSync(duoPush(controls), ""); },
     approveDuo() { rmSync(duoPush(controls)); },

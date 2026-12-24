@@ -19,6 +19,7 @@ describe("a run that has not finished", () => {
     const relay = await world.open();
     relay.worker.holdSearch();
     const runId = await relay.start("person-lookup", LOOKUP);
+    await relay.waitFor(() => relay.worker.searchHeld() ? true : undefined, "the worker to reach the search");
     await relay.show(runId);
     await relay.waitFor(() => step("In progress"), "the search to be in progress");
     assert.doesNotMatch(logs()?.textContent ?? "", /Paused|will restart/u);
