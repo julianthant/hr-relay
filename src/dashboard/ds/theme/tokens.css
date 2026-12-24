@@ -439,7 +439,7 @@ body { cursor: default; }
 
 .ds-menu-trigger, .ds-select-control { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border: 1px solid var(--ds-control-border); border-radius: 8px; background: var(--ds-picker-bg); font-size: 13px; font-weight: 400; line-height: 18px; color: var(--ui-primary); }
 
-.ds-toolbar-row .ds-menu-trigger, .ds-toolbar-row .ds-select-control, :has(> .ds-search-field) > :is(.ds-menu-trigger, .ds-select-control) { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border-radius: 8px; align-self: center; }
+.ds-filter-trigger, .ds-toolbar-row .ds-menu-trigger, .ds-toolbar-row .ds-select-control, :has(> .ds-search-field) > :is(.ds-menu-trigger, .ds-select-control) { height: var(--ds-row-control-h); min-height: var(--ds-row-control-h); border-radius: 8px; align-self: center; }
 .ds-menu-trigger:hover, .ds-select-control:hover { background: var(--ds-picker-bg-hover); }
 .ds-menu-trigger > svg, .ds-select-control [data-slot="select-trigger"] > svg, .ds-select-control > svg { width: 14px; height: 14px; color: var(--ui-muted); }
 

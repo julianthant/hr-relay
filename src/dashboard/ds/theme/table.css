@@ -96,8 +96,8 @@ html[data-hub] .ds-table-mark input:focus-visible { outline: var(--ds-focus-ring
 }
 .ds-table .ds-table-row[data-interactive]:is(:hover, :has(:focus-visible)):not(:has(> [data-several]:hover)) > .ds-table-cell:not([data-several]) { background-color: var(--ui-fill); }
 .ds-table .ds-table-row[data-selected] > .ds-table-cell:not([data-several]) { background-color: var(--ui-selected); }
-.ds-table .ds-table-row[data-interactive]:is(:hover, :has(:focus-visible)) { --table-held: var(--ui-fill); --ds-recess-bg: var(--ui-selected); }
-.ds-table .ds-table-row[data-selected] { --table-held: var(--ui-selected); --ds-recess-bg: var(--ui-panel); }
+.ds-table .ds-table-row[data-interactive]:is(:hover, :has(:focus-visible)) { --table-held: var(--ui-fill); }
+.ds-table .ds-table-row[data-selected] { --table-held: var(--ui-selected); }
 @keyframes ds-table-held { from { opacity: 0; } to { opacity: 1; } }
 
 .ds-table-fit { max-width: 640px; container-type: inline-size; }
