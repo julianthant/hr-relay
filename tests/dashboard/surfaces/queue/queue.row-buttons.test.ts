@@ -70,13 +70,16 @@ it("presses a person's own button without opening the person or folding the grou
 
 const LINK = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", workflowId: "sections-fixture", label: "Contacts", status: "running" };
 
-function documentBatch(annExtra: Record<string, unknown>, annRecord: Record<string, unknown> = {}) {
+const FILING = { state: "filing", saveLabel: "Saved", current: { ...LINK, label: "OnBase Emergency Contact", runId: uuid(12), attempt: 1, version: 1 } };
+
+function documentBatch(annExtra: Record<string, unknown>, filing?: typeof FILING) {
   const [parent, ann] = group(10, "Contact form", "running", [["Ann", "running"]]);
   assert.ok(parent && ann);
   const person = (page: number, title: string, runId: string) => ({ kind: "record", record: { runId: uuid(10), recordId: `${"a".repeat(64)}#emergency-contact#${String(page)}` },
     title, status: "running", statusLabel: "Saving", childRunIds: runId === uuid(10) ? [] : [runId], target: { ...LINK, runId } });
+  const children = filing === undefined ? [uuid(11)] : [uuid(11), filing.current.runId];
   const batch = QueueSurfaceWireSchema.parse({ ...parent, actions: [CANCEL],
-    recordMembers: { runIds: [uuid(11)], members: [{ ...person(1, "Ann", uuid(11)), ...annRecord }, person(2, "Ben", uuid(10))] } });
+    recordMembers: { runIds: children, members: [{ ...person(1, "Ann", uuid(11)), childRunIds: children, filing }, person(2, "Ben", uuid(10))] } });
   return { batch, surfaces: [batch, run(11, "Ann", "running", { parent: ann.parent, ...annExtra })] };
 }
 
@@ -90,14 +93,12 @@ it("gives a person of a document batch the buttons of their own run, and none be
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
 });
 
-const FILING = { state: "filing", saveLabel: "Saved", current: { ...LINK, label: "OnBase Emergency Contact", runId: uuid(12), attempt: 1, version: 1 } };
-
 it.each([
-  ["a paused run", "paused", {}, "Paused", true],
-  ["a run that is about to pause", "pause-pending", {}, "Pausing", false],
-  ["a paused run whose filing is under way", "paused", { filing: FILING }, "Running", false],
-] as const)("states %s of a person of a document batch", async (_name, state, record, word, still) => {
-  const { batch, surfaces } = documentBatch({ actions: [RESUME, CANCEL], pauseControl: { state, expectedVersion: 1 } }, record);
+  { name: "a paused run", state: "paused", filing: undefined, word: "Paused", still: true },
+  { name: "a run that is about to pause", state: "pause-pending", filing: undefined, word: "Pausing", still: false },
+  { name: "a paused run whose filing is under way", state: "paused", filing: FILING, word: "Running", still: false },
+])("states $name of a person of a document batch", async ({ state, filing, word, still }) => {
+  const { batch, surfaces } = documentBatch({ actions: [RESUME, CANCEL], pauseControl: { state, expectedVersion: 1 } }, filing);
   await draw(surfaces, [queueItemKey(batch)]);
   const line = host.querySelector('tr[data-queue-record-id$="#1"]');
   const shown = line?.querySelector("[data-queue-member-word]");

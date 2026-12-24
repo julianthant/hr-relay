@@ -23,10 +23,11 @@ function pendingCancel(key: string, subject: string, body: string | undefined): 
 }
 
 it.each([
-  ["a run", "cancel", "Ann Lee", FINAL, `Cancels Ann Lee. ${FINAL}`],
-  ["a group with its size", "cancel-tree", "August", `Cancels the group and its 2 delegated members. ${FINAL}`, `Cancels August and its 2 delegated members. ${FINAL}`],
-  ["a group without a served text", "cancel-tree", "August", undefined, "Cancels August and its people."],
-])("the cancel question names %s", async (_name, key, subject, body, expected) => {
+  { name: "a run", key: "cancel", subject: "Ann Lee", body: FINAL, expected: `Cancels Ann Lee. ${FINAL}` },
+  { name: "a group with its size", key: "cancel-tree", subject: "August", body: `Cancels the group and its 2 delegated members. ${FINAL}`,
+    expected: `Cancels August and its 2 delegated members. ${FINAL}` },
+  { name: "a group without a served text", key: "cancel-tree", subject: "August", body: undefined, expected: "Cancels August and its people." },
+])("the cancel question names $name", async ({ key, subject, body, expected }) => {
   root = createRoot(document.body.appendChild(document.createElement("div")));
   await act(async () => root?.render(createElement(ConfirmCommandDialog, {
     pending: pendingCancel(key, subject, body), onCancel: () => undefined, onConfirm: () => undefined, restoreFocus: () => undefined,
