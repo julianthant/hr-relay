@@ -1,8 +1,7 @@
 import { useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
 import { useEffect, useState } from "react";
-import { ArrowUpRight, RotateCcw, Trash2 } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { cn } from "../../../lib/class-names.js";
-import { IconActionButton } from "./icon-action-button.js";
 import { FooterActionButton, type Flip, type Pressed } from "./footer-action-button.js";
 import { isToggle } from "./action-toggle-model.js";
 import {
@@ -40,12 +39,10 @@ export function FooterActions({
   actions,
   target,
   onAction = NOOP_ACTION,
-  onPreviewAction,
 }: {
   actions: readonly ActionDescriptorWire[];
   target: ActionTarget;
   onAction?: DashboardActionHandler;
-  onPreviewAction?: (action: 'retry' | 'delete') => void;
 }) {
   const footer = actionsAt(actions, "footer");
   const [pressed, setPressed] = useState<Pressed>(null);
@@ -63,21 +60,13 @@ export function FooterActions({
     if (flip.runId === target.runId && flip.queued && servedToggle !== undefined && servedToggle.command !== flip.command) void onAction(servedToggle, target);
     setFlip(null);
   }, [flip, flipHolds, servedToggle, target, onAction]);
-  if (footer.length === 0 && !onPreviewAction) return null;
+  if (footer.length === 0) return null;
   return (
     <span className="flex items-center gap-[var(--ds-space-hair)]">
-      {onPreviewAction && footer.length === 0 && <PreviewActions onPreviewAction={onPreviewAction} />}
       {footer.map(action => <FooterActionButton key={action.key} action={action} target={target} onAction={onAction}
         flipped={isToggle(action) && flipHolds && action === servedToggle} flip={flip} setFlip={setFlip} pressed={pressed} setPressed={setPressed} />)}
     </span>
   );
-}
-
-function PreviewActions({ onPreviewAction }: { onPreviewAction: (action: 'retry' | 'delete') => void }) {
-  return <>
-    <IconActionButton tone="muted" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} label="Retry" onClick={event => { event.stopPropagation(); onPreviewAction('retry'); }} />
-    <IconActionButton tone="destructive" icon={<Trash2 aria-hidden className={dsIcon.sm} />} label="Delete" onClick={event => { event.stopPropagation(); onPreviewAction('delete'); }} />
-  </>;
 }
 
 export function OutcomeActionButton({

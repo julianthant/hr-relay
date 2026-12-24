@@ -72,9 +72,20 @@ function includedRuns({ candidates, roots, mayFollow }: ReturnType<typeof scopeC
   return included;
 }
 
+type AttemptTiming = NonNullable<ReturnType<AttemptTimings["get"]>>;
+const scopedRows = new WeakMap<QueueSurfaceWire, Readonly<{ timing: AttemptTiming | undefined; kept: boolean; row: QueueSurfaceWire }>>();
+
 function scopedSurface(surface: QueueSurfaceWire, metadata: AttemptTimings | undefined, kept: boolean): QueueSurfaceWire {
   const timing = metadata?.get(surface.runId);
   if (metadata !== undefined && timing === undefined) throw new Error("queue run has no selected-day attempt metadata");
+  const known = scopedRows.get(surface);
+  if (known !== undefined && known.timing === timing && known.kept === kept) return known.row;
+  const row = scopeSurface(surface, timing, kept);
+  scopedRows.set(surface, { timing, kept, row });
+  return row;
+}
+
+function scopeSurface(surface: QueueSurfaceWire, timing: AttemptTiming | undefined, kept: boolean): QueueSurfaceWire {
   const actions = kept ? [] : surface.actions.filter(action => action.kind !== "command" || action.command !== "archive");
   if (timing === undefined && actions.length === surface.actions.length) return surface;
   return { ...surface, ...(timing === undefined ? {} : { startedAt: timing.startedAt, endedAt: timing.endedAt }), actions };

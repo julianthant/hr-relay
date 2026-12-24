@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
@@ -29,6 +29,12 @@ function workflowLabels(catalog: WorkspaceCatalog["servedWorkflowCatalog"], rows
     ...rows.filter(row => row.workflowUnavailable === true).map(row => [row.workflowId, UNAVAILABLE_WORKFLOW_LABEL] as const)]);
 }
 
+function useSteadyLabels(labels: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const held = useRef(labels);
+  if (held.current.size !== labels.size || [...labels].some(([id, label]) => held.current.get(id) !== label)) held.current = labels;
+  return held.current;
+}
+
 function dayNamesWorkflow(day: DashboardDayWire | undefined, id: string): boolean {
   return day?.queueSurfaces.some(row => row.parent !== null && row.workflowId === id || row.parent?.workflowId === id
     || row.surfaceKind === "operation" && row.recordMembers?.members.some(member => member.target.workflowId === id)) ?? false;
@@ -43,7 +49,7 @@ export function queueFilterScope(filter: readonly StatusBucket[]): QueueFilterSc
 export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }: WorkflowInput) {
   const { servedWorkflowCatalog, dataSources } = catalog, { served, shown } = dayView;
   const { runRows, activeWorkflowId, unavailableScopes, chooseWorkflow } = rows;
-  const labels = useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]);
+  const labels = useSteadyLabels(useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]));
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
     if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;

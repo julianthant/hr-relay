@@ -32,7 +32,6 @@ export interface QueueHandlers {
   onAction?: DashboardActionHandler;
   onToggleWell?: (runId: string) => void;
   onOpenRoster?: (runId: string) => void;
-  onPreviewAction?: (action: 'retry' | 'delete', ids: readonly string[]) => void;
   onOpenParent?: (parent: NonNullable<QueueSurfaceWire["parent"]>) => void;
   onOpenLinked?: (link: LinkedRunWire) => void;
   onRenameTitle?: (runId: string, name: string) => void;

@@ -27,7 +27,7 @@ export const helpTopics: readonly Topic[] = [
   { title: "Queue", source: "Dashboard → Queue",
     terms: "queued pending running pause resume cancel delegated rows date filter sort group status time hour",
     detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Group by, Sort by, Status or Attention first. Select a row to open its " +
-      "Logs. Row actions depend on the run's current state." },
+      "Logs. Point at a row, or move the keyboard focus to it, for its buttons, such as Pause, Resume, Cancel run or Rerun. They depend on the run's current state." },
   { title: "Run logs", source: "Queue → Run → Logs",
     terms: "timeline log logs steps evidence receipt debug screenshot copy download",
     detail: "Select a run in Queue to open its Logs, timeline, step details, decisions and retained evidence. Use More actions to rerun, copy or download logs, or " +

@@ -4,6 +4,7 @@ import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue
 import {
   QUEUE_STORY_GROUP, QUEUE_STORY_MEMBERS, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow,
 } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
+import { queueItemKey } from "../../../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -12,15 +13,16 @@ type QueueSurfaceWire = z.infer<typeof QueueSurfaceWireSchema>;
 type OutcomeTone = QueueBusinessOutcome["tone"];
 
 const NO_WELLS: ReadonlySet<string> = new Set();
+const GROUP_WELL: ReadonlySet<string> = new Set([queueItemKey(QUEUE_STORY_GROUP)]);
 const select = () => undefined;
 
-function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfaceWire[]; selectedRunId?: string }) {
+function QueueStory({ surfaces, selectedRunId, openWells = NO_WELLS }: { surfaces: readonly QueueSurfaceWire[]; selectedRunId?: string; openWells?: ReadonlySet<string> }) {
   const outcomes = new Map(surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[String(surface.runId), surface.outcome] as const]));
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
       <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
-        state={{ openWells: NO_WELLS, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
+        state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
         handlers={{ onSelect: select }} actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} />
     </div>
     <div className="dashboard-log-column" />
@@ -29,6 +31,16 @@ function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfa
 
 const row = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} /> });
 const openRow = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} selectedRunId={surface.runId} /> });
+
+const PAUSE = { key: "pause", label: "Pause", kind: "command", command: "pause", expectedVersion: 21, intent: "neutral", icon: "pause", placement: ["footer"] };
+const [CANCEL] = queueStoryRow("running", 21).actions;
+const BUTTON_ROWS = [
+  queueStoryRow("running", 21, { title: "Alexandria Montgomery-Rivera, rehire eligibility", actions: [PAUSE, CANCEL] }),
+  queueStoryRow("failed", 22, { title: "Gray Novak" }),
+  queueStoryRow("blocked", 23, { title: "Blake Moreno" }),
+  QUEUE_STORY_GROUP,
+  ...QUEUE_STORY_MEMBERS.map(member => ({ ...member, actions: queueStoryRow(member.status, member.rowRevision).actions })),
+];
 
 const STATUS = {
   queued: row("A run waiting for a worker", queueStoryRow("queued", 1)),
@@ -55,6 +67,7 @@ const ROW = {
     title: "A group listing its people, one open",
     render: () => <QueueStory surfaces={[QUEUE_STORY_GROUP, ...QUEUE_STORY_MEMBERS]} selectedRunId={QUEUE_STORY_MEMBERS[2]?.runId} />,
   },
+  buttons: { title: "Runs and people whose buttons show under the pointer or the focus", render: () => <QueueStory surfaces={BUTTON_ROWS} openWells={GROUP_WELL} /> },
   "long-title-dry-run": row("A long-titled dry run finished with warnings", queueStoryRow("partial", 14, {
     title: "Alexandria Montgomery-Rivera — rehire eligibility and prior employment verification",
     dryRun: true,
@@ -62,6 +75,6 @@ const ROW = {
   "assistant-started": openRow("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
   "assistant-started-live": openRow("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
   paused: row("A paused run, its current step still", queueStoryRow("running", 15, { pauseControl: { state: "paused", expectedVersion: 1 } })),
-} satisfies Record<"group" | "member" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
+} satisfies Record<"group" | "member" | "buttons" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
 
 export const QUEUE_ROW_STORIES = defineSurface("queue", { status: STATUS, outcome: OUTCOME, row: ROW });

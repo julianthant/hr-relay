@@ -31,14 +31,14 @@ const PREVIEWED = { status: "done", statusLabel: "Previewed", saveLabel: "Save p
 const OUTSIDE = { status: "done", statusLabel: "Done outside Relay" } as const;
 
 const LIVE_STATES = [
-  ["queued", "Waiting for OnBase", "queued"],
-  ["filing", "Filing to OnBase", "running"],
-  ["retry-queued", "Waiting for OnBase", "queued"],
-  ["retrying", "Retrying OnBase", "running"],
-  ["failed", "Saved, OnBase failed", "failed"],
-  ["review", "Saved, review OnBase", "awaiting-approval"],
-  ["verification", "Saved, check OnBase", "blocked"],
-  ["cancelled", "Saved, OnBase stopped", "blocked"],
+  ["queued", "Waiting", "queued"],
+  ["filing", "Running", "running"],
+  ["retry-queued", "Waiting", "queued"],
+  ["retrying", "Running", "running"],
+  ["failed", "Failed", "failed"],
+  ["review", "Needs review", "awaiting-approval"],
+  ["verification", "Needs review", "blocked"],
+  ["cancelled", "Stopped", "blocked"],
   ["filed", "Saved", "done"],
   ["filed-after-stop", "Saved", "done"],
 ] as const;
@@ -57,7 +57,7 @@ describe("queue member status", () => {
     ["finished with the contact already there", { ...PREVIEWED, saveLabel: "Already present", state: "previewed" }, "Previewed", "done"],
     ["finished without a Save step", { status: "done", statusLabel: "Previewed", state: "previewed" }, "Previewed", "done"],
     ["still filing", { status: "running", statusLabel: "Previewing", state: "filing" }, "Previewing", "running"],
-    ["with a failed filing", { ...PREVIEWED, state: "failed" }, "Previewed, OnBase failed", "failed"],
+    ["with a failed filing", { ...PREVIEWED, state: "failed" }, "Failed", "failed"],
     ["stopped before its filing began", { status: "cancelled", statusLabel: "Cancelled", state: "queued" }, "Cancelled", "cancelled"],
     ["stopped with its filing", { status: "cancelled", statusLabel: "Cancelled", state: "cancelled" }, "Cancelled", "cancelled"],
   ])("never says Saved for a dry run %s", (_story, served, label, status) => {
@@ -68,11 +68,11 @@ describe("queue member status", () => {
 
   it.each([
     ["a Save done outside Relay", { ...OUTSIDE, state: "filed" }, "Done outside Relay"],
-    ["a Save done outside Relay with a failed filing", { ...OUTSIDE, state: "failed" }, "Done, OnBase failed"],
-    ["a failed filing without Save proof", { status: "failed", statusLabel: "Failed", state: "failed" }, "OnBase failed"],
-    ["an uncertain filing without Save proof", { status: "running", statusLabel: "Saving", state: "verification" }, "Check OnBase"],
-    ["a filing under review without Save proof", { status: "running", statusLabel: "Saving", state: "review" }, "Review OnBase"],
-    ["a held person whose Save is proved", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "Saved, OnBase failed"],
+    ["a Save done outside Relay with a failed filing", { ...OUTSIDE, state: "failed" }, "Failed"],
+    ["a failed filing without Save proof", { status: "failed", statusLabel: "Failed", state: "failed" }, "Failed"],
+    ["an uncertain filing without Save proof", { status: "running", statusLabel: "Saving", state: "verification" }, "Needs review"],
+    ["a filing under review without Save proof", { status: "running", statusLabel: "Saving", state: "review" }, "Needs review"],
+    ["a held person whose Save is proved", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "Failed"],
     ["a filed person still settling", { status: "running", statusLabel: "Saving", saveLabel: "Saved", state: "filed" }, "Saving"],
     ["a filed person stopped before settling", { status: "cancelled", statusLabel: "Cancelled", saveLabel: "Saved", state: "filed-after-stop" }, "Saved, then stopped"],
     ["a filed person who then failed", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "filed" }, "Saved, then failed"],

@@ -327,46 +327,44 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.deepEqual(selected, [third.runId]);
   });
 
-  it_m1("retains every served footer action for the explicitly selected person and exact historical attempt", async () => {
-    const memberButton = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-member-actions] button');
+  it_m1("retains every served row button on the person's own line and sends the exact historical attempt", async () => {
+    const line = (runId: string) => document.querySelector(`tr[data-demo-row-id="${runId}"] [data-queue-row-actions]`);
     const actions = [
       { kind: "command", key: "cancel", command: "cancel", label: "Cancel run", expectedVersion: 11, intent: "destructive", placement: ["footer"], icon: "cancel" },
       { kind: "command", key: "pause", command: "pause", label: "Pause", expectedVersion: 12, intent: "neutral", placement: ["footer"], icon: "pause" },
       { kind: "navigation", key: "rerun", navigate: { kind: "rerun", expectedVersion: 13 }, label: "Rerun", intent: "primary", placement: ["footer"], icon: "retry" },
-      { kind: "command", key: "delete", command: "delete", label: "Delete run", expectedVersion: 14, intent: "destructive", placement: ["footer"], icon: "delete" },
-      { kind: "command", key: "resume", command: "resume", label: "Resume", expectedVersion: 15, intent: "neutral", placement: ["footer"], icon: "resume" },
+      { kind: "command", key: "resume", command: "resume", label: "Resume", expectedVersion: 14, intent: "neutral", placement: ["footer"], icon: "resume" },
+      { kind: "command", key: "delete", command: "delete", label: "Delete run", expectedVersion: 15, intent: "destructive", placement: ["footer"], icon: "delete" },
     ];
     const rows = actions.map((action, index) => lookupRow(index + 1, { rowRevision: 11 + index, actions: [action] }));
     const sent: unknown[] = [], selected: string[] = [];
     const handlers: QueueHandlers_m1 = { onSelect: id => { selected.push(id); }, onAction: (action, target) => { sent.push([action, target]); } };
     await render(rows, handlers);
-    assert_m1.match(document.querySelector('[data-queue-member-actions]')?.textContent ?? "", /Select a person for run actions/u);
-    assert_m1.ok(memberButton() === null);
     const identity = document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent;
     assert_m1.match(identity ?? "", /\d of \d done/u);
-    for (const row of rows) {
+    for (const [index, row] of rows.entries()) {
       await render(rows, handlers, row.runId);
-      const footer = document.querySelector('[data-queue-member-actions]'); assert_m1.ok(footer);
-      assert_m1.equal(footer.getAttribute("aria-label"), `Actions for ${row.title}, attempt ${row.attempt}`);
-      assert_m1.equal(footer.getAttribute("aria-description"), `Run ${row.runId}, revision ${row.rowRevision}`);
-      const button = memberButton(); assert_m1.ok(button);
+      const group = line(row.runId);
+      assert_m1.ok(group);
+      assert_m1.equal(group.getAttribute("aria-label"), `Actions for ${row.title}`);
+      const button = group.querySelector<HTMLButtonElement>("button");
+      assert_m1.ok(button);
+      assert_m1.equal(button.getAttribute("aria-label"), actions[index]?.label);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);
       assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent, identity);
-      assert_m1.equal(document.querySelectorAll('[data-queue-batch-id] [data-queue-row-footer]').length, 1);
-      assert_m1.equal(footer.closest('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'), document.querySelector('[data-queue-batch-id]')?.getAttribute('data-queue-batch-id'));
-      assert_m1.equal(document.querySelectorAll('[data-queue-member-actions]').length, 1);
     }
+    assert_m1.equal(sent.length, 5);
     assert_m1.deepEqual(selected, []);
     const retry = lookupRow(6, { itemId: rows[0].itemId, attempt: 2, rowRevision: 16, actions: [] });
     await render([...rows, retry], handlers, rows[0].runId);
-    const previous = memberButton(); assert_m1.ok(previous);
-    await act_m1(async () => previous.click());
+    await act_m1(async () => line(rows[0].runId)?.querySelector<HTMLButtonElement>('button[aria-label="Cancel run"]')?.click());
     assert_m1.deepEqual(sent.at(-1), [rows[0].actions[0], { runId: rows[0].runId, expectedVersion: rows[0].rowRevision }]);
+    assert_m1.equal(sent.length, 6);
     await render([...rows, retry], handlers, retry.runId);
-    assert_m1.ok(memberButton() === null);
+    assert_m1.equal(line(retry.runId)?.querySelector('button[aria-label="Cancel run"]') === null, true);
     await render(rows.map(row => ({ ...row, actions: [] })), handlers, rows[1].runId);
-    assert_m1.ok(memberButton() === null);
+    assert_m1.equal(document.querySelectorAll("[data-queue-row-actions] button").length, 0);
   });
 
   it_m1("shows a row action pending until the reply arrives, ignores a second press, and frees it on a refusal", async () => {
@@ -376,7 +374,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     let reply: () => void = () => undefined;
     const handlers: QueueHandlers_m1 = { onSelect: () => undefined, onAction: (action, target) => { sent.push([action, target]); return new Promise<void>(resolve => { reply = resolve; }); } };
     await render([row], handlers, row.runId);
-    const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-member-actions] button[aria-label="Bump"]');
+    const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-row-actions] button[aria-label="Bump"]');
     const before = button(); assert_m1.ok(before);
     assert_m1.equal(before.disabled, false);
     await act_m1(async () => before.click());

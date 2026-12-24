@@ -144,13 +144,13 @@ function lookupBatch(): readonly QueueSurfaceWire[] {
   return [run(1, "Ann", "running", { session: LOOKUP, actions: [cancel] }), run(2, "Ben", "done", { session: LOOKUP, endedAt: absent("No recorded end") })];
 }
 
-it("gives the selected person of a Lookup batch their own actions on the batch row", async () => {
+it("gives the selected person of a Lookup batch their own actions on their own line", async () => {
   await render(lookupBatch());
-  assert.equal(host.querySelector("[data-queue-member-actions]")?.getAttribute("aria-label"), "Person actions — no person selected");
-  assert.equal(host.querySelectorAll("[data-queue-member-actions] button").length, 0);
+  assert.equal(host.querySelectorAll("[data-queue-row-actions]").length, 0);
   await render(lookupBatch(), { selectedRunId: uuid(1) });
-  const actions = host.querySelector("[data-queue-member-actions]");
-  assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann, attempt 1");
+  assert.equal(host.querySelectorAll("[data-queue-row-actions]").length, 1);
+  const actions = host.querySelector(`tr[data-demo-row-id="${uuid(1)}"] [data-queue-row-actions]`);
+  assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann");
   assert.ok(actions?.querySelector('button[aria-label^="Cancel run"]'));
 });
 
@@ -260,11 +260,10 @@ it("states a one-person group with a failed OnBase filing once and never as done
   await renderFiling(filingGroup("done", [{ title: "Avery", filing: "failed" }]));
   assert.deepEqual(sections(), ["# failed", "Avery"]);
   assert.equal(markOf(), "failed");
-  assert.equal(host.querySelector("[data-queue-solo-filing]")?.textContent, "Saved, OnBase failed");
+  assert.equal(host.querySelector("[data-queue-row-footer]")?.firstElementChild?.textContent, "Failed");
+  assert.doesNotMatch(host.textContent ?? "", /OnBase|Saved/u);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-label") ?? "", / — failed$/u);
-  const link = host.querySelector<HTMLButtonElement>('[data-queue-solo-filing] button[aria-label^="Saved, OnBase failed for Avery"]');
-  assert.ok(link);
-  await act(async () => link.click());
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
   assert.deepEqual(openedRuns.splice(0), [uuid(11)]);
 });
 
@@ -276,19 +275,19 @@ it("counts, orders and names the people of a group by the one status of Save and
   await renderFiling(surface, [queueItemKey(surface)]);
   const names = [...host.querySelectorAll("tbody tr")].map(row => row.querySelector("button")?.textContent);
   assert.deepEqual(names, ["Failed", "Stopped", "Unclear import", "Waiting", "Filed"]);
-  assert.equal(wordOf("Failed"), "Saved, OnBase failed");
-  assert.equal(wordOf("Stopped"), "Saved, OnBase stopped");
-  assert.equal(wordOf("Unclear import"), "Saved, check OnBase");
-  assert.equal(wordOf("Waiting"), "Waiting for OnBase");
+  assert.equal(wordOf("Failed"), "Failed");
+  assert.equal(wordOf("Stopped"), "Stopped");
+  assert.equal(wordOf("Unclear import"), "Needs review");
+  assert.equal(wordOf("Waiting"), "Waiting");
   assert.equal(wordOf("Filed"), undefined);
-  assert.ok(host.querySelector('tbody button[aria-label^="Saved for Filed. Open OnBase attempt 1"]'));
+  assert.doesNotMatch(host.innerHTML, /OnBase/u);
 });
 
 it("keeps the words Unclear save and Write parked for a Save that is not proved", async () => {
   await renderFiling(filingGroup("done", [{ title: "Ann", filing: "verification" }, { title: "Ben", filing: "filed" }]));
   assert.equal(sections()[0], "# attention");
   assert.equal(markOf(), "waiting");
-  assert.equal(wordOf("Ann"), "Saved, check OnBase");
+  assert.equal(wordOf("Ann"), "Needs review");
   assert.doesNotMatch(host.textContent ?? "", /Unclear save|Write parked/u);
   await renderFiling(filingGroup("done", [{ title: "Ann", status: "blocked", statusLabel: "Blocked" }, { title: "Ben", filing: "filed" }]));
   assert.equal(markOf(), "parked");
@@ -378,7 +377,7 @@ it("shows every person who waits for the operator, folded and open, behind any n
   for (const wells of [[], [queueItemKey(surface)]]) {
     await renderFiling(surface, wells);
     assert.equal(sections()[0], "# attention");
-    assert.deepEqual(["Ann", "Ben"].map(wordOf), ["Needs you", "Saved, check OnBase"]);
+    assert.deepEqual(["Ann", "Ben"].map(wordOf), ["Needs you", "Needs review"]);
     assert.equal(people().filter(text => text?.startsWith("Failed")).length, 5);
   }
 });

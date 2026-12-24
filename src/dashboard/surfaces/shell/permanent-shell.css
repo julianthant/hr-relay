@@ -103,14 +103,16 @@
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
 .queue-row-end { display: inline-flex; flex-shrink: 0; min-width: 52px; justify-content: flex-end; }
 .queue-row-buttons { position: absolute; top: 50%; right: 0; display: flex; align-items: center; gap: 2px; transform: translateY(-50%); visibility: hidden; }
-.queue-row-lines:has(> .queue-row-buttons > button) .queue-row-end { min-width: 92px; }
+:is(.queue-row-lines, .queue-member):has(.queue-row-buttons > span > button:nth-child(3)) .queue-row-end { min-width: 80px; }
+:is(.queue-row-lines, .queue-member):has(.queue-row-buttons > button) .queue-row-end { min-width: 100px; }
+:is(.queue-row-lines, .queue-member):has(.queue-row-buttons > button + button, .queue-row-buttons > button + span > button:nth-child(3)) .queue-row-end { min-width: 126px; }
 :is(.queue-row:hover:not(:has([data-queue-members]:hover)) > .queue-row-body > .queue-row-lines,
   .queue-row:has(> [data-queue-open]:focus-visible) > .queue-row-body > .queue-row-lines,
-  .queue-row-lines:has(> .queue-row-buttons :is(:focus-visible, [aria-expanded="true"])),
+  .queue-row-lines:is(:has(:focus-visible), :has(> .queue-row-buttons [aria-expanded="true"])),
   .queue-member:is(:hover, :has(:focus-visible, [aria-expanded="true"]))) .queue-row-buttons { visibility: visible; }
 :is(.queue-row:hover:not(:has([data-queue-members]:hover)) > .queue-row-body > .queue-row-lines,
   .queue-row:has(> [data-queue-open]:focus-visible) > .queue-row-body > .queue-row-lines,
-  .queue-row-lines:has(> .queue-row-buttons :is(:focus-visible, [aria-expanded="true"])),
+  .queue-row-lines:is(:has(:focus-visible), :has(> .queue-row-buttons [aria-expanded="true"])),
   .queue-member:is(:hover, :has(:focus-visible, [aria-expanded="true"]))):has(.queue-row-buttons button) .queue-row-end { visibility: hidden; }
 .queue-options-menu.ds-menu-surface { width: 240px; }
 .queue-options-menu .ds-menu-item > svg:not(.ds-menu-check) { width: 14px; height: 14px; }

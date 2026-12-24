@@ -163,7 +163,7 @@ describe("Queue consumes the served day boundary", () => {
     assert.match(markup, /Page 9/u);
   });
 
-  it("shows a member's Save and OnBase filing as one status and opens each target", async () => {
+  it("shows a member's Save and filing as one status and opens the run that needs the operator", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const source = rowWhere(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
     if (source.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
@@ -189,19 +189,17 @@ describe("Queue consumes the served day boundary", () => {
       })));
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
-      assert.match(line.lastElementChild?.textContent ?? "", /^Saved, OnBase failed$/u);
-      assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — saved, onbase failed");
-      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
-      assert.ok(filing);
-      assert.match(filing.className, /text-ui-danger/u);
+      assert.match(line.lastElementChild?.textContent ?? "", /^Failed$/u);
+      assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — failed");
+      assert.match(line.lastElementChild?.className ?? "", /text-ui-danger/u);
       const fine = host.querySelector('tr[data-queue-record-id$="#emergency-contact#2"]');
-      assert.equal(fine?.lastElementChild?.textContent, "Saved");
+      assert.equal(fine?.lastElementChild?.textContent, "");
       assert.doesNotMatch(fine.outerHTML, /text-ui-danger|--ds-status-failed/u);
-      await act(async () => filing.click());
+      await act(async () => line.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);
       selected.length = 0;
-      await act(async () => line.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
-      assert.deepEqual(selected, [member]);
+      await act(async () => fine.querySelector<HTMLButtonElement>("button[aria-pressed]")?.click());
+      assert.deepEqual(selected, [surface.recordMembers?.members[1]]);
     } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }
   });
 
