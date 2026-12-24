@@ -147,7 +147,7 @@ describe("an invalid run panel in a day envelope", () => {
     assert.equal(panel.state, "available");
     const h = harness(key);
     const stream = h.opened[0];
-    const base = { ...panel, logs: { ...panel.logs, rows: [], notes: [] } };
+    const base = { ...panel, logs: { ...panel.logs, rows: [] } };
     const full = (logsPosition: number) => StreamRowSchema.parse({ model: "run-panel", key, value: { ...base, logsPosition } });
     const { attempt, traceId } = panel.detail.header;
     const update = { type: "run-notes", runId: key, projectionGeneration: 7, notes: [{
@@ -158,7 +158,7 @@ describe("an invalid run panel in a day envelope", () => {
       const current = h.rows.runPanel(key);
       assert.ok(current?.state === "available");
       assert.deepEqual(current.sections, panel.sections);
-      return current.logs.notes.map(note => note.message);
+      return current.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []);
     };
     stream?.push(hello("pc:5"));
     stream?.push(snapshot("pc:5", [full(8)]));
@@ -178,7 +178,7 @@ describe("an invalid run panel in a day envelope", () => {
     const h = harness(key), stream = h.opened[0];
     const { attempt, traceId } = panel.detail.header;
     const row = StreamRowSchema.parse({ model: "run-panel", key, value: { ...panel, logsPosition: 8,
-      logs: { ...panel.logs, rows: [], notes: [] },
+      logs: { ...panel.logs, rows: [] },
       detail: { ...panel.detail, timeline: { events: [], steps: [
         { key: "crm-data", label: "Read and validate hire data", state: "active", members: [{
           nodeId: "reference-fields-start", additionalNodeIds: ["reference-fields-crm-source"],
@@ -199,7 +199,7 @@ describe("an invalid run panel in a day envelope", () => {
     const current = h.rows.runPanel(key);
     assert.ok(current?.state === "available");
     assert.deepEqual(current.logs.rows?.map(entry => entry.native?.nodeId), ["reference-fields-crm-source"]);
-    assert.deepEqual(current.logs.notes.map(note => note.message), ["reference-fields-crm-source"]);
+    assert.deepEqual(current.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []), ["reference-fields-crm-source"]);
   });
 
   it("refuses the panel whose logs name another run, keeps the queue live, and recovers on the next valid panel", async () => {

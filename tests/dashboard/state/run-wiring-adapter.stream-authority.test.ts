@@ -4,7 +4,7 @@ import { act } from "react";
 import { describe, it } from "vitest";
 import { type DashboardClient } from "../../../src/dashboard/client/index.js";
 import type { RunPanel } from "../../../src/models/dashboard/subscription.js";
-import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { panelLogs, serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { readRunLogs } from "../../../src/dashboard/state/run-log-adapter.js";
 import { NotePageSchema, RunDetailSectionResponseSchema, RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { ErrorCodeSchema } from "../../../src/rules/identity/ids.js";
@@ -94,35 +94,36 @@ describe("served Logs decision authority", () => {
       return h;
     }
     it("loads a panel that carries exactly its declared sections, each owned by the run", async () => {
-      const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN)] });
+      const h = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [capturesOf(RUN)] });
       assert.equal(h.state?.state, "loaded");
     });
     it("fails a panel that omits a declared section", async () => {
-      const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [] });
+      const h = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [] });
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.snapshot, undefined);
     });
     it("fails a panel that carries a section its detail does not declare, or one twice", async () => {
-      const undeclared = await shown({ state: "available", detail: detailAt(selectionAt(3), 3), logs: page(), sections: [capturesOf(RUN)] });
+      const undeclared = await shown({ state: "available", detail: detailAt(selectionAt(3), 3), logs: panelLogs(page()), sections: [capturesOf(RUN)] });
       assert.equal(undeclared.state?.state, "failed");
       await act(async () => undeclared.unmount());
-      const twice = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN), capturesOf(RUN)] });
+      const twice = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [capturesOf(RUN), capturesOf(RUN)] });
       assert.equal(twice.state?.state, "failed");
     });
     it("fails a panel whose captures section belongs to another run, though its count matches", async () => {
-      const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(FOREIGN)] });
+      const h = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [capturesOf(FOREIGN)] });
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.onDecision, undefined);
     });
 
     it("keeps a panel that failed a check failed after the queue row moves ahead of it", async () => {
-      const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(FOREIGN)] });
+      const h = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [capturesOf(FOREIGN)] });
       await h.render(selectionAt(4));
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.retryable, false);
       assert.equal(h.refreshed, 0);
     });
 
     it("fails a panel whose log page has no live rows instead of throwing", async () => {
-      const { rows: _rows, ...archived } = page();
-      const h = await shown({ state: "available", detail: detailAt(selectionAt(3), 3), logs: NotePageSchema.parse(archived), sections: [] });
+      const archived = panelLogs(page());
+      Reflect.deleteProperty(archived, "rows");
+      const h = await shown({ state: "available", detail: detailAt(selectionAt(3), 3), logs: archived, sections: [] });
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.retryable, false);
     });
 
@@ -136,18 +137,18 @@ describe("served Logs decision authority", () => {
         origins: [{ bundleId: NOTE, originKind: "operator-request", capturedAt: AT, browserCapture: { nodeId: "first", attempt: 1, sessionId: SESSION } }] }] } });
       const imaging = { artifactUrl: (id: string) => `/artifacts/${id}`, fetchAuthenticatedResource: () => new Promise<never>(() => undefined) } as unknown as DashboardClient;
       const h = await harness(imaging, undefined, true, false);
-      await serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: captured(OTHER_SESSION), sections: [captures] } });
+      await serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: panelLogs(captured(OTHER_SESSION)), sections: [captures] } });
       await h.render(selectionAt(3));
       assert.equal(h.state?.state, "failed"); assert.equal(h.state?.retryable, false);
       assert.ok(document.body.textContent?.includes("These logs don't match this run."), document.body.textContent ?? "");
       assert.equal(document.querySelector("img, [aria-label='Browser capture']") !== null || document.body.textContent?.includes("Capture") === true, false, "nothing of the refused panel is drawn");
-      await act(async () => serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: captured(SESSION), sections: [captures] } }));
+      await act(async () => serveRunPanel(h.rows, none, RUN, { panel: { state: "available", detail: withCaptures(3), logs: panelLogs(captured(SESSION)), sections: [captures] } }));
       assert.equal(h.state?.state, "loaded");
       assert.ok(document.body.textContent?.includes("Capture"), `the same mounted Logs shows the next valid panel: ${document.body.textContent ?? ""}`);
       assert.equal(document.body.textContent?.includes("These logs don't match this run."), false);
     });
     it("shows a validated older panel as loading once the row moves ahead", async () => {
-      const h = await shown({ state: "available", detail: withCaptures(3), logs: page(), sections: [capturesOf(RUN)] });
+      const h = await shown({ state: "available", detail: withCaptures(3), logs: panelLogs(page()), sections: [capturesOf(RUN)] });
       await h.render(selectionAt(4));
       assert.equal(h.state?.state, "loading"); assert.ok(h.state?.snapshot);
     });
