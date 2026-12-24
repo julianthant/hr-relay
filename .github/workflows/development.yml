@@ -137,13 +137,56 @@ jobs:
           run-id: ${{ steps.timings.outputs.run }}
           name: ci-timings
           path: scripts/test/
-      - uses: actions/upload-artifact@v7
+      - name: Find newer successful Development integration timings
+        id: integration-times
+        uses: actions/github-script@v9
+        env:
+          FULL_RUN: ${{ steps.timings.outputs.run }}
         with:
-          name: ci-balancing
-          path: scripts/test/ci-durations.json
-          retention-days: 14
+          script: |
+            const lookup = async request => {
+              try {
+                return (await request()).data;
+              } catch {
+                core.warning('Could not look up Development timings. Using full-check or committed times.');
+                return null;
+              }
+            };
+            const archive = await lookup(() => github.rest.actions.listArtifactsForRepo({
+              ...context.repo, name: 'ci-timings', per_page: 100,
+            }));
+            if (archive === null) return;
+            const retained = new Set(archive.artifacts.filter(artifact => !artifact.expired).map(artifact => artifact.workflow_run.id));
+            if (!retained.size) return;
+            const history = await lookup(() => github.rest.actions.listWorkflowRuns({
+              ...context.repo, workflow_id: 'development.yml', status: 'success', per_page: 100,
+            }));
+            if (history === null) return;
+            const latest = history.workflow_runs.find(run =>
+              run.id !== context.runId && run.id > Number(process.env.FULL_RUN) && retained.has(run.id));
+            if (latest) core.setOutput('run', String(latest.id));
+      - uses: actions/download-artifact@v8
+        if: steps.integration-times.outputs.run != ''
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ steps.integration-times.outputs.run }}
+          name: ci-timings
+          path: ${{ runner.temp }}/integration-times/
+      - name: Merge integration times
+        if: steps.integration-times.outputs.run != ''
+        run: |
+          node -e '
+            const { readFileSync, writeFileSync } = require("node:fs");
+            const { z } = require("zod");
+            const schema = z.record(z.string().startsWith("tests/"), z.number().nonnegative());
+            const read = path => schema.parse(JSON.parse(readFileSync(path, "utf8")));
+            const [full, recent] = process.argv.slice(1);
+            writeFileSync(recent, JSON.stringify({ ...read(full), ...read(recent) }) + "\n");
+          ' scripts/test/ci-durations.json "$RUNNER_TEMP/integration-times/ci-durations.json"
       - name: Select affected integration tests
         id: affected
+        env:
+          INTEGRATION_RUN: ${{ steps.integration-times.outputs.run }}
         run: |
           base=$(git merge-base origin/development HEAD)
           parents=$(git show -s --format=%P "$GITHUB_SHA")
@@ -156,6 +199,9 @@ jobs:
               status=$?
               [[ $status == 1 ]] || exit "$status"
             fi
+          fi
+          if [[ "$cap" == 6 && -n "${INTEGRATION_RUN:-}" ]]; then
+            cp "$RUNNER_TEMP/integration-times/ci-durations.json" scripts/test/
           fi
           plan=$(node --import tsx scripts/test/affected-tests.ts "$base" HEAD "$cap")
           printf '%s' "$plan" | node -e '
@@ -183,6 +229,12 @@ jobs:
             console.log(summary);
             appendFileSync(process.env.GITHUB_OUTPUT, `plan=${JSON.stringify({ ...scheduled, pastCapCount: pastCap.length })}\n`);
           '
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ci-balancing
+          path: ${{ steps.integration-times.outputs.run != '' && format('{0}/integration-times/ci-durations.json', runner.temp) || 'scripts/test/ci-durations.json' }}
+          if-no-files-found: error
+          retention-days: 14
       - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d
         id: filter
         with:
@@ -341,11 +393,11 @@ jobs:
           SLICE: ${{ matrix.shard }}/${{ matrix.shards }}
           FILES: ${{ toJSON(matrix.files) }}
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ success() }}
         with:
           name: durations-ubuntu-${{ matrix.suite }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/durations/
-          if-no-files-found: ignore
+          if-no-files-found: ${{ matrix.suite == 'integration' && 'error' || 'ignore' }}
           retention-days: 14
 
   smoke:
@@ -520,3 +572,23 @@ jobs:
             true:success:success | false:skipped:skipped) ;;
             *) echo "::error::Expected a passing macOS package proof for packaging changes"; exit 1 ;;
           esac
+      - uses: actions/download-artifact@v8
+        if: ${{ success() && fromJSON(needs.changes.outputs.plan).integration }}
+        with:
+          name: ci-balancing
+          path: scripts/test/
+      - uses: actions/download-artifact@v8
+        if: ${{ success() && fromJSON(needs.changes.outputs.plan).integration }}
+        with:
+          pattern: durations-ubuntu-integration-*
+          path: ${{ runner.temp }}/durations
+          merge-multiple: true
+      - run: node --import tsx scripts/test/ci-files.ts durations "$RUNNER_TEMP/durations"
+        if: ${{ success() && fromJSON(needs.changes.outputs.plan).integration }}
+      - uses: actions/upload-artifact@v7
+        if: ${{ success() && fromJSON(needs.changes.outputs.plan).integration }}
+        with:
+          name: ci-timings
+          path: scripts/test/ci-durations.json
+          if-no-files-found: error
+          retention-days: 14
