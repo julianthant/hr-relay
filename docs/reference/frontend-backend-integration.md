@@ -138,6 +138,16 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
 | Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
 
+`QueueSurfaceWire.facts` carries up to three ordered label and value pairs or an absence reason.
+The [workflow declaration](workflow-model.md) selects the fields. `groupable: true` marks a value the
+Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
+facts from the run state already loaded for the row.
+
+`QueueSurfaceWire.cardLine` is an optional short line for failed and waiting runs, at most 42 characters. A failed run
+carries its failure's short title. A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire". A failure without a
+short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs". It is absent for Duo and for a
+paused run, because the card shows Needs Duo or Paused itself. `liveMessage` keeps the full sentence.
+
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
 ## Component intent and wiring acceptance
