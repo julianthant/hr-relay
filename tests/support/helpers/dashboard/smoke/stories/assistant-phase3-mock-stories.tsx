@@ -80,9 +80,9 @@ function ToastOnMount({ toast }: { toast: ToastInput }) {
 }
 const toast = (title: string, input: ToastInput): Story => ({ title, ready: `text=/^${String(input.title)}/`, render: () => <StoryFrame><ToastOnMount toast={input} /></StoryFrame> });
 const WATCHER = {
-  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath done", description: "Sample, Avery · T01234567 saved 11/28" }),
-  failed: toast("A watcher toast: check failed", { tone: "danger", title: "Check in UCPath failed", description: "Sample, Avery · UCPath signed this browser out", duration: 6000 }),
-  "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you", description: "Sample, Avery · sign in again to continue" }),
+  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath done" }),
+  failed: toast("A watcher toast: check failed", { tone: "danger", title: "Check in UCPath failed", duration: 6000 }),
+  "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you" }),
 };
 
 const CHAT = {

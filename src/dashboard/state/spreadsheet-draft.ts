@@ -6,7 +6,7 @@ type SaveIntent = { draft: EditableWorkbook; expectedVersion: number; libraryId?
 type Saving = Promise<SpreadsheetSaveResult>;
 export type SpreadsheetDraft =
   | { readonly phase: 'saved'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: false; readonly intent?: undefined; readonly saving?: undefined }
-  | { readonly phase: 'edited'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: true; readonly intent?: undefined; readonly saving?: undefined }
+  | { readonly phase: 'edited'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: true; readonly refused?: true; readonly intent?: undefined; readonly saving?: undefined }
   | { readonly phase: 'saving'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving: Saving }
   | { readonly phase: 'unconfirmed'; readonly document: EditableWorkbook; readonly opened?: SavedWorkbook; readonly dirty: boolean; readonly intent: SaveIntent; readonly saving?: undefined }
   | { readonly phase: 'settling'; readonly document: EditableWorkbook; readonly opened: SavedWorkbook; readonly dirty: boolean; readonly intent?: undefined; readonly saving: Saving };
@@ -34,6 +34,11 @@ export function hasLaterEdits({ document, intent, opened }: Extract<SpreadsheetD
 
 const settled = (document: EditableWorkbook, opened: SavedWorkbook | undefined, dirty: boolean): SpreadsheetDraft =>
   !dirty && opened ? { phase: 'saved', document, opened, dirty: false } : { phase: 'edited', document, opened, dirty: true };
+
+function rejectSave({ document, opened, dirty }: SpreadsheetDraft): SpreadsheetDraft {
+  const next = settled(document, opened, dirty);
+  return next.phase === 'edited' ? { ...next, refused: true } : next;
+}
 
 type SettlementEvent = Exclude<DraftEvent, { readonly type: 'opened' | 'created' | 'changed' | 'save-started' | 'reconciled' }>;
 
@@ -70,7 +75,7 @@ function settleDraft(draft: SpreadsheetDraft, event: SettlementEvent): Spreadshe
   if (event.type === 'released') return draft.phase === 'settling' ? settled(draft.document, draft.opened, draft.dirty) : refuse('out-of-phase');
   if (draft.phase !== 'saving') return refuse('out-of-phase');
   if (event.type === 'confirmed') return confirmSave(draft, event);
-  return event.type === 'rejected' ? settled(draft.document, draft.opened, draft.dirty)
+  return event.type === 'rejected' ? rejectSave(draft)
     : { phase: 'unconfirmed', document: draft.document, opened: draft.opened, dirty: draft.dirty, intent: draft.intent };
 }
 

@@ -98,7 +98,7 @@ async function leaveAndReopen(view: SetupView, probe: ReplyProbe) {
 }
 
 async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture) {
-  assert.match(pageText(), /The earlier column save is still unconfirmed/u);
+  assert.match(pageText(), /Save not confirmed/u);
   assert.equal((await fixture.readSaved()).version, fixture.initial.version);
   await leaveAndReopen(view, probe);
   await leaveAndReopen(view, probe);
@@ -110,7 +110,7 @@ async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: Rep
 
 async function assertReconciledAndReopened(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture, { lost, committedLate }: { lost: boolean; committedLate: boolean }) {
   const { initial, open, save, proof } = fixture;
-  assert.match(pageText(), lost ? /Column save confirmed/u : /The earlier save remains unconfirmed/u);
+  assert.match(pageText(), lost ? /Column save confirmed/u : /Earlier column save not confirmed/u);
   hidden(probe.reload(), 'Reload columns after reconciliation');
   assert.equal(save.mock.calls.length, 1);
   assert.deepEqual(proof.mock.calls, lost ? [] : [[initial.libraryId]]);
@@ -192,7 +192,7 @@ async function reloadUnchanged(view: SetupView, probe: DroppedProbe, reads: read
   await view.click(probe.reload());
   probe.assertHeld();
   focused(view.button('Spreadsheets'), 'Back after Reload');
-  assert.match(pageText(), /The earlier column save is still unconfirmed/u);
+  assert.match(pageText(), /Save not confirmed/u);
   assert.deepEqual(reads, ['', '', '', '']);
 }
 
@@ -201,7 +201,7 @@ async function refuseDeletion(view: SetupView) {
   await view.click(view.host.querySelector(`button[aria-label="Actions for ${onboarding}"]`));
   await view.click(menuItem('menuitem', 'Delete'));
   await view.click(view.button('Delete spreadsheet'));
-  assert.match(pageText(), /Save or close the open draft before changing this spreadsheet/u);
+  assert.match(pageText(), /Save or close the open draft first/u);
 }
 
 function assertSingleDroppedPost(posts: readonly Post[], initial: OpenedWorkbook) {

@@ -1,4 +1,3 @@
-/** Shell smoke: every sidebar destination, the collapsed sidebar, search, notifications and browser history on the seeded backend. */
 import { test as browserTest, type Page, type Request } from "@playwright/test";
 import { DATA_PAGE_LABELS, DESKTOP_VIEWPORTS, WORKFLOW_LABELS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test, watchPageDiagnostics } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
@@ -10,7 +9,6 @@ browserTest("navigating away from a pending read produces no page diagnostic", a
   const origin = "http://smoke.test";
   const readUrl = `${origin}/pending-read`;
   await page.route(`${origin}/page-*`, route => route.fulfill({ contentType: "text/html", body: "<h1>Smoke page</h1>" }));
-  // Leave the read pending so replacing the document has to cancel it.
   await page.route(readUrl, () => undefined);
   await page.goto(`${origin}/page-before`);
   const started = page.waitForRequest(readUrl);
@@ -39,7 +37,6 @@ browserTest("HTTP 500 and connection failures on reads produce page diagnostics"
   expect(seen).toContain(`requestfailed: ${resetUrl} net::ERR_CONNECTION_RESET`);
 });
 
-/** Search reads each query after a pause, and closing or retyping cancels the read still open; a step waits for the read it started. */
 function nextSearchRead(page: Page): Promise<Request> {
   return page.waitForEvent("requestfinished", request => new URL(request.url()).pathname === "/api/v1/search");
 }
@@ -62,7 +59,7 @@ test("the themed shell places notifications at the top center and clips its desk
   expect(await viewport.evaluate(element => {
     const { x, y, width } = element.getBoundingClientRect();
     return { center: x + width / 2, top: y, width };
-  })).toEqual({ center: 640, top: 12, width: 320 });
+  })).toEqual({ center: 640, top: 12, width: 400 });
 
   await expect(root).toHaveCSS("height", "800px");
   await page.setViewportSize({ width: 900, height: 650 });
@@ -168,7 +165,6 @@ test("the bell opens notifications in a popover and the sidebar keeps its workfl
   await page.getByRole("button", { name: /^Notifications, \d+ unread$/ }).click();
   const popover = page.getByRole("dialog", { name: "Notifications" });
   await expect(popover).toBeVisible();
-  // The popover is modal, so the sidebar leaves the accessibility tree while it is open; it must still be drawn.
   await expect(page.locator(".workflow-rail")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(popover).toBeHidden();
@@ -182,7 +178,6 @@ test("Back, Forward and Reload follow the URL", async ({ dashboard, failures, pa
   await dashboard.openDataPage("Analytics");
   const exportReport = page.getByRole("button", { name: "Export", exact: true });
   await expect(exportReport).toBeEnabled();
-  // Opening Settings lands on General, then the section link adds its own entry.
   await dashboard.settleReads();
   await page.goBack();
   await expect(dashboard.pageHeading("General")).toBeVisible();

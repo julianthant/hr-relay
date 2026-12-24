@@ -1,6 +1,7 @@
-import { useRef, useState, type MouseEvent, type RefObject } from 'react';
-import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
+import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
+import { ChevronDown, Link2, Plus, TriangleAlert, Upload, type LucideIcon } from 'lucide-react';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -30,6 +31,18 @@ export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; o
   </DropdownMenu>;
 }
 
+function DraftNote({ pending, unusable }: { pending: string | undefined; unusable: number }) {
+  if (pending === undefined && unusable === 0) return null;
+  const sentence = pending ?? `${unusable} ${unusable === 1 ? 'row' : 'rows'} without a usable employee ID`;
+  return <>
+    <span role={pending === undefined ? 'status' : 'alert'} title={sentence} className="flex min-h-6 min-w-0 items-center gap-2">
+      <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
+      <span className="truncate">{sentence}</span>
+    </span>
+    <span aria-hidden>·</span>
+  </>;
+}
+
 export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
   const { document } = draft;
@@ -40,12 +53,14 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
     if (draft.edited) setAsking(true);
     else onDiscard();
   };
+  const unusable = useMemo(() => document === undefined ? 0 : spreadsheetRowsWithoutEid(document), [document]);
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
     <LibraryLink disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
       title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+        <DraftNote pending={draft.pendingNote} unusable={unusable} />
         {draft.tags.map(tag => <Tag key={tag} onRemove={() => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
         <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
@@ -66,11 +81,12 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
 
 export function SharePointImport({ onClose, onAdd }: {
   onClose: () => void;
-  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<boolean>;
+  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<string | undefined>;
 }) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
+  const [problem, setProblem] = useState<string>();
   const active = useRef<HTMLDivElement>(null);
   const close = () => {
     active.current = null;
@@ -79,15 +95,21 @@ export function SharePointImport({ onClose, onAdd }: {
   const add = async () => {
     const current = () => active.current !== null;
     setWorking(true);
-    const added = await onAdd({ url: link.trim(), name: name.trim() }, current);
+    setProblem(undefined);
+    const answer = await onAdd({ url: link.trim(), name: name.trim() }, current);
     if (!current()) return;
-    if (added) close();
-    else setWorking(false);
+    if (answer === undefined) {
+      close();
+      return;
+    }
+    setWorking(false);
+    setProblem(answer);
   };
   const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
   return <SpreadsheetDialog title="Add a SharePoint link" sharePoint onClose={close} footer={footer}>
     <div ref={active} className="grid gap-3">
+      {problem !== undefined && <FailureNotice form="row" sentence={problem} />}
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div>

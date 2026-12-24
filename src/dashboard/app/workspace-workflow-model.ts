@@ -53,7 +53,7 @@ export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
     if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;
-    toast({ tone: "danger", title: "Workflow unavailable", description: workflowUnavailableText() });
+    toast({ tone: "danger", title: "This workflow is not available" });
     return false;
   }, [chooseWorkflow, toast, served]);
   const select = useCallback((next: string): boolean => {

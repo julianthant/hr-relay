@@ -25,10 +25,24 @@ function ColumnNotice({ sentence, action }: { sentence: string; action?: { label
   </span>;
 }
 
-function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, readOnly: boolean, onReload: () => void, discard: Discard) {
-  if (phase !== 'unconfirmed') return { readOnly, notice: phase === 'edited' ? <ColumnNotice sentence="Unsaved column changes" /> : undefined };
+type Standing = ReturnType<typeof useMappingReload>['standing'];
+type ColumnRecovery = { onReload: () => void; discard: Discard; standing: Standing };
+
+function settledColumnNotice(draft: SpreadsheetDraft | undefined, standing: Standing) {
+  if (draft?.phase === 'edited') return <ColumnNotice sentence={draft.refused ? 'Columns not saved, go back to discard them' : 'Unsaved column changes'} />;
+  return standing === 'unproven' ? <ColumnNotice sentence="Earlier column save not confirmed" /> : undefined;
+}
+
+function columnSavePresentation(draft: SpreadsheetDraft | undefined, readOnly: boolean, { onReload, discard, standing }: ColumnRecovery) {
+  if (draft?.phase !== 'unconfirmed') return { readOnly, notice: settledColumnNotice(draft, standing) };
+  const unsettled = standing === 'unsettled' ? 'Save not confirmed, your edits are kept' : 'Save not confirmed';
   const action = discard ? { label: 'Open it', onClick: () => discard.setOpen(true) } : { label: 'Reload columns', onClick: onReload };
-  return { readOnly: true, notice: <ColumnNotice sentence={discard ? 'Newer version available' : 'Save not confirmed'} action={readOnly ? undefined : action} /> };
+  return { readOnly: true, notice: <ColumnNotice sentence={discard ? 'Newer version available' : unsettled} action={readOnly ? undefined : action} /> };
+}
+
+function UnconfirmedChanges({ sheets, readOnly, onRecheck }: { sheets: readonly Sheet[]; readOnly: boolean; onRecheck: (id: string) => void }) {
+  return sheets.map(sheet => <FailureNotice key={sheet.id} form="row" className="mb-3" sentence={`Change to ${sheet.name} is not confirmed yet`}
+    {...(readOnly ? {} : { action: { label: 'Retry', onClick: () => onRecheck(sheet.id) } })} />);
 }
 
 function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, restoreFocus: () => void) {
@@ -72,19 +86,20 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, resetBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
-  const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
+  const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access, pending: wiring.pendingLibraries }, toasts);
   const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = filter.tagFilter.groups.tags;
   const { readOnly } = access;
-  const columnSave = columnSavePresentation(draft?.phase, readOnly, () => {
+  const onReload = () => {
     focus.hold();
     resetBack();
     recovery.reload();
-  }, discard);
+  };
+  const columnSave = columnSavePresentation(draft, readOnly, { onReload, discard, standing: recovery.standing });
   const rows: RowActions = {
     open: id => {
       focus.open(id);
@@ -102,6 +117,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
+    <UnconfirmedChanges sheets={unconfirmed} readOnly={readOnly} onRecheck={recheck} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
       recovery.leave();
@@ -120,6 +136,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     </SheetDetail>) : importDraft
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}><SheetLibrary status={status} filter={filter} actions={rows} /></div>}
+    <ConfirmDialog open={discardOnBack.open} onOpenChange={open => { if (!open) discardOnBack.close(); }} title="Discard unsaved column edits?"
+      description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm} />
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}

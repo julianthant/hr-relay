@@ -324,7 +324,7 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   const mounted = await mount(navigation, SPREADSHEETS, beforeSave);
   const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
   const heading = () => sheets()?.querySelector("h1")?.textContent;
-  const warning = /Column changes aren't saved/u;
+  const warning = /Discard unsaved column edits/u;
   const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   const changeColumns = async () => {
     const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`aside[aria-label="Columns"] button[aria-label="Employee ID column, ${name}"]`);
@@ -346,17 +346,17 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   assert.deepEqual(beforeSave.mock.calls, [[OTHER_BOOK], [BOOK]]);
   await back();
   assert.equal(heading(), BOOK_NAME);
-  if (!late) assert.match(mounted.host.textContent ?? "", warning);
+  if (!late) assert.match(document.body.textContent ?? "", warning);
 
   await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
   assert.equal(heading(), OTHER_BOOK_NAME);
   await act(async () => saving.resolve());
   await settle();
-  if (late) assert.doesNotMatch(mounted.host.textContent ?? "", warning);
+  if (late) assert.doesNotMatch(document.body.textContent ?? "", warning);
   await back();
   assert.equal(heading(), OTHER_BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
-  await back();
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
   assert.equal(heading(), "Spreadsheets");
 
   await mounted.send(`Open ${BOOK_NAME}.`);

@@ -839,7 +839,7 @@ four digits or a day such as 02/30 is no date, and leaving the field then shows 
 After Backspace or Delete a whole date waits until focus leaves.
 Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
-value-free toast; a refusal, conflict or save that did not land is one row that stays in view at the top of the page and is announced on every failed try, or a toast once Settings is closed. Save recovery remains
+value-free toast; a refusal, conflict or save that did not land is one row that stays in view at the top of the page and is announced on every failed try, or a toast that stays until closed once Settings is closed. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
@@ -920,6 +920,7 @@ selection digest before saving. OCR Records remains in run review.
 
 A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
+When column edits did not save, Back asks before it discards them.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
@@ -979,13 +980,18 @@ Opening a field picker scrolls to its mapped column when it has one. Choosing a 
 that column. Compatibility refresh settling preserves the grid scroll position, selected cells and
 current focus.
 
-A tag change shows at once and saves in order. If it is refused or stays unconfirmed, the served
-tags return and a toast says why. The page checks an unconfirmed library change by reading its
-result, without sending it again, and checks it again before the next change to that spreadsheet.
+A tag change shows at once and saves in order. If it is refused, the served tags return and a toast says what to do next.
+A refused SharePoint import keeps its dialog open with the reason in it. A refused column save says in the line under
+the spreadsheet name to go back and discard the changes.
+A library change that stays unconfirmed shows as a row at the top of the page until a read settles it, also after
+leaving Spreadsheets and returning.
+Retry in that row reads the result without sending the change again. The page also checks it before the
+next change to that spreadsheet.
 
 Add to library saves a local workbook with its prepared columns and draft tags in one request.
-If the result is unconfirmed, choosing Add to library again retries the original request with
-the same import ID so the workbook appears only once.
+The line under the name on the import page counts the rows without a usable employee ID, so the grid
+stays in place when the file opens. If the result is unconfirmed, that line says so instead, and choosing
+Add to library again retries the original request with the same import ID so the workbook appears only once.
 
 The SharePoint import dialog handles completion and feedback only while the submitting dialog is open.
 Dismissal ends that dialog's feedback and preserves the fields and submission state of a later dialog.

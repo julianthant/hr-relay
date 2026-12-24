@@ -16,7 +16,7 @@ export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
 
 const ASIDE_RUN_NOTICE = {
   tone: "info" as const,
-  title: "Finish or close the run you started first.",
+  title: "Finish or close the run you started first",
   key: "run-aside-finish-first",
 };
 

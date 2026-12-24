@@ -3,7 +3,6 @@ import { describe, it, vi } from 'vitest';
 import { newEditableWorkbook } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-editor-model.js';
 import { closeDraft, copyMapping, editMapping, importWorkbook, reloadSavedMapping } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
 import { datasetOf } from '../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-dataset-model.js';
-import { prepareSpreadsheetColumns } from '../../../src/rules/spreadsheets/column-mapping.js';
 import { DashboardClientError } from '../../../src/dashboard/client/errors.js';
 import { createDashboardClient } from '../../../src/dashboard/client/index.js';
 import { createSpreadsheetWiringAdapter } from '../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
@@ -37,16 +36,6 @@ describe('spreadsheet page writes', () => {
     assert.deepEqual(client.workbookImport.mock.calls, [[request], [request]]);
     assert.equal(client.workbookCreate.mock.calls.length, 0);
   });
-  it('counts rows without a usable Employee ID on the import it confirms, not on a later dialog document', async () => {
-    const { client, adapter } = setup();
-    const roster = (ids: readonly string[]) => { const blank = newEditableWorkbook(); return prepareSpreadsheetColumns({ ...blank, name: 'Roster.csv', sheets: [{ ...blank.sheets[0], width: 2, hidden: [], rows: [['UCPath ID', 'Legal Name'], ...ids.map(id => [id, 'Example, Avery'])].map((cells, index) => ({ id: `row-${index}`, cells: cells.map(value => ({ value })) })) }] }); };
-    const missing = roster(['10000001', 'pending', '']), valid = roster(['10000001', '10000006', '10000001']);
-    client.workbookImport.mockRejectedValueOnce(new DashboardClientError({ kind: 'schema', message: 'Invalid import reply' }))
-      .mockResolvedValueOnce(importReceipt(missing)).mockResolvedValueOnce(importReceipt(valid));
-    assert.equal((await importWorkbook(adapter, importId, missing, [])).state, 'pending');
-    assert.deepEqual(await importWorkbook(adapter, importId, valid, []), { state: 'added', name: 'Roster.csv', rowsWithoutEid: 2 });
-    assert.deepEqual(await importWorkbook(adapter, otherImportId, valid, []), { state: 'added', name: 'Roster.csv', rowsWithoutEid: 0 });
-  });
   it('joins an import that is still saving instead of creating again', async () => {
     const { client, adapter } = setup(); const document = newEditableWorkbook();
     const { promise, resolve } = Promise.withResolvers<ReturnType<typeof importReceipt>>();
@@ -61,7 +50,7 @@ describe('spreadsheet page writes', () => {
     client.workbookCatalog.mockResolvedValue([]); client.workbookTypes.mockResolvedValue([]);
     client.workbookImport.mockRejectedValueOnce(new Error('lost')).mockResolvedValueOnce(importReceipt(second));
     assert.equal((await importWorkbook(adapter, importId, first, [])).state, 'pending');
-    assert.deepEqual(await importWorkbook(adapter, otherImportId, second, []), { state: 'added', name: 'B.xlsx', rowsWithoutEid: 0 });
+    assert.deepEqual(await importWorkbook(adapter, otherImportId, second, []), { state: 'added', name: 'B.xlsx' });
     assert.deepEqual(client.workbookImport.mock.calls, [[{ importId, workbook: first, tags: [] }], [{ importId: otherImportId, workbook: second, tags: [] }]]);
   });
   it('releases a definitively rejected copy and requires exact readback for a later copy', async () => {

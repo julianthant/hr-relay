@@ -118,7 +118,7 @@ const SAVE = {
 type SaveCombo = "replayed" | "restart-required";
 const SAVE_COMBO = {
   replayed: saveStory("A save that was already saved", { save: "replayed" }, 'text=/Already saved /'),
-  "restart-required": saveStory("A save that needs a restart", { save: "restart" }, 'text=/Restart to use them/'),
+  "restart-required": saveStory("A save that needs a restart", { save: "restart" }, 'text=/restart to use them/'),
 } satisfies Record<SaveCombo, Story>;
 
 const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string): Story => scene(title, { host: { chatGpt: snapshot }, story: { ready } });
@@ -214,7 +214,7 @@ const DIALOG = {
 
 const ACTION = {
   "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
-  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Could not open Duo setup" } } }),
+  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Could not open Duo setup/', { host: { account: { duo: "Could not open Duo setup" } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
 } satisfies Record<AccountAction, Story>;

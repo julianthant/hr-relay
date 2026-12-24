@@ -1,3 +1,4 @@
+import { settingsProblemToast } from "../surfaces/settings/editor/settings-attempt-model.js";
 import "../surfaces/shared/codex-text.css";
 import { Suspense, useEffect, type ReactNode } from "react";
 import { CodeLoading } from "../lib/code-loading.js";
@@ -80,7 +81,7 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
           onExitGuardChange: onSettingsExitGuardChange,
         }}
         profile={{ actorId: boot.actor.id, profileName: boot.actor.label, descriptorFingerprint: boot.descriptorHash, accountPage, deleteAccount: profile.deleteAccount }}
-        save={{ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) }}
+        save={{ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(settingsProblemToast(problem)) }}
         onOpenRun={selectRun}
         appearance={<AppearanceSettings {...appearance} />}
         dataContent={dataContent === undefined ? undefined : <Suspense fallback={loading}>{dataContent}</Suspense>}

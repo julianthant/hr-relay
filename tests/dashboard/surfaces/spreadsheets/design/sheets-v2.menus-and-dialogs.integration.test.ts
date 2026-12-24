@@ -216,14 +216,17 @@ const deleteKeys = async () => {
 };
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+  wiring.adapter.changeLibrary = vi.fn(async () => {
+    wiring.pending = ['keys'];
+    return { state: 'uncertain', message: 'Library change not confirmed.' };
+  });
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();
   await deleteKeys();
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /Not confirmed yet/u);
+  assert.match(text, /is not confirmed yet/u);
   assert.doesNotMatch(text, /Could not save the change/u);
 });
 
@@ -254,7 +257,7 @@ it('settles an earlier unconfirmed change before sending the next one', async ()
 });
 
 const STALE_CATALOG = [{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 'down' }];
-const UNAVAILABLE = /Changes are unavailable\. Try again when the library is ready\./u;
+const UNAVAILABLE = /The library is not ready, try again later/u;
 const catalogState = (state: object) => {
   wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending, ...state }));
 };
@@ -264,8 +267,8 @@ it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while 
   catalogState(state);
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Could not save the change/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
   await click(byText('[role="menuitem"]', 'SharePoint linkSync manually'));
@@ -315,7 +318,6 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
   await click(host.querySelector('button[aria-label="Add a tag to Keys.xlsx"]'));
   await type(document.body.querySelector('input[aria-label="Find or create a tag"]'), 'HR');
   await click(byText('[role="menuitem"]', 'Create “HR”'));
-  assert.match(document.body.textContent ?? '', /Could not save the tags/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
   assert.doesNotMatch(host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '', /HR/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
@@ -537,7 +539,7 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
   await vi.waitFor(() => {
     assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
-    assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
+    assert.match(document.body.textContent ?? '', /is not confirmed yet/u);
     assert.equal(status.mock.calls.length, 1);
   });
   assert.equal(search() === null, true);

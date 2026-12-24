@@ -252,6 +252,10 @@ export const RULE_PROBES = {
     },
     finds: { "no-dead-disabled-control": [/the picker "Add people" is shown switched off/u, /the picker "A dimmed picker whose label repeats its/u, /every choice in "Locked record" is switched off/u, /every choice in "Open record" is switched off/u, /^(?![\s\S]*(?:"Add workers"|Settled record))/u] },
   },
+  "toast-with-two-lines": {
+    story: { title: "A toast that takes two lines", ready: "[data-ds-toast-state]", render: () => <StoryFrame><div data-ds-toast-state="full"><div data-slot="toast-title">Could not sync<br />Try again</div></div></StoryFrame> },
+    finds: { "toast-text-only": [/takes more than one line/u] },
+  },
   "toast-with-a-button": {
     story: { title: "A toast that holds a button", ready: "[data-ds-toast-state]", render: () => <StoryFrame><div data-ds-toast-state="full">Run deleted<Button>Undo</Button></div></StoryFrame> },
     finds: { "toast-text-only": [/the toast "Run deleted\s*Undo" holds 1 control or image/u] },

@@ -5,16 +5,19 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, it, vi } from 'vitest';
 import { ToastProvider, TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import type { DashboardClient } from '../../../../../src/dashboard/client/index.js';
+import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
 import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
+import { ERROR_CATALOG, type ErrorCatalogCode } from '../../../../../src/models/failures/error-catalog.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
+const picked = vi.hoisted((): { workbook?: EditableWorkbook } => ({}));
 const DRAFT: EditableWorkbook = { name: 'file', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 1, hidden: [],
   rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] }] };
-vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => DRAFT }));
+vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => picked.workbook ?? DRAFT }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
 
 function RouteHost({ children }: { children: ReactNode }) {
@@ -34,6 +37,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  picked.workbook = undefined;
   await act(async () => root?.unmount());
   root = undefined;
   host.remove();
@@ -92,6 +96,12 @@ it('keeps a file chosen while an empty library was still loading', async () => {
   await act(async () => loaded.resolve());
   await vi.waitFor(() => assert.match(host.textContent ?? '', /No spreadsheets yet/u));
   await pickFile(input);
+});
+
+it('hides the search box in an empty library', async () => {
+  await renderLibrary(sheetsStoryServer({ seed: 'none' }).client, 'installed');
+  await vi.waitFor(() => assert.match(host.textContent ?? '', /No spreadsheets yet/u));
+  assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
 });
 
 it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draft', async exit => {
@@ -226,4 +236,101 @@ it('says that no spreadsheet matches the search', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
   assert.match(host.textContent ?? '', /No spreadsheets match(?!\.)/u);
+});
+
+const toasts = () => [...document.body.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent);
+
+const UNUSABLE_DRAFT: EditableWorkbook = { ...DRAFT, sheets: [{ ...DRAFT.sheets[0], rows: [
+  { id: 'h', cells: [{ value: 'Employee ID' }] }, { id: 'a', cells: [{ value: '10000001' }] }, { id: 'b', cells: [{ value: 'unknown' }] },
+] }] };
+const titleLine = (role: 'alert' | 'status') => host.querySelector(`header p [role="${role}"]`)?.textContent;
+const gridUnderTitle = () => host.querySelector('header + section[aria-label="Preview"]');
+
+it('counts the rows without a usable employee ID in the line under the import name', async () => {
+  picked.workbook = UNUSABLE_DRAFT;
+  await openLibrary();
+  await pickFile();
+  await vi.waitFor(() => assert.equal(titleLine('status'), '1 row without a usable employee ID'));
+  assert.ok(host.querySelector('header p button[aria-label="Add a tag to New hires"]'));
+  assert.ok(gridUnderTitle());
+  assert.deepEqual(toasts(), []);
+});
+
+it('shows an unconfirmed Add in place of the employee ID count, because the operator must act on it', async () => {
+  picked.workbook = UNUSABLE_DRAFT;
+  const { client } = sheetsStoryServer();
+  await renderLibrary({ ...client, workbookImport: async () => { throw new TypeError('Failed to fetch'); } }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await pickFile();
+  await vi.waitFor(() => assert.ok(titleLine('status')));
+  await click(button('Add to library', host));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Not confirmed yet, choose Add to library to check New hires'));
+  assert.equal(titleLine('status'), undefined);
+  assert.ok(gridUnderTitle());
+});
+
+const refusedImport = (code: ErrorCatalogCode) => new DashboardClientError({ kind: 'http', code, status: 422, message: ERROR_CATALOG[code].text });
+
+it.each([
+  ['may already be added when the answer is lost', new TypeError('Failed to fetch'), 'Roster 2 may already be added; check the list first'],
+  ['has no direct link', refusedImport('SHAREPOINT_LINK_UNSUPPORTED'), 'Use a direct workbook file link from the SharePoint site'],
+  ['is too large', refusedImport('SHAREPOINT_DOWNLOAD_TOO_LARGE'), 'The SharePoint workbook is over the 20 MiB download limit'],
+])('keeps the SharePoint dialog open without a toast and says there that the spreadsheet %s', async (_case, failure, sentence) => {
+  const { client } = sheetsStoryServer();
+  await renderLibrary({ ...client, workbookImport: async () => { throw failure; } }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(button('Import', host));
+  await click([...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith('SharePoint link')));
+  await type(document.body.querySelector('input[aria-label="Workbook link"]'), 'https://example.test/roster.xlsx');
+  await type(document.body.querySelector('[role="dialog"] input[aria-label="Name"]'), 'Roster 2');
+  await click(button('Add', dialog() ?? undefined));
+  await vi.waitFor(() => assert.match(dialog()?.textContent ?? '', new RegExp(sentence, 'u')));
+  assert.deepEqual(toasts(), []);
+});
+
+it('keeps an unconfirmed library change on the page until a read settles it', async () => {
+  const { client } = sheetsStoryServer({ action: 'lost' });
+  const status = vi.fn<DashboardClient['workbookLibraryActionStatus']>(async () => { throw new TypeError('Failed to fetch'); });
+  const served = { ...client, workbookLibraryActionStatus: status };
+  await renderLibrary(served, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Hiring tracker.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('button[aria-label="Pin Hiring tracker.xlsx"]'));
+  const row = () => [...host.querySelectorAll('[data-notice]')].find(notice => notice.textContent?.includes('Change to Hiring tracker.xlsx is not confirmed yet'));
+  await vi.waitFor(() => assert.ok(row()));
+  const reads = status.mock.calls.length;
+  await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
+  await vi.waitFor(() => assert.equal(status.mock.calls.length, reads + 1));
+  assert.ok(row(), 'a failed read keeps the row');
+  await act(async () => root?.render(null));
+  await renderLibrary(served, 'installed');
+  await vi.waitFor(() => assert.ok(row(), 'the row is back when the operator returns to Spreadsheets'));
+  status.mockImplementation(async () => ({ state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }));
+  await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
+  await vi.waitFor(() => assert.equal(row() === undefined, true));
+  assert.deepEqual(toasts(), ['The change was not saved, make it again']);
+});
+
+it('says in the line under the title what to do after a refused column save', async () => {
+  const { client } = sheetsStoryServer({ save: 'refused' });
+  await renderLibrary(client, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Imported contacts.xlsx"]')));
+  await click([...host.querySelectorAll<HTMLElement>('li[aria-label="Imported contacts.xlsx"] *')].findLast(node => node.textContent === 'Imported contacts.xlsx'));
+  const field = () => [...host.querySelectorAll<HTMLElement>('button[aria-label]')].find(node => /column, not mapped/u.test(node.getAttribute('aria-label') ?? ''));
+  await vi.waitFor(() => assert.ok(field()));
+  await click(field());
+  await click(document.body.querySelector<HTMLElement>('[role="menuitemradio"]'));
+  await vi.waitFor(() => assert.equal(titleLine('alert'), 'Columns not saved, go back to discard them'));
+  assert.deepEqual(toasts(), ['Changed elsewhere, reopen this spreadsheet']);
+});
+
+it('says that a chosen file is over 20 MB without reading it', async () => {
+  await openLibrary();
+  const arrayBuffer = vi.fn(async () => new ArrayBuffer(1));
+  const input = fileInput();
+  assert.ok(input);
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'Large.xlsx', size: 20 * 1024 * 1024 + 1, arrayBuffer }] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.deepEqual(toasts(), ['That file is over 20 MB']);
+  assert.equal(arrayBuffer.mock.calls.length, 0);
+  assert.equal(draftName() === null, true);
 });

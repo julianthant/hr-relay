@@ -164,7 +164,7 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
       gate.resolve();
       await sending;
     });
-    assert.deepEqual(toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY }]]);
+    assert.deepEqual(toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent' }]]);
     assert.equal(composer.text, 'yes');
     assert.deepEqual(composer.files, [file]);
     assert.equal(storage.proposals().open(id)?.snapshot.id, second);

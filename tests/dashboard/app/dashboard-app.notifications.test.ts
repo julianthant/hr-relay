@@ -51,7 +51,7 @@ it("opens canonical historical run detail while the run's workflow is served", a
   assert(section.section === "failure" && section.payload.state === "available");
   assert(host.querySelector(`section[aria-labelledby$="${section.payload.value.failureId}"]`));
   assert.equal(host.textContent?.includes("Source order · cross-source chronology unavailable"), false);
-  assert.equal(host.textContent?.includes("Run unavailable"), false);
+  assert.equal(host.textContent?.includes("Could not open this run"), false);
 });
 it("opens a stored command result on the run's own day, not the displayed day", async () => {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
@@ -63,7 +63,7 @@ it("opens a stored command result on the run's own day, not the displayed day", 
   const params = new URLSearchParams(location.search);
   assert.equal(params.get("run"), runId);
   assert.equal(params.get("day"), FIXTURE_DAY_WIRE.day);
-  assert.equal(host.textContent?.includes("Run unavailable"), false);
+  assert.equal(host.textContent?.includes("Could not open this run"), false);
 });
 function storedCommandResult() {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
@@ -97,7 +97,7 @@ it("opens a stored bulk row on its own day through validated navigation, and ref
   assert.equal(rows().length, 2);
   await act(async () => { rows()[1].click(); await new Promise(resolve => setTimeout(resolve, 30)); });
   assert.equal(new URLSearchParams(location.search).get("run"), null); assert.equal(viewParam().preview, "separations");
-  assert(document.body.textContent?.includes("Run unavailable"));
+  assert(document.body.textContent?.includes("Could not open this run"));
 }, 15_000);
 it("opens the exact failure step through the existing Logs initial focus input", async () => {
   const section = FIXTURE_FAILURE_SECTIONS[FIXTURE_IDS.failedRun].failure;

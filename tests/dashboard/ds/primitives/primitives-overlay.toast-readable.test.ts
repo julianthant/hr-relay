@@ -9,17 +9,18 @@ import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.j
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 class MeasurementFreeResizeObserver { observe(): void {} unobserve(): void {} disconnect(): void {} }
 
-const SENTENCE = "UCPath did not confirm the read-back, so nothing was filed. Run it again in Settings > Preflight.";
+const NAME = "Hiring tracker 2027-28 for College Ten.xlsx";
+const SENTENCE = `${NAME} is not a supported workbook`;
 
-it("shows the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
+it("draws one line that shortens a file name at its end only and names the whole sentence, dismisses a plain failure after reading time, and replaces a toast for the same action", async () => {
   vi.useFakeTimers();
   vi.stubGlobal("ResizeObserver", MeasurementFreeResizeObserver);
   function Producer() {
     const { toast } = useToasts();
     return createElement("div", {},
-      createElement("button", { onClick: () => toast({ tone: "danger", title: "Write parked", description: SENTENCE }) }, "Fail"),
-      createElement("button", { onClick: () => toast({ tone: "danger", title: "Sync failed", description: "Try again.", key: "sync" }) }, "SyncFail"),
-      createElement("button", { onClick: () => toast({ tone: "success", title: "Sync done", key: "sync" }) }, "SyncOk"),
+      createElement("button", { onClick: () => toast({ tone: "danger", title: SENTENCE, name: NAME }) }, "Fail"),
+      createElement("button", { onClick: () => toast({ tone: "danger", title: "Could not sync the tracker", key: "sync" }) }, "SyncFail"),
+      createElement("button", { onClick: () => toast({ tone: "success", title: "Synced the tracker", key: "sync" }) }, "SyncOk"),
     );
   }
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -30,11 +31,24 @@ it("shows the whole sentence, dismisses a plain failure after reading time, and 
 
     await press("Fail");
     const title = document.querySelector('[data-slot="toast-title"]');
-    const description = document.querySelector('[data-slot="toast-description"]');
-    assert.equal(title?.textContent, "Write parked");
-    assert.equal(description?.textContent, SENTENCE, "the description is its own line under the title");
-    assert.equal(title?.classList.contains("truncate"), false);
-    assert.equal(description?.classList.contains("truncate"), false);
+    assert.equal(title?.textContent, SENTENCE);
+    assert.equal(title?.getAttribute("aria-label"), SENTENCE, "a screen reader reads the whole sentence");
+    const [, shrinks, end] = [...title?.children ?? []];
+    assert.equal(shrinks?.textContent, NAME, "the whole name gives way, at its end");
+    assert.equal(shrinks?.classList.contains("text-ellipsis"), true);
+    assert.equal(end?.textContent, " is not a supported workbook");
+    assert.equal(end?.classList.contains("shrink-0"), true, "the words around the name stay whole");
+    const card = document.querySelector<HTMLElement>('[data-slot="toast"]');
+    assert.ok(card);
+    assert.ok(shrinks);
+    Object.defineProperty(shrinks, "clientWidth", { value: 100 });
+    Object.defineProperty(shrinks, "scrollWidth", { value: 200 });
+    shrinks.setAttribute("style", "overflow-x: hidden");
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    await act(async () => card.focus());
+    assert.equal(document.querySelector(".ds-tooltip")?.textContent?.startsWith(SENTENCE), true, "focus on the toast opens the whole sentence");
+    await act(async () => card.blur());
+    assert.equal(document.querySelectorAll('[data-slot="toast"] [data-slot]').length, 3, "content, icon and one sentence");
 
     await press("Fail"); await press("Fail");
     assert.equal(cards().length, 1);
@@ -46,6 +60,6 @@ it("shows the whole sentence, dismisses a plain failure after reading time, and 
     assert.equal(cards().length, 1);
     await press("SyncOk");
     assert.equal(cards().length, 1);
-    assert.match(cards()[0]?.textContent ?? "", /Sync done/);
+    assert.match(cards()[0]?.textContent ?? "", /Synced the tracker/);
   } finally { await act(async () => root.unmount()); host.remove(); vi.useRealTimers(); vi.unstubAllGlobals(); }
 });

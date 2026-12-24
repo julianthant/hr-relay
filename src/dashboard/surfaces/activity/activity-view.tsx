@@ -1,3 +1,4 @@
+import { toastSentence } from "../../ds/primitives/toast-model.js";
 import { useState, type ComponentProps, type MouseEventHandler, type Ref } from "react";
 import { BarChart3 } from "lucide-react";
 import { Notice, Spinner, Button, EmptyState, FailureNotice } from "../../ds/ui.js";
@@ -60,7 +61,7 @@ function ReportToolbar({ period: { range, today, onRange }, reading, loaded, hel
 
 function ReportNotices({ exportFailure, notice }: Readonly<{ exportFailure?: string; notice?: string }>) {
   return <>
-    {exportFailure !== undefined && <Notice tone="warning" title={exportFailure} />}
+    {exportFailure !== undefined && <Notice tone="warning" title={toastSentence(exportFailure, "Could not export report")} />}
     {notice && <p role="status" className="m-0 text-body text-ui-secondary">{notice}</p>}
   </>;
 }

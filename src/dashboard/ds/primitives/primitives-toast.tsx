@@ -2,14 +2,17 @@ import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type
 import { Toast as ToastPrimitive } from "@base-ui/react/toast";
 import {
   ToastIcon as BaseToastIcon, Toast as BaseToast, ToastContent as BaseToastContent,
-  ToastTitle as BaseToastTitle, ToastDescription as BaseToastDescription, ToastViewport as BaseToastViewport,
+  ToastTitle as BaseToastTitle, ToastViewport as BaseToastViewport,
 } from "./base-toast.js";
 import { cn } from "../../lib/class-names.js";
 import { useAnyOverlayOpen } from "./overlay-model.js";
-import { ToastContext, type DsToast, type ToastContextValue } from "./toast-model.js";
+import { Tooltip } from "./primitives-core.js";
+import { ToastContext, toastLine, type DsToast, type ToastContextValue } from "./toast-model.js";
+
+type NamedToast = Pick<DsToast, "name">;
 
 export function ToastProvider({ children, hold = false }: { children: ReactNode; hold?: boolean }) {
-  const manager = useMemo(() => ToastPrimitive.createToastManager(), []);
+  const manager = useMemo(() => ToastPrimitive.createToastManager<NamedToast>(), []);
   const nextId = useRef(0);
   const byKey = useRef(new Map<string, string>());
   const value = useMemo<ToastContextValue>(() => ({
@@ -19,7 +22,7 @@ export function ToastProvider({ children, hold = false }: { children: ReactNode;
       const earlier = byKey.current.get(key);
       if (earlier !== undefined) manager.close(earlier);
       byKey.current.set(key, id);
-      manager.add({ id, title: input.title, description: input.description,
+      manager.add({ id, title: input.title, data: { name: input.name },
         type: input.tone === "danger" ? "error" : input.tone,
         timeout: input.sticky || hold ? 0 : input.duration ?? (input.tone === "danger" ? 12000 : 3000),
       });
@@ -32,19 +35,29 @@ export function ToastProvider({ children, hold = false }: { children: ReactNode;
   </ToastPrimitive.Provider></ToastContext.Provider>;
 }
 
-export function Notice({ tone, title, description, sticky = false }: Pick<DsToast, "tone" | "title" | "description" | "sticky">) {
+export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "tone" | "title" | "description" | "name" | "sticky">) {
   const toasts = useContext(ToastContext);
   useEffect(() => {
     if (toasts === null) return;
-    const id = toasts.toast({ tone, title, description, sticky, duration: 6000 });
+    const id = toasts.toast({ tone, title, name, sticky, duration: 6000 });
     return () => toasts.dismiss(id);
-  }, [toasts, tone, title, description, sticky]);
+  }, [toasts, tone, title, name, sticky]);
   if (toasts !== null) return null;
-  return <div role={tone === "danger" ? "alert" : "status"}><span>{title}</span><span>{description}</span></div>;
+  return <div role={tone === "danger" ? "alert" : "status"}>{title}</div>;
+}
+
+function ToastSentence({ title, name }: Pick<DsToast, "title" | "name">) {
+  const line = toastLine(title, name);
+  if (line === undefined) return <BaseToastTitle className="truncate">{title}</BaseToastTitle>;
+  return <BaseToastTitle aria-label={title} className="flex overflow-hidden whitespace-pre">
+    <span className="shrink-0">{line.before}</span>
+    <span className="min-w-0 overflow-hidden text-ellipsis">{line.shrinks}</span>
+    <span className="shrink-0">{line.after}</span>
+  </BaseToastTitle>;
 }
 
 function ToastViewport() {
-  const { toasts, close } = ToastPrimitive.useToastManager();
+  const { toasts, close } = ToastPrimitive.useToastManager<NamedToast>();
   const inert = useAnyOverlayOpen();
   const viewportRef = useRef<HTMLDivElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -75,14 +88,14 @@ function ToastViewport() {
   }, [stackBottom, published]);
   return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined}>
     {toasts.map(item => {
-      return <BaseToast key={item.id} toast={item} role={item.type === "error" ? "alert" : "status"} data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
+      const title = typeof item.title === "string" ? item.title : "";
+      return <Tooltip key={item.id} content={title} whenCut variant="wrap"><BaseToast toast={item} role={item.type === "error" ? "alert" : "status"} data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
         onClick={() => close(item.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === "Escape" || event.key === " ") close(item.id); }}
         className={cn(inert && "pointer-events-none")}>
         <BaseToastContent><BaseToastIcon type={item.type} />
-          <div className="min-w-0 flex-1"><BaseToastTitle /><BaseToastDescription />
-          </div>
+          <ToastSentence title={title} name={item.data?.name} />
         </BaseToastContent>
-      </BaseToast>;
+      </BaseToast></Tooltip>;
     })}
   </BaseToastViewport>;
 }

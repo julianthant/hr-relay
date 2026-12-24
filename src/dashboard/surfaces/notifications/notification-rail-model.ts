@@ -109,6 +109,10 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     onClearAll: show => { void served.clearAll(show); },
   };
 }
+function alertLine({ title, subject }: NotificationItem): { title: string; name?: string } {
+  const event = title.replace(/\.$/u, "");
+  return subject === "" ? { title: event } : { title: `${event}: ${subject}`, name: subject };
+}
 function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;
   if (Context === undefined) return;
@@ -128,8 +132,7 @@ export function useNotificationAlert(play: () => void = playNotificationSound) {
   const { toast } = useToasts();
   return useCallback((item: NotificationItem, sound: boolean) => {
     const finished = item.tone === "positive";
-    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", title: item.title,
-      description: finished ? `${item.subject} · ${item.workflow}` : item.tone === "info" ? undefined : item.detail, ...(item.tone === "danger" ? { duration: 6000 } : {}) });
+    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", ...alertLine(item), ...(item.tone === "danger" ? { duration: 6000 } : {}) });
     if (sound) play();
   }, [toast, play]);
 }

@@ -43,11 +43,11 @@ const STARTUP = {
 type Banner = "unreachable" | "quitting" | "no-worker";
 const BANNER = {
   unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Could not reach Relay/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay" description="Reconnecting…" /></StoryFrame> },
+    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay, reconnecting" /></StoryFrame> },
   quitting: { title: "Relay will quit once runs pause", ready: 'text=/Relay quits after runs pause/',
     render: () => <StoryFrame><LateNotice sticky tone="info" title="Relay quits after runs pause" /></StoryFrame> },
   "no-worker": { title: "Queued runs and no worker to take them", ready: 'text=/Person Lookup has no worker/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker. Open Sessions." /></StoryFrame> },
+    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker, open Sessions" /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
 type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";

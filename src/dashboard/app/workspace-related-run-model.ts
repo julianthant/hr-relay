@@ -72,7 +72,7 @@ export function useRelatedRunOpening({ commandScope, dayView, catalog, rows, wor
       current: () => requests.current === request && currentScope.current === scope && routeRef.current === origin && linkStillServed(live.current.served, link),
       open: result => {
         if (result.state === "refused") {
-          toast({ tone: "danger", title: "Workflow unavailable", description: result.message });
+          toast({ tone: "danger", title: "Could not open the linked run" });
           return false;
         }
         if (live.current.canSelectWorkflowId(target.workflowId) && !live.current.activate(target.workflowId)) return false;

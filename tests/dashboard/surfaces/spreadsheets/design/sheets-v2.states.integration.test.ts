@@ -317,7 +317,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   const request = WorkbookLocalImportRequestSchema.parse(writes[0].body);
   assert.ok(request.importId);
   assert.deepEqual(request.tags, ['Quarterly']);
-  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Still confirming August/u));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Not confirmed yet, choose Add to library to check August/u));
   const [saved] = await client.workbookCatalog();
   assert.ok(saved);
   assert.deepEqual(saved.state.tags, ['Quarterly']);
@@ -518,7 +518,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   assert.equal(button('Discard')?.disabled, true, 'a discarded draft cannot still join the library');
   assert.equal(button('Spreadsheets')?.disabled, true, 'nor leave through the Spreadsheets link');
   await act(async () => { release({ state: 'uncertain', message: 'lost' }); });
-  assert.match(document.body.textContent ?? '', /Still confirming A/u);
+  assert.match(document.body.textContent ?? '', /Not confirmed yet, choose Add to library to check A/u);
   await click(button('Discard'));
   assert.equal(wiring.adapter.refreshCatalog.mock.calls.length, 1);
   await pick('B.csv');
@@ -557,6 +557,7 @@ it('shows a failure notice with one Retry button when the list cannot be read', 
 });
 
 it('titles a failed sync as a sync', async () => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code: 'WORKBOOK_STORAGE_FAILED', message: 'No' }));
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
@@ -568,11 +569,6 @@ it('offers Import inside an empty library', async () => {
   wiring.catalog = []; await render();
   assert.match(host.textContent ?? '', /No spreadsheets yet/);
   assert.ok([...host.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Import' && button.closest('header') === null));
-});
-
-it('hides the search box in an empty library', async () => {
-  wiring.catalog = []; await render();
-  assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
 });
 
 it('returns to a nearby row when the opened spreadsheet leaves the library', async () => {
