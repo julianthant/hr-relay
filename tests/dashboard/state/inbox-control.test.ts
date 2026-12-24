@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, it } from "vitest";
 import { CommandResultSchema, NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { CommandIdSchema } from "../../../src/rules/identity/ids.js";
-import { commandId, commandRow, firstItem, harness, id, now, row, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { commandId, commandRow, firstItem, harness, id, now, openItem, publication, row, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(unmountInboxHarness);
@@ -44,4 +44,17 @@ it("leaves a notice that arrived after the list was drawn unread when Mark all r
   await h.render();
   assert(h.value.state.state === "ready");
   assert.deepEqual(new Map(h.value.state.items.map(item => [item.id, item.read])), new Map([[id, true], [late, false]]));
+});
+
+it("leaves a repeat that arrived after the list was drawn unread when its folded notice is opened", async () => {
+  const h = await harness();
+  const shown = h.value, item = firstItem(shown), repeat = row("storage-degraded", { notificationId: "00000000-0000-4000-8000-000000000118" });
+  h.setRows([row(), repeat]);
+  await act(async () => {
+    h.listeners[0](publication(repeat));
+    await tick();
+  });
+  assert.deepEqual(await openItem(shown, item), ["opened"]);
+  assert.deepEqual(h.commands.map(command => "notificationId" in command.target ? command.target.notificationId : ""), [id]);
+  assert.equal(firstItem(h.value).read, false);
 });
