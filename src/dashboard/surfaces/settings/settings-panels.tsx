@@ -1,4 +1,4 @@
-import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
+import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, ClipboardList, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
@@ -41,6 +41,7 @@ const NAV_ICON: Record<SettingsNavIcon, typeof Folder> = {
   keyboard: Keyboard,
   unrendered: CircleAlert,
   spreadsheets: Table2,
+  records: ClipboardList,
   explorer: ListTree,
   activity: ChartNoAxesColumn,
 };
