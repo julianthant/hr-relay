@@ -251,15 +251,16 @@ dry-run support, and graph coverage points.
 presentation (`kind: "input-title"`). Optional equality conditions name a validated canonical-input
 or terminal-result path. Explorer keeps all declared node fields in declaration order.
 
-Set `queueOrder` to a unique position from 1 through 3 on the fields the Queue should show.
-The compiler checks the position and source path. Badges and input titles cannot supply facts.
-Each fact requires a matching receipt and verified evidence for that exact field. A missing,
-blank, masked or inapplicable value leaves the other facts in place.
+A detail with `queue` is also a Queue fact. `order` is a unique position from 1 through 3. `from`
+lists the task fields that prove the value, and a node source on the detail counts first. `words`
+maps stored values to operator text. `groupable` marks a value that many people share. The compiler
+checks positions and paths, and refuses badges, names, conditions and grouping by employee ID or date.
 
-An `eid` field can also name the steps that confirm it in `queueEidFrom`. A node source on
-the field already counts. The executor records the confirmed ID with the finished step for
-the current attempt. Queue can then show it before the result arrives or after a later
-failure. It never opens another checkpoint to fill an older row.
+The executor adds the current set of proven facts to the next `step-finished` record of
+`run_state_facts` when the set changes. It makes no extra write. A typed step result, a protected test
+subject, a field the evidence rules drop, a malformed employee ID and a value over 200 characters
+are left out and never affect the step. Queue reads the latest set of the current attempt from the run state it
+already loads, without a receipt or checkpoint. A run stored before schema 64 shows no facts.
 
 `titleProjection` optionally names a verified terminal-result person name. Until a verified name
 exists, its canonical input presentation supplies the name or employee ID typed. Names and detail fields declared with `display: "person-name"` use the

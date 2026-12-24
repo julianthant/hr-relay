@@ -5,7 +5,7 @@ import { keepsEvidenceLeaf } from "../../../../src/models/trust/evidence-classif
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { queueSourcesOf } from "../../../../src/models/workflow/presentation-projections.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import { WORKFLOW_MODULES } from "../../../../src/workflows/registry.js";
+import { WORKFLOW_REGISTRATIONS } from "../../../../src/workflows/registry.js";
 import { instantOffsetOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
@@ -14,7 +14,7 @@ const FINISHED = RunStateFactSchema.parse({ kind: "step-finished", attempt: 1, e
   at: instantOffsetOf(0), outcome: "done", notRunReason: null }) as RunStepFact;
 
 function checkpoint(nodeId: string, value: object, asserted = false) {
-  return RunCheckpointRecordSchema.parse({ workflowId: "person-lookup", itemId: "item-1", nodeId, attempt: 1, claimGeneration: 1, runId: uuidOf(1),
+  return RunCheckpointRecordSchema.parse({ workflowId: "person-lookup", itemId: uuidOf(5001), nodeId, attempt: 1, claimGeneration: 1, runId: uuidOf(1),
     output: { schemaHash: HASH, value }, descriptorVersion: 1, contractFingerprint: HASH, implFingerprint: HASH, provenance: [], writtenAt: instantOffsetOf(0),
     ...(asserted ? { assertion: { step: "searching", assertedAt: instantOffsetOf(0) } } : {}) });
 }
@@ -68,8 +68,8 @@ describe("Queue facts on a finished step", () => {
   });
 });
 
-it("declares only task outputs the evidence rules keep, and groups by no employee ID", () => {
-  const faults = WORKFLOW_MODULES.flatMap(({ descriptor }) => {
+it("declares only task outputs the evidence rules keep", () => {
+  const faults = WORKFLOW_REGISTRATIONS.flatMap(({ descriptor }) => {
     const nodes = descriptorRuntimeNodes(descriptor);
     return descriptor.details.flatMap(detail => queueSourcesOf(detail).flatMap(({ nodeId, fieldPath }) => {
       const node = nodes.find(candidate => String(candidate.id) === String(nodeId));

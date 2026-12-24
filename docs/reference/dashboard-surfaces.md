@@ -157,11 +157,22 @@ identity disclosure, and available actions. The row and its open button announce
 Starting when the badge shows that state. The focus toolbar sorts and filters the same row
 population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
-A Queue row can carry up to three [workflow facts](workflow-model.md). Person Lookup orders
-them by EID, HR status and department. Separations shows EID, separation date and transaction
-status. Onboarding shows EID, start date and hire result. A group with no shared answer leaves
-the facts on its members. The Assistant session link and notifications use their own subject
-text and exclude the list of facts.
+A Queue row can carry up to three [workflow facts](workflow-model.md):
+
+| Workflow | Facts in order |
+| --- | --- |
+| Person Lookup | EID, HR status, Department |
+| Separations | EID, Separation date, Transaction status |
+| Onboarding | EID, Start date, Transaction status |
+| I-9 Lookup | I-9 Status, Authorized Official Signer |
+| I-9 Check person | EID, Retention action, Separation date |
+| I-9 Check batch | People |
+| Oath Signature, Emergency Contact person | EID |
+| Work-Study | EID, Effective date |
+| CRM document download | People, PDF documents |
+
+Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
+as steps finish and stay after a failure. The Assistant and notifications do not receive them.
 
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
