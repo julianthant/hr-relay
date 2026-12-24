@@ -73,15 +73,53 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
   }, 180_000);
 
-  it("ends the run as failed with the save unresolved and files nothing more", async () => {
-    const relay = await runWithLostSubmit("not-landed");
+  it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {
+    const relay = await runWithLostSubmit(lost);
+    const saved = lost === "landed" ? [COMPOSITION_RECEIPT] : [];
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
     await relay.waitFor(confirmDialog, "the failure to be confirmed");
     await relay.press(confirmDialog, /^Mark as failed$/u);
     await relay.ends(relay.runId, "failed");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
-    assert.deepEqual(relay.ucpath.transactions(), []);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+
+    const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
+    await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
+    const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
+    await act(async () => { menu.click(); });
+    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+    assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
+    const parked = relay.stored.parkedWrites();
+    await act(async () => { rerun.click(); });
+    if (lost === "landed") {
+      const sweep = await relay.waitFor(() => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')]
+        .find(input => input.closest("label")?.textContent === "Include Check pending termination"), "the pending termination switch");
+      assert.equal(sweep.checked, false);
+      await act(async () => { sweep.click(); });
+      assert.equal(sweep.checked, true);
+    }
+    await relay.press(confirmDialog, /^Next$/u);
+    assert.equal(relay.stored.runs().length, 1);
+    await relay.press(confirmDialog, /^Start (?:live )?run$/u);
+    if (lost === "landed") {
+      await relay.waitFor(() => document.querySelector('[aria-label="Repeat transaction warning"]'), "the repeat warning");
+      assert.equal(relay.stored.runs().length, 1);
+      await relay.press(confirmDialog, /^Start (?:live )?run again$/u);
+    }
+    const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== relay.runId), "the new run");
+    await relay.ends(next.runId, "failed");
+    assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    if (lost === "landed") assert.equal(relay.stored.failures().find(row => row.runId === next.runId)?.nodeId, "clear-pending");
+    await relay.press(() => document.querySelector(`[data-demo-row-id="${next.runId}"]`), /^Delete run$/u);
+    await relay.press(confirmDialog, /^Delete run$/u);
+    const refusal = await relay.waitFor(() => [...document.querySelectorAll('[role="alert"]')]
+      .find(alert => alert.textContent?.startsWith("Could not delete")), "the refused deletion");
+    assert.equal(refusal.textContent, "Could not delete: A save linked to this run is still unresolved. Resolve that save first");
+    assert.ok(relay.stored.runs().some(run => run.runId === next.runId));
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
   }, 180_000);
 });

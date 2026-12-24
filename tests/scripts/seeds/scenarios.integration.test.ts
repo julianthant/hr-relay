@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -24,11 +24,12 @@ const DisplayNameSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("present"), value: z.string() }),
   z.strictObject({ state: z.literal("absent"), reason: z.string() }),
 ]);
+const seedSaves = new Map<string, number | null>([["empty", 0], ["everyday", 8], ["needs-you", 2], ["signed-out", null]]);
 const ReadbackSchema = z.strictObject({
   rows: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), status: z.string(), displayName: DisplayNameSchema })),
   workbooks: z.array(z.string()), messageKinds: z.array(z.string()), notices: z.array(z.unknown()),
   search: z.array(z.strictObject({ runId: z.string(), workflowId: z.string(), dryRun: z.boolean(), subject: z.string() })),
-  loginCleared: z.boolean().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
+  loginCleared: z.boolean().nullable(), saves: z.number().int().nullable(), marker: z.string(), environment: DashboardEnvironmentSchema, referenceGate: GateDecisionWireSchema.nullable(),
 });
 
 function needsYouSentences(notices: readonly unknown[]) {
@@ -39,20 +40,25 @@ function needsYouSentences(notices: readonly unknown[]) {
 }
 
 async function seedAndRead(name: string) {
-  const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
+  const temporary = realpathSync(mkdtempSync(join(tmpdir(), "relay-scenario-")));
+  const directory = join(temporary, "store");
+  mkdirSync(directory, { mode: 0o700 });
   try {
     const { stdout } = await run(process.execPath, ["--conditions=development", "--import", testProcessImport(), scenarioProbePath, name, directory], {
-      env: { ...process.env, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
+      env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary, [RUNTIME_PROFILE_ENV]: "development" }, timeout: 25_000,
     });
     const result = stdout.split("\n").find(line => line.startsWith("scenario-result "));
     if (result === undefined) throw new Error("scenario probe produced no dashboard readback");
-    return ReadbackSchema.parse(JSON.parse(result.slice("scenario-result ".length)));
-  } finally { rmSync(directory, { recursive: true, force: true }); }
+    const compiledAgain = readdirSync(temporary).filter(entry => entry.startsWith("tsx-")).flatMap(entry => readdirSync(join(temporary, entry)));
+    return { ...ReadbackSchema.parse(JSON.parse(result.slice("scenario-result ".length))), compiledAgain: compiledAgain.length };
+  } finally { rmSync(temporary, { recursive: true, force: true }); }
 }
 
 it.each(Object.keys(seedScenarios))("seeds the %s scenario and reads it through the dashboard backend", async name => {
   expect(Object.keys(seedScenarios).sort()).toEqual(["empty", "everyday", "needs-you", "signed-out"]);
-  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, loginCleared } = await seedAndRead(name);
+  const { rows, workbooks, messageKinds, notices, search, marker, environment, referenceGate, loginCleared, saves, compiledAgain } = await seedAndRead(name);
+  expect(compiledAgain).toBe(0);
+  expect(saves).toBe(seedSaves.get(name));
   expect(loginCleared).toBe(name === "signed-out" ? null : true);
   expect(marker).toBe(name);
   expect(environment).toEqual({ kind: "installed", profile: "development" });

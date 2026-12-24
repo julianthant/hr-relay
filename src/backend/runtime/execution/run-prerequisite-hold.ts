@@ -14,6 +14,7 @@ type Request = NonNullable<ReturnType<typeof requestedParkedWriteRecheck>>;
 
 function unprovedPart({ initial }: ExecutionBase, failure: Failure | undefined) {
   if (failure?.code === "WRITE_NOT_STARTED") return "new-save";
+  if (failure?.code === "EARLIER_SAVE_UNRESOLVED") return "earlier-save";
   return failure?.taskId !== undefined && failure.nodeId !== initial.envelope.startAt && failure.code !== "RESUME_VALIDATION_FAILED"
     ? "earlier-read" : "earlier-results";
 }
