@@ -1,8 +1,8 @@
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../src/backend/app/registries/workflow-registry.js";
-import { assistantProposalParts, dryRunStopStep } from "../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, proposalStep, startEffect } from "../../src/backend/assistant/typed-proposals.js";
 import type { AuthorityDatabase } from "../../src/backend/storage/sqlite/authority-database.js";
 import { COPY_HISTORY_SEED_BUILD, type CopyHistorySeed } from "../../src/backend/storage/sqlite/isolated-history-store.js";
-import { AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
+import { AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantM1Settlement, type AssistantProposalSnapshot } from "../../src/models/dashboard/assistant.js";
 import { searchPartitionDay } from "../../src/models/dashboard/search-calendar.js";
 import { WorkbookLibraryOriginSchema } from "../../src/models/dashboard/workbook-library.js";
 import { SavedWorkbookSchema } from "../../src/models/dashboard/workbooks.js";
@@ -109,17 +109,18 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
     { kind: "bullets", items: pending.map(([name, eid]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: eid }]) }] }));
   const descriptor = WORKFLOW_MODULES.find(module => module.descriptor.id === "separations")?.descriptor;
   if (descriptor === undefined) throw new Error("docs-demo-workflow-missing");
-  const [person] = demoPeople[4], documentNumber = "4510", step = dryRunStopStep(descriptor);
+  const [person] = demoPeople[4], documentNumber = "4510";
   let issued: AssistantProposalSnapshot | undefined;
   turn("start", `Start a Separations dry run for ${person}, document ${documentNumber}.`, ({ revision: rendered, messageId }) => {
-    const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
-      label: `Start ${descriptor.label}`, dryRun: true, createdAt: at,
+    const draft = { label: `Start ${descriptor.label}`, dryRun: true, effect: startEffect(descriptor, true),
       options: { browserMode: "headless" as const, captureBrowserScreenshots: false, priority: "interactive" as const },
       rows: [{ id: id("proposal-row"), ordinal: 1, title: person, display: { kind: "document" as const, documentNumber },
-        operation: { kind: "workflow-start" as const, workflowId: descriptor.id, submission: { documentNumber }, reviewed: sha256Hex("relay-docs-demo-proposal") } }] };
+        operation: AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: descriptor.id, submission: { documentNumber },
+          reviewed: sha256Hex("relay-docs-demo-proposal") }) }] };
+    const base = { id: id("proposal"), profileId, conversationId, revision: rendered, renderedMessageId: id("start-reply"), sourceMessageId: messageId,
+      createdAt: at, ...proposalStep(draft), options: draft.options, rows: draft.rows };
     issued = AssistantProposalSnapshotSchema.parse({ ...base, renderedDigest: assistantProposalDigest(base) });
-    return { kind: "proposal", actionId: issued.id, parts: assistantProposalParts({ label: issued.label, dryRun: issued.dryRun, options: issued.options,
-      rows: issued.rows, effect: step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.` }) };
+    return { kind: "proposal", actionId: issued.id, parts: assistantProposalParts(draft) };
   });
   if (issued !== undefined) proposals.issue(issued);
 }

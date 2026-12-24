@@ -7,7 +7,6 @@
     "src/backend/assistant/plugins/sessions/index.ts": 1,
     "src/backend/assistant/plugins/spreadsheets/index.ts": 3,
     "src/backend/assistant/separations-cross-check.ts": 1,
-    "src/backend/assistant/typed-proposals.ts": 1,
     "src/backend/logs/diagnostics/diagnostic-retention.ts": 1,
     "src/backend/logs/diagnostics/run-diagnostic-capture.ts": 2,
     "src/backend/logs/loop-delay.ts": 1,

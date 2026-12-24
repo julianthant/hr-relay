@@ -23,7 +23,7 @@ export const runActionParameters = z.strictObject({ run: referenceSchema("R"),
   input => input.action === "answer-save" || input.check === null,
 );
 
-const refusal = (text: string): AssistantProposalDraft => ({ label: "", dryRun: false, options: null, effect: "", rows: [],
+const refusal = (text: string): AssistantProposalDraft => ({ label: "", dryRun: false, options: null, effect: null, rows: [],
   failure: { kind: "bullets", items: [[{ kind: "plain", text }]] } });
 const noProof = "I don’t have a finished check that proves this record saved in UCPath.";
 const conflict = "The UCPath check conflicts with the waiting record. I left the decision unanswered.";
@@ -35,7 +35,7 @@ export function prepareRunAction(input: z.output<typeof runActionParameters>, ru
   if (input.action !== "answer-save") {
     if (hasProtectedSubject(run.input.parsed.protectedBindings)) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
     const verb = input.action === "pause" ? "Pause" : input.action === "resume" ? "Resume" : "Cancel";
-    return { ...base, label: `${verb} ${workflow}`, effect: "Changes only this run in the queue.", rows: [{ title: run.displayName ?? workflow,
+    return { ...base, label: `${verb} ${workflow}`, effect: { label: "Changes", value: "This run in the queue", line: "Changes only this run in the queue." }, rows: [{ title: run.displayName ?? workflow,
       display: display(), operation: { kind: "run-action", runId, expectedVersion, action: input.action } }] };
   }
   return prepareSaveAnswer(input, run, context, read);
@@ -57,7 +57,7 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   if (proof?.state === "conflict") return refusal(conflict);
   if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
     || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
-  return { ...base, label: "Saved in UCPath", effect: "Relay will check this transaction number and record your answer.", reply: [{ kind: "bullets", items: [[
+  return { ...base, label: "Saved in UCPath", effect: null, reply: [{ kind: "bullets", items: [[
     { kind: "plain", text: `UCPath shows ${proof.transactionId} saved ${proof.date}. ` },
     assistantSkippedRunLink(proof.checkRun, "Check in UCPath"),
   ]] }, { kind: "text", runs: [{ kind: "plain", text: "Reply yes to answer ‘Saved in UCPath’." }] }], rows: [{

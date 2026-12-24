@@ -114,5 +114,5 @@ export {
   AssistantM1ConversationWireSchema, type AssistantM1ConversationWire, type AssistantM1ConversationView,
   AssistantM1SettlementSchema, type AssistantM1Settlement, ASSISTANT_M1_READ_RETRY_FAILURES,
   AssistantM1RespondEnvelopeSchema, type AssistantM1RespondEnvelope,
-  AssistantProposalMarkSchema, type AssistantProposalMark,
+  AssistantProposalMarkSchema, type AssistantProposalMark, type AssistantProposalPlan,
 } from "./message-delivery.js";
