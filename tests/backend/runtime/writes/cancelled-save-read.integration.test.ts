@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import * as build from "../../../../src/backend/runtime/build-id.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
@@ -9,16 +10,28 @@ import { createReceiptService } from "../../../../src/backend/runs/trust/receipt
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { FingerprintSchema, WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
-import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, deriveWriteBindingProofDigest, WriteIntentRecordSchema } from "../../../../src/rules/write-safety/write-safety.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { buildGateParkSection } from "../../../../src/backend/runs/queries/run-detail/gate-park.js";
+import type { RunDetailQueryDeps } from "../../../../src/backend/runs/queries/run-detail-types.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { syntheticDatabasePath } from "../../../support/helpers/synthetic-database-admission.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { attemptingIntentFixture } from "../../../support/helpers/backend/write-sequencer-intent.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
-import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry, recordingLogger, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { writeFixtureDescriptor, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { receiptWriteDescriptor as writeFixtureDescriptor, receiptWriteRun as writeFixtureQueuedRun } from "../../../support/fixtures/cancelled-save.js";
+import { answerActivityId, answerEndId, cancelledSave, closeInterruptedAnswers, saveDigest } from "../../../../src/backend/storage/sqlite/cancelled-save.js";
+import { localDatePart } from "../../../../src/rules/time/clock.js";
+import { runDetailDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 
-const workers = createParkedWriteRoundTripTestWorld();
+const WRITE_FIXTURE_WORKFLOW_ID = writeFixtureDescriptor.id;
+const WRITE_FIXTURE_WORKER_ID = "wiring-projection-worker-1";
+const workers = createParkedWriteRoundTripTestWorld(writeFixtureQueuedRun);
+const roundTrip = () => workers.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
 afterEach(workers.cleanup);
 type Harness = Awaited<ReturnType<typeof workers.roundTrip>>;
 
@@ -36,19 +49,30 @@ function cancel(h: Harness, runId: string) {
 function otherPark(h: Harness, source: RunRecord) {
   const runId = randomUUID();
   const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId }));
-  const value = { eid: "10899999" };
+  const value = { name: "10899999" };
   const run = RunRecordSchema.parse({ ...queued, input: { ...queued.input, raw: value, parsed: { ...queued.input.parsed, value } },
     envelope: { ...queued.envelope, attempt: 2, configFingerprint: source.envelope.configFingerprint, configSnapshotId: source.envelope.configSnapshotId } });
   assert.equal(h.database.authority.runs.enqueue(run).state, "inserted");
   const { intent, attempt } = attemptingIntentFixture(runId, { runAttempt: 2 });
-  const key = value.eid + "|fixture-termination";
-  assert.equal(fenceWriteFixture(h.database, { attempt, intent: { ...intent, itemId: run.envelope.itemId,
+  const key = value.name + "|fixture-termination";
+  assert.equal(fenceWriteFixture(h.database, { attempt, intent: { ...intent, workflowId: WRITE_FIXTURE_WORKFLOW_ID, itemId: run.envelope.itemId,
     idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }).state, "fenced");
   releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
   return cancel(h, runId);
 }
 
-async function answer(h: Harness, run: RunRecord, readFails = false) {
+function rename(h: Harness, run: RunRecord) {
+  const runId = run.envelope.runId;
+  const result = h.kernel.execute({ family: "run", type: "rename", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: WRITE_FIXTURE_NOW, commandId: randomUUID(), target: { runId, expectedVersion: run.version },
+    payload: { displayName: "Renamed " + String(run.version) } });
+  assert.equal(result.state, "applied");
+  const renamed = h.database.authority.runs.get(runId);
+  assert.ok(renamed && renamed.version === run.version + 1);
+  return renamed;
+}
+
+async function answer(h: Harness, run: RunRecord, readFails = false, renameAt?: "before" | "after") {
   const { database, clock, scheduler, world } = h;
   const runId = run.envelope.runId;
   const [intent] = database.authority.writeIntents.listByRun(runId);
@@ -60,6 +84,7 @@ async function answer(h: Harness, run: RunRecord, readFails = false) {
   const command = request();
   assert.equal(h.kernel.execute(command).state, "applied");
   assert.equal(h.kernel.execute(request()).state, "rejected");
+  const claimed = renameAt === "before" ? rename(h, run) : run;
   const pending = nextCancelledAnswer(database, WRITE_FIXTURE_WORKFLOW_ID, clock.now().toISOString());
   assert.ok(pending);
   const stores = buildWriteFixtureRegistry(world);
@@ -73,13 +98,19 @@ async function answer(h: Harness, run: RunRecord, readFails = false) {
   await readCancelledAnswer(worker, pending);
   assert.equal(nextCancelledAnswer(database, WRITE_FIXTURE_WORKFLOW_ID, clock.now().toISOString()), undefined);
   assert.equal(database.authority.writeIntents.get(intent.writeIntentId)?.status, readFails ? "parked" : "retryable");
-  assert.deepEqual(database.authority.runs.get(runId), run);
+  const final = renameAt === "after" ? rename(h, claimed) : claimed;
+  assert.deepEqual(database.authority.runs.get(runId), final);
+  if (renameAt !== undefined) {
+    assert.equal(cancelledSaveHistory(database.authority, final)?.after.status, "retryable");
+    assert.ok(runDetailDecisions({ canonical: { database, reader: createTrustRunReader(database, clock), descriptors: { resolve: () => writeFixtureDescriptor } }, operatorName: () => "Operator" },
+      final, true, undefined).settledSaveDecisions?.length === 1);
+  }
   assert.deepEqual(service.ensureReceipt(runId), receipt);
   return receipt;
 }
 
 it("refuses both answers for two cancelled saves from an earlier build and keeps both holds", async () => {
-  const h = await workers.roundTrip();
+  const h = await roundTrip();
   await h.park();
   const a = cancel(h, WRITE_FIXTURE_RUN_ID);
   const b = otherPark(h, a);
@@ -107,7 +138,7 @@ it("refuses both answers for two cancelled saves from an earlier build and keeps
 });
 
 it.each([true, false])("settles two cancelled saves independently with the first run answered first = %s", async first => {
-  const h = await workers.roundTrip();
+  const h = await roundTrip();
   await h.park();
   const a = cancel(h, WRITE_FIXTURE_RUN_ID);
   const b = otherPark(h, a);
@@ -127,7 +158,7 @@ it.each([true, false])("settles two cancelled saves independently with the first
 });
 
 it("keeps a failed read parked and authenticates the receipt across a later generation", async () => {
-  const h = await workers.roundTrip();
+  const h = await roundTrip();
   await h.park();
   const run = cancel(h, WRITE_FIXTURE_RUN_ID);
   await answer(h, run, true);
@@ -148,4 +179,121 @@ it("keeps a failed read parked and authenticates the receipt across a later gene
   assert.throws(() => cancelledSaveHistory({ ...authority, evidenceReceipts: {
     ...evidenceReceipts, findByRun: () => undefined,
   } }, run), /cancelled-save-original-mismatch/u);
+});
+
+it.each(["before", "after"] as const)("keeps Logs and the receipt readable when renamed %s settlement", async when => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  const clicks = h.world.events.filter(event => event.startsWith("commit-click:"));
+  await answer(h, run, false, when);
+  assert.deepEqual(h.world.events.filter(event => event.startsWith("commit-click:")), clicks);
+});
+
+it("allows another answer after a worker exits during a read and settles only once", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  const { database, clock } = h;
+  const { authority } = database;
+  const { runId, workflow, attempt, traceId } = run.envelope;
+  const intent = workers.parkedIntent(database);
+  assert.ok(intent.status === "parked");
+  createReceiptService({ database, descriptors: [writeFixtureDescriptor], runReader: createTrustRunReader(database, clock) }).ensureReceipt(runId);
+  const target = { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  const command = workers.resolutionCommand("resolve-write-absent", target, {});
+  assert.equal(h.kernel.execute(command).state, "applied");
+  const now = clock.now().toISOString();
+  const pending = nextCancelledAnswer(database, workflow, now);
+  assert.ok(pending);
+  const activityId = answerActivityId(command.commandId);
+  authority.timelineEvents.append({
+    schemaVersion: 1, eventId: activityId, workflow, scope: { kind: "run", runId }, occurredAt: now, recordedAt: now,
+    retentionDate: localDatePart(clock.now()), source: { kind: "native" },
+    payload: { kind: "recovery-activity-started", operation: "parked-write-check", activityId, runId, workflow, attempt, traceId,
+      nodeId: pending.recheck.nodeId, writeIntentId: intent.writeIntentId, generation: intent.generation, writeAttemptId: intent.currentAttemptId,
+      openedAt: now, cancelledSave: { commandId: command.commandId, auditId: pending.audit.auditId, runVersion: run.version,
+        workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID), nonce: randomUUID(), auditDigest: saveDigest(pending.audit) } },
+  });
+  closeInterruptedAnswers(authority, now, "another-worker");
+  assert.equal(authority.timelineEvents.get(answerEndId(command.commandId)), undefined);
+  closeInterruptedAnswers(authority, now, WRITE_FIXTURE_WORKER_ID);
+  await answer(h, run);
+  const ended = authority.timelineEvents.page({ runId, after: 0, limit: 1000 }).filter(event =>
+    event.payload.kind === "recovery-activity-ended" && event.payload.settlement !== undefined);
+  assert.equal(ended.length, 1);
+  assert.notEqual(ended[0]?.eventId, answerEndId(command.commandId));
+});
+
+function seedSecondParkedSave(h: Harness, run: RunRecord) {
+  const original = workers.parkedIntent(h.database);
+  assert.ok(original.status === "parked");
+  const writeIntentId = randomUUID();
+  const writeAttemptId = randomUUID();
+  const key = original.idempotencyKey + "|second";
+  const bindingProof = { ...original.bindingProof, proofId: randomUUID() };
+  const intent = WriteIntentRecordSchema.parse({
+    ...original, writeIntentId, currentAttemptId: writeAttemptId, idempotencyKey: key,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest(original.system, key), bindingProof,
+    bindingProofDigest: deriveWriteBindingProofDigest(bindingProof),
+  });
+  const prior = h.database.authority.writeAttempts.get(original.currentAttemptId);
+  assert.ok(prior);
+  const attempt = { ...prior, writeAttemptId, writeIntentId, bindingProof, bindingProofDigest: intent.bindingProofDigest };
+  const raw = new DatabaseSync(syntheticDatabasePath(h.database));
+  raw.prepare(`INSERT INTO write_intents (id, system, idempotency_key, idempotency_key_digest, status,
+    generation, run_id, payload_json, publication_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)`)
+    .run(intent.writeIntentId, intent.system, intent.idempotencyKey, intent.idempotencyKeyDigest, intent.status,
+      intent.generation, intent.runId, canonicalJsonStringify(intent), intent.createdAt, intent.updatedAt);
+  raw.prepare(`INSERT INTO write_attempts (id, intent_id, generation, run_id, payload_json, created_at)
+    VALUES (?, ?, ?, ?, ?, ?)`).run(attempt.writeAttemptId, attempt.writeIntentId, attempt.generation, attempt.runId,
+    canonicalJsonStringify(attempt), attempt.recordedAt);
+  raw.close();
+  assert.ok(intent.status === "parked");
+  h.database.authority.timelineEvents.append({
+    schemaVersion: 1, eventId: randomUUID(), workflow: run.envelope.workflow, scope: { kind: "run", runId: run.envelope.runId },
+    occurredAt: intent.updatedAt, recordedAt: intent.updatedAt, retentionDate: localDatePart(h.clock.now()), source: { kind: "native" },
+    payload: { kind: "write-parked", workflow: run.envelope.workflow, runId: run.envelope.runId, attempt: run.envelope.attempt,
+      traceId: run.envelope.traceId, nodeId: "submit-write", writeIntentId, generation: intent.generation },
+  });
+}
+
+it("opens Logs and names the refusal when a cancelled run has two parked saves", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  seedSecondParkedSave(h, run);
+  assert.equal(cancelledSave(h.database.authority, run), undefined);
+  const reader = createTrustRunReader(h.database, h.clock);
+  const descriptors = { resolve: (workflowId: string) => workflowId === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined };
+  const projection = createOperatorProjection({
+    database: h.database, stateRoot: h.profile.stateRoot, clock: h.clock, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority),
+    descriptors, reader,
+  });
+  const deps: RunDetailQueryDeps = {
+    runReader: reader,
+    timeline: h.database.authority.timelineEvents,
+    stateRoot: h.profile.stateRoot,
+    projection,
+    authority: {
+      getRun: id => h.database.authority.runs.get(id),
+      getWriteIntent: id => h.database.authority.writeIntents.get(id),
+      latestCheckpoint: () => undefined,
+      listCheckpoints: () => [],
+      listGateResults: () => [],
+    },
+    descriptors,
+    canonical: { reader, database: h.database, descriptors },
+  };
+  const section = buildGateParkSection(deps, run.envelope.runId, "parked-write");
+  assert.ok(section.section === "parked-write");
+  assert.equal(section.payload.parkedMessage, "More than one save is unclear.");
+  assert.deepEqual(section.payload.actions, []);
+  assert.ok(section.payload.native);
+  const intent = workers.parkedIntent(h.database);
+  const target = { runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  const refused = h.kernel.execute(workers.resolutionCommand("resolve-write-absent", target, {}));
+  assert.equal(refused.state, "rejected");
+  assert.equal(h.database.authority.writeIntents.listByRun(run.envelope.runId).filter(row => row.status === "parked").length, 2);
 });

@@ -293,6 +293,7 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.deepEqual(parked.map(action => action.key), ["cancel", "rename"]);
     const cancel = parked.find(action => action.kind === "command" && action.command === "cancel");
     assert.ok(cancel?.kind === "command" && cancel.confirm?.tone === "destructive" && cancel.placement.includes("footer"));
+    assert.ok(cancel.confirm.body);
     assert.match(cancel.confirm.body, /Logs/u);
     assert.doesNotMatch(cancel.confirm.body, /cannot save this record again/u);
     assert.ok(!parked.some(action => action.key === "recover-run"));
