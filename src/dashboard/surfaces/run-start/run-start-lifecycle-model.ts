@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { commandAttemptView } from "../../app/commands/command-outcome.js";
-import { runStartRefusalToast, sampleRunRefusalToast } from "../../app/commands/command-result.js";
+import { sampleRunRefusalToast } from "../../app/commands/command-result.js";
 import { useRunDialogMachine } from "./run-dialog-machine.js";
 import type { AuthorityCheck, RunDialogEffects } from "./run-dialog-model.js";
 import { heldFingerprint, visibleRunDialog } from "./run-dialog-state.js";
@@ -68,7 +68,6 @@ function runDialogEffects(form: Draft, options: RunStartLifecycleOptions, refs: 
     feedback: outcome => commandBindingRef.current?.feedback(outcome),
     applied: (applied, count, _workerStartup, runId) => options.onApplied?.(applied, count, runId),
     closeDialog: () => onOpenChange(false),
-    refusalToast: () => toast(runStartRefusalToast(formatErrorCatalogFailure(createErrorCatalogFailure("RUN_START_READINESS_UNAVAILABLE", {})).text)),
   };
 }
 

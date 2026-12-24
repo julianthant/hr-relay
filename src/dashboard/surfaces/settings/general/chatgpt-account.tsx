@@ -175,7 +175,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
     setAccessDraft(choice);
     setAccessError(false);
     void port.chooseAssistantAccess(choice).then(() => {
-      if (mounted.current) toast({ tone: "success", title: "Saved Connection", ...(choice === "subscription" && { description: "Until Relay restarts." }) });
+      if (mounted.current) toast({ tone: "success", title: choice === "subscription" ? "Connection saved until Relay restarts" : "Saved Connection" });
     }, () => {
       if (mounted.current) { setAccessError(true); void port.refresh?.(); }
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });

@@ -21,10 +21,9 @@ export function createAssistantController(client: AssistantQueries, initialBindi
   return buildAssistantController(client, initialBinding, progressTimer, history);
 }
 type Controller = ReturnType<typeof createAssistantController>;
-const WATCH_LINES = { finished: 'Open the chat for the run.', failed: 'Open the chat for the run.', 'needs-you': 'It waits for you. Open the chat for the run.' } as const;
 const WATCH_TONES = { finished: 'success', failed: 'danger', 'needs-you': 'warning' } as const;
 export function watchToast({ id, state, title }: AssistantRunWatchEvent): Parameters<NonNullable<Binding["toast"]>>[0] {
-  return { tone: WATCH_TONES[state], title, description: WATCH_LINES[state], key: id, ...(state === 'needs-you' ? { sticky: true } : {}) };
+  return { tone: WATCH_TONES[state], title, key: id, ...(state === 'needs-you' ? { sticky: true } : {}) };
 }
 
 function useChatController(client: AssistantQueries, history: AssistantHistory | undefined, chatId: string) {

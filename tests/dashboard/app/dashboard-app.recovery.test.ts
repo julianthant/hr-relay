@@ -46,7 +46,7 @@ for (const state of ["pending", "uncertain", "confirmed", "refused", "conflict"]
       try {
         await act(async () => root.render(createElement(DashboardClientProvider, { client,
           children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
-        assert.equal(host.textContent?.includes("cancel: outcome unknown"), currentActor && (state === "pending" || state === "uncertain"));
+        assert.equal(host.textContent?.includes("cancel not confirmed for 1 run"), currentActor && (state === "pending" || state === "uncertain"));
         assert.equal(dispatch.mock.calls.length, 0, "showing recovery never dispatches a command");
       } finally {
         await act(async () => root.unmount()); host.remove();

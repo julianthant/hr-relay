@@ -26,7 +26,7 @@ const file: AssistantFile = { id: 'people', name: 'People.csv', status: 'Attache
   { id: 'one', cells: [{ value: 'Morgan Vega' }, { value: '2026-10-19' }] },
 ] }] } };
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
-const notSent = (description?: string) => ({ tone: 'warning', title: 'Message not sent', description });
+const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
 afterEach(async () => { await act(async () => { root?.unmount(); }); host?.remove(); root = undefined; });
 
 it('blocks every setup attachment before panel registration and both local file ports', async () => {
@@ -48,7 +48,8 @@ it('blocks every setup attachment before panel registration and both local file 
       await expect(model.attachFile(new File(['fixture'], 'fixture.txt'))).rejects.toThrow('text only');
       expect(await model.send({ text, files: [file], model: 'ignored', effort: 'ignored', approvalMode: 'ask' })).toBe(false);
     });
-    expect(toast).toHaveBeenLastCalledWith(notSent('Assistant setup commands accept text only. Remove attachments before sending.'));
+    expect(toast).toHaveBeenLastCalledWith(NOT_SENT);
+    expect(model.error).toBe('Assistant setup commands accept text only. Remove attachments before sending.');
   }
   expect(registrations).toBe(0); expect(attachments).toBe(0); expect(requests).toBe(0);
   await act(async () => controller.onAction({ type: "edit", value: 'ordinary attachment' }));
@@ -160,7 +161,7 @@ describe('assistant attachments', () => {
       toast.mockClear();
       await act(async () => { expect(await model.send(value)).toBe(false); });
       expect(model.unsentFile).toEqual({ id: value.files[1].id, words: 'Could not read the file', retry: false });
-      expect(toast.mock.calls).toEqual([[notSent()]]);
+      expect(toast.mock.calls).toEqual([[NOT_SENT]]);
     }
     expect(staged.map(({ name }) => name)).toEqual(['kept.pdf']);
     expect(requests).toEqual([]);
@@ -208,7 +209,8 @@ describe('assistant attachments', () => {
     const message = 'File these as Emergency Contact. Skip OnBase.';
     await act(async () => controller().onAction({ type: 'edit', value: message }));
     await act(async () => { expect(await model.send(sendValue(message, files))).toBe(false); });
-    expect(toast).toHaveBeenLastCalledWith(notSent('Attach at most 10 files to one message.'));
+    expect(toast).toHaveBeenLastCalledWith(NOT_SENT);
+    expect(model.error).toBe('Attach at most 10 files to one message.');
     expect(requests).toHaveLength(0);
     expect(staged).toHaveLength(0);
     const selected = files.slice(0, 10);

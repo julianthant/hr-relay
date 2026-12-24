@@ -83,7 +83,7 @@ export function RunActionControls({ selection, onAction, filingAttempts, detail,
 }) {
   return <span role="group" aria-label="Run actions" className="flex items-center gap-[inherit] empty:hidden">
     <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retry.enabled} />
-    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}
+    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" />}
     {detail?.childRetry !== undefined && <IconButton size="md" label={detail.childRetry.label}
       icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onChild === undefined} onClick={retry.onChild} />}
     {retry.batch !== undefined && <IconButton size="md" label={retry.batch.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onBatchMember === undefined} onClick={retry.onBatchMember} />}

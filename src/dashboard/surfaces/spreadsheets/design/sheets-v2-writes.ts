@@ -8,23 +8,40 @@ import { WorkbookLocalImportRequestSchema, type WorkbookLibraryAction } from '..
 import { encodeEditableWorkbook } from '../../../../models/dashboard/workbooks.js';
 import { initializeMissingColumnBindings } from '../../../../rules/spreadsheets/column-mapping.js';
 import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js';
-import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
 type ShownTags = ReadonlyMap<string, readonly string[]>;
-type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; listeners: Set<() => void> };
+type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
-const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
+function writesOf(adapter: Adapter): Writes {
+  const known = sessions.get(adapter);
+  if (known) return known;
+  const writes: Writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
+  sessions.set(adapter, writes);
+  return writes;
+}
 
-export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
+function useWrites<Value>(adapter: Adapter, select: (writes: Writes) => Value): Value {
+  const writes = writesOf(adapter);
+  const read = () => select(writes);
+  const subscribe = (listener: () => void) => {
+    writes.listeners.add(listener);
+    return () => {
+      writes.listeners.delete(listener);
+    };
+  };
+  return useSyncExternalStore(subscribe, read, read);
+}
+
+export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string };
 
 function localImportRefusal(importId: string, document: EditableWorkbook, tags: readonly string[]): string | undefined {
   try {
     WorkbookLocalImportRequestSchema.parse({ importId, workbook: encodeEditableWorkbook(document), tags });
   } catch (error) {
     if (!(error instanceof ZodError)) throw error;
-    return 'Review the spreadsheet name, column mappings and tags before trying again.';
+    return 'Check the name, columns and tags.';
   }
   return undefined;
 }
@@ -43,7 +60,7 @@ export function importWorkbook(adapter: Adapter, importId: string, document: Edi
     const result = await adapter.importLocal(held.importId, held.document, held.tags);
     if (result.state === 'uncertain') return { state: 'pending', reason: result.message };
     writes.held = undefined;
-    if (result.state === 'confirmed') return { state: 'added', name: held.document.name, rowsWithoutEid: spreadsheetRowsWithoutEid(held.document) };
+    if (result.state === 'confirmed') return { state: 'added', name: held.document.name };
     return { state: 'failed', reason: result.message };
   })().finally(() => { held.running = undefined; });
   held.running = running;
@@ -72,7 +89,7 @@ export function editMapping(
   if (patch !== null) {
     const headers = mappingHeadersOf(sheet);
     if (!sheet.columnBindings || Object.values(patch).some(header => header !== null && !headers.includes(header))) {
-      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'The selected column is unavailable. Open the worksheet again and review its columns.' } });
+      return Promise.resolve({ latest: true, result: { state: 'refused', reason: 'Column not found, reopen this spreadsheet' } });
     }
   }
   adapter.change(id, patch === null ? initializeMissingColumnBindings(current, worksheet) : withSheetMapping(current, worksheet, patch), true);
@@ -130,12 +147,12 @@ async function settleEarlier(adapter: Adapter, id: string): Promise<LibraryChang
 
 async function sendChange(adapter: Adapter, id: string, change: WorkbookLibraryAction['change']): Promise<LibraryChangeResult> {
   const entry = adapter.snapshot().catalog.find(item => item.libraryId === id);
-  if (!entry) return { state: 'refused', message: 'The library changed. Refresh it and review the action again.' };
+  if (!entry) return { state: 'refused', message: 'The library changed, try again' };
   const result = await adapter.changeLibrary(entry, change);
   return result.state === 'uncertain' ? adapter.settleLibrary(id) : result;
 }
 
-export const changesUnavailable = { state: 'refused', message: 'Changes are unavailable. Try again when the library is ready.' } as const;
+export const changesUnavailable = { state: 'refused', message: 'The library is not ready, try again later' } as const;
 
 export function writeLibrary(adapter: Adapter, id: string, change: WorkbookLibraryAction['change'], canEdit: () => boolean): Promise<LibraryChangeResult> {
   const writes = writesOf(adapter);
@@ -163,8 +180,12 @@ export async function writeTags(adapter: Adapter, id: string, { tags, canEdit }:
   }
 }
 
-export function useShownTags(adapter: Adapter): ShownTags {
+export function showUnclear(adapter: Adapter, id: string, unclear: boolean): void {
   const writes = writesOf(adapter);
-  const read = () => writes.tags;
-  return useSyncExternalStore(listener => { writes.listeners.add(listener); return () => { writes.listeners.delete(listener); }; }, read, read);
+  writes.unclear = new Set([...writes.unclear].filter(item => item !== id).concat(unclear ? [id] : []));
+  for (const listener of writes.listeners) listener();
 }
+
+export const useUnclear = (adapter: Adapter): ReadonlySet<string> => useWrites(adapter, writes => writes.unclear);
+
+export const useShownTags = (adapter: Adapter): ShownTags => useWrites(adapter, writes => writes.tags);

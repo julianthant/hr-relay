@@ -129,7 +129,7 @@ export function createRunStartDialogHarness() {
     await dialog.press("Next");
     assert.equal(dialog.stage(), "Start");
     await dialog.press("Start run");
-    assert.equal(closed.at(-1), false);
+    assert.deepEqual(closed, []);
     return dialog;
   }
 

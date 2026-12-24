@@ -60,7 +60,7 @@ const tagMenu = (sheet = SHEET) => then(loaded, click(`Add a tag to ${sheet}`));
 type Row = "pin" | "sync" | "link" | "clone" | "rename" | "tags" | "delete";
 const ROW = {
   pin: scene("A spreadsheet pinned with its row pin", { play: pin(), story: { ready: 'ul[aria-label="Pinned"] >> text="Onboarding list.xlsx"' } }),
-  sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text="Synced Department roster.xlsx"' } }),
+  sync: scene("Sync now chosen from a row's menu", { play: menu("Sync now", "Department roster.xlsx"), story: { ready: 'text=/Synced Department roster.xlsx/' } }),
   link: act("Link to SharePoint…", 'role=dialog'),
   clone: act("Clone", 'role=dialog'),
   rename: act("Rename", 'role=dialog'),
@@ -79,9 +79,10 @@ const OUTCOME = {
   linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Could not save the change/' } }),
-  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Library change not confirmed/' } }),
-  "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: "text=/Could not sync Hiring tracker.xlsx/" } }),
-  synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text="Synced Hiring tracker.xlsx"' } }),
+  pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Change to Onboarding list.xlsx is not confirmed yet/' } }),
+  "sync-failed": scene("A sync the library could not finish", { server: { sync: "fail" }, play: done(menu("Retry sync", "Hiring tracker.xlsx")),
+    story: { ready: "text=/Hiring tracker.xlsx is not a workbook, relink it/" } }),
+  synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Synced Hiring tracker.xlsx/' } }),
 } satisfies Record<Outcome, Story>;
 
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
@@ -102,7 +103,7 @@ const DETAIL = {
   "open-failed": scene("A spreadsheet that could not be opened", { server: { open: "fail" }, ...OPEN(), story: { ready: `text="Could not open this spreadsheet"` } }),
   "mapping-menu": scene("A field's column list open beside the grid", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), click(/column, not mapped/))), story: { ready: 'role=menu' } }),
   "mapping-saved": scene("A column mapping saved", { ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: mapped } }),
-  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: "text=/Could not save the columns/" } }),
+  "mapping-failed": scene("A column mapping that did not save", { server: { save: "refused" }, ...OPEN(then(loaded, openRow("Imported contacts.xlsx"), pickColumn)), story: { ready: 'text="Columns not saved, go back to discard them"' } }),
   worksheets: scene("The worksheet list with matched counts", { ...OPEN(then(loaded, openRow(SHEET), openWorksheets)), story: { ready: "role=menu" } }),
   "worksheets-many": scene("A read-only spreadsheet with 20 worksheets", { sample: true, server: { seed: "many" },
     ...OPEN(), story: { ready: 'button[aria-label="Worksheet"]' } }),
@@ -112,21 +113,24 @@ const DETAIL = {
   back: scene("Back to the library", { ...OPEN(then(loaded, openRow(SHEET), backToLibrary)), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
 } satisfies Record<Detail, Story>;
 
-type Import = "menu" | "draft" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
+type Import = "menu" | "draft" | "draft-without-ids" | "draft-discard" | "draft-tags" | "added" | "sharepoint" | "sharepoint-refused";
 const CSV = "Employee ID,Name\n10000001,\"Sample, Person 1\"\n10000002,\"Sample, Person 2\"\n";
-const pickFile = then(loaded, async page => {
-  await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(CSV) });
+const pickCsv = (csv: string) => then(loaded, async page => {
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "New hires.csv", mimeType: "text/csv", buffer: Buffer.from(csv) });
 });
+const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
 const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
+  "draft-without-ids": scene("A picked file with rows that hold no usable employee ID", { play: pickCsv(CSV.replaceAll("1000000", "S")),
+    story: { ready: 'text="2 rows without a usable employee ID"' } }),
   "draft-discard": scene("The question before an edited draft is discarded", { play: then(pickFile, fill("Name", "December hires"), click("Discard")), story: { ready: 'role=dialog' } }),
   "draft-tags": scene("A draft's tag menu", { play: then(pickFile, click("Add a tag to New hires")), story: { ready: 'role=menu' } }),
-  added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text="Added New hires"' } }),
-  sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text="Added Roster.xlsx"' } }),
-  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still), story: { ready: "text=/Could not add the spreadsheet/" } }),
+  added: scene("A draft added to the library", { play: then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library")), story: { ready: 'text=/Added New hires/' } }),
+  sharepoint: scene("A SharePoint workbook added", { play: importSharePoint(LINK), story: { ready: 'text=/Added Roster.xlsx/' } }),
+  "sharepoint-refused": scene("A SharePoint workbook the library refused", { server: { add: "refused" }, play: then(importSharePoint(LINK), still), story: { ready: "text=/The downloaded file is not a supported workbook/" } }),
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";

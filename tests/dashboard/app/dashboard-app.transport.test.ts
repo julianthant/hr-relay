@@ -65,7 +65,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(commands.length, 1);
     await h.deliver(DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, snapshotCursor: "pc:200", queueSurfaces: FIXTURE_DAY_WIRE.queueSurfaces.filter(entry => entry.runId !== candidate.runId) }));
     assert.equal(h.host.querySelector(`[data-demo-row-id="${candidate.runId}"]`) === null, true);
-    assert.ok([...document.querySelectorAll('[data-slot="toast"]')].some(toast => toast.textContent?.includes("Delete run: outcome unknown")), "the lost response stays visible as a sticky toast");
+    assert.ok([...document.querySelectorAll('[data-slot="toast"]')].some(toast => toast.textContent?.includes("Delete not confirmed for 1 run")), "the lost response stays visible as a sticky toast");
     assert.equal(commands.length, 1, "a lost response must not dispatch a second command");
   });
   it('serves registered workflows, mocks the other previews, and serves Sessions', async () => {
@@ -93,7 +93,7 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert(recover);
     await act(async () => recover.click());
     await settle();
-    assert.doesNotMatch(h.host.textContent ?? "", /Workflow unavailable/u);
+    assert.doesNotMatch(h.host.textContent ?? "", /This workflow is not available/u);
     assert.equal(h.host.querySelector('[aria-label="Queue header"] h2')?.textContent, "Person Lookup");
     assert.equal(new URLSearchParams(window.location.search).has("view"), false);
   });

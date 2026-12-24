@@ -188,7 +188,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     await vi.waitFor(() => assert.ok(employeeNotes(), 'The confirmed Employee ID mapping is editable again'));
     assert.equal(reload() === undefined, true, 'Reload action disappears after confirming the first save');
     assert.match(pageText(), /Unsaved column changes/u);
-    assert.match(pageText(), /Earlier column save confirmed/u);
+    assert.match(pageText(), /Later column changes are still unsaved/u);
     assert.doesNotMatch(pageText(), /(?:^|[^a-z])Column save confirmed/u);
     assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]') === null, true, 'Legal name remains cleared after recovery');
     await click(employeeNotes());
@@ -238,6 +238,7 @@ it('keeps later mapping edits until the operator discards them and opens a newer
     assert.equal([...open.mock.calls].length, 4, 'Reload reads the original revision after both failed readbacks');
     assert.ok(reload());
     assert.equal(discard() === undefined, true, 'The original revision offers no discard action');
+    assert.match(host.querySelector('[data-column-save]')?.textContent ?? '', /Save not confirmed, your edits are kept/u);
     assert.match(panel(), /Employee IDNotes/u);
 
     const conflicting = await client.workbookSave('plain', original.version, original.workbook);

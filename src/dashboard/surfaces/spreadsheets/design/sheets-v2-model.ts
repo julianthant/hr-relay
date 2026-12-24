@@ -19,7 +19,7 @@ export interface Sheet {
 }
 export interface ImportDraft {
   readonly id: string; readonly name: string; readonly tags: readonly string[];
-  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean;
+  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean; readonly pendingNote?: string;
 }
 
 function createImportDraftStore() {
@@ -92,7 +92,15 @@ function clearMappingReload(
   setOffer(undefined);
 }
 
-export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, { added, failed }: SheetToasts) {
+function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { added, failed }: SheetToasts, key: string) {
+  if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key });
+  else if (result.state === 'confirmed') added('Column save confirmed', { key });
+  else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
+}
+
+export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {
+  const [standing, setStanding] = useState<{ id: string; result: 'unproven' | 'unsettled' }>();
+  if (standing !== undefined && standing.id !== openId) setStanding(undefined);
   const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
   const selected = useRef(selection);
   selected.current = selection;
@@ -108,13 +116,13 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
     const current = () => reloadRequest.current === request && selected.current === selection && canEdit();
     pending.current = undefined;
     setOffer(undefined);
+    setStanding(undefined);
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
+      if (result.state === 'reloaded') setStanding({ id: openId, result: 'unproven' });
+      if (result.state === 'uncertain') setStanding({ id: openId, result: 'unsettled' });
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
-      else if (result.state === 'uncertain') failed('Save not confirmed', result.reason, receipt);
-      else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
-      else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
-      else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
+      else reportReload(result, toasts, receipt);
     });
   };
   const discard = active && {
@@ -133,10 +141,10 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         pending.current = undefined;
         if (selected.current !== selection || !canEdit()) return;
         setOffer(undefined);
-        if (discarded) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
-        else failed('Save not confirmed', 'Could not verify the offered version. Your edits are still pending. Reload the saved columns again.', receipt);
+        if (openId) setStanding({ id: openId, result: discarded ? 'unproven' : 'unsettled' });
+        if (discarded) toasts.added('Opened saved columns', { key: receipt });
       });
     },
   };
-  return { reload, discard, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
+  return { reload, discard, standing: standing?.result, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
 }

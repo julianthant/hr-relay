@@ -17,11 +17,10 @@ export type SettingsSaveState =
   | { readonly state: "saving" }
   | { readonly state: "applied"; readonly replayed: boolean }
   | { readonly state: "refused" | "conflict" | "unconfirmed"; readonly message: string; readonly code?: ErrorCatalogCode };
-export type SettingsSaveNotice = Readonly<{ title: string; description?: string; key?: string }>;
+export type SettingsSaveNotice = Readonly<{ title: string; key?: string }>;
 export type SettingsSaveListener = (notice: SettingsSaveNotice) => void;
 export type SettingsSaveProblem = SettingsSaveNotice & Readonly<{ tone: "danger" | "warning" }>;
 export type SettingsSaveProblemListener = (notice: SettingsSaveProblem) => void;
-/** A settled outcome never reads as pending; only a retained draft does. */
 export class SettingsSaveOutcomePendingError extends Error {
   constructor(readonly commandId: string) { super(`settings-save-outcome-pending: command ${commandId}`); this.name = "SettingsSaveOutcomePendingError"; }
 }
@@ -32,7 +31,6 @@ export function commandSaveState(outcome: CommandOutcome | undefined): SettingsS
     case "landed": return { state: "applied", replayed: attempt.replayed };
     case "unknown": return { state: "unconfirmed", code: attempt.feedback.code, message: attempt.feedback.text };
     case "conflict": return { state: "conflict", code: attempt.feedback.code, message: attempt.feedback.text };
-    // A landed command whose target moved on keeps the state its outcome kind gave it.
     case "superseded": return { state: outcome.kind === "conflict" ? "conflict" : "refused", code: attempt.feedback.code, message: attempt.feedback.text };
     case "bulk": return { state: attempt.kind === "conflict" ? "conflict" : "refused", code: attempt.feedback.code, message: attempt.feedback.text };
     case "pending": throw new SettingsSaveOutcomePendingError(outcome.commandId);
@@ -42,20 +40,23 @@ export function commandSaveState(outcome: CommandOutcome | undefined): SettingsS
 export function settingsScopeRecoveryState(): SettingsSaveState {
   return { state: "unconfirmed", code: "DASHBOARD_AUTHORITY_REPLACED", message: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_AUTHORITY_REPLACED", {})).text };
 }
-/** An unconfirmed save has no problem to show: its model reads it back and settles it. */
 export function settingsSaveProblem(save: SettingsSaveState, protectedStore = false): SettingsSaveProblem | undefined {
   const name = protectedStore ? "Credentials" : "Settings";
   if (save.state === "conflict") return { tone: "warning", title: `${name} changed. Your draft is kept.` };
   if (save.state === "refused") return { tone: "danger", title: `${name} weren't saved. Your draft is kept.` };
   return undefined;
 }
-/** One toast key so a later success replaces an earlier failure. */
 const SETTINGS_TOAST_KEY = "settings-save";
 export function settingsSaveFailure(): SettingsSaveProblem {
   return { tone: "danger", title: "Settings weren't saved. The previous value is back.", key: SETTINGS_TOAST_KEY };
 }
+export function settingsProblemToast(problem: SettingsSaveProblem) {
+  const title = problem.title === settingsSaveFailure().title ? "Settings not saved, the old value is back"
+    : problem.title.replace(/\.$/u, "").replace(". Your", ", your");
+  return { ...problem, title, key: SETTINGS_TOAST_KEY, sticky: true };
+}
 export function settingsSaveNotice(labels: readonly string[], replayed: boolean, restartRequired = false): SettingsSaveNotice {
-  return { key: SETTINGS_TOAST_KEY, title: `${replayed ? "Already saved" : "Saved"} ${labels.length === 1 ? labels[0] : "settings"}${restartRequired ? ". Restart to use them." : ""}` };
+  return { key: SETTINGS_TOAST_KEY, title: `${replayed ? "Already saved" : "Saved"} ${labels.length === 1 ? labels[0] : "settings"}${restartRequired ? ", restart to use them" : ""}` };
 }
 export function checkedSettingsResult(command: SettingsAttempt, input: unknown): CommandResult {
   const result = CommandResultSchema.safeParse(input);
@@ -68,7 +69,6 @@ export function checkedSettingsResult(command: SettingsAttempt, input: unknown):
   }
   return result.data;
 }
-/** `document`, keeping the shown protected snapshot when it is newer: protected settings keep their own reads. */
 export function keepNewerProtected(document: EditableSettingsWire, shown: EditableSettingsWire | undefined): EditableSettingsWire {
   const held = shown?.protectedSettings;
   return held?.state === "available" && document.protectedSettings.state === "available" && held.readback.revision > document.protectedSettings.readback.revision
@@ -79,7 +79,6 @@ export function protectedReadbackConfirms(command: ProtectedSettingsAttempt, res
   const current = document.protectedSettings.readback;
   if (current.revision !== result.revision || current.revision !== command.target.expectedRevision + 1
     || canonicalJsonStringify(current.entries) !== canonicalJsonStringify(result.entries)) return false;
-  // Ingress owns acceptedAt and stamps requestedAt. Bind its returned tuple, never the browser clock.
   return Object.entries(command.payload.entries).every(([name, operation]) => {
     if (operation === undefined) return false;
     const presence = current.entries[name as keyof typeof current.entries];

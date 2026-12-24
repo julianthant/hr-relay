@@ -70,7 +70,7 @@ describe("served notification alerts", () => {
     assert.deepEqual(probe.alerts, [{ id: "new", sound: true }]);
     assert.equal(probe.sounds, 1);
     assert.match(document.body.textContent ?? "", /Run completed/);
-    assert.match(document.body.textContent ?? "", /Subject new · Person Lookup/);
+    assert.match(document.body.textContent ?? "", /: Subject new/);
   });
 
   it("raises one alert for each distinct publication, including a later one for the same notice", async () => {

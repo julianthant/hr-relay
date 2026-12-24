@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useToasts } from "../../ds/primitives/toast-model.js";
+import { toastSentence, useToasts } from "../../ds/primitives/toast-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { requestAdd, requestControl } from "./session-preview-actions.js";
 import type { SessionPreviewCommandPort, SessionPreviewOperation, SessionPreviewRequest, SessionPreviewResult } from "./session-preview-contract.js";
@@ -94,6 +94,7 @@ export function useSessionAddFeedback(operation?: SessionPreviewOperation) {
   const { toast } = useToasts();
   useEffect(() => {
     if (operation?.state === "confirmed") toast({ tone: "success", title: operation.message });
-    if (operation?.state === "refused") toast({ tone: "danger", title: "Could not add workers", description: operation.message, duration: 6000 });
+    if (operation?.state === "refused") toast({ tone: "danger", duration: 6000,
+      title: operation.code === "COMMAND_REFUSED" ? "Could not add workers" : toastSentence(operation.message, "Could not add workers") });
   }, [operation, toast]);
 }
