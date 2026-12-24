@@ -30,6 +30,7 @@ const proof = stepProofModuleOf("separations-reference-check");
 assert.ok(proof);
 const { descriptor } = proof;
 const INPUT = { emplId: "10000001", employeeName: "Lee, Jordan" };
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 const START_GATE = "reference-field-review-start";
 const APPROVAL_GATE = "reference-field-review-approval";
@@ -120,7 +121,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean; personMissing?: () => boolean }> = {}) {
+    loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const drivers = createSeparationsSessionDrivers(clock, options.documentEid), { kuali, ucpath } = drivers;
     const searches: Parameters<ReturnType<typeof createDeterministicUcpathPersonOrgDriver>["searchPersonOrg"]>[0][] = [];
@@ -140,9 +141,15 @@ describe("Separations composition with a reference spreadsheet", () => {
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
             throw new Error("Synthetic lost UCPath submission");
           },
-          readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => options.personMissing?.() === true
-            ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
-            : driver.readJobSummary(input),
+          readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
+            if (options.personMissing?.() === true) {
+              return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+            }
+            const title = options.onJobSummary?.();
+            const read = await driver.readJobSummary(input);
+            if (title === undefined || read.state !== "read") return read;
+            return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };
+          },
           searchPersonOrg: (input: typeof searches[number]) => {
             searches.push(input);
             const outcome = options.searchOutcome;
@@ -363,8 +370,12 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.generation, Number(intentGeneration) + 1);
   });
 
-  it("finalizes Kuali after Saved on a termination behind a committed pending sweep, without filing again", async () => {
-    const c = await composition({ loseTermination: () => true });
+  async function answerSavedLater(waitedMs: number, laterTitle?: string) {
+    const jobReads: (string | undefined)[] = [];
+    const c = await composition({ loseTermination: () => true, onJobSummary: () => {
+      jobReads.push(jobReads.length === 0 ? undefined : laterTitle);
+      return jobReads.at(-1);
+    } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
@@ -378,15 +389,35 @@ describe("Separations composition with a reference spreadsheet", () => {
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
-    c.clock.advanceWall(60_000);
+    c.clock.advanceWall(waitedMs);
     c.systemClock.setWall(c.clock.now());
     assert.equal(c.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");
-    const done = await c.execute(started);
+    const ended = await c.execute(started);
     const settled = c.database.authority.writeIntents.get(writeIntentId);
-    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify([done.lifecycle, settled]));
-    assert.ok(settled?.status === "committed" && settled.generation === intentGeneration);
+    assert.ok(settled?.status === "committed" && settled.generation === intentGeneration, JSON.stringify([ended.lifecycle, settled]));
     assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), filed);
+    return { c, ended, jobReads };
+  }
+
+  it("finalizes Kuali after Saved on a termination behind a committed pending sweep, without filing again", async () => {
+    const { c, ended } = await answerSavedLater(60_000);
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "done", JSON.stringify(ended.lifecycle));
     assert.ok(c.kuali.persistedFinalization);
+  });
+
+  it("confirms the filing and reads the job again before Kuali when Saved comes five hours later", async () => {
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS);
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "done", JSON.stringify(ended.lifecycle));
+    assert.equal(jobReads.length, 2);
+    assert.ok(c.kuali.persistedFinalization);
+  });
+
+  it("confirms the filing but leaves Kuali alone when the job changed before Saved came five hours later", async () => {
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS, "CHANGED TITLE");
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed", JSON.stringify(ended.lifecycle));
+    assert.equal(jobReads.length, 2);
+    assert.ok(!c.kuali.persistedFinalization);
+    assert.equal(c.kuali.events.some(event => event.startsWith("commit:")), false);
   });
 
   it("reruns unfinished steps after an interruption with the pending sweep done by hand, without filing again", async () => {
