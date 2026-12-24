@@ -9,6 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
@@ -447,7 +448,55 @@ at the next step transition or write fence.
 Worker Remove and Retry control a worker process and its browser custody. Neither command supplies
 resolution evidence for a write. The parked-write commands retain that authority.
 
-An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
+An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
+Rerun leaves the original intent and attempt intact. The new run can read. Before the first
+external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
+`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
+stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
+
+- another run of the same workflow and item
+- a run in the new run's Rerun source chain, including batch parents and their sources
+- another run of an item found in that chain
+- another Rerun of a source in that chain, even with a different item
+- a batch member whose batch, or a source of it, is in that chain
+- a run linked through another run of one of these items: Relay follows that run's sources, and the
+  sources of every run of each item it finds, for the new run and for the run with the save. A deleted
+  run counts too, because its deletion record keeps the run it was started from
+
+The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
+people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
+other only for the same item. A changed item, a corrected date or consent to repeat a completed step cannot
+bypass the check.
+
+The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
+the write fence, so the later of two saves that start together stops. It also runs after a Not saved
+answer. The run then stays parked, and its card links the run with the other save. Once every
+outstanding save has settled, the usual submission rules still apply, including the permanent key check.
+
+If a source in the new run's chain was deleted, Relay stops with `EARLIER_RUN_DELETED` and the operator
+starts a new run. If a source is missing without a deletion record, Relay stops with `RUN_CONTINUATION_REFUSED`.
+A linked unresolved save takes precedence and is named instead.
+
+Relay refuses to delete a run with `RUN_DELETE_SAVE_UNRESOLVED` while the same check links that run, or
+a run below it, to an unresolved save. The deletion and the check share one transaction. Before a save
+starts, a linking run can be deleted. Its record then carries the link.
+
+The check compares runs and items, not people or documents:
+
+- An ordinary Start with another item for the same person is not stopped if no stored run links the
+  two items, for example a hire or termination started again with another effective date.
+- Two items are not linked when their only connection is a third item that was started from both, or
+  the batch of another run of a found item.
+- Two batches are not linked through a child run that ran under both, for example the same I-9 lookup
+  after an Onboarding start with a corrected email.
+- Deletion records written before Relay kept the starting run name no source. If such a record is the only
+  link between an unresolved save and the new run, the save is not found.
+- A backup restored into a store that holds no save, deletion, generated file or held session can drop
+  runs created after that backup, and their links with them. In every other store Relay refuses a restore
+  that loses a run or a deletion record.
+
+An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
+settles that exact generation. Starting a run grants no permission to repeat the save.
 
 ## 4.1 Parked-write resolution
 

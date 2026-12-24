@@ -124,8 +124,10 @@ function seedChat({ assistantHistory: history, assistantProposals: proposals }: 
   if (issued !== undefined) proposals.issue(issued);
 }
 
-export function seedDemoContent(authority: Authority, seed: Seed): void {
-  seedChat(authority, seed, seedWorkbooks(authority.workbooks, seed));
+export function seedDemoContent(database: Pick<AuthorityDatabase, "authority" | "withAuthorityTransaction">, seed: Seed): void {
+  const { authority } = database;
+  const roster = database.withAuthorityTransaction(() => seedWorkbooks(authority.workbooks, seed));
+  seedChat(authority, seed, roster);
 }
 
 export function everydayHistory(now: Date, profileId: string): CopyHistorySeed {

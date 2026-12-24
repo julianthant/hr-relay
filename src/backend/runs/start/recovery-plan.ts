@@ -34,10 +34,11 @@ export function planRunRecovery(repositories: AuthorityRepositories, descriptor:
   return planCheckpointContinuation(repositories, descriptor, run, { intent: "recover", schemaReader });
 }
 
-export function isInterruptedRerunSource(repositories: Pick<AuthorityRepositories, "failures">, run: RunRecord): boolean {
+export function isInterruptedRerunSource(repositories: Pick<AuthorityRepositories, "failures" | "writeIntents">, run: RunRecord): boolean {
   const state = run.lifecycle;
   return state.state === "terminal" && (state.outcome === "interrupted" || state.outcome === "failed"
-    && state.failureId !== undefined && repositories.failures.get(state.failureId)?.code === "RUN_INTERRUPTED_BY_CRASH");
+    && state.failureId !== undefined && repositories.failures.get(state.failureId)?.code === "RUN_INTERRUPTED_BY_CRASH")
+    && !repositories.writeIntents.listByRun(run.envelope.runId).some(intent => intent.status === "parked");
 }
 
 export function planInterruptedRerun(repositories: AuthorityRepositories, descriptor: AnyWorkflowDescriptor, run: RunRecord, schemaReader?: EvidenceSchemaReader) {

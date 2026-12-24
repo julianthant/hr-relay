@@ -138,6 +138,23 @@ it("withdraws Queue Retry from a failed aggregate member when the earlier save e
   assert.equal(retry(), false);
 });
 
+it("offers no Queue Retry for a failed aggregate member whose source run was deleted", async () => {
+  const f = await world.fixture();
+  const original = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.ok(original);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", original)).state, "applied");
+  f.control.earlierRunDeleted = true;
+  const { run, outcome } = await f.canonical.step(f.parentRun, new AbortController().signal);
+  assert.ok(outcome.state === "failed");
+  assert.equal(f.database.authority.failures.get(outcome.failureId)?.code, "EARLIER_RUN_DELETED");
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const row = projection.queueSurface(run.envelope.runId);
+  assert.ok(row);
+  assert.ok(!row.actions.some(action => action.key === "retry-member"));
+});
+
 for (const unknown of [false, true]) it(`withholds member Retry after ${unknown ? "an UNKNOWN write" : "a committed Save followed by failure"}`, async () => {
   const f = await world.fixture();
   const failed = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");

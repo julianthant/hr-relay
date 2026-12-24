@@ -220,7 +220,8 @@ Its single footer also uses `FooterActions` for the explicitly selected person's
 served revision. An accessible person/attempt name and tooltip identify the action scope. With no
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
-served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
+served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
+Delete on a run that links to another run's unresolved save is refused.
 There is no grouping toggle. Queue section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
@@ -265,7 +266,10 @@ review sends no command. Child retries, batch retries and value corrections keep
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
 the save waits for an answer there, eligible retries stay available. If that run ends with the save
 unresolved, the failure card, Queue and Logs header stop offering Retry, including for batch and OCR
-members already on screen. The failure names the system in which to finish the record. If another
+members already on screen. The failure names the system in which to finish the record and says that
+Relay cannot save it again. A run stopped because its source was deleted asks for a new run and offers no Retry
+in the failure card, Queue or Logs header.
+A parked save links another run whose unresolved save also blocks it. If another
 change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
