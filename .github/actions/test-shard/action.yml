@@ -14,7 +14,10 @@ runs:
       shell: bash
       run: |
         mapfile -t files < <(node -e 'for (const file of JSON.parse(process.env.FILES)) console.log(file)')
-        npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3
+        mkdir -p "$RUNNER_TEMP/durations"
+        report="$RUNNER_TEMP/durations/Linux-integration-ubuntu-${SLICE%/*}.json"
+        npm run test:integration -- "${files[@]}" --reporter=verbose --maxWorkers=3 --reporter=json --outputFile.json="$report"
+        node --import tsx scripts/test/ci-files.ts compact-report "$report"
     - name: Check native browser process proofs without competing files
       if: ${{ !cancelled() && runner.os == 'macOS' && env.SUITE == 'native' && env.INTEGRATION == 'true' }}
       shell: bash

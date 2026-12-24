@@ -18,7 +18,7 @@
 #hub-panel-assistant #hub-send:enabled:not([aria-disabled]):hover{opacity:.85}
 #hub-panel-assistant #hub-send[aria-disabled]{cursor:default}
 #hub-panel-assistant #hub-send:focus-visible{background:var(--ui-primary)!important;color:var(--ui-panel)!important}
-#hub-panel-assistant .hub-attachment{display:inline-flex;max-width:calc(100% - 16px);align-self:flex-start;align-items:center;gap:6px;padding:3px 7px;background:var(--ui-table);border:1px solid var(--ui-stroke);border-radius:999px;font-size:11px;margin:8px 7px 6px}
+#hub-panel-assistant .hub-attachment{display:inline-flex;max-width:calc(100% - 16px);align-self:flex-start;align-items:center;gap:6px;padding:3px 7px;background:var(--ui-fill);border:1px solid var(--ui-stroke);border-radius:999px;font-size:11px;margin:8px 7px 6px}
 #hub-panel-assistant .hub-attachment .hub-icon{height:26px;width:26px;min-width:26px;padding:0;border:0;border-radius:6px;background:transparent}
 #hub-panel-assistant .hub-attachment>span{min-width:0;overflow-wrap:anywhere}
 #hub-panel-assistant .hub-attachment .hub-icon svg{width:16px;height:16px}
@@ -30,7 +30,7 @@ html[data-demo-theme=dark] .hub-assistant-menu{box-shadow:0 10px 32px rgb(0 0 0 
 .hub-assistant-menu[data-menu=attach]{width:272px}
 .hub-assistant-menu .hub-menu-separator{height:1px;margin:4px -4px;background:var(--ui-stroke)}
 .hub-assistant-menu .hub-menu-title{padding:6px 8px 4px;color:var(--ui-muted);font-size:12px;line-height:16px;font-weight:400}
-.hub-assistant-menu .hub-menu-option{position:relative;display:flex;width:100%;min-height:32px!important;align-items:center;gap:8px;text-align:left;padding:6px 8px!important;border-radius:8px!important;border:0;background:transparent;color:var(--ui-primary);font-size:14px!important;line-height:20px;cursor:default;user-select:none;outline-color:currentColor;transition:none}
+.hub-assistant-menu .hub-menu-option{position:relative;display:flex;width:100%;min-height:32px!important;align-items:center;gap:8px;text-align:left;padding:6px 8px!important;border-radius:8px!important;border:0;background:transparent;color:var(--ui-primary);font-size:14px!important;line-height:20px;user-select:none;outline-color:currentColor;transition:none}
 .hub-assistant-menu .hub-menu-option:is(:hover,:focus){background:color-mix(in srgb,var(--ds-fg) 8%,transparent)!important;color:var(--ui-primary)!important}
 .hub-assistant-menu .hub-menu-option:focus-visible{outline:1px solid var(--ui-secondary)!important;outline-offset:-1px;box-shadow:none!important}
 .hub-assistant-menu .hub-menu-option svg{width:16px;height:16px;flex:none;pointer-events:none}

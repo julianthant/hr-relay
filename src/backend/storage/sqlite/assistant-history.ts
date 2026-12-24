@@ -6,12 +6,13 @@ import {
   ASSISTANT_CHATS_MAX, ASSISTANT_CHAT_TTL_MS, type AssistantAttachmentMediaType, type AssistantAttachmentRecord, ASSISTANT_HISTORY_METADATA_MAX_UNITS, ASSISTANT_MESSAGES_MAX, AssistantConversationRecordSchema, AssistantMessageRecordSchema, AssistantM1MessagePayloadSchema, type AssistantM1MessagePayload,
   type AssistantConversationRecord, type AssistantDeliverySchema, type AssistantFailureCode, type AssistantHistoryOperation,
   type AssistantHistoryResult, type AssistantHistoryView, type AssistantMessageRecord, type AssistantReplyPart, type AssistantRunWatchEvent,
-  ASSISTANT_TURN_QUEUE_MAX, AssistantM1RequestSchema, AssistantTurnQueueSchema, AssistantAttachmentNameSchema, type AssistantTurnOperation, type AssistantTurnQueue,
+  ASSISTANT_TURN_QUEUE_MAX, AssistantAttachmentNameSchema, type AssistantTurnQueue,
 } from "../../../models/dashboard/assistant.js";
-import { AssistantModelPreferenceSchema, type AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
+import type { AssistantModelPreference } from "../../../models/config/assistant-model-preference.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { createAssistantAttachmentStore } from "./assistant-attachments.js";
-
+import { changeQueuedTurn, hasQueuedAttachment, queuedRequest, QueuedTurnSchema, queueTarget, TurnQueuePayloadSchema, withoutFullAccess,
+  type AssistantQueuedTurn, type QueueOperation, type TurnQueuePayload } from "./assistant-queued-turns.js";
 export const ASSISTANT_HISTORY_MIGRATION = Object.freeze({ version: 26, statements: Object.freeze([
   `CREATE TABLE assistant_conversations (
     id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, revision INTEGER NOT NULL CHECK(revision>0), selected_at TEXT,
@@ -51,11 +52,7 @@ const ConversationRowSchema = z.strictObject({ id: z.uuid(), profile_id: z.uuid(
 const MessageRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), ordinal: z.number().int(), role: z.string(), kind: z.string(),
   model_text: z.string().nullable(), subject_ref: z.string().nullable(), action_id: z.string().nullable(), delivery: z.string(), code: z.string().nullable(),
   payload_json: z.string(), created_at: Iso, updated_at: Iso });
-const QueuedTurnSchema = z.strictObject({ request: AssistantM1RequestSchema, preference: AssistantModelPreferenceSchema, mayAnswer: z.boolean() });
-const TurnQueuePayloadSchema = z.strictObject({ revision: AssistantTurnQueueSchema.shape.revision, items: z.array(QueuedTurnSchema).max(ASSISTANT_TURN_QUEUE_MAX) });
 const ConversationPayloadSchema = z.strictObject({ title: z.string(), turnQueue: TurnQueuePayloadSchema.optional() });
-type TurnQueuePayload = z.infer<typeof TurnQueuePayloadSchema>;
-type QueueOperation = Exclude<AssistantTurnOperation, { operation: "stop" }>;
 
 function readConversationRow(input: unknown) {
   const row = ConversationRowSchema.parse(input);
@@ -131,7 +128,7 @@ export function assistantM1MessageFromRow(input: unknown): AssistantM1MessageRec
     payload: AssistantM1MessagePayloadSchema.parse(JSON.parse(row.payload_json)), createdAt: row.created_at, updatedAt: row.updated_at });
 }
 export type AssistantM1Attempt = Readonly<{ conversationCreatedAt: string; acceptedTurn: AssistantAcceptedTurn }>;
-export type AssistantQueuedTurn = z.infer<typeof QueuedTurnSchema>;
+export type { AssistantQueuedTurn };
 export type AssistantM1Acceptance =
   | Readonly<{ state: "accepted"; ordinal: number; revision: number; conversationCreatedAt: string; acceptedTurn: AssistantAcceptedTurn }>
   | Readonly<{ state: "repeat"; ordinal: number; revision: number; delivery: Exclude<Delivery, "settled">;
@@ -142,6 +139,9 @@ type AssistantM1RepeatInput = Readonly<{ conversationId: string; messageId: stri
 const queuedAs = (request: AssistantQueuedTurn["request"], input: Omit<AssistantM1RepeatInput, "conversationId" | "now">) =>
   request.messageId === input.messageId && request.message === input.text && (request.subjectRef ?? null) === input.subjectRef
   && canonicalJsonStringify(request.attachments ?? []) === canonicalJsonStringify(input.attachments) && request.attachmentsLeftOut === input.attachmentsLeftOut;
+const messageShape = AssistantMessageRecordSchema.shape;
+const ActivityMetadataSchema = z.strictObject({ id: messageShape.id, kind: messageShape.kind, delivery: messageShape.delivery, code: messageShape.code,
+  actionId: messageShape.actionId, createdAt: messageShape.createdAt, updatedAt: messageShape.updatedAt });
 type AppendRunWatchResult = Readonly<{ state: "appended" | "deferred" }>;
 
 export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epoch(): number; afterCommit(publish: () => void): void }>) {
@@ -229,6 +229,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   const sendingId = (conversationId: string) => z.strictObject({ id: z.uuid() }).optional().parse(
     database.prepare("SELECT id FROM assistant_messages WHERE conversation_id=? AND delivery='sending'").get(conversationId))?.id;
   const hasSending = (conversationId: string) => sendingId(conversationId) !== undefined;
+  const queuedConversations = (now: string) => ports.read(() => database.prepare(`SELECT id FROM assistant_conversations
+    WHERE profile_id=? AND expires_at>? AND json_array_length(payload_json,'$.turnQueue.items')>0`).all(profileId, now)
+    .map(row => z.strictObject({ id: z.uuid() }).parse(row).id));
   const writeConversationPayload = (id: string, title: string, turnQueue: TurnQueuePayload) => {
     database.prepare("UPDATE assistant_conversations SET payload_json=? WHERE id=?")
       .run(canonicalJsonStringify(ConversationPayloadSchema.parse({ title, turnQueue })), id);
@@ -333,19 +336,17 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
       });
     }
   }
-
   return Object.freeze({
     apply,
+    queuedTurns: (id: string, now: string) => ports.read(() => requireOwned(id, now).turnQueue.items),
     changeQueue(operation: QueueOperation, now: string, preference?: AssistantModelPreference, requiresAnswerable = false): boolean {
       return ports.mutate("assistant_conversations", () => {
-        const id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
+        const { id, messageId } = queueTarget(operation);
         const record = requireOwned(id, now), queue = record.turnQueue;
         const items = [...queue.items];
-        const messageId = operation.operation === "enqueue" ? operation.request.messageId : operation.messageId;
         const index = items.findIndex(item => item.request.messageId === messageId);
         if (operation.operation === "enqueue") {
-          const { subjectRef, attachments, ...input } = AssistantM1RequestSchema.parse(operation.request);
-          const request = { ...input, ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments === undefined ? {} : { attachments }) };
+          const request = queuedRequest(operation.request);
           const prior = messageRow(messageId);
           if (prior !== undefined) {
             duplicate(prior, record, { messageId, conversationId: id, text: request.message, attachments: request.attachments ?? [],
@@ -368,12 +369,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           items.push(QueuedTurnSchema.parse({ request, preference, mayAnswer }));
         } else {
           if (queue.revision !== operation.expectedQueueRevision || index === -1) refuse("ASSISTANT_CONVERSATION_STALE");
-          if (operation.operation === "remove") items.splice(index, 1);
-          else {
-            if (requiresAnswerable) refuse("ASSISTANT_CONVERSATION_BUSY");
-            const item = items[index];
-            items[index] = { ...item, mayAnswer: false, request: { ...item.request, message: operation.message } };
-          }
+          if (operation.operation === "edit" && requiresAnswerable && !hasQueuedAttachment(items[index])) refuse("ASSISTANT_CONVERSATION_BUSY");
+          changeQueuedTurn(items, index, operation);
         }
         writeConversationPayload(id, record.title, { revision: queue.revision + 1, items });
         return withinBudget(now, { result: true, changes: 1 });
@@ -392,18 +389,21 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
         })),
       })) };
     }),
-    queuedConversations: (now: string) => ports.read(() => database.prepare(`SELECT id FROM assistant_conversations
-      WHERE profile_id=? AND expires_at>? AND json_array_length(payload_json,'$.turnQueue.items')>0`).all(profileId, now)
-      .map(row => z.strictObject({ id: z.uuid() }).parse(row).id)),
+    queuedConversations,
+    withdrawFullAccess(now: string): void {
+      for (const id of queuedConversations(now)) ports.mutate("assistant_conversations", () => {
+        const { title, turnQueue } = requireOwned(id, now);
+        writeConversationPayload(id, title, withoutFullAccess(turnQueue));
+        return { result: undefined, changes: 1 };
+      });
+    },
     activityMetadata(now: string, page?: Readonly<{ limit: number; after?: readonly [string, string] }>) {
-      const { id, kind, delivery, code, actionId, createdAt, updatedAt } = AssistantMessageRecordSchema.shape;
-      const metadata = z.strictObject({ id, kind, delivery, code, actionId, createdAt, updatedAt });
       return ports.read(() => database.prepare(`SELECT m.id, m.kind, m.delivery, m.code, m.action_id AS actionId,
         m.created_at AS createdAt, m.updated_at AS updatedAt FROM assistant_messages m
         JOIN assistant_conversations c ON c.id=m.conversation_id
         WHERE c.profile_id=? AND c.expires_at>? ${page?.after === undefined ? "" : "AND (m.created_at,m.id)>(?,?)"}
         ORDER BY m.created_at, m.id ${page === undefined ? "" : "LIMIT ?"}`)
-        .all(profileId, Iso.parse(now), ...page?.after ?? [], ...page === undefined ? [] : [page.limit]).map(row => metadata.parse(row)));
+        .all(profileId, Iso.parse(now), ...page?.after ?? [], ...page === undefined ? [] : [page.limit]).map(row => ActivityMetadataSchema.parse(row)));
     },
     list(now: string): AssistantHistoryView {
       return ports.read(() => {

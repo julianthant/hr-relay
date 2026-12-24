@@ -221,9 +221,8 @@ it('caps a long menu at 280px and scrolls the rest', async () => {
   assert.ok(menu.classList.contains('overflow-y-auto'));
 });
 
-it('mentions the tag filter in the no-match text only while one is set', async () => {
+it('says that no spreadsheet matches the search', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
-  assert.match(host.textContent ?? '', /No spreadsheets match\.\s*Try another name\./u);
-  assert.doesNotMatch(host.textContent ?? '', /clear the tag filter/u);
+  assert.match(host.textContent ?? '', /No spreadsheets match(?!\.)/u);
 });

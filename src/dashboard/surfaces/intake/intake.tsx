@@ -204,7 +204,7 @@ function IntakeSessionWorkspace({
         meta={`For ${workflowLabel}`}
         actions={
           <span className="flex items-center gap-[var(--ds-space-tight)]">
-            <IconButton size="sm" label="Close" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
+            <IconButton size="sm" label="Close" title="" icon={<X aria-hidden className={dsIcon.md} />} onClick={onClose} />
           </span>
         }
       />

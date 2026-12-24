@@ -301,6 +301,10 @@ function requireRetainedAncestors(p: Planning) {
   }
 }
 
+function writesConfirmedByRecheck({ context, recheck, retainedTransaction }: Planning) {
+  return recheck?.active === true && !recheck.refresh ? context.nodes.filter(retainedTransaction).map(node => node.id) : [];
+}
+
 function finishPlan(p: Planning) {
   const { descriptor, clock, envelope, runId, nodes, omissionPlan } = p.context;
   const { canonicalInput } = p.state;
@@ -325,6 +329,7 @@ function finishPlan(p: Planning) {
       nodes,
       replayed: replayedForFreshness,
       scheduled,
+      settled: writesConfirmedByRecheck(p),
       now: clock.now(),
       attempt: envelope.attempt,
       ...(envelope.freshnessOverride === undefined ? {} : { overrides: envelope.freshnessOverride }),

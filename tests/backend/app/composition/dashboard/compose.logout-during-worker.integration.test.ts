@@ -6,6 +6,7 @@ import { it, vi } from "vitest";
 import * as accounts from "../../../../../src/backend/accounts/chatgpt-account-service.js";
 import * as profiles from "../../../../../src/backend/app/composition/profile-runtime.js";
 import { composeDashboardApplication } from "../../../../../src/backend/app/composition/dashboard/compose.js";
+import { QUEUED_RUN } from "../../../../support/fixtures/phase1f-run-fixtures.js";
 import { ProfileSessionRefusedError } from "../../../../../src/backend/profiles/profile-errors.js";
 import { rebuildRuntimeIsolation } from "../../../../../src/backend/app/config/runtime-isolation.js";
 import { acquireEntrypointAdmission } from "../../../../../src/backend/storage/admission/bootstrap-admission.js";
@@ -140,7 +141,7 @@ it.each(["busy command", "unresolved save", "changed custody", "custody changed 
   const duringDiscovery = obstruction === "custody changed during Assistant discovery";
   using _host = vi.spyOn(closure.profileProcessQuery, "supported").mockReturnValue(true);
   const unresolvedSave = new ProfileSessionRefusedError("PROFILE_LOGOUT_BLOCKED",
-    { busyCounts: { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } });
+    { busyCounts: { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 }, unreadableWriteRunId: QUEUED_RUN.envelope.runId });
   const discoveryEntered = Promise.withResolvers<void>(), releaseDiscovery = Promise.withResolvers<void>();
   const providerCalls: string[] = [];
   const transport: typeof fetch = async (input, init) => {
@@ -246,6 +247,7 @@ it.each(["busy command", "unresolved save", "changed custody", "custody changed 
     assert.equal(response.status, 409);
     assert.equal(denial.state, "refused");
     assert.equal(denial.code, obstruction === "unresolved save" ? "PROFILE_DELETION_SAVE_UNRESOLVED" : "PROFILE_LOGOUT_BLOCKED");
+    assert.equal(denial.unreadableWriteRunId, obstruction === "unresolved save" ? QUEUED_RUN.envelope.runId : undefined);
     if (obstruction === "busy command") assert.equal(denial.busyCounts?.commands, 1);
     assert.deepEqual(f.machine.readProfileRegistry(), registry);
     assert.deepEqual({ connected, revocations, intent: intent() },

@@ -15,6 +15,7 @@ import { DuoKeyNameSchema, type DuoKeyChange } from "../../../../models/config/d
 import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { SettingsSearchTargetContext } from "../navigation/settings-search-target-model.js";
 import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
+import type { SettingsSaveProblemRow } from "../editor/settings-save-problem-model.js";
 import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
@@ -45,8 +46,8 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   return <BodySection title={label}><FormGroup label={label}>{children}</FormGroup></BodySection>;
 }
 
-export function AccountSettings({ page, ucpath, credentialsNotice, credentialsReady, deleteAccount }: {
-  page: AccountPage; credentialsReady?: boolean | "unknown"; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
+export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, credentialsReady, deleteAccount }: {
+  page: AccountPage; saveProblem: SettingsSaveProblemRow; credentialsReady?: boolean | "unknown"; ucpath: ReactNode; credentialsNotice?: ReactNode; deleteAccount: ReactNode }) {
   const { duoKeys, duoNotSetUp, onDuoSetup } = page;
   const access = useContext(DashboardAccessContext);
   const revealed = useContext(FirstScreenRevealedContext);
@@ -54,8 +55,8 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
-  const { toast } = useToasts();
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
+    saveProblem.clear();
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
     if (result.state === "changed") { setSaved({ base, values: { ...values, ...result.account } }); return undefined; }
@@ -63,7 +64,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
     const read = page.readAccount;
     const served = read === undefined ? undefined : await readBack(read, account => showsChange(request, account));
     if (showsChange(request, served)) { setSaved({ base, values: { ...values, ...served } }); return undefined; }
-    toast({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
+    saveProblem.report({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
     return undefined;
   };
   const details = (label: string, value: string | undefined, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
@@ -91,7 +92,7 @@ export function AccountSettings({ page, ucpath, credentialsNotice, credentialsRe
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
           description={credentialsReady === false ? "Save your UCSD username and password first."
-            : onDuoSetup && credentialsReady !== undefined ? "Not set up" : undefined}
+            : undefined}
           value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady === true} begin={onDuoSetup} /> : "Not set up"} /></div>
           : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
       </FormGroup></div>
@@ -115,9 +116,9 @@ function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<Ac
     try { setFailure(await begin(() => trigger.isConnected)); }
     finally { setOpening(false); }
   };
-  return <span className="inline-flex items-center gap-3">
-    {failure && <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span>}
-    <Button variant="secondary" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
+  return <span className="inline-flex items-center justify-end gap-3">
+    {failure ? <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span> : <span>Not set up</span>}
+    <Button variant="ghost" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
   </span>;
 }
 

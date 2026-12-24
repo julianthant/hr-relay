@@ -53,7 +53,8 @@ async function readOnlyHistory(client: HistoryClient, profileId: string, signal:
 
 function useHistoryResource(client: AssistantQueries, enabled: boolean, authority: unknown, readOnlyReason?: string) {
   const [resource, setResource] = useState<HistoryResource>();
-  const scope = useMemo(() => ({ client, enabled, authority, readOnlyReason }), [client, enabled, authority, readOnlyReason]);
+  const [attempt, setAttempt] = useState(0);
+  const scope = useMemo(() => ({ client, enabled, authority, readOnlyReason, attempt }), [client, enabled, authority, readOnlyReason, attempt]);
   useLayoutEffect(() => {
     if (!scope.enabled) return;
     const abort = new AbortController();
@@ -65,7 +66,8 @@ function useHistoryResource(client: AssistantQueries, enabled: boolean, authorit
   const preferenceChanged = useCallback((view: AssistantModelPreferenceView) => {
     setResource(prior => prior?.state === 'ready' && prior.scope === scope && prior.store.profileId === view.profileId ? { ...prior, preference: view.preference } : prior);
   }, [scope]);
-  return { resource: resource?.scope === scope ? resource : undefined, preferenceChanged };
+  const reload = useCallback(() => setAttempt(count => count + 1), []);
+  return { resource: resource?.scope === scope ? resource : undefined, preferenceChanged, reload };
 }
 
 function useHistoryNotice(store: AssistantHistory | undefined): string {
@@ -74,10 +76,14 @@ function useHistoryNotice(store: AssistantHistory | undefined): string {
 
 export function useAssistantHistory(client: AssistantQueries, enabled: boolean, authority: unknown) {
   const readOnlyReason = useDashboardReadOnlyReason();
-  const { resource: current, preferenceChanged } = useHistoryResource(client, enabled, authority, readOnlyReason);
+  const { resource: current, preferenceChanged, reload: restart } = useHistoryResource(client, enabled, authority, readOnlyReason);
   const ready = current?.state === 'ready' ? current : undefined;
   const notice = useHistoryNotice(ready?.store);
   const shown = enabled ? ready : undefined;
-  return { readOnlyReason, preferenceChanged, store: shown?.store, preference: shown?.preference, pending: enabled && current === undefined,
+  const retry = () => {
+    if (ready === undefined || ready.store.blocked()) restart();
+    else void Promise.allSettled([ready.store.poll()]);
+  };
+  return { readOnlyReason, preferenceChanged, retry, store: shown?.store, preference: shown?.preference, pending: enabled && current === undefined,
     blocked: ready?.store.blocked() === true, notice: current?.state === 'failed' ? current.error : notice };
 }

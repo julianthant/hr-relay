@@ -65,7 +65,7 @@ export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
   const subjectRef = servedSelected ? `run_${selectedRow.runId}_${selectedRow.rowRevision}` : undefined;
   const runLabel = servedSelected ? runDisplayId(selectedRow.runId, selectedRow.traceId) : undefined;
   const view = assistantViewOf({ takeover, route, dayValid: dayView.valid, logShown: logRow !== undefined, aside });
-  return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
+  return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Could not open the assistant" className="fixed bottom-2 right-2 z-50">
     <HubShell subjectRef={subjectRef} runLabel={runLabel} view={view} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
       runAside={runAside}
       onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />

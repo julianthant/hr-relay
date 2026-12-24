@@ -57,7 +57,7 @@ describe("identityCeremonyFor — the server names the ceremony (ref write-safet
     const forged = { ...gateDetail(CHOOSE), approvalShape: "type-the-eid" } as unknown as IdentityGateDetail;
     const ceremony = identityCeremonyFor(forged);
     assert.equal(ceremony.kind, "unsupported");
-    assert.match(ceremony.kind === "unsupported" ? ceremony.reason : "", /^This decision can’t be approved here\. Update Relay, then try again\.$/u);
+    assert.match(ceremony.kind === "unsupported" ? ceremony.reason : "", /^This decision cannot be approved here\. Update Relay, then try again\.$/u);
   });
 
   it("REFUSES a packet whose shape and candidate count contradict each other", () => {
@@ -92,7 +92,7 @@ describe("identityDraftProblem — only a served candidate can be sent", () => {
 
   it("carries the unsupported reason through as the problem, so the send stays blocked", () => {
     const forged = { ...gateDetail(CHOOSE), approvalShape: "biometric-scan" } as unknown as IdentityGateDetail;
-    assert.match(identityDraftProblem(identityCeremonyFor(forged), { decision: "approved", optionRef: forged.options[0].ref }) ?? "", /^This decision can’t be approved here\. Update Relay, then try again\.$/u);
+    assert.match(identityDraftProblem(identityCeremonyFor(forged), { decision: "approved", optionRef: forged.options[0].ref }) ?? "", /^This decision cannot be approved here\. Update Relay, then try again\.$/u);
   });
 });
 

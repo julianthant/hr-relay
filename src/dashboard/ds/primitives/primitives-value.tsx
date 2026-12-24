@@ -5,7 +5,7 @@ import { cn } from "../../lib/class-names.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../theme/tokens.js";
 import { useFieldControl } from "./field-control-model.js";
 import { middleTruncatePath } from "./path-truncation.js";
-import { Button } from "./primitives-core.js";
+import { IconButton, Tooltip } from "./primitives-core.js";
 
 export function PathControl({ value, label, onChange, disabled = false, busy = false }: {
   value: string; label: string; onChange: () => void; disabled?: boolean; busy?: boolean;
@@ -13,9 +13,9 @@ export function PathControl({ value, label, onChange, disabled = false, busy = f
   const field = useFieldControl();
   return <div className="ds-path-control">
     <span className="ds-path-value"><span className="ds-path-text">{middleTruncatePath(value)}</span></span>
-    <Button id={field.id} aria-describedby={field["aria-describedby"]} aria-invalid={field["aria-invalid"]}
-      aria-label={`Change ${label}`} size="md" variant="secondary" onClick={onChange}
-      disabled={disabled || field.disabled} loading={busy}>Change</Button>
+    <IconButton id={field.id} aria-describedby={field["aria-describedby"]} aria-invalid={field["aria-invalid"]}
+      label={`Change ${label}`} size="sm" variant="ghost" onClick={onChange} icon={<Pencil aria-hidden className={dsIcon.sm} />}
+      disabled={disabled || field.disabled || busy} loading={busy} />
   </div>;
 }
 
@@ -25,7 +25,6 @@ export function ValueField({
   value,
   onChange,
   dirty = false,
-  title,
   className,
 }: {
   id?: string;
@@ -33,7 +32,6 @@ export function ValueField({
   value: string;
   onChange: (next: string) => void;
   dirty?: boolean;
-  title?: string;
   className?: string;
 }) {
   const selectOnRelease = useRef(false);
@@ -42,7 +40,6 @@ export function ValueField({
       <HeroInput
         id={id}
         aria-label={ariaLabel}
-        title={title}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onMouseDown={(e) => {
@@ -89,8 +86,9 @@ export function LockedValue({
   tone?: "default" | "warning";
   className?: string;
 }) {
-  return (
-    <span title={reason} className={cn("flex min-w-0 items-start gap-[var(--ds-space-tight)]", className)}>
+  const locked = (
+    <span {...(reason === undefined ? {} : { tabIndex: 0, role: "group", "aria-label": reason })}
+      className={cn("flex min-w-0 items-start gap-[var(--ds-space-tight)]", className)}>
       <Lock aria-hidden className={cn(dsIcon.sm, "mt-[var(--ds-space-hair)] shrink-0 text-[color:var(--ds-fg-muted)]")} />
       <span
         className={cn(
@@ -104,4 +102,5 @@ export function LockedValue({
       </span>
     </span>
   );
+  return reason === undefined ? locked : <Tooltip content={reason} variant="wrap">{locked}</Tooltip>;
 }

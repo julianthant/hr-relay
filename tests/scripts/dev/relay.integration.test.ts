@@ -72,6 +72,42 @@ async function fixture(mode = "clean") {
   };
 }
 
+it("fails a queued stop at the deadline and releases the launcher port without starting a backend", async () => {
+  const root = mkdtempSync(join(tmpdir(), "relay-stop-pending-"));
+  const directory = join(root, "launcher");
+  const signals = new EventEmitter();
+  const preparing = Promise.withResolvers<void>();
+  const preparation = Promise.withResolvers<void>();
+  const errors: string[] = [];
+  const running = startRelay({
+    directory, lockPort, signals, write: () => undefined, writeError: message => errors.push(message),
+    prepare: () => {
+      preparing.resolve();
+      return preparation.promise;
+    },
+  });
+  try {
+    await preparing.promise;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    signals.emit("SIGTERM");
+    assert.equal(vi.getTimerCount(), 1);
+    vi.advanceTimersToNextTimer();
+    assert.equal(await running, 1);
+    assert.ok(errors.some(line => line.includes("did not complete a verified clean stop")));
+    assert.equal(signals.listenerCount("SIGTERM"), 0);
+    await assert.rejects(startRelay({
+      directory, lockPort, writeError: message => errors.push(message),
+      prepare: async () => { throw new Error("next launch"); },
+    }), /next launch/u);
+    assert.equal(errors.filter(line => line.includes("The last stop did not finish.")).length, 1);
+  } finally {
+    vi.useRealTimers();
+    preparation.reject(new Error("preparation cancelled"));
+    await Promise.allSettled([running]);
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 it("authenticates a separate stop command, waits through a write, and absorbs repeated stops", async () => {
   const run = await fixture();
   try {

@@ -75,12 +75,13 @@ it("mounts a real multi-submission Lookup start as one presentation without chan
   let current: ReturnType<typeof useQueueWiring> | undefined;
   function MountedQueue() {
     current = useQueueWiring({ allRows: snapshot.queueSurfaces, attemptHistory: snapshot.attemptHistory, rows: snapshot.queueSurfaces,
-      activeWorkflowId: "person-lookup", filter: ["all"], selectedRunId: selected.at(-1), openWells: new Set(),
+      activeWorkflowId: "person-lookup", filter: ["all"], selectedRunId: selected.at(-1),
+      openWells: new Set(snapshot.queueSurfaces.flatMap(row => row.session.state === "present" ? [`batch:${row.session.sessionId}`] : [])),
       now: () => h.clock.now().toISOString(), selectRun: id => { selected.push(id); }, openRelatedRun: () => undefined,
       onWells: () => undefined, setBatchGrouping: async () => undefined,
       runQueueAction: () => undefined });
     return createElement(QueuePanel, { surfaces: current.surfaces, state: current.viewState, handlers: current.queueHandlers,
-      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup", day: snapshot.day } });
+      actionsOf: current.actionsOf, outcomes: current.outcomes, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup" } });
   }
   const host = document.createElement("div"); document.body.append(host);
   const root = createRoot(host);

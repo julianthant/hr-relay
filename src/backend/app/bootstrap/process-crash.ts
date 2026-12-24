@@ -75,6 +75,10 @@ function appendFrames(stack: string, label: string, frames: string[]) {
   }
 }
 
+export function workerExitCauses(error: unknown) {
+  return serializeErrorCauses(error).map(({ name, code }) => ({ name, code }));
+}
+
 export function dashboardStopCauses(error: unknown) {
   try {
     return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => ({

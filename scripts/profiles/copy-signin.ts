@@ -1,3 +1,4 @@
+import { onTerminalStop } from "../../src/backend/app/host/closed-terminal.js";
 import { EventEmitter } from "node:events";
 import { mkdirSync, realpathSync, statSync, writeSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
@@ -201,8 +202,7 @@ async function openCopyDashboard({ profile, branch, fixtureWorkspace, skipQueued
     screens(seen) { screens = seen; },
   } }).finally(() => { stop.abort(); });
   const halt = () => { signals.emit("SIGTERM"); };
-  process.on("SIGINT", halt);
-  process.on("SIGTERM", halt);
+  const dispose = onTerminalStop(halt);
   let dashboardStatus: number;
   try {
     const nonce = await Promise.race([ready.promise, finished.then(() => { throw new CopySigninError("copy-signin-dashboard-stopped"); })]);
@@ -219,9 +219,8 @@ async function openCopyDashboard({ profile, branch, fixtureWorkspace, skipQueued
     try { await context?.close(); }
     finally {
       halt();
-      dashboardStatus = await finished;
-      process.removeListener("SIGINT", halt);
-      process.removeListener("SIGTERM", halt);
+      try { dashboardStatus = await finished; }
+      finally { dispose(); }
       process.stdout.write(formatCopyDuoScreens(screens));
     }
   }

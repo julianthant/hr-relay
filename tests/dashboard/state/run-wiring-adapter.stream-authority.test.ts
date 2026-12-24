@@ -206,6 +206,8 @@ describe("served Logs decision authority", () => {
     const kept = h.state?.snapshot;
     assert.ok(kept);
     await refuse("DASHBOARD_READ_FAILED", true);
+    assert.equal(h.state?.state, "loading", "the server reads again before the logs count as unreadable");
+    await refuse("DASHBOARD_READ_FAILED", true);
     assert.equal(h.state?.state, "failed");
     assert.equal(h.state?.snapshot, kept);
     assert.equal(h.state?.onDecision, undefined);

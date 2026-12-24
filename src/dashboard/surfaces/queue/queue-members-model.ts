@@ -1,5 +1,5 @@
 import { Pause } from "lucide-react";
-import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
+import { isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -7,6 +7,7 @@ import { dsStatusOf, PROPOSED_STATUS, statusAccessibleName, statusText, type Pro
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { groupQueueAttempts } from "./queue-items-model.js";
+import { queueWarningTitle } from "./queue-row-model.js";
 import { queuePauseLabel, queueRowTitle, type OperationSurfaceWire, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 
 export type QueueActionsOf = (surface: QueueSurfaceWire) => readonly ActionDescriptorWire[];
@@ -59,7 +60,7 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
   return JSON.stringify([selection.kind, selection.ownerRunId, selection.sourcePage]);
 }
 
-type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
+export type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
 type MemberFiling = NonNullable<RecordMember["filing"]>;
 type MemberStatus = Readonly<{ status: QueueSurfaceWire["status"]; label: string; warning?: ProposedStatus }>;
 type FilingTrouble = Readonly<{ alone: string; afterSave: string }> & Omit<MemberStatus, "label">;
@@ -114,12 +115,12 @@ export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
   return { status: trouble.status, warning: trouble.warning, label: save === undefined ? trouble.alone : `${save}, ${trouble.afterSave}` };
 }
 
-function lineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
+export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
   return line.kind === "run" ? line.item.representative.status : queueMemberStatus(line.member).status;
 }
 
 function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
-  return MEMBER_TIER[dsStatusOf(lineStatus(a))] - MEMBER_TIER[dsStatusOf(lineStatus(b))];
+  return MEMBER_TIER[dsStatusOf(memberLineStatus(a))] - MEMBER_TIER[dsStatusOf(memberLineStatus(b))];
 }
 
 export function queueMemberLines(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): readonly QueueMemberLine[] {
@@ -140,7 +141,7 @@ function memberStatusPresentation(status: ProposedStatus, paused: boolean) {
   return {
     icon: paused ? Pause : spec.icon,
     iconClass: cn(dsIcon.sm, "shrink-0", spec.iconClass, status === "running" && !paused && "animate-spin motion-reduce:animate-none"),
-    tone: paused ? spec.soloTone : status === "waiting" || status === "running" ? "text-ui-info" : status === "failed" ? "text-ui-danger" : spec.soloTone,
+    tone: status === "failed" ? "text-ui-danger" : status === "waiting" || status === "parked" ? spec.soloTone : "text-ui-muted",
   };
 }
 
@@ -153,7 +154,7 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
   const { title } = line.member;
   const shown = queueMemberStatus(line.member);
   return { key: line.key, title, status: shown.status, ...recordStatusPresentation(shown),
-    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, buttonTitle: title,
+    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, detail: undefined, warning: undefined,
     accessibleName: accessibleName(title, workflowLabel, shown.label), native: undefined };
 }
 
@@ -163,7 +164,8 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
   const pause = queuePauseLabel(surface), status = dsStatusOf(surface.status), title = queueRowTitle(surface);
   return { key: String(surface.runId), title, status: surface.status, paused: pause === "Paused",
     ...memberStatusPresentation(status, pause === "Paused"),
-    statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status), buttonTitle: surface.subtitle.state === "present" ? surface.subtitle.value : surface.subtitle.reason,
+    statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status),
+    warning: queueWarningTitle(surface), detail: surface.subtitle.state === "present" ? surface.subtitle.value : undefined,
     accessibleName: accessibleName(title, workflowLabel, pause ?? surface.outcome?.label ?? statusAccessibleName(status)),
     native: { surface, item } };
 }
@@ -172,10 +174,11 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
   return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
 }
 
-export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number } {
-  if (!("kind" in surface) && surface.recordMembers === undefined) return surface.memberRollup;
-  const statuses = queueMemberLines(surface, members, membersOf).map(lineStatus);
-  return { total: statuses.length, terminal: statuses.filter(status => ["done", "failed", "cancelled", "partial"].includes(status)).length,
+export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number } {
+  const statuses = queueMemberLines(surface, members, membersOf).map(memberLineStatus);
+  if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
+  return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
     failed: statuses.filter(status => status === "failed").length,
+    interrupted: statuses.filter(status => status === "interrupted").length,
     cancelled: statuses.filter(status => status === "cancelled").length };
 }

@@ -11,14 +11,15 @@ import {
   PanelHeader,
   PanelToolbar,
   SearchInput,
-  StatusPill,
   TBody,
   TD,
   TH,
   THead,
   TR,
   Table,
+  TableStatus,
 } from "../../ds/ui.js";
+import { DS_STATUS } from "../../ds/primitives/status-model.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import { Section } from "./section.js";
 import { QUEUE_SAMPLE } from "./specimens.js";
@@ -60,11 +61,9 @@ function QueuePanel() {
               <TR key={row.trace} interactive selected={index === 0}>
                 <TD className="text-[color:var(--ds-fg)]">{row.name}</TD>
                 <TD>
-                  <StatusPill status={row.status} size="sm" />
+                  <TableStatus status={row.status}>{DS_STATUS[row.status].label}</TableStatus>
                 </TD>
-                <TD align="right" numeric>
-                  {row.age ?? "—"}
-                </TD>
+                <TD align="right">{row.age}</TD>
               </TR>
             ))}
           </TBody>

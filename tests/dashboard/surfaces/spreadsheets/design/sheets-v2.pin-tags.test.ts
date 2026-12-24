@@ -120,7 +120,7 @@ it('shows a toast when the command is refused', async () => {
   wiring.changeLibrary = vi.fn(async () => ({ state: 'refused', message: 'The library changed.' }));
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Couldn't save the change/u);
+  assert.match(document.body.textContent ?? '', /Could not save the change/u);
 });
 
 const row = () => host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '';
@@ -138,7 +138,7 @@ it('shows a tag at once and says nothing when it saves', async () => {
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true, tags: ['Fall'] }), make('keys', 'Keys.xlsx', { pinned: false, tags: ['Fall'] })];
   await act(async () => answer.resolve({ state: 'confirmed' }));
   assert.match(row(), /Fall/u);
-  assert.doesNotMatch(document.body.textContent ?? '', /Couldn't|confirmed/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not|confirmed/u);
 });
 
 it('reverts the tag and shows a toast when the save is refused', async () => {
@@ -149,7 +149,7 @@ it('reverts the tag and shows a toast when the save is refused', async () => {
   assert.match(row(), /Fall/u);
   await act(async () => answer.resolve({ state: 'refused', message: 'The library changed.' }));
   assert.doesNotMatch(row(), /Fall/u);
-  assert.match(document.body.textContent ?? '', /Couldn't save the tags/u);
+  assert.match(document.body.textContent ?? '', /Could not save the tags/u);
 });
 
 it('sends a second tag change after the first and keeps the newest shown', async () => {

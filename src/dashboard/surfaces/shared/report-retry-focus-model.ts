@@ -1,6 +1,32 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from "react";
 import { useDashboardCommandBinding } from "../../state/client-context-model.js";
 
+type RetryLoading = Readonly<{ scope: string; owner?: object; result: unknown; waiting: boolean }>;
+
+export function useRetryLoading({ scope, owner, result, waiting }: RetryLoading) {
+  const [started, setStarted] = useState<RetryLoading>();
+  const retrying = started?.scope === scope && started.owner === owner && (waiting || !started.waiting && started.result === result);
+  if (started && !retrying) setStarted(undefined);
+  else if (started && waiting && !started.waiting) setStarted({ ...started, waiting: true });
+  return { retrying, start: () => setStarted({ scope, owner, result, waiting }) };
+}
+
+export function useDisplacedFocus() {
+  const displaced = useRef(false);
+  const attach = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    return () => {
+      displaced.current = node.contains(document.activeElement);
+    };
+  }, []);
+  const recover = (target: HTMLElement | null, refused: boolean) => {
+    const lost = displaced.current;
+    displaced.current = false;
+    if (lost && refused && document.activeElement === document.body) target?.focus({ preventScroll: true });
+  };
+  return { attach, recover };
+}
+
 export function useReportRetryFocus<ElementType extends HTMLElement = HTMLElement>(
   scope: string | undefined, settledWithoutRetry: boolean, retry?: () => void, options?: { owner?: object; reading?: boolean },
 ) {

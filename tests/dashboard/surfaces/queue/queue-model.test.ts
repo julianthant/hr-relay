@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { bandOf, queueDisplayGroups, sortQueueBand } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
-import { checkedByYouCount, filterQueueSurfaces, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { checkedByYouCount, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { queueMemberPresentation } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { queueGateAge, queueRenameDraft, queueRowAccessibleName, type QueueSurfaceWire } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
@@ -30,14 +31,14 @@ describe('Relay presentation models', () => {
   it('orders a drawn Attention band by the chosen order alone, whatever the statuses in it', () => {
     const [base] = FIXTURE_DAY_WIRE.queueSurfaces;
     const waiting = { ...base, status: 'awaiting-approval' as const, startedAt: '2026-08-03T10:00:00Z' } as typeof base;
-    const failed = { ...base, status: 'failed' as const, startedAt: '2026-08-03T12:00:00Z' } as typeof base;
-    const band = (order: 'newest' | 'oldest') => queueDisplayGroups([waiting, failed], 'attention', '2026-08-03T18:00:00Z', order)[0].rows.map(row => row.status);
-    assert.deepEqual(band('newest'), ['failed', 'awaiting-approval']);
-    assert.deepEqual(band('oldest'), ['awaiting-approval', 'failed']);
+    const parked = { ...base, status: 'blocked' as const, startedAt: '2026-08-03T12:00:00Z' } as typeof base;
+    const band = (order: 'newest' | 'oldest') => queueDisplayGroups([waiting, parked], 'attention', '2026-08-03T18:00:00Z', order)[0].rows.map(row => row.status);
+    assert.deepEqual(band('newest'), ['blocked', 'awaiting-approval']);
+    assert.deepEqual(band('oldest'), ['awaiting-approval', 'blocked']);
   });
   it('groups only Attention mode and shares flat sorting with keyboard navigation', () => {
     const rows = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => isQueueTopLevel(row));
-    assert.equal(queueDisplayGroups(rows, 'attention', '2026-08-03T18:00:00Z').length, 4);
+    assert.equal(queueDisplayGroups(rows, 'attention', '2026-08-03T18:00:00Z').length, 6);
     for (const sort of ['newest', 'oldest', 'longest'] as const) {
       const groups = queueDisplayGroups(rows, sort, '2026-08-03T18:00:00Z');
       assert.equal(groups.length, 1); assert.equal(groups[0].key, null);

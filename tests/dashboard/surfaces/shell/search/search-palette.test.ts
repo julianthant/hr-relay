@@ -126,7 +126,7 @@ it("marks a run without a dashboard page and keeps it from being chosen", async 
   await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, { data: { today: "2026-08-03", counts: {}, results: [{ ...run(1), workflow: "Check in UCPath", unopenable: true }], totalMatches: 1 }, workflows: [], onAction: () => {}, onWorkflow: () => {}, onResult }))));
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   const item = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find(node => node.textContent?.includes("Check in UCPath"))!;
-  assert.match(item.textContent ?? "", /Can't open/u);
+  assert.match(item.textContent ?? "", /Cannot open/u);
   assert.equal(item.getAttribute("aria-disabled"), "true");
   await act(async () => item.click());
   assert.equal(onResult.mock.calls.length, 0);

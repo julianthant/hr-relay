@@ -178,7 +178,7 @@ function catalogResponse(state: SheetsState, pathname: string) {
   if (pathname === "/api/v1/workbooks/catalog") {
     state.catalogReads += 1;
     if (catalog === "never") return never();
-    if (catalog === "fail" || (catalog === "fail-once" && state.catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Couldn't read the library.", 500);
+    if (catalog === "fail" || (catalog === "fail-once" && state.catalogReads === 1)) return refusal("DASHBOARD_READ_FAILED", "Could not read the library", 500);
     return json(entries());
   }
   if (pathname === "/api/v1/workbooks/compatibility") return catalog === "never" ? never() : json(compatibility());
@@ -258,7 +258,7 @@ function workbookContent(state: SheetsState, pathname: string, method: string, b
   if (read !== null && method === "GET") {
     if (open === "never") return never();
     const library = libraries.get(decodeURIComponent(read[1]));
-    if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Couldn't open the spreadsheet.", 500);
+    if (open === "fail" || library === undefined) return refusal("DASHBOARD_READ_FAILED", "Could not open the spreadsheet", 500);
     return json(saved(library));
   }
   return json({ code: "NOT_SERVED" }, 404);

@@ -1,3 +1,4 @@
+import { Search } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
@@ -50,14 +51,14 @@ function SheetLibrary({ status, filter, actions }: {
   const { tables, search, tagFilter } = filter;
   return <div>
     <SheetCatalogStatus {...status} />
-    {!status.loading && !status.empty && <div className="ds-table-list">
+    {!status.loading && !status.empty && !status.error && <div className="ds-table-list">
       <div className="ds-toolbar-row mb-3 [--ds-row-control-h:32px] flex items-center gap-2">
         <SearchInput aria-label="Search spreadsheets" placeholder="Search spreadsheets" {...search} className="w-[280px]" />
         <TagFilter {...tagFilter} />
       </div>
       {tables.length ? tables.map(table => <SheetTable key={table.title} title={table.title}
         heading={tableHeading(table.title, tables.length)} sheets={table.items} actions={actions} fold={table.fold} />)
-        : <EmptyState title="No spreadsheets match." description={tagFilter.value.length ? "Try another name, or clear the tag filter." : "Try another name."} />}
+        : <EmptyState className="min-h-[50vh]" icon={<Search aria-hidden />} title="No spreadsheets match" />}
     </div>}
   </div>;
 }
@@ -112,7 +113,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();
         }}>
-          <FailureNotice className="grid min-h-[calc(100vh-14rem)] place-content-center" sentence="This spreadsheet couldn't be opened." action={{ label: 'Retry', onClick: () => {
+          <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not open this spreadsheet" action={{ label: 'Retry', onClick: () => {
             focus.hold();
             void adapter.open(open.id);
           } }} />

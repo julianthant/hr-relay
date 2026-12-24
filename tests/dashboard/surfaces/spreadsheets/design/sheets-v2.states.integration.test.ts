@@ -57,7 +57,7 @@ it('draws nothing while the list is first read: a busy region, no guessed search
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(frame);
   assert.equal(frame.childElementCount, 0);
-  assert.equal(host.querySelector('[data-slot="skeleton"], .ds-table-toolbar, .sv2-card, .sv2-row') === null, true);
+  assert.equal(host.querySelector('[data-slot="skeleton"], .sv2-list, .sv2-row') === null, true);
 });
 
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {
@@ -548,7 +548,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
 
 it('shows a failure notice with one Retry button when the list cannot be read', async () => {
   wiring.error = 'down'; await render();
-  assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./);
+  assert.match(host.textContent ?? '', /Could not load spreadsheets/);
   const retry = [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry');
   assert.equal(retry.length, 1);
   await click(retry[0]);
@@ -559,8 +559,8 @@ it('titles a failed sync as a sync', async () => {
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
-  assert.match(document.body.textContent ?? '', /Couldn't sync Roster\.xlsx/);
-  assert.doesNotMatch(document.body.textContent ?? '', /Couldn't save the change/);
+  assert.match(document.body.textContent ?? '', /Could not sync Roster\.xlsx/);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/);
 });
 
 it('offers Import inside an empty library', async () => {
