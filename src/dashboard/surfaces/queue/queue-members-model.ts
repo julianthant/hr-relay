@@ -63,19 +63,18 @@ export function queueMemberKey(selection: QueueMemberSelection): string {
 export type RecordMember = Extract<QueueRecordMember, { kind: "record" }>;
 type MemberFiling = NonNullable<RecordMember["filing"]>;
 type MemberStatus = Readonly<{ status: QueueSurfaceWire["status"]; label: string; warning?: ProposedStatus }>;
-type FilingTrouble = Readonly<{ alone: string; afterSave: string }> & Omit<MemberStatus, "label">;
 
-const FILING_TROUBLE: Partial<Record<MemberFiling["state"], FilingTrouble>> = {
-  failed: { alone: "OnBase failed", afterSave: "OnBase failed", status: "failed" },
-  review: { alone: "Review OnBase", afterSave: "review OnBase", status: "awaiting-approval", warning: "waiting" },
-  verification: { alone: "Check OnBase", afterSave: "check OnBase", status: "blocked", warning: "parked" },
-  cancelled: { alone: "OnBase stopped", afterSave: "OnBase stopped", status: "blocked", warning: "cancelling" },
+const FILING_TROUBLE: Partial<Record<MemberFiling["state"], MemberStatus>> = {
+  failed: { label: "Failed", status: "failed" },
+  review: { label: "Needs review", status: "awaiting-approval", warning: "waiting" },
+  verification: { label: "Needs review", status: "blocked", warning: "parked" },
+  cancelled: { label: "Stopped", status: "blocked", warning: "cancelling" },
 };
 const FILING_PROGRESS: Partial<Record<MemberFiling["state"], MemberStatus>> = {
-  queued: { label: "Waiting for OnBase", status: "queued" },
-  filing: { label: "Filing to OnBase", status: "running" },
-  "retry-queued": { label: "Waiting for OnBase", status: "queued" },
-  retrying: { label: "Retrying OnBase", status: "running" },
+  queued: { label: "Waiting", status: "queued" },
+  filing: { label: "Running", status: "running" },
+  "retry-queued": { label: "Waiting", status: "queued" },
+  retrying: { label: "Running", status: "running" },
 };
 const SETTLED_SAVE: Partial<Record<QueueRecordMember["statusLabel"], string>> = {
   Saved: "Saved", Previewed: "Previewed", Done: "Done", "Done outside Relay": "Done",
@@ -112,7 +111,7 @@ export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
   const trouble = FILING_TROUBLE[state];
   if (trouble === undefined) return filedStatus(member, save);
   if (stoppedBeforeSave && state === "cancelled") return own;
-  return { status: trouble.status, warning: trouble.warning, label: save === undefined ? trouble.alone : `${save}, ${trouble.afterSave}` };
+  return trouble;
 }
 
 export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
@@ -150,12 +149,18 @@ function recordStatusPresentation({ status, warning }: MemberStatus) {
   return { icon: PROPOSED_STATUS[warning].icon, iconClass: cn(dsIcon.sm, "shrink-0 text-ui-warning"), tone: "text-ui-warning" };
 }
 
-function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string) {
+function recordPause({ member }: Extract<QueueMemberLine, { kind: "record" }>, shown: MemberStatus, run: QueueSurfaceWire | undefined) {
+  const ownStatus = shown.status === member.status && shown.label === member.statusLabel;
+  return run === undefined || !ownStatus ? undefined : queuePauseLabel(run);
+}
+
+function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string, run: QueueSurfaceWire | undefined) {
   const { title } = line.member;
   const shown = queueMemberStatus(line.member);
-  return { key: line.key, title, status: shown.status, ...recordStatusPresentation(shown),
-    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, detail: undefined, warning: undefined,
-    accessibleName: accessibleName(title, workflowLabel, shown.label), native: undefined };
+  const pause = recordPause(line, shown, run), paused = pause === "Paused", label = pause ?? shown.label;
+  return { key: line.key, title, status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
+    statusLabel: label, statusAccessibleLabel: label, paused, detail: undefined, warning: undefined,
+    accessibleName: accessibleName(title, workflowLabel, label), native: undefined };
 }
 
 function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
@@ -170,8 +175,8 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
     native: { surface, item } };
 }
 
-export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "") {
-  return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
+export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "", run?: QueueSurfaceWire) {
+  return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number } {

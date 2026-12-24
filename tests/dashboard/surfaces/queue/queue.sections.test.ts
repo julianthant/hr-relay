@@ -7,7 +7,7 @@ import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-ite
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
 import { QueueSurfaceWireSchema, type QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
-import { absent, group, NOW, parentRun, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
+import { absent, group, NOW, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
 const { host, show, render, sections, people, pointer } = queueSectionsHost();
 const LOOKUP = { state: "present", itemScope: "workflow", sessionId: uuid(700), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
@@ -77,8 +77,8 @@ it.each([
 it("keeps the count of a one-person group beside why the person failed", async () => {
   const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
   assert.ok(parent && person);
-  await render([parent, QueueSurfaceWireSchema.parse({ ...person, liveMessage: { state: "present", value: "The page did not load." } })]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · The page did not load.");
+  await render([parent, QueueSurfaceWireSchema.parse({ ...person, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } })]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · Expected page not shown");
   await render(group(10, "Contact form", "running", [["Avery", "blocked"]]));
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 person to check · 0 of 1 done");
 });
@@ -134,7 +134,7 @@ it("opens the group's own run from the row of its only person, and that person's
     workflowLabelOf: () => "I-9 Lookup", handlers: { onSelect: id => { opened.push(id); } },
   }));
   await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[data-hover-label="Open I-9 Lookup"]')?.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-demo-row-link][aria-label="Open I-9 Lookup run, done"]')?.click());
   assert.deepEqual(opened, [uuid(10), uuid(11)]);
 });
 
@@ -144,13 +144,13 @@ function lookupBatch(): readonly QueueSurfaceWire[] {
   return [run(1, "Ann", "running", { session: LOOKUP, actions: [cancel] }), run(2, "Ben", "done", { session: LOOKUP, endedAt: absent("No recorded end") })];
 }
 
-it("gives the selected person of a Lookup batch their own actions on the batch row", async () => {
+it("gives the selected person of a Lookup batch their own actions on their own line", async () => {
   await render(lookupBatch());
-  assert.equal(host.querySelector("[data-queue-member-actions]")?.getAttribute("aria-label"), "Person actions — no person selected");
-  assert.equal(host.querySelectorAll("[data-queue-member-actions] button").length, 0);
+  assert.equal(host.querySelectorAll("[data-queue-row-actions]").length, 0);
   await render(lookupBatch(), { selectedRunId: uuid(1) });
-  const actions = host.querySelector("[data-queue-member-actions]");
-  assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann, attempt 1");
+  assert.equal(host.querySelectorAll("[data-queue-row-actions]").length, 1);
+  const actions = host.querySelector(`tr[data-demo-row-id="${uuid(1)}"] [data-queue-row-actions]`);
+  assert.equal(actions?.getAttribute("aria-label"), "Actions for Ann");
   assert.ok(actions?.querySelector('button[aria-label^="Cancel run"]'));
 });
 
@@ -167,7 +167,7 @@ it("counts the people of a batch and keeps the count apart from what went wrong"
 it.each([
   ["a pause that can be resumed", { state: "paused", expectedVersion: 1, command: "resume" }, "Pause recorded. Resume to continue.", "Paused"],
   ["a pause that waits for retries", { state: "paused", expectedVersion: 1 }, "Retried members are still running. Resume when they finish.",
-    "Paused · Retried members are still running. Resume when they finish."],
+    "Paused · Retried people still run"],
   ["a pause that is not recorded yet", { state: "pause-pending", expectedVersion: 1, command: "resume" }, "Restarts this step on Resume", "Pausing · Restarts this step on Resume"],
 ] as const)("says no more than needed on %s", async (_name, pauseControl, message, line) => {
   await render([run(1, "Ann", "running", { pauseControl, liveMessage: { state: "present", value: message } })]);
@@ -183,25 +183,27 @@ it("shows the outcome handed to a run and opens its linked run without selecting
     handlers: { onSelect: id => { opened.push(`select ${id}`); }, onOpenLinked: link => { opened.push(`link ${link.runId}`); } },
   }));
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /Not found/u);
-  await act(async () => host.querySelector<HTMLButtonElement>("[data-demo-row-link]")?.click());
+  const icon = host.querySelector<HTMLButtonElement>("[data-demo-row-title] + [data-demo-row-link]");
+  assert.equal(icon?.getAttribute("aria-label"), "Open Review run, review");
+  assert.equal(icon?.textContent, "");
+  await act(async () => icon?.click());
   assert.deepEqual(opened, [`link ${uuid(90)}`]);
 });
 
 const shape = () => [...host.querySelectorAll("[data-queue-body]")].map(body => [...body.children].map(line => line.children.length > 0));
-const footers = () => host.querySelectorAll("[data-queue-row-footer]").length;
+const footers = () => host.querySelectorAll("[data-queue-text]").length;
 
 it.each([
-  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "Sample" }] } }, /EID: Sample/u],
+  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "10000001" }] } }, /EID 10000001/u],
   ["who started it", { startedBy: { kind: "assistant", readOnly: true } }, /Started by the assistant/u],
-  ["its parent run", { parent: parentRun(90, "August", "running", "Review") }, /Review · running/u],
-] as const)("puts %s on the line a run already has when it is selected", async (_name, extra, text) => {
+] as const)("shows %s on the card, and selecting the run changes no line of it", async (_name, extra, text) => {
   const surfaces = [run(1, "Ann", "queued", extra), run(2, "Ben", "running")];
   await render(surfaces);
-  const [before, lines] = [shape(), footers()];
-  assert.doesNotMatch(host.textContent ?? "", text);
+  const [before, lines, words] = [shape(), footers(), host.textContent];
+  assert.match(host.querySelector(`[data-demo-row-id="${uuid(1)}"]`)?.textContent ?? "", text);
   await render(surfaces, { selectedRunId: uuid(1) });
-  assert.match(host.querySelector("[data-selected] [data-queue-row-footer]")?.textContent ?? "", text);
-  assert.deepEqual([shape(), footers()], [before, lines]);
+  assert.ok(host.querySelector("[data-selected]"));
+  assert.deepEqual([shape(), footers(), host.textContent], [before, lines, words]);
 });
 
 const press = (selector: string) => act(async () => {
@@ -260,11 +262,10 @@ it("states a one-person group with a failed OnBase filing once and never as done
   await renderFiling(filingGroup("done", [{ title: "Avery", filing: "failed" }]));
   assert.deepEqual(sections(), ["# failed", "Avery"]);
   assert.equal(markOf(), "failed");
-  assert.equal(host.querySelector("[data-queue-solo-filing]")?.textContent, "Saved, OnBase failed");
+  assert.equal(host.querySelector("[data-queue-text]")?.firstElementChild?.textContent, "Failed");
+  assert.doesNotMatch(host.textContent ?? "", /OnBase|Saved/u);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-label") ?? "", / — failed$/u);
-  const link = host.querySelector<HTMLButtonElement>('[data-queue-solo-filing] button[aria-label^="Saved, OnBase failed for Avery"]');
-  assert.ok(link);
-  await act(async () => link.click());
+  await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
   assert.deepEqual(openedRuns.splice(0), [uuid(11)]);
 });
 
@@ -276,19 +277,19 @@ it("counts, orders and names the people of a group by the one status of Save and
   await renderFiling(surface, [queueItemKey(surface)]);
   const names = [...host.querySelectorAll("tbody tr")].map(row => row.querySelector("button")?.textContent);
   assert.deepEqual(names, ["Failed", "Stopped", "Unclear import", "Waiting", "Filed"]);
-  assert.equal(wordOf("Failed"), "Saved, OnBase failed");
-  assert.equal(wordOf("Stopped"), "Saved, OnBase stopped");
-  assert.equal(wordOf("Unclear import"), "Saved, check OnBase");
-  assert.equal(wordOf("Waiting"), "Waiting for OnBase");
+  assert.equal(wordOf("Failed"), "Failed");
+  assert.equal(wordOf("Stopped"), "Stopped");
+  assert.equal(wordOf("Unclear import"), "Needs review");
+  assert.equal(wordOf("Waiting"), "Waiting");
   assert.equal(wordOf("Filed"), undefined);
-  assert.ok(host.querySelector('tbody button[aria-label^="Saved for Filed. Open OnBase attempt 1"]'));
+  assert.doesNotMatch(host.innerHTML, /OnBase/u);
 });
 
 it("keeps the words Unclear save and Write parked for a Save that is not proved", async () => {
   await renderFiling(filingGroup("done", [{ title: "Ann", filing: "verification" }, { title: "Ben", filing: "filed" }]));
   assert.equal(sections()[0], "# attention");
   assert.equal(markOf(), "waiting");
-  assert.equal(wordOf("Ann"), "Saved, check OnBase");
+  assert.equal(wordOf("Ann"), "Needs review");
   assert.doesNotMatch(host.textContent ?? "", /Unclear save|Write parked/u);
   await renderFiling(filingGroup("done", [{ title: "Ann", status: "blocked", statusLabel: "Blocked" }, { title: "Ben", filing: "filed" }]));
   assert.equal(markOf(), "parked");
@@ -378,15 +379,15 @@ it("shows every person who waits for the operator, folded and open, behind any n
   for (const wells of [[], [queueItemKey(surface)]]) {
     await renderFiling(surface, wells);
     assert.equal(sections()[0], "# attention");
-    assert.deepEqual(["Ann", "Ben"].map(wordOf), ["Needs you", "Saved, check OnBase"]);
+    assert.deepEqual(["Ann", "Ben"].map(wordOf), ["Needs you", "Needs review"]);
     assert.equal(people().filter(text => text?.startsWith("Failed")).length, 5);
   }
 });
 
 it("keeps the reason and the warnings of a group beside its count", async () => {
   const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
-  await render([QueueSurfaceWireSchema.parse({ ...failed, liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · The page did not load.");
+  await render([QueueSurfaceWireSchema.parse({ ...failed, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Expected page not shown · 1 of 2 done · 1 failed");
   const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
   await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");

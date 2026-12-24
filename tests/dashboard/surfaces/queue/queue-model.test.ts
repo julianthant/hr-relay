@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { bandOf, queueDisplayGroups, sortQueueBand } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { bandOf, rowBand, sortQueueBand, statusGroups, type QueueSortKey, type QueueSortRow } from "../../../../src/dashboard/surfaces/queue/queue-bands-model.js";
+import { queueBands } from "../../../../src/dashboard/surfaces/queue/queue-lines-model.js";
 import { filterQueueSurfaces } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
 import { checkedByYouCount, groupQueueAttempts, lookupBatchId, toggleCheckedByYou } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { attentionQueueKeys, visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
@@ -27,26 +28,31 @@ function settled(input: Parameters<typeof surface>[0]) {
   return surface({ endedAt: { state: "present", value: NOW }, ...input });
 }
 
+function byStatus<Row extends QueueSortRow>(rows: readonly Row[], sort: QueueSortKey, nowIso: string, order: 'newest' | 'oldest' = 'newest') {
+  return statusGroups(rows, { sort, order, nowIso }, row => rowBand(row));
+}
+
 describe('Relay presentation models', () => {
   it('orders a drawn Attention band by the chosen order alone, whatever the statuses in it', () => {
     const [base] = FIXTURE_DAY_WIRE.queueSurfaces;
     const waiting = { ...base, status: 'awaiting-approval' as const, startedAt: '2026-08-03T10:00:00Z' } as typeof base;
     const parked = { ...base, status: 'blocked' as const, startedAt: '2026-08-03T12:00:00Z' } as typeof base;
-    const band = (order: 'newest' | 'oldest') => queueDisplayGroups([waiting, parked], 'attention', '2026-08-03T18:00:00Z', order)[0].rows.map(row => row.status);
+    const band = (order: 'newest' | 'oldest') => byStatus([waiting, parked], 'attention', '2026-08-03T18:00:00Z', order)[0].rows.map(row => row.status);
     assert.deepEqual(band('newest'), ['blocked', 'awaiting-approval']);
     assert.deepEqual(band('oldest'), ['awaiting-approval', 'blocked']);
   });
-  it('groups only Attention mode and shares flat sorting with keyboard navigation', () => {
+  it('sorts inside every status group and shares the order with keyboard navigation', () => {
     const rows = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => isQueueTopLevel(row));
-    assert.equal(queueDisplayGroups(rows, 'attention', '2026-08-03T18:00:00Z').length, 6);
     for (const sort of ['newest', 'oldest', 'longest'] as const) {
-      const groups = queueDisplayGroups(rows, sort, '2026-08-03T18:00:00Z');
-      assert.equal(groups.length, 1); assert.equal(groups[0].key, null);
-      const ordered = groups[0].rows;
-      const durations = ordered.map(row => Date.parse(row.endedAt.state === 'present' ? row.endedAt.value : '2026-08-03T18:00:00Z') - Date.parse(row.startedAt));
-      if (sort === 'longest') assert.deepEqual(durations, [...durations].sort((a,b) => b-a));
-      else { const dates = ordered.map(row => Date.parse(row.startedAt)); assert.deepEqual(dates, [...dates].sort((a,b) => sort === 'oldest' ? a-b : b-a)); }
-      assert.deepEqual(visibleQueueKeys(rows, sort, '2026-08-03T18:00:00Z'), ordered.map(row => String(row.runId)));
+      const groups = queueBands(rows, new Map(), { sort, nowIso: '2026-08-03T18:00:00Z' });
+      assert.deepEqual(groups.map(entry => entry.key), ['active', 'queued', 'attention', 'failed', 'finished', 'cancelled']);
+      for (const { rows: ordered } of groups) {
+        const durations = ordered.map(row => Date.parse(row.endedAt.state === 'present' ? row.endedAt.value : '2026-08-03T18:00:00Z') - Date.parse(row.startedAt));
+        const dates = ordered.map(row => Date.parse(row.startedAt));
+        if (sort === 'longest') assert.deepEqual(durations, durations.toSorted((a, b) => b - a));
+        else assert.deepEqual(dates, dates.toSorted((a, b) => sort === 'oldest' ? a - b : b - a));
+      }
+      assert.deepEqual(visibleQueueKeys(rows, sort, '2026-08-03T18:00:00Z'), groups.flatMap(entry => entry.rows.map(row => "kind" in row ? row.key : String(row.runId))));
     }
   });
 });
@@ -298,7 +304,7 @@ describe("logical item attempt grouping", () => {
 it("keeps Cancelling in the active band ahead of queued and completed work", () => {
   const cancelling = surface({ runId: runId(1), status: "cancelling" });
   assert.equal(bandOf("cancelling"), "active");
-  assert.deepEqual(queueDisplayGroups([
+  assert.deepEqual(byStatus([
     settled({ runId: runId(2), status: "done" }),
     surface({ runId: runId(3), status: "queued" }), cancelling,
   ], "attention", NOW).flatMap(group => group.rows).map(({ status }) => status), ["cancelling", "queued", "done"]);

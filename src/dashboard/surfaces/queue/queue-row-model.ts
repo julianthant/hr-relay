@@ -1,33 +1,42 @@
-import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
-import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
-import { dsStatusOf, PROPOSED_STATUS, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import { plural } from "../shared/status/format.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queuePauseLabel, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
 import { rowStatus, type MemberNeed } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
+import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardRollup, type CardText } from "./queue-row-text.js";
 
-const TITLE_TAIL_LENGTH = 16;
+const FACTS_SHOWN = 3;
 
-export function splitRowTitle(title: string): { head: string; tail: string } {
-  if (title.length <= TITLE_TAIL_LENGTH * 2) return { head: title, tail: "" };
-  return { head: title.slice(0, -TITLE_TAIL_LENGTH), tail: title.slice(-TITLE_TAIL_LENGTH) };
+export type RowFact = Extract<QueueSurfaceWire["facts"], { state: "present" }>["value"][number];
+
+export function rowFacts(...surfaces: readonly (QueueSurfaceWire | undefined)[]): readonly RowFact[] {
+  for (const surface of surfaces) if (surface?.facts.state === "present") return surface.facts.value.slice(0, FACTS_SHOWN);
+  return [];
 }
 
-const PARKED_WITHHELD: ReadonlySet<string> = new Set(["rerun", "delete", "cancel", "cancel-tree"]);
-const PARKED_NOTE = "Open the run to check the write.";
+export function factsText(facts: readonly RowFact[]): string {
+  return facts.map(({ label, value }) => `${label}: ${value}`).join(" · ");
+}
+
+export function factLead({ label, value }: RowFact): string | undefined {
+  return /\p{L}/u.test(value) ? undefined : label === "Start date" ? "Starts" : label.replace(/ date$/u, "");
+}
 
 export function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
   if (surface.warnings.state !== "present") return undefined;
   return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
 }
 
-export function linkedRunPresentation(link: LinkedRunWire) {
-  return {
-    link,
-    status: dsStatusOf(link.status),
-    title: isTerminalQueueStatus(link.status) ? undefined : `Waiting on ${link.label}`,
-  };
+export type RunLink = Readonly<{ key: string; name: string; onOpen: () => void }>;
+
+export function openRunName(what: string, status: QueueSurfaceWire["status"]): string {
+  return `Open ${what}, ${statusText(dsStatusOf(status)).toLowerCase()}`;
+}
+
+export function linkedRunLinks(runs: readonly LinkedRunWire[], onOpen: ((link: LinkedRunWire) => void) | undefined): readonly RunLink[] {
+  return runs.map(link => ({ key: link.runId, name: openRunName(`${link.label} run`, link.status), onOpen: () => onOpen?.(link) }));
 }
 
 function warningChip(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
@@ -59,13 +68,31 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
 
 export type RowView = ReturnType<typeof rowPresentation>;
 
-function badgePresentation(surface: QueueSurfaceWire, status: ProposedStatus, starting: boolean, paused: boolean) {
+function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batch: QueueBatch | undefined) {
   const needsDuo = isNeedsDuo(surface);
   return {
-    status: needsDuo ? "waiting" as const : status,
-    paused,
-    label: needsDuo ? NEEDS_DUO_LABEL : starting ? STARTING_LABEL : undefined,
-    meaning: needsDuo ? NEEDS_DUO_MEANING : undefined,
+    status: needsDuo ? "waiting" as const : shown,
+    paused: (batch ?? surface).pauseControl?.state === "paused",
+    label: needsDuo ? NEEDS_DUO_LABEL : batch === undefined && isStarting(surface) ? STARTING_LABEL : undefined,
+  };
+}
+
+const ENDED_TIMING: Partial<Record<ProposedStatus, string>> = { verifiedDone: "in", doneWarnings: "in", failed: "after", interrupted: "after", cancelled: "after" };
+
+export function markTiming({ status, paused }: ReturnType<typeof markPresentation>, ended: boolean, duration: string | undefined): string | undefined {
+  const word = ENDED_TIMING[status];
+  if (duration === undefined || ended !== (word !== undefined)) return undefined;
+  if (word !== undefined) return ` ${word} ${duration}`;
+  return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
+}
+
+function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+  if (pipeline.length === 0) return undefined;
+  const done = pipeline.filter(step => step.state === "done").length;
+  return {
+    count: `${String(Math.min(pipeline.length, done + 1))} of ${String(pipeline.length)}`,
+    share: Math.min(1, (done + 0.5) / pipeline.length),
+    current: pipeline.find(step => step.state === "active")?.label,
   };
 }
 
@@ -81,71 +108,88 @@ function rowTag(surface: QueueSurfaceWire, batch: QueueBatch | undefined): RowTa
   return test === undefined ? undefined : { label: "Test", title: test.title };
 }
 
-function stepPrefix(surface: QueueSurfaceWire): string | undefined {
-  const total = surface.pipeline.length;
-  if (total === 0) return undefined;
-  const current = Math.min(total, surface.pipeline.filter(step => step.state === "done").length + 1);
-  return `Step ${String(current)} of ${String(total)}`;
+function warningLine(warning: ReturnType<typeof warningChip>): readonly CardText[] {
+  if (warning === undefined) return [];
+  const count = plural(warning.count, "warning");
+  return [said(`${count}: ${warning.title}`, count)];
 }
 
-function finishedLine(surface: QueueSurfaceWire, warning: ReturnType<typeof warningChip>, outcome: QueueBusinessOutcome | undefined): readonly (string | undefined)[] {
-  return [(outcome ?? surface.outcome)?.label, warning === undefined ? undefined : `${plural(warning.count, "warning")}: ${warning.title}`];
-}
+type LineInput = Readonly<{ need?: MemberNeed; outcome?: QueueBusinessOutcome }>;
 
-function pausedLine(surface: QueueSurfaceWire, message: string | undefined): readonly (string | undefined)[] {
+function pausedLine(surface: QueueSurfaceWire, message: string | undefined): readonly CardText[] {
+  const label = queuePauseLabel(surface) ?? "Paused";
   const resumable = surface.pauseControl?.state === "paused" && surface.pauseControl.command === "resume";
-  return [queuePauseLabel(surface), resumable ? undefined : message];
+  if (resumable || message === undefined) return stated(label);
+  const waits = message === ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text;
+  return [...stated(label), waits ? { card: RETRIES_TEXT, full: message } : said(message, "")];
 }
 
-function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { actions, need, outcome }: {
-  actions: readonly Pick<ActionDescriptorWire, "key">[]; need?: MemberNeed; outcome?: QueueBusinessOutcome;
-}): readonly (string | undefined)[] {
+function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, outcome }: LineInput): readonly CardText[] {
   const message = surface.liveMessage.state === "present" ? surface.liveMessage.value : undefined;
-  if (isNeedsDuo(surface)) return [NEEDS_DUO_MEANING];
+  if (isNeedsDuo(surface)) return [{ card: DUO_TEXT, full: NEEDS_DUO_MEANING }];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
-  if (need !== undefined) return needLine(surface, status, need, outcome);
-  if (status === "running") return [stepPrefix(surface), message];
-  if (status === "verifiedDone" || status === "doneWarnings") return finishedLine(surface, warningChip(surface, status, undefined), outcome);
-  if (status === "parked") return [message ?? (actions.some(action => PARKED_WITHHELD.has(action.key)) ? PROPOSED_STATUS.parked.meaning : PARKED_NOTE)];
-  if (status === "interrupted") return ["Interrupted", message];
-  return [message ?? (status === "queued" ? undefined : PROPOSED_STATUS[status].meaning)];
+  if (need !== undefined) {
+    const people = needLine(surface, status, need, outcome);
+    if (surface.cardLine === undefined || need.person?.runId === surface.runId) return people;
+    return [...plainLine(surface, status, message), ...people.map(({ full }) => ({ card: "", full }))];
+  }
+  if (status === "verifiedDone" || status === "doneWarnings") {
+    return [...stated(surface.cardLine ?? outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
+  }
+  return plainLine(surface, status, message);
 }
 
-function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly (string | undefined)[] {
-  if (need.count > 0) return [`${plural(need.count, "person", "people")} to check`];
-  const person = need.person === undefined ? [] : statusLine(need.person, status, { actions: need.person.actions });
-  return [...person, ...finishedLine(surface, warningChip(surface, status, undefined), outcome)];
+const WORKING: ReadonlySet<ProposedStatus> = new Set(["queued", "running", "cancelling"]);
+
+function plainLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined): readonly CardText[] {
+  const word = stateText(surface, status);
+  if (surface.cardLine === undefined && message !== undefined && WORKING.has(status)) return [said(message, word ?? "")];
+  const card = surface.cardLine ?? word;
+  return card === undefined ? [] : [{ card, full: message ?? card }];
+}
+
+function stateText({ cancelledBy = "operator" }: QueueSurfaceWire, status: ProposedStatus): string | undefined {
+  if (status === "cancelled" && cancelledBy !== "operator") return CANCELLED_TEXT[cancelledBy];
+  return status === "cancelled" || status === "interrupted" || status === "cancelling" ? STATE_TEXT[status] : undefined;
+}
+
+function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly CardText[] {
+  if (need.count > 0) return stated(`${plural(need.count, "person", "people")} to check`);
+  const person = need.person === undefined ? [] : statusLine(need.person, status, {});
+  return [...person, ...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
 }
 
 type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number }>;
 
-export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): { done: string; rest: readonly string[] } {
+export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"]] as const;
   return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} finished` : `${String(terminal - failed - interrupted - cancelled)} of ${String(total)} done`,
     rest: rest.flatMap(([count, word]) => count > 0 ? [`${String(count)} ${word}`] : []) };
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
-  actions = surface.actions,
   batch,
   bandStatus,
   need,
-  outcome,
+  outcome = surface.outcome,
+  facts = rowFacts(surface),
 }: {
-  actions?: readonly Pick<ActionDescriptorWire, "key">[];
   batch?: QueueBatch;
   bandStatus?: QueueStatus;
   need?: MemberNeed;
   outcome?: QueueBusinessOutcome;
+  facts?: readonly RowFact[];
 } = {}) {
   const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
-  const starting = batch === undefined && isStarting(surface);
+  const texts = batch === undefined ? statusLine(surface, status, { need, outcome: facts.some(fact => fact.value === outcome?.label) ? undefined : outcome }) : [];
   return {
-    badge: badgePresentation(surface, status, starting, (batch ?? surface).pauseControl?.state === "paused"),
+    badge: markPresentation(surface, status, batch),
+    facts,
+    steps: batch === undefined && status === "running" ? stepsPresentation(need?.person ?? surface) : undefined,
     status,
     memberStatus: need === undefined ? undefined : status,
     tag: rowTag(surface, batch),
-    line: batch === undefined ? statusLine(surface, status, { actions, need, outcome }).filter(part => part !== undefined).join(" · ") : "",
-    linkedRuns: batch === undefined ? surface.linkedRuns.map(linkedRunPresentation) : [],
+    line: texts.map(text => text.card).filter(card => card !== "").join(" · "),
+    full: texts.map(text => text.full).join(" · "),
   };
 }

@@ -48,10 +48,10 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
-In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
+In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, the bell, Back and Forward beside the window buttons at the
 top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
-window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the bell moves into the row above the Queue panel.
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the same row stands above the Queue panel.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
@@ -240,7 +240,7 @@ person selected it exposes no run action; it never chooses a representative or c
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
-There is no grouping toggle. Queue section headings count drawn
+Group by in Options sets the sections: Status, Run type, Started by or a fact marked groupable. Section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
@@ -566,8 +566,8 @@ Closing the Records dialog returns to the same Logs panel.
 ### Emergency Contact filing
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
-exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
-status links to the current filing attempt. An unresolved filing keeps the person out of the
+exception** in Queue. Each person's row has one status that covers the Save and the filing. A person whose
+own run failed or waits for the operator opens that run; otherwise a filing that needs the operator opens its current attempt. An unresolved filing keeps the person out of the
 finished count. If Relay has stored proof that OnBase saved the document, Queue counts the filing
 as finished even if the run stopped, failed or was interrupted. Logs keep the run's outcome, show
 its failure or decision and link to earlier and current attempts, including attempts started on

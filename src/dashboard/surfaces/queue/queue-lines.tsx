@@ -42,7 +42,7 @@ function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"]) {
 
 function foldLine(hidden: number, onToggle: () => void) {
   return <BareButton type="button" data-queue-fold aria-expanded={hidden === 0} onClick={onToggle}
-    className={cn(dsText.meta, dsFocus, "ml-[calc(var(--ds-space-loose)+var(--ds-space-section))] cursor-pointer rounded-sm",
+    className={cn(dsText.meta, dsFocus, "ml-[var(--ds-space-loose)] cursor-pointer rounded-sm",
       "py-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]")}>
     {hidden === 0 ? "Show fewer" : `Show ${String(hidden)} more`}
   </BareButton>;

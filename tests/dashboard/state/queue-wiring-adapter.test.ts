@@ -1,5 +1,5 @@
-import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 // @vitest-environment jsdom
+import { queueParentFixture } from "../../support/helpers/dashboard/queue-parent-fixture.js";
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
@@ -75,7 +75,6 @@ it("uses served rows without local overlays or fictional actions and retains sta
     const expected = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.workflowId === first.viewState.panelWorkflowId);
     assert.deepEqual(first.surfaces, expected);
     assert.ok(first.surfaces.every((row, index) => row === expected[index]));
-    assert.equal(first.queueHandlers.onPreviewAction, undefined);
     const repeated = await mounted.draw();
     assert.equal(repeated.surfaces, first.surfaces);
     assert.equal(repeated.queueHandlers, first.queueHandlers);
@@ -92,7 +91,6 @@ it("uses served rows without local overlays or fictional actions and retains sta
     assert.equal(clock.viewState.selectedRunId, undefined);
     const unavailable = await mounted.draw({ allRows: undefined, rows: expected });
     assert.deepEqual(unavailable.surfaces, []);
-    assert.equal(unavailable.queueHandlers.onPreviewAction, undefined);
   } finally { await mounted.close(); }
 });
 
@@ -132,7 +130,6 @@ it("retires Archive while preserving admitted footer descriptors and exact comma
     assert.deepEqual(sent, [[admitted, { runId: row.runId, expectedVersion: row.rowRevision }]]);
     const empty = await mounted.draw({ allRows: [{ ...base, actions: [] }] });
     assert.deepEqual(empty.actionsOf(empty.surfaces[0]), []);
-    assert.equal(empty.queueHandlers.onPreviewAction, undefined);
   } finally { await mounted.close(); }
 });
 

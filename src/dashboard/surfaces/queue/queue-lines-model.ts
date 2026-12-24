@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { placedGroups, queueDisplayGroups, rowBand, type QueueBandKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { rowBand, statusGroups, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { valueGroups, type QueueGrouping } from "./queue-grouping-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { queueItemKey } from "./queue-items-model.js";
 import { memberNeed } from "./queue-members-fold-model.js";
@@ -10,19 +11,22 @@ import type { QueueRowProps } from "./queue-row.js";
 
 type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
-type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
+type QueueBandGroup = { key: QueueHeadingKey; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
 
 export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
-type QueuePlaces = ReadonlyMap<string, Readonly<{ band: QueueBandKey | null; index: number }>>;
+type QueuePlaces = Readonly<{ group: QueueGrouping | undefined; bands: readonly QueueBandGroup[]; rows: ReadonlyMap<string, Readonly<{ band: QueueHeadingKey; index: number }>> }>;
 
 const DONE_SHOWN = 5;
 
 export function queueBands(
-  rows: readonly DisplayRow[], membersOf: MembersOf, { sort, order = "newest", nowIso }: { sort: QueueSortKey; order?: QueueOrder; nowIso: string },
+  rows: readonly DisplayRow[], membersOf: MembersOf,
+  { sort, order = "newest", group = "status", nowIso }: { sort: QueueSortKey; order?: QueueOrder; group?: QueueGrouping; nowIso: string },
 ): readonly QueueBandGroup[] {
-  if (sort !== "attention") return queueDisplayGroups(rows, sort, nowIso, order);
-  return placedGroups(rows, order, nowIso, row => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf)));
+  const placeOf = (row: DisplayRow) => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf));
+  if (group === "status") return statusGroups(rows, { sort, order, nowIso }, placeOf);
+  const placing = { order: sort === "attention" ? order : sort, nowIso, needsYou: (row: DisplayRow) => sort === "attention" && placeOf(row) === "attention" };
+  return valueGroups(rows, group, membersOf, placing);
 }
 
 export function queueLines(bands: readonly QueueBandGroup[], done: Readonly<{ open: boolean; folds: boolean }>, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
@@ -45,15 +49,16 @@ function placeKey(row: DisplayRow): string {
   return "kind" in row ? row.key : queueItemKey(row);
 }
 
-function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
+function queuePlaces(bands: readonly QueueBandGroup[], group: QueueGrouping | undefined): QueuePlaces {
   const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, row })));
-  return new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const));
+  return { group, bands, rows: new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const)) };
 }
 
 export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | undefined): readonly QueueBandGroup[] {
   if (held === undefined) return bands;
-  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ own: key, band: key, index: Number.MAX_SAFE_INTEGER, ...held.get(placeKey(row)), row })));
-  return bands.map(band => {
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ own: key, band: key, index: Number.MAX_SAFE_INTEGER, ...held.rows.get(placeKey(row)), row })));
+  const kept = new Set(held.bands.map(band => band.key));
+  return [...held.bands, ...bands.filter(band => !kept.has(band.key))].map(band => {
     const drawn = placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index);
     return { ...band, rows: drawn.map(entry => entry.row), moved: new Set(drawn.filter(entry => entry.own !== band.key).map(entry => entry.row)) };
   });
@@ -78,7 +83,7 @@ export function useHeldPlaces(listing: string) {
   if (held !== undefined && !current) setHeld(undefined);
   return {
     held: current ? held.places : undefined,
-    hold: (bands: readonly QueueBandGroup[]) => { setHeld({ scope, places: queuePlaces(bands) }); },
+    hold: (bands: readonly QueueBandGroup[], group: QueueGrouping | undefined) => { setHeld({ scope, places: queuePlaces(bands, group) }); },
     release: () => { setHeld(undefined); },
   };
 }
@@ -133,13 +138,35 @@ function rowBelongsTo(props: QueueRowProps, id: string | undefined): boolean {
   return id !== undefined && (ownsRun(props, id) || descendsFrom(props, id));
 }
 
+type Rows = readonly QueueSurfaceWire[];
+
+function sameRows(before: Rows = NO_MEMBERS, after: Rows = NO_MEMBERS): boolean {
+  return before.length === after.length && before.every((row, index) => row === after[index]);
+}
+
+function sameBatch(before: QueueBatch | undefined, after: QueueBatch | undefined): boolean {
+  if (before === undefined || after === undefined) return before === after;
+  return before.key === after.key && sameRows(before.members, after.members) && sameRows(before.history, after.history);
+}
+
+function samePeople(before: QueueRowProps, after: QueueRowProps): boolean {
+  if (!sameRows(before.members, after.members)) return false;
+  const people = new Set(after.members);
+  for (const person of people) {
+    const nested = after.membersOf?.get(person.runId);
+    if (!sameRows(before.membersOf?.get(person.runId), nested)) return false;
+    nested?.forEach(row => people.add(row));
+  }
+  return true;
+}
+
 export function queueRowPropsEqual(before: QueueRowProps, after: QueueRowProps): boolean {
-  const { state: beforeState, handlers: beforeHandlers, ...beforeProps } = before;
-  const { state: afterState, handlers: afterHandlers, ...afterProps } = after;
+  const { state: beforeState, handlers: beforeHandlers, batch: beforeBatch, itemGroup: beforeItem, members: _beforeMembers, membersOf: _beforeOf, ...beforeProps } = before;
+  const { state: afterState, handlers: afterHandlers, batch: afterBatch, itemGroup: afterItem, members: _afterMembers, membersOf: _afterOf, ...afterProps } = after;
   const { selectedRunId: beforeSelected, kept: beforeKept, ...beforeView } = beforeState;
   const { selectedRunId: afterSelected, kept: afterKept, ...afterView } = afterState;
-  if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers)
-    || !shallowEqual(beforeView, afterView)) return false;
+  if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers) || !shallowEqual(beforeView, afterView)) return false;
+  if (!sameBatch(beforeBatch, afterBatch) || !sameRows(beforeItem?.attempts, afterItem?.attempts) || !samePeople(before, after)) return false;
   if (beforeKept !== afterKept && (after.batch !== undefined || after.surface.surfaceKind === "operation")) return false;
   if (beforeSelected === afterSelected) return true;
   return !rowBelongsTo(after, beforeSelected) && !rowBelongsTo(after, afterSelected);
