@@ -2,7 +2,6 @@ import { defineSurface, type Story } from "../story-catalogue.js";
 import { WORKSHEET_CHECK, WORKSHEET_SCOPE } from "./worksheet-check-stories.js";
 import { scene } from "./assistant-reply-parts-stories.js";
 
-const ID = "00000000-0000-4000-8000-0000000000c1";
 const DAY = "2026-11-28";
 const plain = (text: string) => ({ kind: "plain", text });
 const bold = (text: string) => ({ kind: "bold", text });
@@ -23,9 +22,6 @@ const DIFFS = [
 ] as const;
 const PDFS = [{ name: "separations-batch-1.pdf", pages: 42, rows: 18 }, { name: "separations-batch-2.pdf", pages: 97, rows: 41 }, { name: "scans-october.pdf", pages: 120, rows: 55 }] as const;
 const pdfRow = (file: typeof PDFS[number]) => [bold(file.name), plain(` · ${String(file.pages)} pages · ${String(file.rows)} rows`)];
-const chip = (label: string, meta: string) => ({ kind: "session", runId: ID, label, meta });
-const running = (label: string, meta: string) => ({ runId: ID, rowRevision: 1, label, meta, state: "running",
-  stop: { runId: ID, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Stop", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } });
 
 const PATTERN = {
   list: scene("List: one bullet per step and reason", [say(plain("In the last 7 days "), bold("12 runs failed"), plain(", by step and reason:")),
@@ -35,8 +31,7 @@ const PATTERN_NONE = {
   list: scene("List: a sentence and the counts", [say(plain("Nothing failed in the last 7 days.")), list([plain("48 runs finished")], [plain("0 failed, 0 partial")])]),
 };
 const CROSSCHECK_RUNNING = {
-  list: scene("List: chip adds time left", [say(plain("Checking the October separations sheet against UCPath. I'll list only the rows that differ.")), chip("Cross-check · October separations", "60 of 200 rows · about 4 min left")],
-    running("Cross-check · October separations", "60 of 200 rows · about 4 min left")),
+  list: scene("List: what the check will say", [say(plain("Checking the October separations sheet against UCPath. I'll list only the rows that differ."))]),
 };
 const CROSSCHECK_DIFFS = {
   list: scene("List: one bullet per differing row", [say(plain("Checked 200 rows. "), bold("3 differ"), plain(" from UCPath:")),

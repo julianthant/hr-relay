@@ -33,7 +33,6 @@ import { AssistantToolRefusal } from "../../../../../src/backend/assistant/plugi
 import { createAssistantController, useAssistantController } from "../../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js";
 import { AssistantReplyParts } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import { createAssistantHistory } from "../../../../../src/dashboard/surfaces/assistant/assistant-history-model.js";
-import { CommandExecutor, type CommandExecutionScope, type CommandOutcome } from "../../../../../src/dashboard/app/commands/command-executor.js";
 import type { AssistantTypedProposalPorts } from "../../../../../src/backend/assistant/typed-proposals.js";
 import { readFixtureAuthority } from "./compose.assistant-harness.js";
 
@@ -51,7 +50,7 @@ vi.mock("../../../../../src/backend/assistant/typed-proposals.js", async importO
   } };
 });
 
-it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session after a lost reply in Queue and Logs with Stop', async workflowId => {
+it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session after a lost reply in Queue and Logs, and the operator can cancel it there', async workflowId => {
   const workers: ScriptedWorkerChild[] = [];
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const served = createDashboardClient({ baseUrl: origin });
@@ -90,9 +89,8 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
       return { history, chatId };
     };
     const { history, chatId } = await openChat();
-    const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} }, feedback: CommandOutcome[] = [];
     let outcomeReads = 0;
-    const controller = createAssistantController(client, { authority: 'a', commands: { executor: new CommandExecutor(() => scope), scope, feedback: value => { feedback.push(value); } } }, {
+    const controller = createAssistantController(client, { authority: 'a' }, {
       conversationId: chatId, read: () => history.read(chatId), retain: state => { history.retain(chatId, state); }, revision: () => history.revision(chatId),
       receipt: receipt => { history.receipt(receipt); }, local: text => history.local(chatId, text), async outcome(messageId) {
         if (++outcomeReads === 1) throw new Error('first history read unavailable');
@@ -104,20 +102,21 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     await vi.waitFor(() => assert.equal(controller.snapshot().turn.state, 'failed'), { timeout: 30_000, interval: 50 });
     assert.equal(controller.snapshot().sessions?.length ?? 0, 0);
     controller.action({ type: 'retry' });
-    await vi.waitFor(() => assert.ok(controller.snapshot().sessions?.[0]?.stop), { timeout: 30_000, interval: 50 });
+    await vi.waitFor(() => assert.equal(controller.snapshot().sessions?.length, 1), { timeout: 30_000, interval: 50 });
     const [accepted] = deliveries; assert.ok(accepted);
     assert.deepEqual(deliveries, [{ messageId: accepted.messageId, kind: 'result' }, { messageId: accepted.messageId, kind: 'delivery' }]);
-    const chip = controller.snapshot().sessions?.[0]; assert.ok(chip?.stop);
-    const { runId, stop } = chip;
+    const linked = controller.snapshot().sessions?.[0];
+    assert.ok(linked);
+    const { runId } = linked;
+    assert.deepEqual(linked.target, { kind: 'run', runId, day: linked.target.day, section: 'logs' });
+    assert.deepEqual(Object.keys(linked).sort(), ['label', 'runId', 'target', 'workflow']);
 
     const assertConversationProjection = async () => {
       const projectOnMain = vi.spyOn(RunQueueProjection.prototype, 'queueSurface');
       try {
         const conversation = served.assistantConversation?.bind(served); assert.ok(conversation);
         const current = (await conversation(chatId)).sessions.find(session => session.runId === runId);
-        assert.ok(current?.stop);
-        assert.equal(current.stop.descriptor.expectedVersion, current.rowRevision);
-        assert.equal(current.label, chip.label);
+        assert.deepEqual(current, linked);
         assert.equal(projectOnMain.mock.calls.some(([projected]) => projected === runId), false, 'Assistant projected the Queue row on the BFF thread');
       } finally {
         projectOnMain.mockRestore();
@@ -164,23 +163,21 @@ it.each(['person-lookup', 'ucpath-check'])('serves the %s read-only session afte
     const logs = await originalFetch(`${origin}/api/v1/runs/${runId}`, { headers: { [DASHBOARD_TAB_HEADER]: randomUUID() } });
     assert.equal(logs.status, 200); assert.equal(RunDetailWireSchema.parse(await logs.json()).header.runId, runId);
 
-    const stopSession = async () => {
-      await controller.stop(stop);
-      assert.equal(feedback.at(-1)?.kind, 'confirmed', JSON.stringify(feedback));
-      const after = context.database.authority.runs.get(runId); assert.ok(after);
-      assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
-      assert.equal(controller.snapshot().sessions?.find(session => session.runId === runId)?.stop ?? null, null);
-      controller.retire();
-    };
-    await stopSession();
+    const queued = context.database.authority.runs.get(runId);
+    assert.ok(queued);
+    const cancelled = CommandResultSchema.parse(await post('commands', { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
+      source: 'queue', family: 'run', type: 'cancel', target: { runId, expectedVersion: queued.version } }));
+    assert.equal(cancelled.state, 'applied', JSON.stringify(cancelled));
+    const after = context.database.authority.runs.get(runId); assert.ok(after);
+    assert.ok(after.lifecycle.state === 'terminal' && after.lifecycle.outcome === 'cancelled', JSON.stringify(after.lifecycle));
+    controller.retire();
   }, { spawn: scriptedWorkerSpawner(workers) });
 });
 
 it.each([
-  { timing: 'after Running paints', label: 'Done' },
-  { timing: 'before the start reply settles', label: 'Done' },
-  { timing: 'after an interruption', label: 'Stopped' },
-])('updates the open Assistant card to $label $timing', async ({ timing, label }) => {
+  { timing: 'is still queued', ended: false },
+  { timing: 'ended before the reply settled', ended: true },
+])('links a started run that $timing, without a live state', async ({ ended }) => {
   await withServedAssistant(async ({ context, transport, origin, clock }) => {
     const client = createDashboardClient({ baseUrl: origin }), abort = new AbortController();
     const assistantHistory = client.assistantHistory?.bind(client), assistantConversation = client.assistantConversation?.bind(client);
@@ -226,7 +223,7 @@ it.each([
       const { model, input } = AssistantTransportRequestSchema.parse(JSON.parse(init.body)), last = input.at(-1);
       if (last !== undefined && 'type' in last && last.type === 'function_call_output') {
         const { runs: [token] } = z.strictObject({ runs: z.array(z.string()).length(1) }).parse(JSON.parse(last.output));
-        if (timing === 'before the start reply settles') finish(takeRun());
+        if (ended) finish(takeRun());
         return new Response(completedResponseStream([{ type: 'message', role: 'assistant', status: 'completed',
           content: [{ type: 'output_text', text: `Started ${token}.` }] }], model, 'resp_run_status_reply'), { headers: { 'Content-Type': 'text/event-stream' } });
       }
@@ -239,35 +236,22 @@ it.each([
       controller = useAssistantController(client, 'run-card-test', { shellMounted: false, chatId, history, readModels: false });
       const parts = controller.state.messages.flatMap(message => message.parts ?? []);
       const sessions = new Map(controller.state.sessions?.map(session => [session.runId, session]));
-      return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; }, onStop() {} });
+      return createElement(AssistantReplyParts, { parts, sessions, onOpen: target => { opened = target; } });
     }
     await withScopedDom({ html: '<!doctype html><div id="root"></div>', url: origin, beforeUnmount: () => { abort.abort(); } }, () => createElement(OpenConversation), async ({ host }) => {
-      const card = () => host.querySelector('.reply-session');
-      const waitForStatus = async (status: string) => vi.waitFor(async () => {
-        await act(async () => {});
-        assert.equal(card()?.querySelector('small')?.textContent, status);
-      }, { timeout: 8_000, interval: 50 });
+      const started = () => host.querySelector<HTMLAnchorElement>('.reply-list tbody a');
       await act(async () => { controller.onAction({ type: 'edit', value: `Look up ${EXECUTOR_EID}` }); controller.onAction({ type: 'send' }); });
-      if (timing !== 'before the start reply settles') {
-        await waitForStatus('Queued');
-        assert.ok(card()?.querySelector('.reply-spinner'));
-        assert.equal(card()?.querySelector('button')?.textContent, 'Stop');
-        const running = takeRun();
-        await waitForStatus('Running');
-        if (label === 'Done') finish(running);
-        else {
-          assert.ok(running.lifecycle.state === 'running');
-          const now = clock.now().toISOString();
-          const stopped = runs.transition({ runId: running.envelope.runId, expectedVersion: running.version, now,
-            claim: { workerId: running.lifecycle.workerId, claimGeneration: running.claimGeneration }, lifecycle: { state: 'terminal', outcome: 'interrupted', endedAt: now } });
-          assert.equal(stopped.state, 'applied');
-        }
-      }
-      await waitForStatus(label);
-      assert.ok(card()?.querySelector('.reply-spinner, button') === null);
+      await vi.waitFor(async () => {
+        await act(async () => {});
+        assert.ok(started());
+      }, { timeout: 8_000, interval: 50 });
+      const table = host.querySelector('.reply-list');
+      assert.equal(table?.querySelector('.reply-heading')?.textContent, 'Started Person Lookup');
+      assert.equal(table.querySelector('button, .spinner, [role="status"]') === null, true);
+      assert.doesNotMatch(host.textContent ?? '', /Queued|Running|Done|Stop/u);
       const [run] = runs.listByWorkflow(workflow); assert.ok(run?.runNumber);
-      const link = host.querySelector<HTMLAnchorElement>('a.reply-link'); assert.ok(link);
-      assert.equal(link.textContent, `Person Lookup #${String(run.runNumber)} · EID ${EXECUTOR_EID}`);
+      const link = started();
+      assert.ok(link);
       await act(async () => link.click());
       assert.deepEqual(opened, { kind: 'run', runId: run.envelope.runId, day: searchPartitionDay(new Date(run.envelope.enqueuedAt)), section: 'logs' });
     });

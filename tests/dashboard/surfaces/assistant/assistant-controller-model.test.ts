@@ -270,36 +270,21 @@ it('retries a lost reply under the same message id whether its history read thro
   }
 });
 const RUN_ID = '00000000-0000-4000-8000-000000000004';
-function sessionView(rowRevision: number, stoppable: boolean) {
-  return AssistantSessionViewSchema.parse({ runId: RUN_ID, label: 'Sample, Avery', meta: 'Running', rowRevision, state: stoppable ? 'running' : 'cancelled',
-    stop: stoppable ? { runId: RUN_ID, descriptor: { kind: 'command', key: 'cancel', command: 'cancel', label: 'Cancel', intent: 'neutral', placement: ['footer'], expectedVersion: rowRevision } } : null });
-}
-it('re-reads session chips after a session reply, and Stop sends the run\'s Cancel once and proves it by re-reading the chip', async () => {
-  let refreshes = 0, served = sessionView(3, true);
-  const sent: unknown[] = [], feedback: CommandOutcome[] = [];
+const STARTED = AssistantSessionViewSchema.parse({ runId: RUN_ID, label: 'Sample, Avery', workflow: 'Person Lookup',
+  target: { kind: 'run', runId: RUN_ID, day: '2026-01-05', section: 'logs' } });
+it('reads the started runs once after the reply that started them', async () => {
+  let refreshes = 0;
   const client = resultClient({
     async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', parts: [{ kind: 'session', runId: RUN_ID, label: 'Sample, Avery', meta: 'Running' }] }; },
-    async executeCommand(input: unknown): Promise<CommandResult> {
-      sent.push(input); served = sessionView(4, false);
-      return CommandResultSchema.parse({ state: 'applied', commandId: (input as { commandId: string }).commandId, affectedTargets: [{ family: 'run', runId: RUN_ID }] });
-    },
-    async executeBulkCommand(): Promise<never> { throw new Error('unexpected-bulk'); },
   });
-  const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
-  const commands = { executor: new CommandExecutor(() => scope), scope, feedback: (value: CommandOutcome) => { feedback.push(value); } };
   let kept: AssistantState | undefined;
-  const c = createAssistantController(client, { authority: 'a', commands }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [served] },
+  const c = createAssistantController(client, { authority: 'a' }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [STARTED] },
     retain: state => { kept = state; }, revision: () => 1, receipt() {}, async local() {}, async refresh() { refreshes++; }, async outcome() { return undefined; }, unsaved() {} });
   sendControl(c, 'look up Avery');
-  await vi.waitFor(() => assert.equal(c.snapshot().sessions?.[0]?.rowRevision, 3));
+  await vi.waitFor(() => assert.deepEqual(c.snapshot().sessions, [STARTED]));
   assert.equal(refreshes, 1);
-  const stop = c.snapshot().sessions?.[0]?.stop; assert.ok(stop);
-  await c.stop(stop);
-  assert.equal(sent.length, 1); assert.equal((sent[0] as { type: string }).type, 'cancel');
-  assert.equal(feedback.at(-1)?.kind, 'confirmed'); assert.equal(refreshes, 3);
-  assert.equal(c.snapshot().sessions?.[0]?.stop, null);
 });
-it('a same-id Retry answered by a delivery receipt restores the started session with its Stop, and the session starts once', async () => {
+it('a same-id Retry answered by a delivery receipt restores the link to the started run, and the run starts once', async () => {
   const ids: string[] = [], session = { kind: 'session' as const, runId: RUN_ID, label: 'Sample, Avery', meta: 'Running' };
   let starts = 0, stored = false;
   const client = { ...resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('replaced below'); } }), async assistantRespond(input: AssistantM1Request): Promise<AssistantM1RespondEnvelope> {
@@ -310,42 +295,17 @@ it('a same-id Retry answered by a delivery receipt restores the started session 
     return { kind: 'delivery', receipt: answered.receipt, acceptedTurn: answered.result.reply.acceptedTurn, usage: answered.result.reply.usage, history: { state: 'observed' } };
   } };
   let kept: AssistantState | undefined, reads = 0;
-  const c = createAssistantController(client, { authority: 'a' }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [sessionView(3, true)] },
+  const c = createAssistantController(client, { authority: 'a' }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [STARTED] },
     retain: state => { kept = state; }, revision: () => 1, receipt() {}, async local() {}, async refresh() {}, unsaved() {},
     async outcome(): Promise<AssistantMessage | undefined> { reads++; if (reads === 1) throw new Error('history offline'); return { id: 'stored', role: 'assistant', text: '', parts: AssistantReplyPartsSchema.parse([session]) }; } });
   sendControl(c, 'start a lookup for Avery');
   await vi.waitFor(() => assert.equal(c.snapshot().turn.state, 'failed'));
   assert.equal(c.snapshot().sessions?.length ?? 0, 0);
   c.action({ type: 'retry' });
-  await vi.waitFor(() => assert.ok(c.snapshot().sessions?.[0]?.stop));
+  await vi.waitFor(() => assert.deepEqual(c.snapshot().sessions, [STARTED]));
   assert.equal(c.snapshot().turn.state, 'idle');
   assert.deepEqual(ids, [ids[0], ids[0]]); assert.equal(starts, 1);
 });
-it('Stop re-reads the chip first and sends the run\'s current Cancel when the run moved from queued to running', async () => {
-  let served = sessionView(3, true);
-  const sent: unknown[] = [];
-  const client = resultClient({
-    async assistantRespond(): Promise<ScriptedReply> { return { state: 'answered', parts: [{ kind: 'session', runId: RUN_ID, label: 'Sample, Avery', meta: 'Running' }] }; },
-    async executeCommand(input: unknown): Promise<CommandResult> {
-      sent.push(input); served = sessionView(6, false);
-      return CommandResultSchema.parse({ state: 'applied', commandId: (input as { commandId: string }).commandId, affectedTargets: [{ family: 'run', runId: RUN_ID }] });
-    },
-    async executeBulkCommand(): Promise<never> { throw new Error('unexpected-bulk'); },
-  });
-  const scope: CommandExecutionScope = { actorId: LOCAL_OPERATOR_ACTOR_ID, client, authority: {}, dayRequest: {} };
-  const commands = { executor: new CommandExecutor(() => scope), scope, feedback() {} };
-  let kept: AssistantState | undefined;
-  const c = createAssistantController(client, { authority: 'a', commands }, { conversationId: crypto.randomUUID(), read: () => kept && { ...kept, sessions: [served] },
-    retain: state => { kept = state; }, revision: () => 1, receipt() {}, async local() {}, async refresh() {}, async outcome() { return undefined; }, unsaved() {} });
-  sendControl(c, 'look up Avery');
-  await vi.waitFor(() => assert.equal(c.snapshot().sessions?.[0]?.rowRevision, 3));
-  const stale = c.snapshot().sessions?.[0]?.stop; assert.ok(stale);
-  served = sessionView(5, true);
-  await c.stop(stale);
-  assert.equal(sent.length, 1); assert.equal((sent[0] as { target: { expectedVersion: number } }).target.expectedVersion, 5);
-  assert.equal(c.snapshot().sessions?.[0]?.stop, null);
-});
-
 it('stores a setup reply before publishing it, so the first automatic rename of a New chat uses the current revision', async () => {
   const server = assistantHistoryServer();
   try {
