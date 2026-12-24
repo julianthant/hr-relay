@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import type { DashboardComposeInput } from "../../src/backend/app/composition/dashboard/compose.js";
 import type { DashboardApp } from "../../src/backend/transports/http/routes/api-types.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV } from "../../src/models/config/secrets.js";
@@ -151,7 +152,7 @@ export function launchReadBench(entry: string, workspace: string, profile: strin
 }
 
 export function spawnSeededBench(entry: string, directory: string) {
-  return spawn(process.execPath, ["--import", "tsx", entry, ...process.argv.slice(2), "--seeded-workspace", directory], {
+  return spawn(process.execPath, [...workerExecArgv(), entry, ...process.argv.slice(2), "--seeded-workspace", directory], {
     stdio: "inherit", env: benchServeEnvironment(directory, true),
   });
 }
