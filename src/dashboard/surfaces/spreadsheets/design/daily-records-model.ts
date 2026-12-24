@@ -8,6 +8,13 @@ import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
 
+function useServedRecords(storeOwner: object, search: string | undefined, value: DailyRecordsWire | undefined) {
+  const served = useRef<{ storeOwner: object; shownSearch: string | undefined; metadata: DailyRecordsWire }>(undefined);
+  if (served.current?.storeOwner !== storeOwner) served.current = undefined;
+  if (value) served.current = { storeOwner, shownSearch: search, metadata: value };
+  return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
@@ -15,8 +22,6 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField } = useRecordsQuery(client);
   const parsed = DailyRecordsQuerySchema.safeParse(query);
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const catalog = useRef<{ storeOwner: unknown; search: string | undefined; value: DailyRecordsWire } | undefined>(undefined);
-  if (catalog.current?.storeOwner !== owner) catalog.current = undefined;
   const valid = parsed.success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
@@ -26,9 +31,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     return store.subscribe(listener);
   }, [saveDefault, store]);
   const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
-  if (snapshot.value) catalog.current = { storeOwner: owner, search: query.search, value: snapshot.value };
-  const metadata = catalog.current?.value;
-  const shownSearch = catalog.current?.search;
+  const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
   const searching = shownSearch !== query.search;
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),

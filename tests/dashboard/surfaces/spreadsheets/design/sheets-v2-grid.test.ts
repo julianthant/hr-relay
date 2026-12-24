@@ -170,7 +170,7 @@ it.each([[true, 'Saving'], [false, '0 of 1']] as const)('shows the save in place
   const root = createRoot(host);
   try {
     await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
-      fields: [{ key: 'eid', label: 'Employee ID' }], mapping: { eid: null }, onMap: vi.fn(), saving, dataset: { headers: ['Name'], rows: [] },
+      fields: [{ key: 'eid', label: 'Employee ID' }], mapping: { eid: null }, onMap: vi.fn(), draft: saving ? { saving: {} } : {}, dataset: { headers: ['Name'], rows: [] },
     }))));
     expect(host.querySelector('aside[aria-label="Columns"] h3')?.nextElementSibling?.textContent).toBe(shown);
   } finally {

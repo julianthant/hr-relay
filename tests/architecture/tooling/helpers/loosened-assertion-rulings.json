@@ -66,24 +66,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
   },
   {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "returns from Logs to the same Records filters with a fresh first page",
-    "line": "expect(view()?.spreadsheetsView).toBe(\"records\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "keeps default Records dates after opening from %s and visiting Logs",
-    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"references\"));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "keeps default Records dates after opening from %s and visiting Logs",
-    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"records\"));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
     "path": "tests/dashboard/surfaces/shell/assistant-panel-model.integration.test.ts",
     "title": "blocks every setup attachment before panel registration and both local file ports",
     "line": "expect(await model.attachFile(new File(['fixture'], 'fixture.txt'))).toBeNull();",

@@ -28,13 +28,13 @@ export function registerDailyRecordsReadRoute(app: DashboardApp, records: Pick<D
     return answer(addressedQuery.parse({ ...raw, ...(offset === undefined ? {} : { offset }) }), c.req.raw.signal);
   });
   app.post("/api/v1/records/daily/search", operatorMutationIngressGuard, async c => {
-    const refuse = () => c.json(wireError("SCHEMA_INVALID", searchRefusal, false), 400);
+    const refusal = wireError("SCHEMA_INVALID", searchRefusal, false);
     const bytes = await readBoundedUpload(c.req.raw.body, 4 * 1024);
-    if (bytes === undefined) return refuse();
+    if (bytes === undefined) return c.json(refusal, 400);
     let body: unknown;
     try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
-    catch { return refuse(); }
+    catch { return c.json(wireError("SCHEMA_INVALID", searchRefusal, false), 400); }
     const query = DailyRecordsQuerySchema.safeParse(body);
-    return query.success ? answer(query.data, c.req.raw.signal) : refuse();
+    return query.success ? answer(query.data, c.req.raw.signal) : c.json(refusal, 400);
   });
 }
