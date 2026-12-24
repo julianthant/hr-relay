@@ -26,7 +26,7 @@ function titleOf(node: ts.Node): ts.Expression | undefined {
   if (ts.isJsxSelfClosingElement(node) && node.tagName.getText() === "Notice") {
     const title = node.attributes.properties.find(entry => ts.isJsxAttribute(entry) && entry.name.getText() === "title");
     const value = title !== undefined && ts.isJsxAttribute(title) ? title.initializer : undefined;
-    return value !== undefined && ts.isJsxExpression(value) ? value.expression : value as ts.StringLiteral | undefined;
+    return value !== undefined && ts.isJsxExpression(value) ? value.expression : value;
   }
   if (!ts.isCallExpression(node)) return undefined;
   const called = ts.isPropertyAccessExpression(node.expression) ? node.expression.name.text : node.expression.getText();

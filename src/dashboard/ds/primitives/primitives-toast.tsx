@@ -94,7 +94,7 @@ function ToastViewport() {
         onClick={() => close(item.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === "Escape" || event.key === " ") close(item.id); }}
         className={cn(inert && "pointer-events-none")}>
         <BaseToastContent><BaseToastIcon type={item.type} />
-          <ToastSentence title={String(item.title)} name={item.data?.name} />
+          <ToastSentence title={typeof item.title === "string" ? item.title : ""} name={item.data?.name} />
         </BaseToastContent>
       </BaseToast>;
     })}
