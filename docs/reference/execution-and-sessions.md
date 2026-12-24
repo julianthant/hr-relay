@@ -489,12 +489,16 @@ Unproved closure ends the worker span as failed. The worker CLI
 prints the closure classification and exits nonzero.
 
 `src/backend/app/composition/worker-compose.ts` stops maintenance and resource owners.
-`src/backend/app/composition/worker-closure.ts` closes the database before releasing runtime custody.
+`src/backend/app/composition/worker-closure.ts` stops new evidence writes and waits for pending
+files and diagnostic stages before closing the database and releasing runtime custody.
 Database closure failure retains custody. Aggregated cleanup preserves the runtime error.
 
 `src/backend/app/composition/dashboard/shutdown-custody.ts` owns shutdown ordering. The dashboard
 composition drains the supervisor with `pool.stopAll("shutdown")` and requires a stopped pool. The supervisor uses the ordinary graceful stop and
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
+After workers and commands stop, the dashboard closes evidence writes for the profile and waits
+for them before checking file custody. These waits share the existing shutdown limits.
+A second hard link still blocks the custody check.
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
@@ -506,10 +510,27 @@ The dashboard and each worker keep running when the reader of their standard out
 Two errors are ignored: the closed-pipe error (`EPIPE`), and `EIO` on an output that is a terminal. Any
 other output error ends the process as an uncaught exception. Debug events still reach the debug log.
 Closing the terminal window sends `SIGHUP`, which stops Relay as Ctrl+C does.
-A second signal does not shorten the stop.
+A second signal does not restart the deadline. The backend uses the worker stop, exit settlement
+and backup wait intervals to set its limit. The installed dashboard starts its backup in a separate
+process. That backup runs outside the stop deadline and keeps its pending record until it finishes.
+The launcher allows one more worker exit observation interval for the backend to exit. A stop queued
+during startup gets its full limit when the launcher delivers it to the ready backend.
+At the limit each process ends only its own remaining children and reports failure. In an installed
+workspace the backend records a stop as soon as it begins. Both the backend and the launchers
+skip the notice during a layout migration or while `state.db` sits directly in the state root.
+The backend clears its own notice when the stop finishes, even if it refused a clean close. The command-line
+launchers also record the notice before forcing a live backend to exit. The next start reports
+“The last stop did not finish.” The Mac app can miss this notice if synchronous work prevents the
+backend from reading the stop request before the app ends it. An unclear save stays with normal
+startup recovery. Closing a terminal also runs cleanup for copy sign-in and the seeded dashboard,
+which keeps no stop notice.
 On macOS and Linux, neither signal ends a browser that Relay opened for a workflow or a command.
 Relay closes each browser during its own stop.
-A browser also ends when the backend ends.
+If the desktop quit deadline expires, Electron pauses the backend group before the parents
+can reap their browsers. It checks the detached group leader, parent, start time and command twice.
+The launch argument binds the parent's process identity to the exact browser profile directory.
+Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
+for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
 Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
@@ -559,8 +580,8 @@ updates while run, worker, browser, write, Duo, control or artifact owners remai
 installation primitive holds admission before awaiting an injected host and retains the hold on
 failure. There is no production idle/quit installer dispatch or native installer integration.
 
-`src/backend/storage/admission/process-identity.ts` owns OS process-birth checks: a platform start
-token per pid, so a reused pid with a different start token is a different process. No current
+`src/backend/storage/admission/process-identity.ts` checks process identity for desktop shutdown and runtime admission. A platform start
+token distinguishes processes that use the same ID. No current
 process writes records to the fixed lock root; any file there is an old build's and refuses startup
 and stopped maintenance with `RUNTIME_OLD_BUILD_ARTIFACTS`.
 
@@ -826,7 +847,7 @@ do not authorize effects. One row remains excluded through native closure, the a
 settlement. Only the scoped remover can delete that profile, and it expires when the effect returns.
 Unknown files, ownership changes, unsafe paths and unproved closure hold the operation.
 
-`runtime/browser/native-browser.ts` owns Playwright launch and page/context closure. Probes run
+`runtime/browser/native-browser.ts` owns Chromium launch arguments, Playwright launch and page/context closure. Probes run
 asynchronously under the registry owner. Read-only stopped inventory without a preparing receipt
 must prove an empty browser census; a nonempty census requires recorded native preparation.
 Unsupported credential envelopes refuse before preparation publishes its receipt. The stopped control converter records

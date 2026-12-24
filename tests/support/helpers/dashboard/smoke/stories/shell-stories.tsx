@@ -1,3 +1,4 @@
+import { CalendarDays, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
@@ -39,8 +40,8 @@ const STARTUP = {
 
 type Banner = "unreachable" | "quitting" | "no-worker";
 const BANNER = {
-  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Can.t reach Relay/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Can't reach Relay" description="Reconnecting…" /></StoryFrame> },
+  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Could not reach Relay/',
+    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay" description="Reconnecting…" /></StoryFrame> },
   quitting: { title: "Relay will quit once runs pause", ready: 'text=/Relay quits after runs pause/',
     render: () => <StoryFrame><LateNotice sticky tone="info" title="Relay quits after runs pause" /></StoryFrame> },
   "no-worker": { title: "Queued runs and no worker to take them", ready: 'text=/Person Lookup has no worker/',
@@ -51,21 +52,22 @@ type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | 
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
-const emptyPanel = (title: string, description: string) => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState title={title} description={description} /></PanelBody></Panel>;
+const emptyPanel = (icon: ReactNode, title: string, description: string) => <Panel className="min-h-0">
+  <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} description={description} /></PanelBody></Panel>;
 const QUEUE_SLOT = {
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
-    <FailureNotice sentence="Couldn't load the queue." action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Couldn\'t load the queue."' }),
+    <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Could not load the queue"' }),
   "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
     <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
-  "invalid-date": slot("A date that is not a date", () => emptyPanel("Choose a valid date", "Enter a date as month, day and year.")),
-  "no-workflows": slot("A server with no workflows", () => emptyPanel("No workflows available", "Check Settings.")),
-  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel("Workflow unavailable", "Workflow person-lookup is not served by this build.")),
+  "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date", "Enter a date as month, day and year.")),
+  "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available", "Check Settings.")),
+  "workflow-unavailable": slot("A workflow this build does not serve", () => emptyPanel(<TriangleAlert aria-hidden />, "Workflow unavailable", "Workflow person-lookup is not served by this build.")),
 } satisfies Record<QueueSlot, Story>;
 
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";
 const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({ title, ready: '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail ui-theme-scope" {...(collapsed ? { "data-collapsed": true } : {})}><div className="workspace-rail-body">
+  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}><div className="workspace-rail-body">
     <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} collapsed={collapsed} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
 const RAIL = {
   expanded: rail("The sidebar open, no run going", SHELL_STORY_COUNTS_IDLE, false),

@@ -137,7 +137,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
 });
 
 describe("Separations and Work-Study entries", () => {
-  const parsedRows = () => [...document.querySelectorAll('[aria-label="Parsed input"] .font-mono')];
+  const parsedRows = () => [...document.querySelectorAll('[aria-label="Parsed input"] .ds-nums')];
 
   it("marks only the invalid Work-Study entry and clears the editor error on removal", async () => {
     const dialog = await open("work-study");
@@ -173,12 +173,15 @@ describe("Separations and Work-Study entries", () => {
     assert.deepEqual(rows.map(row => (row.textContent ?? "").includes("Not valid")), [false, true, false], "the refused row says so in words, not colour alone");
   });
 
-  it("puts an invalid Work-Study effective date on the date field", async () => {
+  it.each(["13/45/2026", "08/03/0020"])("puts the invalid Work-Study effective date %s on the date field", async (typed) => {
     const dialog = await open("work-study");
     await dialog.type("10812345");
     const date = document.body.querySelector<HTMLInputElement>('input[aria-label="Effective date"]');
     assert.ok(date);
-    await act(async () => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, "13/45/2026"); date.dispatchEvent(new Event("input", { bubbles: true })); });
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(date, typed);
+      date.dispatchEvent(new Event("input", { bubbles: true }));
+    });
     const alert = [...document.querySelectorAll('[role="alert"]')].find(node => node.closest(".ds-run-row")?.contains(date));
     assert.ok(alert, "the date row holds the error");
     assert.equal(alert.textContent, "Choose a valid effective date.");
@@ -186,6 +189,7 @@ describe("Separations and Work-Study entries", () => {
     assert.equal(date.getAttribute("aria-invalid"), "true");
     assert.doesNotMatch(dialog.text(), /Fix the refused entry first/u);
     assert.deepEqual(parsedRows().map(row => row.classList.contains("text-ui-danger")), [false]);
+    assert.equal(dialog.disabled("Next"), true);
   });
 
   it("shows an invalid Work-Study date on its field before any ID is typed", async () => {

@@ -4,6 +4,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { X } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
+import { focusOpened } from "../../lib/opened-focus.js";
 import { dsElev, dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
 import { Button, IconButton } from "./primitives-core.js";
 import { protectNestedPopupEscape, useEntered, useRegisterModal } from "./overlay-model.js";
@@ -106,7 +107,7 @@ function DialogSurface({
             )}
           </div>
           <DialogPrimitive.Close asChild>
-            <IconButton label="Close" size="md" variant="ghost" className="ds-dialog-close" icon={<X aria-hidden className={dsIcon.lg} />} />
+            <IconButton label="Close" title="" size="md" variant="ghost" className="ds-dialog-close" icon={<X aria-hidden className={dsIcon.lg} />} />
           </DialogPrimitive.Close>
         </header>
         {children}
@@ -142,7 +143,7 @@ export function DialogFooter({ meta, className, children }: { meta?: ReactNode; 
 
 function focusCancel(event: Event): void {
   event.preventDefault();
-  (event.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-confirm-cancel]")?.focus();
+  focusOpened((event.currentTarget as HTMLElement).querySelector<HTMLElement>("[data-confirm-cancel]"));
 }
 
 export function ConfirmDialog({

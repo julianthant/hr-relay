@@ -23,7 +23,7 @@ import { availableSections, runWorkflowAvailable } from "./availability.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
 import { failureDetailWire } from "./failure-evidence.js";
 import { failureDisplayFacts } from "./failure-progress.js";
-import { earlierSaveContext, earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
+import { earlierSaveBlocksRetry, earlierSaveContext, earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -86,7 +86,7 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
   if (failure.failureId !== failureId) throw new Error(`TRUST_EVIDENCE_IDENTITY_MISMATCH: failure ${failureId}`);
   const { records, event, native } = failureEvents(deps, authority, failure, runId);
   const recovery = failureRecovery(deps, authority, failure);
-  const earlierSave = earlierSaveOf(deps, failure);
+  const earlierSave = earlierSaveOf(deps.canonical, failure);
   const value = FailureDetailWireSchema.parse(readStoredFailureEvidence(FailureDetailWireSchema.parse({ ...native,
     ...recovery, ...failureDetailWire(
       runId,
@@ -94,7 +94,7 @@ function failureSection(deps: RunDetailQueryDeps, runId: string, authority: RunR
       trust,
       { protectedInput: retainedRunProtectedBindings(authority).length > 0, captures: deps.captures },
     ), display: failureDisplayFacts(deps, authority, failure, event === undefined ? records : records.filter(record => record.cursor < event.cursor)),
-    retry: "recovery" in recovery || earlierSave?.state === "ended" ? undefined : failureRetry(deps, authority, failure),
+    retry: "recovery" in recovery || earlierSaveBlocksRetry(earlierSave) ? undefined : failureRetry(deps, authority, failure),
   }), readStoredRunWorkflow(deps, authority)));
   return RunDetailSectionResponseSchema.parse({
     section: "failure",
@@ -159,8 +159,8 @@ export function failureRecovery(deps: RunDetailQueryDeps, run: RunRecord, failur
     request } };
 }
 
-export function correctionStartRequest(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, descriptor: AnyWorkflowDescriptor, run: RunRecord,
-  correction: Readonly<{ failureCorrection: { failureId: string; inputField: string } }> | Readonly<{ gateCorrection: { gateId: string; inputField: string } }>): StartPlanRequest | undefined {
+function correctionStartRequest(canonical: NonNullable<RunDetailQueryDeps["canonical"]>, descriptor: AnyWorkflowDescriptor, run: RunRecord,
+  correction: Readonly<{ failureCorrection: { failureId: string; inputField: string } }>): StartPlanRequest | undefined {
   const source = { runId: run.envelope.runId, expectedVersion: run.version, intent: "rerun" as const,
     selectedStepKeys: descriptor.timeline.filter(step => !run.envelope.stepOmissions?.some(omission => omission.step === step.key)).map(step => step.key),
     ...correction };

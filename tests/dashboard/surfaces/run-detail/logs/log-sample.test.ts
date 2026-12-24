@@ -11,7 +11,6 @@ import { useNotificationAlert,useNotificationRailModel } from '../../../../../sr
 import type { NotificationItem } from '../../../../../src/dashboard/surfaces/notifications/notifications-view-model.js';
 import { NEUTRAL_PERSON_PREFERENCES } from '../../../../../src/models/config/person-preferences.js';
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
-import { LogPreview } from '../../../../support/fixtures/dashboard/log-preview/log-preview.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
 import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -106,19 +105,6 @@ describe('compact run headers', () => {
         host.remove();
       }
     });
-  it('does not attach queue facts to an unrelated standalone log scenario', () => {
-    const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
-    const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    const locationBefore = window.location.href;
-    try {
-      window.history.replaceState(null, '', '/?logPreview=separation');
-      const unrelated = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogPreview, { selection: { row, workflowLabel: 'Person lookup' } })));
-      assert.doesNotMatch(unrelated, /aria-label="Run context"/);
-      window.history.replaceState(null, '', '/?logPreview=selected');
-      const selected = renderToStaticMarkup(createElement(TooltipProvider, null, createElement(LogPreview, { selection: { row, workflowLabel: 'Person lookup' } })));
-      assert.doesNotMatch(selected, /aria-label="Run context"/); assert.match(selected, /aria-label="Selected run logs"/);
-    } finally { window.history.replaceState(null, '', locationBefore); }
-  });
   it('keeps selected served logs on the served reader when a preview is requested', () => {
     useRunWiring.mockReturnValue({ state: 'failed', error: 'served logs unavailable' });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
@@ -127,7 +113,7 @@ describe('compact run headers', () => {
     try {
       window.history.replaceState(null, '', '/?logPreview=selected');
       const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-      assert.match(markup, /Couldn&#x27;t load logs\./);
+      assert.match(markup, />Could not load logs</);
       assert.doesNotMatch(markup, /served logs unavailable/);
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
@@ -138,7 +124,7 @@ describe('compact run headers', () => {
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.match(markup, /These logs don&#x27;t match this run\./);
-    assert.doesNotMatch(markup, /Couldn&#x27;t load logs/);
+    assert.doesNotMatch(markup, /Could not load logs/);
     assert.doesNotMatch(markup, /Retry/);
   });
   it('leaves a retryable streamed read to the server', () => {
@@ -146,7 +132,7 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-    assert.match(markup, /Couldn&#x27;t load logs\./);
+    assert.match(markup, />Could not load logs</);
     assert.doesNotMatch(markup, /Retry/);
   });
 
@@ -204,28 +190,9 @@ describe('compact run headers', () => {
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onOpenLinked })));
       const back = host.querySelector<HTMLButtonElement>('header button[aria-label="Back to Spring onboarding"]'); assert.ok(back);
+      assert.equal(back.hasAttribute('title'), false);
       act(() => back.click());
       assert.deepEqual(onOpenLinked.mock.calls.map(call => call[0].runId), [parent.runId]);
-    } finally { act(() => root.unmount()); host.remove(); }
-  });
-
-  it.each([true, false])('renders one root batch Retry in the header and uses its separate callback (%s)', available => {
-    const run: MockRun = { id: 'batch-header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
-    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), status: 'failed', parent: null,
-      session: { state: 'present', itemScope: 'session', sessionId: '00000000-0000-4000-8000-000000000902', origin: { kind: 'start-plan', startPlanId: '00000000-0000-4000-8000-000000000903', actorId: 'local-operator' },
-        presentation: { layout: 'batch', groupInQueue: true, version: 1, startedAt: '2026-08-03T16:10:00.000Z' } },
-      actions: [{ key: 'retry-batch-member', label: 'Retry', kind: 'command', command: 'retry', expectedVersion: 1, intent: 'neutral', icon: 'retry', placement: ['banner'] }] });
-    const onAction = vi.fn(), onBatchMemberRetry = vi.fn();
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed batch person' }, availableSections: ['logs'] },
-      logs: {}, unavailableEvidence: [] }, ...(available ? { onBatchMemberRetry } : {}) });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
-    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    try {
-      act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
-      const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
-      assert.ok(buttons[0].closest('header'));
-      assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
-      assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
@@ -320,7 +287,8 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Dry run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const listeners = new Set<(arrival: Arrival) => void>();
-    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '', control: async () => true, canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
+    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '',
+      canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
       onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
     const emissions: string[] = [];
     const session: { setOpen: (open: boolean) => void } = { setOpen: () => undefined };

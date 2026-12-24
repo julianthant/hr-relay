@@ -8,11 +8,9 @@ import { scriptedEnvelope, type AssistantReplyPartInput as AssistantReplyPart, t
 export const ASSISTANT_STORY_PROMPT = "Look up Avery Sample in Person Lookup.";
 
 export type AssistantReplyScript = "answer" | "answer-long" | "proposal" | "proposal-many" | "answered-yes" | "spreadsheet-edit" | "settings-edit" | "undo-edit" | "full-access-dry-run" | "never" | "lost" | { readonly refused: AssistantFailureCode };
-export type AssistantStageScript = "staged" | "lost" | { readonly refused: AssistantFailureCode };
 
 export interface AssistantStoryClientOptions {
   readonly reply?: AssistantReplyScript;
-  readonly stage?: AssistantStageScript;
 }
 
 const ID = "00000000-0000-4000-8000-0000000000c1";
@@ -33,7 +31,7 @@ const person = (name: string, employeeId: string): AssistantInline[] => [value(n
 const ANSWERED_YES: AssistantReplyPart[] = [
   { kind: "answered", at: "2026-11-26T09:31:00.000Z", attribution: { kind: "assistant", requestedBy: "local-operator",
     profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } } },
-  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Running" }];
+  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Person Lookup" }];
 const edit = (label: string, previous: string, next: string): AssistantReplyPart => ({ kind: "text", editId: ID,
   runs: [plain(label), { kind: "value", previous, value: next }, plain(".")] });
 const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: AssistantFailureCode }>, readonly AssistantReplyPart[]>> = {
@@ -42,12 +40,12 @@ const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | 
   "undo-edit": [edit("Changed Separations tracker, worksheet 1, row 2, column 1 back: ", "04/24/2031", "04/23/2031")],
   answer: ANSWER, "answer-long": LONG, proposal: proposal([person("Sample, Avery", "10101010")]),
   "proposal-many": proposal([person("Sample, Avery", "10101010"), person("Vega, Morgan", "20202020"), person("Rivera, Alex", "30303030")]), "answered-yes": ANSWERED_YES,
-  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Separations dry run", meta: "queued" }],
+  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Rivera, Alex", meta: "Separations" }],
 };
 const never = <Value,>(): Promise<Value> => new Promise<Value>(() => undefined);
 
 export function assistantStoryClient(options: AssistantStoryClientOptions = {}): AssistantQueries {
-  const { reply = "answer", stage = "staged" } = options;
+  const { reply = "answer" } = options;
   const respond = async (): Promise<ScriptedReply> => {
     if (reply === "never") return never();
     if (reply === "lost") throw new TypeError("Failed to fetch");
@@ -58,8 +56,6 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
     assistantRespond: async input => scriptedEnvelope(input, reply === "full-access-dry-run" && input.approvalMode !== "full-access"
       ? { state: "no-reply", reason: "ASSISTANT_PROPOSAL_REFUSED" } : await respond()),
     assistantStageAttachment: async (_chat, file): Promise<AssistantStageResult> => {
-      if (stage === "lost") throw new TypeError("Failed to fetch");
-      if (typeof stage === "object") return { state: "refused", code: stage.refused };
       return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf", name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
     },
   };

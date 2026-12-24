@@ -4,6 +4,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createRowStore } from '../../../../src/dashboard/client/index.js';
 import { createChatReads, createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
 import type { AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { AssistantSessionViewSchema } from '../../../../src/models/dashboard/assistant.js';
+import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
 
 const chatId = randomUUID();
 const firstServer = randomUUID();
@@ -23,8 +25,13 @@ function world() {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     } });
+  const publish = (next: Partial<AssistantState>) => {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  };
   return {
     read,
+    publish,
     open: (open: boolean) => { stop = start(open, rows); },
     follow: (open: boolean) => { stop = createListReads({ read, timer: run => setTimeout(run, 2000) })(open, rows); },
     row: (change: number, id = chatId, serverId = firstServer) => {
@@ -32,10 +39,7 @@ function world() {
       const changed = [...chats].map(([key, at]) => ({ id: key, change: at }));
       rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: { serverId, change, chats: changed } } }]);
     },
-    queue: (turnQueue: AssistantState['turnQueue']) => {
-      state = { ...state, turnQueue };
-      for (const listener of listeners) listener();
-    },
+    queue: (turnQueue: AssistantState['turnQueue']) => { publish({ turnQueue }); },
   };
 }
 const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
@@ -83,6 +87,17 @@ it.each(['silent', 'lost'])('reads a waiting reply every 2 seconds on a %s strea
   await pass(4001);
   expect(chat.read).toHaveBeenCalledTimes(3);
   chat.queue(idle);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads a started run until its link is served, then keeps no timer', async () => {
+  const chat = world();
+  const runId = RunIdSchema.parse(randomUUID());
+  chat.open(false);
+  chat.publish({ messages: [{ id: 'reply', role: 'assistant', text: '', parts: [{ kind: 'session', runId, label: 'Sample, Avery', meta: 'Person Lookup' }] }] });
+  await pass(2000);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  chat.publish({ sessions: [AssistantSessionViewSchema.parse({ runId, label: 'Sample, Avery', workflow: 'Person Lookup', target: { kind: 'run', runId, day: '2026-01-05', section: 'logs' } })] });
   expect(vi.getTimerCount()).toBe(0);
 });
 

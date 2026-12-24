@@ -9,6 +9,7 @@ export const dsText = {
   section: "ds-text-section",
   display: "ds-text-display",
   pageTitle: "ds-text-page-title",
+  brand: "ds-text-brand",
   groupLabel: "ds-text-group-label",
   caps: "ds-text-group-label",
   nums: "ds-nums",
@@ -17,7 +18,7 @@ export const dsText = {
 
 export const dsSurface = {
   page: "bg-[var(--ds-surface-page)]",
-  bodyPage: "bg-[var(--ds-body-surface-page)]",
+  bodyPage: "bg-[var(--ds-surface-page)]",
   card: "bg-[var(--ds-surface-1)]",
   recess: "bg-[var(--ds-recess-bg)]",
   raised: "bg-[var(--ds-surface-3)]",

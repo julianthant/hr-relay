@@ -1,6 +1,7 @@
 import { projectDecision, type ServedOption } from "../../../../src/backend/runs/decisions/project-decision.js";
 import { RunDecisionWireSchema, type CandidateTableWire, type RunDecisionType } from "../../../../src/models/dashboard/run-decision.js";
 import type { LogDecision } from "../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
+import type { UcpathFoundPresentation } from "../../../../src/dashboard/surfaces/run-detail/logs/ucpath-found-model.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { RecordReviewProps, ReviewField, ReviewRecordView, ReviewSourcePage } from "../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { correctedOcrRecord, ocrReviewCards } from "../../../../src/dashboard/surfaces/run-detail/review/review-model.js";
@@ -33,7 +34,7 @@ export function exampleDecision(id: string): LogDecision {
 
 const LONG_PEOPLE: CandidateTableWire = {
   title: "Search results",
-  columns: [{ id: "name", label: "Name" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }, { id: "status", label: "HR status" }],
+  columns: [{ id: "name", label: "Name" }, { id: "status", label: "HR status" }, { id: "eid", label: "Employee ID" }, { id: "department", label: "Department" }],
   rows: ([["Morgan, Alex A.", "10000001", "Campus Dining Operations", "Active"], ["Hernandez, Christopher", "10000042", "Environmental Services", "Active"],
     ["Christopherson, Maximiliano", "10000077", "Telecommunications Administration", "On leave"]] as const).map(([name, eid, department, status]) => ({ id: eid, name, eid, cells: [
     { columnId: "name", value: name }, { columnId: "eid", value: eid }, { columnId: "department", value: department },
@@ -41,19 +42,43 @@ const LONG_PEOPLE: CandidateTableWire = {
   typed: { label: "Enter employee ID", placeholder: "8 digits", pattern: "^\\d{8}$" },
 };
 
-export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const LONG_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: LONG_PEOPLE } })], { title: "Which Alex Morgan is this run about?", context: "3 UCPath name matches" }));
 
-export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-person",
+export const ONE_PICK = decision("Which Alex Morgan is this run about?", "review", projectDecision("pick-row",
   [action("confirm", { input: { kind: "candidate", table: { ...LONG_PEOPLE, rows: LONG_PEOPLE.rows.slice(0, 1) } } })],
   { title: "Which Alex Morgan is this run about?", context: "1 UCPath name matches" }));
+
+const HIRE_MATCHES: CandidateTableWire = {
+  title: "UCPath matches",
+  columns: [{ id: "name", label: "Name" }, { id: "check", label: "UCPath check" }, { id: "eid", label: "Employee ID" }],
+  rows: LONG_PEOPLE.rows.map(({ id, name, eid }) => ({ id, name, eid, cells: [
+    { columnId: "name", value: name },
+    { columnId: "eid", value: `••••${id.slice(-4)}` },
+    { columnId: "check", value: "No Person Org record", tone: "attention" },
+  ] })),
+};
 
 export const HIRE_REVIEW_CONTEXT = "Legal: Alex Morgan · UCPath: 3 matches, 0 confirmed · Searched: name, DOB";
 export const HIRE_REVIEW = decision("Review before writing", "review", projectDecision("review-before-write", [
   { id: "existing-person", label: "Use existing employee", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "existing-person" },
-    input: { kind: "candidate", table: { ...LONG_PEOPLE, title: "UCPath matches", typed: undefined } } },
+    input: { kind: "candidate", table: HIRE_MATCHES } },
   { id: "new-hire", label: "File as a new hire", send: { via: "gate-arm", gateNodeId: "review-write", expectedVersion: 3, arm: "new-hire" } },
 ], { context: HIRE_REVIEW_CONTEXT }));
+
+type FoundPresentation = Extract<UcpathFoundPresentation, { state: "found" }>;
+type FoundRow = FoundPresentation["rows"][number];
+const foundRow = (transactionNumber: string, person: string, employeeId: string, state: Pick<FoundRow, "match" | "detailVerified">): FoundRow => ({
+  transactionNumber, person, employeeId, ...state,
+  transactionType: state.match === "different" ? "Data Change" : "Termination", effectiveDate: "12/31/2026", submittedAt: "12/21/2026 09:31",
+});
+export const FOUND_TRANSACTIONS: FoundPresentation = { state: "found", complete: true, authoritative: true, rows: [
+  foundRow("T009000001", "Morgan, Alex A.", "10000001", { match: "exact", detailVerified: true }),
+  foundRow("T009000002", "Hernandez, Christopher", "10000042", { match: "ambiguous", detailVerified: true }),
+  foundRow("T009000003", "Christopherson, Maximiliano", "10000077", { match: "different", detailVerified: true }),
+  foundRow("T009000004", "Morgan, Alex A.", "10000001", { match: "ambiguous", detailVerified: false }),
+  foundRow("T009000005", "Morgan, Alexandria", "10000002", { match: "different", detailVerified: true }),
+] };
 
 type Comparison = NonNullable<LogDecision["comparison"]>;
 const comparing = (comparison: Comparison): LogDecision => ({ ...exampleDecision("review-identity"), screenshots: undefined, comparison });
@@ -69,7 +94,6 @@ export const COMPARISONS = { "long-values": comparing(LONG_COMPARISON), "one-row
 
 export const RUN_DECISIONS: Readonly<Record<RunDecisionType, LogDecision>> = {
   "identity-mismatch": exampleDecision("review-identity"),
-  "pick-person": exampleDecision("review-candidates"),
   "pick-row": decision("Pick a row", "review", projectDecision("pick-row", [action("confirm", { input: { kind: "candidate", table: PEOPLE } })],
     { context: "Two rows match Alex Morgan in the work-study sheet." })),
   "review-before-write": decision("Review before writing", "review", projectDecision("review-before-write", [
@@ -128,6 +152,7 @@ const FIELDS: readonly ReviewField[] = [
   { key: "contactName", label: "Contact name", value: "Example, Robin", section: "Emergency Information" },
   { key: "relationship", label: "Relationship", value: "Parent", kind: "relationship", section: "Emergency Information" },
 ];
+const UNREAD_FIELDS = FIELDS.map(field => field.key === "relationship" ? { ...field, value: "", problem: "Needs review" } : field);
 const PAGE: ReviewSourcePage = { page: 1, imageUrl: captureImage(612, 792, "Scanned form, page 1"), label: "Page 1" };
 
 function reviewCard(name: string, record: Partial<ReviewRecordView>, disposition?: { label: string; tone: "success" | "neutral" }) {
@@ -158,7 +183,13 @@ export const REVIEW_CARDS = {
   "address-repair": [reviewAddressCard("explicit", "repair")],
   ready: [reviewCard("Example, Avery", {})],
   unconfirmed: [reviewCard("Example, Avery", { unconfirmed: "Several UCPath matches", blockers: ["Several UCPath matches"] })],
-  "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: FIELDS.map(field => field.key === "relationship" ? { ...field, value: "" } : field) })],
+  "needs-review": [reviewCard("Example, Avery", { blockers: ["Relationship needs review"], fields: UNREAD_FIELDS })],
+  several: [
+    reviewCard("Example, Avery", {}),
+    reviewCard("Sample, Jordan", { blockers: ["Relationship needs review"], fields: UNREAD_FIELDS }),
+    reviewCard("Montgomery-Rivera Example, Alexandria Guadalupe", { selected: false }),
+  ],
+  "no-page": [{ ...reviewCard("Example, Avery", {}), pages: [] }],
   approved: [reviewCard("Example, Avery", {}, { label: "Approved", tone: "success" })],
   empty: [],
 } satisfies Record<string, RecordReviewProps["cards"]>;

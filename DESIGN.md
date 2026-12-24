@@ -4,16 +4,16 @@ name: Relay dashboard
 description: Design system of the Relay operator dashboard (src/dashboard). Light theme values; the Themes table holds dark.
 colors:
   primary: "#1b1b1b"
-  ui-canvas: "#f9f9f9"
-  ui-panel: "#fdfdfd"
-  ui-table: "#f6f6f6"
-  ui-field: "#ffffff"
-  ui-hover: "#efefef"
-  ui-stroke: "#e6e6e6"
-  ui-stroke-control: "#8a8a8a"
+  ui-canvas: "#f5f5f7"
+  ui-panel: "#ffffff"
+  ui-raised: "#ffffff"
+  ui-fill: "#efeff2"
+  ui-selected: "#e6e6ea"
+  ui-stroke: "#e1e1e5"
+  ui-stroke-control: "#86868c"
   ui-primary: "#1b1b1b"
-  ui-secondary: "#555555"
-  ui-muted: "#666666"
+  ui-secondary: "#4d4d52"
+  ui-muted: "#66666b"
   ui-info: "#245d9e"
   ui-positive: "#16764a"
   ui-warning: "#865609"
@@ -61,8 +61,6 @@ typography:
     fontSize: 11px
     lineHeight: 16px
     fontWeight: 500
-  data:
-    fontFamily: SFMono-Regular, Consolas, "Liberation Mono", monospace
 rounded:
   xs: 3px
   sm: 4px
@@ -100,18 +98,21 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 
 ## Colors
 
-- The palette is the fourteen `--ui-*` values in `ds/theme/dashboard-theme.css`. They are also
-  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`).
-- Every `--ds-*` colour in `ds/theme/tokens.css` resolves to that palette. Use the named classes in
-  `ds/theme/tokens.ts`: `dsSurface` (`page`, `bodyPage`, `card`, `recess`, `raised`, `overlay`,
-  `scrim`, `selected`), `dsFg` (`base`, `secondary`, `muted`, `faint`, `inverse`, `link`, `danger`)
-  and `dsBorder` (`subtle`, `base`, `strong`, `loud`).
-- `--ds-accent` is `ui-info`, the one blue: links, the focus ring, Fill values, the selected mark.
-- Status colours come from the `--ds-status-*`, `--ds-info-*`, `--ds-success-*` and `--ds-danger*`
-  groups, which resolve to `ui-warning`, `ui-danger`, `ui-positive` and `ui-info`, so a run's state
-  is one colour on every screen (`ds/theme/DASHBOARD-THEME.md`).
-- `--ds-fg-faint` equals `--ds-fg-muted`; no informative text is paler than `ui-muted`.
-- A dialog's confirm that is off is flat grey (`--ds-button-off-bg`), not a faded accent.
+- The palette is the `--ui-*` values in `ds/theme/dashboard-theme.css`, once per theme. They are also
+  Tailwind utilities (`bg-ui-panel`, `text-ui-secondary`, `border-ui-stroke`). The other theme files
+  hold no colour of their own beyond the two sheet inks in `ds/theme/tokens.css`.
+- There are five surfaces. The page is `ui-canvas`; a panel, card or list is `ui-panel`; a dialog,
+  menu, popover, hover label or toast is `ui-raised`; a field, soft button, well or hovered
+  row is `ui-fill`; the chosen row or segment, and a hovered filled control, is `ui-selected`.
+- A table and its head have no surface of their own. They stand on the page, panel or card that holds them.
+- There are two lines: `ui-stroke` for every hairline and `ui-stroke-control` for the edge of a field.
+- `ui-info` is the one blue: the main button, a switch that is on, links, focus and Fill values.
+- A tag or status mark is its hue on a light tint of that hue, never a solid fill, so a run's state
+  is one colour on every screen.
+- No text is paler than `ui-muted`.
+- A main button that is off is flat grey (`--ds-button-off-bg`), not a faded blue.
+- Do not mix, fade or tint a colour in a surface. The `--ds-*` names in `ds/theme/tokens.css` and the classes
+  `dsSurface`, `dsFg` and `dsBorder` in `ds/theme/tokens.ts` resolve to the palette.
 
 ## Themes
 
@@ -119,24 +120,25 @@ development checkout, run `npm run web` and open `/kit.html` at the Vite address
 writes it from the signed-in person's saved preference. Light is the root default (`:root` in `ds/theme/dashboard-theme.css`). A theme change
 is a cut: `data-demo-theme-switching` zeroes every duration for the swap (`ds/theme/tokens.css`).
 
-| Token | Role | Light | Dark |
+| Token | Use it for | Light | Dark |
 | --- | --- | --- | --- |
-| `ui-canvas` | App background | `#f9f9f9` | `#0f0f11` |
-| `ui-panel` | Panels and cards | `#fdfdfd` | `#18181b` |
-| `ui-table` | Opaque table and row fill | `#f6f6f6` | `#1f1f23` |
-| `ui-field` | Input and overlay fill | `#ffffff` | `#1f1f23` |
-| `ui-hover` | Hover fill | `#efefef` | `#222226` |
-| `ui-stroke` | General borders | `#e6e6e6` | `#26262a` |
-| `ui-stroke-control` | Stronger control border | `#8a8a8a` | `#6e6e76` |
+| `ui-canvas` | The page behind everything | `#f5f5f7` | `#0f0f11` |
+| `ui-panel` | Panels, cards and lists | `#ffffff` | `#18181b` |
+| `ui-raised` | Dialogs, menus, popovers, hover labels and toasts | `#ffffff` | `#212125` |
+| `ui-fill` | Fields, soft buttons, wells and row hover | `#efeff2` | `#212125` |
+| `ui-selected` | The chosen row or segment, and hover on a filled control | `#e6e6ea` | `#2a2a2f` |
+| `ui-stroke` | Every hairline | `#e1e1e5` | `#2a2a2f` |
+| `ui-stroke-control` | The edge of a field and a switch that is off | `#86868c` | `#74747d` |
 | `ui-primary` | Main text | `#1b1b1b` | `#e3e4e6` |
-| `ui-secondary` | Supporting text | `#555555` | `#9d9ea2` |
-| `ui-muted` | Labels, times, metadata, placeholders | `#666666` | `#95959b` |
-| `ui-info` | Accent, links, Fill values | `#245d9e` | `#9dc4ff` |
-| `ui-positive` | Positive results | `#16764a` | `#63d9a2` |
+| `ui-secondary` | Supporting text | `#4d4d52` | `#bcbcc2` |
+| `ui-muted` | Labels, times, metadata and placeholders | `#66666b` | `#9c9ca3` |
+| `ui-info` | Buttons, links, focus and switches that are on | `#245d9e` | `#9dc4ff` |
+| `ui-positive` | Done | `#16764a` | `#63d9a2` |
 | `ui-warning` | Warnings and waits | `#865609` | `#f0bd61` |
 | `ui-danger` | Errors | `#ab3232` | `#f18d8d` |
 
-Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/tokens.css`).
+Inside a dark dialog or menu the same names move one step up, so a field stays visible on it
+(`ds/theme/DASHBOARD-THEME.md`).
 
 ## Typography
 
@@ -148,13 +150,17 @@ Dialog cards use `--ds-dialog-bg`: `#ffffff` light, `#202022` dark (`ds/theme/to
 - `dsText.groupLabel` is the sentence-case group and column label: 11px, medium, muted, no tracking
   and no uppercase. `dsText.caps` is its alias.
 - `dsText.pageTitle` is every page title: the 20px display size at regular weight.
-- `dsText.nums` sets tabular figures in the data face. `dsText.flush` collapses the line box of a
+- `dsText.brand` is the word Relay in the sidebar header, the loader and the setup title: the title face `--ds-font-title`,
+  Instrument Sans SemiBold (SIL OFL 1.1) cut to the letters of that word in `ds/theme/relay-title.woff2`. Its licence
+  ships as `public/licenses/instrument-sans.txt`. Page and panel titles keep the platform face.
+- `dsText.nums` sets tabular figures and nothing else. `dsText.flush` collapses the line box of a
   one-line label beside an icon or taller control; compose it after the size class.
 - Weights are 400, 500 and 600 only; px sizes are 10, 11, 12, 13, 14, 16, 20 and 27 only
   (`tests/architecture/dashboard/helpers/design-rules.ts`).
-- `font-ui` is the platform UI sans; `font-data` is the fixed-width face. In Logs and the queue,
-  times, durations and ids use the body face with tabular figures, never `font-mono` or `font-data`
-  (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+- The dashboard has one font, the platform UI sans (`font-ui`). Numbers, times, durations, ids, paths,
+  keys and code use it too; numbers that line up add tabular figures with `dsText.nums` or `tabular-nums`.
+  There is no fixed-width face (`tests/architecture/dashboard/dashboard-design-rules.test.ts`).
+  Only the word Relay has its own title face.
 - `DsBodyScope` (`ds/primitives/primitives-layout.tsx`) swaps type, row, control and radius values
   for product content pages through the `--ds-row-*` and body tokens such as `--ds-h-body-row`. Use the scoped
   primitives; do not copy shell measurements into a body page.
@@ -188,8 +194,8 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   (`surfaces/shell/permanent-shell.css`, `surfaces/settings/hub-settings.css`). Below 1200px window
   width the rail starts collapsed and its toggle still expands it
   (`surfaces/shell/workflow-rail-model.ts`).
-- The queue column is `--ds-w-queue-column`: 360px, the smallest width where a running card's
-  footer fits one line, and 336px below 1100px window width. Logs takes the rest
+- The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
+  its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
 - Product body pages cap content at `--ds-w-body-content` (828px) through `DsBodyScope`.
 - A full-page replacement wears `TakeoverFrame`; never wrap it in a `Panel` (`ds/ui.tsx`).
@@ -210,13 +216,13 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
 
 ## Elevation & Depth
 
-- Depth is a surface step plus a hairline border. Elevation 0 is the default and only floating
+- Depth is a surface step plus a hairline. Elevation 0 is the default and only floating
   things take a shadow: `dsElev.low` for a card on a busy background, `dsElev.mid` for menus,
   popovers and tooltips, `dsElev.high` for dialogs and drawers (`ds/theme/tokens.ts`).
-- `dsSurface.recess` is the plane that sits back from a card: wells, chips, footers, table headers.
+- `dsSurface.recess` is `ui-fill`, for a well on a panel.
 - Border widths are `--ds-border-w` 1px for structure, `--ds-border-w-emphasis` 2px for selection
   and the active tab, and `--ds-border-w-rail` 3px for the left marker on nav and attention rows.
-- A dashed border (`ds-dashed`) belongs to Write parked alone among statuses.
+- A status label has a fill and no frame.
 
 ## Shapes
 
@@ -240,29 +246,56 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 | Family | Exports |
 | --- | --- |
 | Commands and short facts | `Button`, `BareButton`, `ButtonLink`, `IconButton`, `Badge`, `CountBadge`, `Chip`, `Kbd`, `Spinner`, `DelayedSpinner`, `Skeleton`, `Separator`, `VisuallyHidden`, `NavRow` |
-| Status | `StatusPill`, `StatusDot`, `StatusIcon`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
+| Status | `StatusPill`, `StatusDot`, `DS_STATUS`, `DS_STATUS_ORDER`, `DS_ATTENTION_STATUSES` |
 | Frames | `Panel`, `PanelHeader`, `PanelToolbar`, `PanelBody`, `PanelBase`, `PanelFooter`, `CompareGrid`, `CompareCard`, `TakeoverFrame`, `FloatingSurface`. Use `variant="card"` on `Panel`, `PanelHeader`, `PanelBody` and `PanelFooter` for cards. |
-| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `TableList`, `TableToolbar`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
-| State and disclosure | `FailureNotice`, `Banner`, `Refusal`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
+| Product bodies | `DsBodyScope`, `PageHeading`, `PageHeader`, `PageBreadcrumbs`, `BodySection`, `FormGroup`, `ResultRow`, `SectionLabel`, `ActionBar`, `ActionBarRow` |
+| State and disclosure | `FailureNotice`, `Banner`, `EmptyState`, `Disclosure`, `Well`, `MetaLine`, `ChipRow`, `BulletList`, `Collapsible`, `Tabs`, `TabList`, `Tab`, `TabPanel` |
 | Forms | `Field`, `Input`, `PathControl`, `Textarea`, `Select`, `Checkbox`, `RadioGroup`, `Switch`, `SearchInput`, `UnitField`, `SecretField`, `ValueField`, `LockedValue`, `Dropzone`, `InputGroup` |
 | Dates and choices | `Calendar`, `DateInput` (also exported as `DatePicker`), `DateRangeInput`, `RangeCalendar`, `ChoicePicker`, `SegmentedChoice`, `ToggleGroup` |
 | Overlays | `Dialog`, `ConfirmDialog`, `Drawer`, `Popover`, `ContextMenu`, `DropdownMenu`, `Tooltip`, `ToastProvider`, `useToasts`, `Notice` |
-| Data | `Table`, `THead`, `TBody`, `TR`, `TH`, `TD`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
+| Data | `Table` (`list` or `compare`), `THead`, `TBody`, `TR`, `TH`, `TD`, `TableStatus`, `TableMark`, `TableDiffers`, `TableScroll`, `TableSkeleton`, `ProgressBar`, `TimelineSteps`, `KeyValueList`, `RankedList` |
+
+### Which part goes where
+
+One job has one part. Use it before drawing anything new.
+
+| Job | Part | Stands on |
+| --- | --- | --- |
+| Page, panel and its header | `Panel`, `PanelHeader`, `PageHeading` | `ui-panel` on `ui-canvas`; the header has no band |
+| Question or form over the page | `Dialog`, `ConfirmDialog` | `ui-raised`, header and footer included |
+| Runs, people and records in a list | `ResultRow` | `ui-panel`; hover `ui-fill`, chosen `ui-selected` |
+| Columns of values | `Table` | No frame or head fill; `ui-stroke` hairlines, hover `ui-fill`, chosen `ui-selected` |
+| Search, filters and commands above a list | `SearchInput`, `Select`, `Button` in one row | The panel, no band |
+| Typing or picking a value | `Field` with `Input`, `Select`, `DateInput` | `ui-fill` with the `ui-stroke-control` edge |
+| Choices behind a button | `DropdownMenu` | `ui-raised` |
+| Main command | `Button variant="primary"`, one per view | `ui-info` |
+| Other command | `Button variant="secondary"`, `ghost` or `IconButton` | `ui-fill`, or no fill |
+| Command that removes | `Button variant="danger"` | Red on its tint |
+| Fact on a row | `Chip` | `ui-fill` |
+| Run status | `StatusPill` | Its hue on its tint |
+| Something failed or needs care | `FailureNotice`, `Banner` | No fill; `ui-primary` text, and only the icon of a `Banner` takes a hue |
+| Nothing to show | `EmptyState` | The panel |
+| Something just finished | `useToasts` | `ui-raised` |
+| Name of an icon | `Tooltip` | `ui-raised` |
+| Views of one thing | `Tabs` | No fill; the chosen one has a `ui-info` underline and semibold text |
+| One of a few choices | `SegmentedChoice` | Chosen `ui-selected` |
 
 ### Status
 
 `DS_STATUS_ORDER` is the reading order. Status uses wording and shape as well as colour
 (`ds/primitives/primitives-status.tsx`; labels in `src/models/dashboard/status-vocabulary.ts`).
 
+Every mark has a light fill and no frame. The tier names the shape of the dot: `solid` is filled, `tinted` is a ring.
+
 | Key | Label | Tier |
 | --- | --- | --- |
 | `waiting` | Review | solid |
 | `failed` | Failed | solid |
-| `parked` | Write parked | dashed |
+| `parked` | Write parked | tinted |
 | `doneWarnings` | Done | tinted |
 | `running` | Running | tinted |
 | `cancelling` | Cancelling | tinted |
-| `queued` | Queued | outline |
+| `queued` | Queued | tinted |
 | `cancelled` | Cancelled | tinted |
 | `verifiedDone` | Done | solid |
 
@@ -271,8 +304,23 @@ Compose the primitives exported by `ds/ui.tsx`. Change a shared variant at its o
 - `StatusPill`'s `label` override is for non-status records only; never rename the status words.
 - `DS_ATTENTION_STATUSES` is `waiting` and `failed`. A displayed status confers no command
   permission; served actions decide which controls show (`src/dashboard/AGENTS.md`).
-- The queue bands are Needs you, Active, Queued and Finished today; waiting, parked and failed runs
-  sit under Needs you (`surfaces/queue/queue-model.ts`).
+- The queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
+  An empty section has no heading. Waiting runs, reviews and unclear saves sit under Needs you, and a
+  group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`).
+
+### Pointer and hover labels
+
+- One rule in `ds/theme/tokens.css` sets the pointer: the hand on every link, button, row, menu item, tab, summary, switch and
+  label, the text cursor in text fields, the arrow everywhere else and on anything off. Do not add `cursor-*` classes to those elements.
+- `Tooltip` is the only hover label; no native `title`. It opens after 500 ms, at once along neighbours and on keyboard focus,
+  fades in over 140 ms, and goes at once on a click, a key or a scroll. Touch never opens it and reduced motion drops the fade.
+- It never takes the pointer or a click: both reach what is under it, and it goes when the pointer leaves its control. In a
+  dialog the first Escape closes only an open label.
+- It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
+  so the label does not cover the next row.
+- Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
+  while it is), and a reason that shows nowhere else (`variant="wrap"`). Close, Dismiss, Clear search and previous and next
+  arrows get none: pass `title=""`; the accessible name stays.
 
 ### Dialogs
 
@@ -292,17 +340,32 @@ when it changes what the operator should do.
 
 ### Failures, warnings and toasts
 
-- Every notice inside a page is one quiet line, drawn by `NoticeLine` (`ds/primitives/failure-notice.tsx`):
-  a 14px icon, normal text, at most one short muted detail in the same line, and its action at the right
-  as a `link` button. It has no border, fill, bold title or code. Facts that help only sometimes sit
-  behind a Details link, closed (`more`).
-- A failure of a list, page or panel is `FailureNotice`: a small triangle, one short sentence that says
-  what failed and, without a button, one next step. The whole text shows and wraps, with no hover
-  title. It can add one action and a dismiss X. A button replaces the step it repeats: Retry drops "Try
-  again." "Couldn't load logs." needs no step, because Relay retries by itself. "Couldn't load the
-  review." has Retry, which only repeats the read; a final refusal has none. A warning, refusal or
-  neutral fact is a `Banner`; only its icon carries the tone.
-- A failed refresh that keeps the loaded logs says "Couldn't refresh logs" under the run's title until the next good read.
+- Every message takes one of four forms. None has a tinted fill, a coloured icon, a bold title or a code.
+  1. **Toast**: an action failed and is harmless to repeat (a failed export or download), or it finished.
+  2. **Centered**: a page, list or panel has nothing to show. `FailureNotice empty` and `EmptyState` share
+     one look: a 24px icon, one line, and at most one `secondary` button under it. A page, list, panel or
+     chat that could not load shows only this, never old content under it. A chat also keeps the message the
+     operator has just sent, until its reply is there.
+  3. **Row** (`form="row"`): a neutral outline at the top of a dialog or form, or 8px under the one item it
+     speaks about. Text stands at the left, actions at the far right. Retry in a row is only its icon, named
+     "Retry" with the shared tooltip; any other action keeps its words as a `link` button. In the Assistant the
+     row is one line directly above the composer (Assistant conversation).
+  4. **Stays on screen until it is solved**: a state of the whole app (lost connection, unknown outcome of
+     a command, stopped worker, unavailable storage) is a neutral `sticky` toast with no timer.
+- `NoticeLine` (`ds/primitives/failure-notice.tsx`) draws the centered line and the row: a 14px muted icon,
+  normal text and at most one short muted detail. Facts that help only sometimes sit behind a Details link,
+  closed (`more`).
+- `FailureNotice` says what failed in one short sentence. A lone "Could not …" has no full stop. Without a button it adds one next step. The whole text shows and wraps, with no hover title. A
+  button replaces the step it repeats: Retry drops "Try again." "Could not load logs" needs no step, because
+  Relay retries by itself. "Could not load review" has Retry, which only repeats the read; a final refusal
+  has none. A warning or neutral fact is a `Banner`.
+- A settings save that fails is a row at the top of the page it was made on, until a later save works or
+  the page changes. It stays in view while the page scrolls, and each failed try is a new row, so a screen
+  reader hears it again. An account detail uses the same row. With Settings closed it is a toast.
+- Logs that cannot be read show only "Could not load logs" under its icon, in the middle of the panel below the header, whether or not an earlier read worked: no log line,
+  card, screenshot or timeline strip from that read. The run's header stays. The next good read brings the same place and every typed or chosen value back.
+  After a good read, one failed read shows nothing yet; the message comes when the next read fails too, about 5 seconds later.
+  Coming back to such a run shows the message at once, until a read works.
 - Show one notice for one cause. When a part of a page shows its own failure, the page shows none.
 - Nothing carries a read-only tag. A control that cannot be used is dimmed, and keeps its accessible
   reason where it has one.
@@ -331,13 +394,13 @@ shows its data with no placeholder frame.
 - Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`
   rules in `ds/theme/tokens.css`.
-- A text field shows focus as the caret plus its border one step brighter
+- A text field shows focus as the caret plus its border in the one blue
   (`--ds-field-focus-edge`); it has no second ring.
 - A `SegmentedChoice` has no track: the selected option is a soft pill (`--ds-segment-thumb`) and
   nothing slides.
 - Date-only values display as MM/DD/YYYY (`formatCalendarDate`); wire values stay ISO dates. A control that
   picks a day names it "Dec 21" (`formatMonthDay`), as the queue's Date option does. Records chooses its dates in a `ChoicePicker` beside the workflow one: Today, Yesterday, Last 7 days, Last 30 days, This month, Last month and Custom date, with the check on the choice the dates equal. A shortcut that ends before the first day with records is left out. Only Custom date shows two `DateInput` fields, Start and End, after the result dropdown, filled with the dates shown before; each takes typed MM/DD/YYYY segments or one day from its own calendar, which closes on the pick. A date is finished when its field loses focus, on Enter, or when a day is picked; Records reads once then, and never while a date is typed. Opening the field's own calendar or switching windows does not finish it. A day the month does not have becomes the month's last day, in the field and in the read. A finished date after today, a year that is not four digits, a missing date, an End before Start or more than 31 days leaves the last result in place under one 12px secondary line that says why and names the dates of the result on screen; no date is swapped or cut. A date left with an empty part is cleared and counts as missing. A range that was read gets the server's answer instead of that line. The line names the result's dates as dates, never as Today. Beside an alert with no result under it the line says only why, and is left out when it would repeat the alert: a date after today beside the alert for dates after today. The line is judged with the day the dates were finished on, so it stays over midnight until the date is finished again, which reads the dates if they can be read then. The date part being typed is `--ui-primary` on `--ds-accent-quiet`. Below 728px of toolbar width the two fields take their own row under the dropdowns, in reading order, and Export stays at the top right.
-- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is an 8% foreground tint. Transitions use `--ds-dur-1`, so reduced motion removes them.
+- A calendar (`ds-calendar`) is 224px wide: seven 32px columns, two-letter weekdays at 11px muted, 13px day numbers with tabular figures and a 13px medium heading. A range month centres the heading between two 24px arrows; its range is one `--ds-accent-quiet` band 28px high with 8px caps at its start, its end and every row and month edge, and a solid accent start and end. Today is the accent colour, semibold, with a 3px dot under the number. Days of other months are not drawn. A day that cannot be chosen is muted at 45% opacity; nothing else uses that look. Hover is `ui-selected`. Transitions use `--ds-dur-1`, so reduced motion removes them.
 
 ### Time
 
@@ -391,30 +454,30 @@ is CSS only and stops with reduced motion or Animations off.
 
 Built in `surfaces/run-start/`; rows come only from what the backend serves.
 
-The Start run subtitle is the workflow name alone, and browser choices read Visible and Hidden everywhere. A workflow that is not served yet stays in the rail and every list, and its Start run dialog opens for viewing; its final button is off with the line "This workflow is not available yet.", and nothing starts, toasts or joins the queue. The Steps stage is headed "Steps" with "N of M included" and the line "Turn off steps done by hand."; systems are spelled "UCPath". Run Options omit the policy/version footer, and the Run and Rerun dialog has two stages and no Confirm step (Run: Input, Start; Rerun: Steps, Start). The header is a 20 px title with the workflow and person as plain secondary text under it and the plain X of the small dialogs; the footer is the "workflow · N of M steps · priority" summary on the left and one 32 px button on the right (Next, then Start run), with no Back or Cancel and no key hint: the Input, Steps and Start tabs go back and the X cancels. While checks are read the button shows a spinner; with a failed check the summary reads "1 check failed". Start holds Options, Steps when customizing and Checks, and its button plans and, when the plan is clean, submits at once; a plan that stops shows its refusals, omission mismatch or expiry note and a second Start submits it. A write workflow that already wrote shows its repeat warning when Start is pressed, and the Steps tab or the X leaves it. The checks section reads the selected workflow's readiness when the dialog opens and lists problems first, then the basic checks that passed ("UCSD sign-in saved", "Browser tools", "Relay settings") on one line each with a green check, then one last row, "Other checks", for every other passed check. A mark comes only from a served result, so a row whose check did not run or did not pass never turns green. A problem has its title and description left; right, an amber triangle and Warning, a red ! and Failed, or a danger button named for the fix (Add password, Set location). While checks are read the list holds one "Checking" row with a spinner; in a sample it holds one dimmed "Not checked" row. Check copy tells staff what is wrong and what to do, with no runtime, dependency or configuration wording and never a check id. A failed check keeps Start off; warnings do not. A fixable failure's button opens its Settings section over the dialog, which stays mounted and hidden so everything typed, every picked spreadsheet and the stage survive; Settings closes with the X, focus moves into Settings on open and, once the checks are read again on return, back to that check's row. A check with no Settings fix shows Failed and no button. Parsed identifier entries use two columns with a total count and named remove buttons. Leaving the textbox normalizes delimited entries; Match tuples retain raw identifiers in the editor and mask the preview.
+The Start run subtitle is the workflow name alone, and browser choices read Visible and Hidden everywhere. A workflow that is not served yet stays in the rail and every list, and its Start run dialog opens for viewing; its final button is off with the line "This workflow is not available yet.", and nothing starts, toasts or joins the queue. The Steps stage is headed "Steps" with "N of M included" and the line "Turn off steps done by hand."; systems are spelled "UCPath". Run Options omit the policy/version footer, and the Run and Rerun dialog has two stages and no Confirm step (Run: Input, Start; Rerun: Steps, Start). The header is a 20 px title with the workflow and person as plain secondary text under it and the plain X of the small dialogs; the footer is the "workflow · N of M steps · priority" summary on the left and one 32 px button on the right (Next, then Start run), with no Back or Cancel and no key hint: the Input, Steps and Start tabs go back and the X cancels. While checks are read the button shows a spinner; with a failed check the summary reads "1 check failed". Start holds Options, Steps when customizing and Checks, and its button plans and, when the plan is clean, submits at once; a plan that stops shows its refusals, omission mismatch or expiry note and a second Start submits it. A write workflow that already wrote shows its repeat warning when Start is pressed, and the Steps tab or the X leaves it. The checks section reads the selected workflow's readiness when the dialog opens and lists problems first, then the basic checks that passed ("UCSD sign-in saved", "Browser tools", "Relay settings") on one 40 px line each with a green check, then one last row, "Other checks", for every other passed check. A mark comes only from a served result, so a row whose check did not run or did not pass never turns green. Every line runs the full width of the card, with its mark at the right edge. A problem has its title and description left; right, Warning and an amber triangle, Failed and a red !, a danger button named for the fix (Add password, Set location), or a red ! and Check again when Relay could not verify it. While checks are read the list holds UCSD sign-in, Browser tools, Relay settings and Other checks, each with a spinner, and one answer replaces all four; in a sample it holds one dimmed "Not checked" row. Check copy tells staff what is wrong and what to do, with no runtime, dependency or configuration wording and never a check id. A failed check keeps Start off; warnings do not. A fixable failure's button opens its Settings section over the dialog, which stays mounted and hidden so everything typed, every picked spreadsheet and the stage survive; Settings closes with the X, focus moves into Settings on open and, once the checks are read again on return, back to that check's row. Any other check with no Settings fix shows Failed and no button. Parsed identifier entries use two columns with a total count and named remove buttons. Leaving the textbox normalizes delimited entries; Match tuples retain raw identifiers in the editor and mask the preview.
 Start run and Rerun Steps stage rows come only from the rows the backend serves (key, label, system, kind, lock reason, fields); no workflow, step or field name is written in the dashboard. Every row shows its label and system. A switch row turns off to open its typed fields under the row; turning it on closes them and the dialog keeps what was typed while it stays open. A locked row keeps a disabled switch, no lock icon, and its reason ("Form action · required", "Approval required", or the served reason); where the backend offers it, "Enter manually" opens the fields. The first failing field is the only alert, tied to its field for assistive technology, and keeps Start off; more than one person typed is refused with one plain sentence. The heading's "N of M included" right-aligns with the row switches and leaves off switch rows out; at least one step stays included. A form action a skipped step's output feeds stays on with "Needs <step>. Turn off if done by hand." and holds Start until the operator turns it off; it is never switched off for them. Dates read and type MM/DD/YYYY. Rerun takes the person and input from the original run, so it has no Input stage. Its Steps stage shows each row's source badge (Completed, Skipped, Failed, Cancelled for a step the cancelled run began, Interrupted for the step the interrupted run stopped in, Not started) and starts from the first step that did not complete, with earlier completed rows and skipped rows off; switching off a step that completed fills its fields with that run's values marked "From the earlier run" until edited; an unedited copy is sent as copied, an edited one as typed. A finished run with nothing failed reruns in one click: Rerun queues it with a short toast, and opens Start with the warning instead when the repeat warning fires. A dry run reruns as a dry run, and a protected original input or an unsupported dry run points to Start run. The large dialog's 20 px padding is the `[data-size="lg"]` rule in `ds/theme/tokens.css`.
 
 Each input section in Run and Rerun has a 14 px medium title and description on the left, one action on the right and a card of selected items below. PDF documents shows "One run for all files." and a dashed "Drop PDFs here" area with Choose PDFs while empty. References shows "None added" until the operator chooses a spreadsheet. A list of required fields wraps under the heading. Disabled menu items keep their explanations at full text contrast. A spreadsheet row shows its name and a worksheet chip whose menu searches that workbook's worksheets newest (last tab) first. Add spreadsheet lists spreadsheets only, and a new one lands on its newest worksheet. Every runnable workflow's Run and Rerun dialog shows the per-spreadsheet Reference rows below its input; the OnBase Document type row sits above the PDF documents section, and Report start and Report end sit under a `Report period` title.
 
-`PathControl` shows the current path in small monospace, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a `Change` button; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
+`PathControl` shows the current path in small muted text, in the width beside its label and middle-truncated past 64 characters (`/Users/example…`, then the last 48), then a pencil icon named `Change <label>`; Settings title and description sit on the left. The full path is never added to a title or label, and nothing new leaves the machine.
 The ContextMenu primitive remains available, but Queue rows do not mount row context menus.
 
 ### Queue
 
 Built in `surfaces/queue/queue.tsx` and `surfaces/queue/queue-model.ts`.
 
-Queue rows and the Logs header use the same plain DRY RUN badge before the status label, without an icon.
+The Logs header uses a plain DRY RUN badge before the status label, without an icon. A Queue row has at most one tag, Dry run or Test, beside the name.
 
-Queue rows draw no subtitle. A group's count chip carries its size ("12/12"). A batch with a
+A Queue row draws one muted line under the name: what happens now or how the run ended. A group's line carries its progress ("7 of 12 done · 1 failed"). A batch with a
 cancelled member uses "1 of 2 done" so the count distinguishes completed people from the full batch.
-Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. A member with an OnBase result shows it under the save status, at the right, so the name keeps half the row. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
-The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
+The Queue is one panel with the surface, border and corner of Logs, lined up with it. Its header is a title, the options and the plus directly on that surface, with no fill and no line. Sections and rows have no box. A section heading has the type of a sidebar group heading, with its count in the same type; Done adds "N with warnings". Done shows five runs and "Show N more" while other work is open, and never folds the selected run away. A row starts with a state mark, a shape with a text for screen readers, then the name, one tag and the start time at the right edge. The hovered and the selected run take the fill and corner of a sidebar row. Row buttons show on hover, on keyboard focus and on the selected run. The selected run also shows its result, who started it and the link to its parent run, on its muted line. Hover, focus and selection never change the height of a row, and a row that only a selection kept in view stays until the pointer leaves the list. A group is one row with a chevron, folded by default. While it runs, the people who failed or need the operator still show under the folded row. An open group shows five people and "Show N more", as single lines beside a thin guide line. People who differ from the finished group come first, with a mark and a word; the others carry their name alone. Everyone who waits for the operator and the selected person are always shown. A group of one person is one row with that person's name. It opens the group's run, and a link on its muted line opens the person's own run. It stands under Failed when that person failed. Its muted line keeps the count ("0 of 1 done") when the person failed or the save is unclear. A group stands where its people put it: under Needs you while one of them waits for the operator, then under Running, then Waiting to run, then Failed, and under Done only when none of that is left. A failed person moves a group that still works only when that person is its only one, and a cancelled group stays under Cancelled unless a person still runs or waits to run. The line counts failed, interrupted and cancelled people apart. A status filter also finds a group by the state of its people, such as a filing that waits. While the pointer is in the list, runs keep their section and place, and new runs join the end of their section. A run that changes state there is never folded away. The places are released when the pointer leaves, when the window loses focus, when the sort, filter, day or workflow changes, and when a list key moves the selection. Each person has one status that covers the Save and the OnBase filing, and order, count, mark and word all come from it. A filed page without Save proof on a person who was stopped, failed or interrupted says "Filed, then stopped", "Filed, then failed" or "Filed, then interrupted". A filing still at work replaces the save word ("Waiting for OnBase", "Filing to OnBase", "Retrying OnBase"), and a filing problem joins it in the warning or danger colour ("Saved, OnBase failed", "Saved, review OnBase", "Saved, check OnBase", "Saved, OnBase stopped"). "Unclear save" is only for a Save that Relay cannot prove. The status opens the OnBase attempt in Logs; for a plain finished person that link shows on hover, on keyboard focus and on the selected person. An unfinished OnBase filing counts as work of its person, also after the group ended. A paused run or batch stands under Waiting to run. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
+The queue column is `--ds-w-queue-column` (360px, the smallest width where a name, its tag and its time fit one line; 336px below 1100px window width). A running row has Pause beside Cancel. The duration stands at the right end of the muted line; the run ID is in Logs. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
 that member. Its name remains a keyboard-accessible button without a hover underline. A cut title or member name shows in full on keyboard focus. Logs group ordered action entries
 under steps; read/fill observations use aligned label/value rows with shared facts at the heading. Timeline segments are
 categorical and equal width. Duration text carries elapsed time separately from segment width.
 
-Pause and Resume live in the real row footer. A recorded pause reuses the outline Queued pill with a Paused label.
+Pause and Resume are row buttons. A paused run sits under Waiting to run with the pause mark, and its line says only "Paused" unless something holds Resume back.
 At compact action widths, Start a run uses its existing icon and accessible name so every toolbar control stays visible.
 
 ### Shell and rail
@@ -426,7 +489,19 @@ the last item is passive text. Wizard Back changes stages, while dismissal close
 `DsBodyScope` supplies a shared content width and body rhythm. Tables hold dense records, grids
 hold aligned peer facts, and short chips carry facts that tolerate truncation.
 The workflow rail groups workflows under category headings, each with its own icon, and keeps a heading even over a single workflow of the same name. A row is plain text. Each row's start button is named `Start run: <workflow>`, matching its tooltip. Collapsed, each workflow shows its initials with its full name as accessible name. A short accent line beside the current workflow stays visible when focus moves to another tile.
-The Baton mark appears in the setup title and in an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 23 px medium. Larger setup headers scale that pair together. The sidebar header is the Relay wordmark alone, at 23 px medium, beside the notifications bell and search. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+The Baton mark appears in the loader, the setup title and an empty chat. In the setup title it is the 24 px accent symbol, then "Relay" at 16 px in the title face. The sidebar header is the word Relay alone at 20 px in the title face and the list text colour (`--ds-fg-list`), at the left edge and not clickable, beside the sidebar toggle, the notifications bell and search: 16 px icons with a 1.5 stroke in 28 px buttons, 8 px apart, on one hover fill. `favicon.svg` and the desktop icon sources come from `surfaces/shell/app-logo.ts`.
+
+### Mac window
+
+The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). The Queue panel and Logs are the same panels as in a browser. With the sidebar open both start at the same line, 12 px from the top, and take the full height. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The centre of the window buttons is 34 px from the top, on one line with the Queue's title and the run's title. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
+
+A collapsed sidebar is gone, with no narrow version. A row then stands above the Queue panel only, on the same 34 px line: the window buttons, the toggle directly after them and the bell above Start run. It holds nothing else. The Queue panel starts under it, 56 px from the top, and Logs keeps the full height. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after a wait of 200 ms. Nothing moves under it, and it is the way to another workflow. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The sidebar and the Queue panel slide together for `--ds-dur-move`, which is 0 with reduced motion.
+
+Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
+
+On the set-up screens the logo stands to the right of the window buttons, and so does a focused skip link everywhere. The window is never smaller than 1024 x 720.
+
+The top 56 px drag the window wherever they hold no control or notice. A browser shows none of this.
 
 ### Page top
 
@@ -437,7 +512,7 @@ Start a data page with `PageHeading`: the title and the page's one main action, 
 Built in `surfaces/settings/` and `surfaces/shell/onboarding.tsx`.
 
 Setup method chips stay on one line, and Cancel setup lives in the Duo step footer with confirmation. The setup screen uses the house Select for method choice, with the same Security key name as its card; Duo setup asks for the security key only.
-Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, or what to save first, under its label and a Set up Duo button. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its button reads Erase and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`, or plain Subscription with the reason in its title when there is no usable key file; ChatGPT shows the email or a short state, quiet links, then one button; Full access is a switch. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy can't renew an expired session. App, Runs and Notifications follow.
+Settings navigation uses the workflow rail's row height, spacing, padding, and hover/selected fills. General's App group has the Downloads path, the job end date, a Light/Dark toggle and an Animations switch without row descriptions or person names; preference feedback sits below the rows. A read-only value beside a control is the secondary grey on every Settings page. Before the first Duo setup the Account Duo row shows Not set up, then a Set up Duo button; while the UCSD username or password is missing, a line under the label says to save them first. After it, the row shows Set up or Not set up, then its icon action (Set up again, Set up); a failed read shows Duo keys unavailable and Retry; a key rename or removal closes its dialog and shows at once, then toasts success or failure, a failed one reverting. Erasing Relay data is in Account; its bin icon is named Erase Relay data and is only disabled when it is not available. Its confirmation is titled `Erase Relay data` and belongs to the active profile/session epoch, checked atomically by the server before deletion effects; pending and uncertain deletion stay disabled with visible feedback. General opens with an Assistant group whose rows look like every other Settings row: 44px, one line, the label left and the state and control right. Connection (Subscription or API key, on copies only) is a `SegmentedChoice`; ChatGPT shows the email or a short state, then its actions; signed out it shows only Connect. While the Assistant uses an API key, the API key row takes its place: dots for a saved key with a pencil and a bin, or a password field with a check, and a cross when a key is already saved. Enter saves and Escape cancels; while Relay checks the key the field is off and the check spins. Full access is a switch. Row actions on General and Account are quiet 24px icons named in their tooltips; only Connect, Reconnect, Sign in and Set up Duo keep a word, without a fill. A row has no explaining line. Only a failure adds a second line, in the danger colour under the label; every message about the API key uses a neutral line with a thin icon. A limit shows when it matters: choosing Subscription toasts "Until Relay restarts.", and the Disconnect question says when this copy cannot renew an expired session. App, Runs and Notifications follow.
 The Run picker hides parent-only previews; Explorer keeps them available for inspection.
 An interrupted first Duo setup has a separate screen with the heading focused and one action, Cancel setup. Unverified cancellation focuses a recovery notice with instructions to reload and check Account. Verified cancellation follows the [Duo return focus rule](docs/reference/dashboard-surfaces.md#workspace-startup-and-duo).
 
@@ -450,16 +525,16 @@ Relay opens straight to the workspace on a fresh installation and after confirme
 Built in `surfaces/shell/hub-shell.tsx`, `surfaces/shell/assistant-panel.tsx`,
 `surfaces/assistant/` and `surfaces/sessions/`.
 
-Assistant proposals use a card with a tinted title row: the workflow, one fact per served row in served order (a person as Person "Last, First  EID <eight digits>", or EID alone, or Name alone; a Document; a File for an attached PDF; or a Request), a Total when there is more than one row, the mode, then Cancel and Confirm. Plan ids, fingerprints and stop-point text stay in logs. Confirmed and cancelled proposals collapse to a resolved line naming the one row or the served count. When a run the assistant started cannot finish, the chat shows one plain line, "Couldn't finish this.", with no card and no buttons; Relay never retries it. A Spreadsheets library card shows its fixed facts instead (workbook, file, name or version changes, counts) and resolves to "Done" or "Not done". Confirm applies to runs and Spreadsheets library changes: small local changes (notification read, unread, snooze) happen at once with no card, and the reply says what changed.
-The assistant panel starts closed. The launcher toggles it. Outside Settings, the saved Open assistant shortcut (⌘J by default) also toggles it. Clearing the binding leaves the launcher available. Open, it always floats over Logs, at every width: 480px wide, 16px corners, a shadow, 12px from the window's right edge, 70% of the window height up to 560px and never under 360px, 20px above the window's bottom; its top stays below the Logs card's top edge while that leaves 360px, so it does not cover the top toolbar. Its header has no fill or divider of its own (the body's fill, the same in Chat, History and Activity); History is a search field with a 28px Chats / Activity toggle beside it. An empty chat shows the Baton mark at 72px, muted at half strength, with "How can I help?" at 20px regular under it, centred in the space above the composer and with no other text. Nothing else in the panel has a logo: no mark in the header and no avatar beside replies. Logs, the queue and the workflow rail never move or narrow for it. The panel is not draggable. The launcher is a floating button over the queue and Logs and over Spreadsheets, in one shared place, not part of the queue header. The rest of Settings, sign-in and intake do not show it. It drags anywhere in the window by mouse, touch or pen, follows the pointer without a jump, lifts slightly while held and settles in 240 ms; a press of up to 4px of movement (10px for touch) opens the Assistant and a drag never does. Let go past an edge, it comes to rest 12px inside; let go within 48px of its corner, it returns to the corner. With focus, the arrow keys move it by 16px and Home returns it to the corner. The place is kept for each profile on this computer as a share of the window, so it stays inside at any window size. It fades out while the panel is open and takes focus back when the panel closes, by the shortcut too unless focus was outside the panel. It sits above the workflow rail and below drawers, dialogs, menus and toasts. Reduced motion removes the lift and the settling. Logs leaves 64px under its last entry and centres Jump to latest, so neither lies under the button. Its tooltip shows "Assistant" and the first saved shortcut, if bound. At rest it is a plain 20px target; any other state shows the Orbit mark, which carries it: amber needs-you (never an accent dot), thinking while a reply is pending, working while a decision confirms, then done or error for a moment; reduced motion shows it still. Sessions is a console docked under the queue and Logs, never under the workflow rail: flush to the window's right and bottom edges, square corners, a top border only; the queue and Logs shrink to make room. It opens and closes from the Sessions console icon at the right end of the rail footer (pressed while open; a green dot while workers only wait, blue while any runs), beside Add workers (dimmed with a tooltip that says why while it cannot act); Settings sits alone at the footer's left end; the footer shows no profile name, initials or email. Opening from the icon moves focus into the console, and closing it (the console's ×) returns focus to the icon. Its 42px header is a chevron that collapses the cards, the users icon, `Sessions`, a short vertical divider and `2 running · 1 starting · 1 idle` as muted text, with × at the right end. The console sizes to its cards up to its height (320px at first), resized by dragging the top border or with the Up and Down arrow keys on it (120px at least, leaving 160px above it). Settings hides the rail, console and floating assistant and disables the Open assistant shortcut; on Spreadsheets the assistant floats beside the page and its shortcut works. The Settings back arrow restores the previous layout. Icon controls are 28px with an 8px corner (24px with 6px on cards); hover is a soft tint on the hovered control only, press is a darker tint, and nothing but the dragged launcher moves, scales or glows; colour transitions last at most 120 ms (ease-out) and stop with reduced motion. The assistant's menus use the shared menu surface (16px corner, 8px rows, 14px text, 12px muted labels), and the composer buttons are 28px with 13px regular text. Its header holds the title and 28px history, new chat and close buttons. Replies are flat and operator messages are filled bubbles with name-only attachment pills. The composer is a borderless filled box with 20px corners (text on top; below it `+` and the approval menu on the left, a hand icon named in its tooltip while Relay asks before every action, and on the right the model menu (the model, its effort in a quieter tone and a chevron), a Voice button that stays off until voice input exists, and a round filled Send), with a quiet status strip above it. The strip shows the served account reason with its action (Sign in or Open Settings) and never blocks the dashboard or the composer. The assistant is usable as soon as ChatGPT sign-in works; there is no assistant test. Help replies cite the relevant dashboard location or help heading in the answer. The composer has no focus ring on the box. The model and effort are picked in the composer's model menu (Select model, then Thinking effort), from the signed-in account's models and the effort list (Light, Medium, High, xHigh, Max); a pick shows at once and saves the selected person's choice without a chat turn, and a refused or unknown save goes back and shows the normal command toast. Until the models are served, the model and effort are plain muted text. The approval menu offers `Ask before every action` and, only while Full access is on, `Full access` (shown in orange in the composer, always with its words). Served model and effort labels use the selected person's preference; with no served model only "Model unavailable" shows and the effort is hidden, and neither shows while the account line above the composer names the problem. Restored chat text keeps its source revision and cannot restore confirmation or verification authority.
+Assistant proposals use a card with a tinted title row: the workflow, one fact per served row in served order (a person as Person "Last, First  EID <eight digits>", or EID alone, or Name alone; a Document; a File for an attached PDF; or a Request), a Total when there is more than one row, the mode, then Cancel and Confirm. Plan ids, fingerprints and stop-point text stay in logs. Confirmed and cancelled proposals collapse to a resolved line naming the one row or the served count. When a run the assistant started cannot finish, the chat shows one plain line, "Could not finish this", with no card and no buttons; Relay never retries it. A Spreadsheets library card shows its fixed facts instead (workbook, file, name or version changes, counts) and resolves to "Done" or "Not done". Confirm applies to runs and Spreadsheets library changes: small local changes (notification read, unread, snooze) happen at once with no card, and the reply says what changed.
+The assistant panel starts closed. The launcher toggles it. Outside Settings, the saved Open assistant shortcut (⌘J by default) also toggles it. Clearing the binding leaves the launcher available. Open, it always floats over Logs, at every width: 480px wide, 16px corners, a shadow, 12px from the window's right edge, 70% of the window height up to 560px and never under 360px, 20px above the window's bottom; its top stays below the Logs card's top edge while that leaves 360px, so it does not cover the top toolbar. Its header has no fill or divider of its own (the body's fill, the same in Chat, History and Activity); History is a search field with a 28px Chats / Activity toggle beside it. An empty chat shows the Baton mark at 72px, muted at half strength, with "How can I help?" at 20px regular under it, centred in the space above the composer and with no other text. Nothing else in the panel has a logo: no mark in the header and no avatar beside replies. Logs, the queue and the workflow rail never move or narrow for it. The panel is not draggable. The launcher is a floating button over the queue and Logs and over Spreadsheets, in one shared place, not part of the queue header. The rest of Settings, sign-in and intake do not show it. It drags anywhere in the window by mouse, touch or pen, follows the pointer without a jump, lifts slightly while held and settles in 240 ms; a press of up to 4px of movement (10px for touch) opens the Assistant and a drag never does. Let go past an edge, it comes to rest 12px inside; let go within 48px of its corner, it returns to the corner. With focus, the arrow keys move it by 16px and Home returns it to the corner. The place is kept for each profile on this computer as a share of the window, so it stays inside at any window size. It fades out while the panel is open and takes focus back when the panel closes, by the shortcut too unless focus was outside the panel. It sits above the workflow rail and below drawers, dialogs, menus and toasts. Reduced motion removes the lift and the settling. Logs leaves 64px under its last entry and centres Jump to latest, so neither lies under the button. Its tooltip shows "Assistant" and the first saved shortcut, if bound. At rest it is a plain 20px target; any other state shows the Orbit mark, which carries it: amber needs-you (never an accent dot), thinking while a reply is pending, working while a decision confirms, then done or error for a moment; reduced motion shows it still. Sessions is a console docked under the queue and Logs, never under the workflow rail: flush to the window's right and bottom edges, square corners, a top border only; the queue and Logs shrink to make room. It opens and closes from the Sessions console icon at the right end of the rail footer (pressed while open; a green dot while workers only wait, blue while any runs), beside Add workers (dimmed with a tooltip that says why while it cannot act); Settings sits alone at the footer's left end; the footer shows no profile name, initials or email. Opening from the icon moves focus into the console, and closing it (the console's ×) returns focus to the icon. Its 42px header is a chevron that collapses the cards, the users icon, `Sessions`, a short vertical divider and `2 running · 1 starting · 1 idle` as muted text, with × at the right end. The console sizes to its cards up to its height (320px at first), resized by dragging the top border or with the Up and Down arrow keys on it (120px at least, leaving 160px above it). Settings hides the rail, console and floating assistant and disables the Open assistant shortcut; on Spreadsheets the assistant floats beside the page and its shortcut works. The Settings back arrow restores the previous layout. Icon controls are 28px with an 8px corner (24px with 6px on cards); hover is a soft tint on the hovered control only, press is a darker tint, and nothing but the dragged launcher moves, scales or glows; colour transitions last at most 120 ms (ease-out) and stop with reduced motion. The assistant's menus use the shared menu surface (16px corner, 8px rows, 14px text, 12px muted labels), and the composer buttons are 28px with 13px regular text. Its header holds the title and 28px history, new chat and close buttons. Replies are flat and operator messages are filled bubbles, with each attached file as its own small card above the bubble (file icon, name, type). The composer is a borderless filled box with 20px corners (text on top; below it `+` and the approval menu on the left, a hand icon named in its tooltip while Relay asks before every action, and on the right the model menu (the model, its effort in a quieter tone and a chevron), a Voice button that stays off until voice input exists, and a round Send, filled once there is text), with the chat notice above it when there is one. For the account it shows the served reason with its action (Sign in or Open Settings) and never blocks the dashboard or the composer. The assistant is usable as soon as ChatGPT sign-in works; there is no assistant test. Help replies cite the relevant dashboard location or help heading in the answer. The composer has no focus ring on the box. The model and effort are picked in the composer's model menu (Select model, then Thinking effort), from the signed-in account's models and the effort list (Light, Medium, High, xHigh, Max); a pick shows at once and saves the selected person's choice without a chat turn, and a refused or unknown save goes back and shows the normal command toast. Until the models are served, the model and effort are plain muted text. The approval menu offers `Ask before every action` and, only while Full access is on, `Full access` (shown in orange in the composer, always with its words). Served model and effort labels use the selected person's preference; with no served model only "Model unavailable" shows and the effort is hidden, and neither shows while the account line above the composer names the problem. Restored chat text keeps its source revision and cannot restore confirmation or verification authority.
 Browser captures stay inline as their own screenshot rows, with equal cards and captions below. Before- and after-submit captures each keep their boundary caption.
 
 ### Card-level failures and toast rules
 
-`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and toasts.
+`FailureNotice` is for surface-level failures (a list, page or panel that did not load) and keeps 8px above the assistant chat bar. A failure that belongs to one card or control shows inside that card instead: a small triangle and a short status in the card's own description, and the card's own Retry button in its button spot (the Settings ChatGPT card); no separate notice above or below it. Settings changes are optimistic: the new value shows at once, nothing greys out and no "Saving" text shows; an acknowledged save toasts success, and a failure reverts the value and shows one row at the top of the page.
 
 A one-off result (an action failed or was refused) dismisses itself. A state the operator must act on (unavailable storage, unread settings, a pending check) is `sticky`, stays until closed, and shows again whenever its surface mounts while the state still holds. A toast only notifies: a title and at most one short line under it, wrapped so the whole sentence reads, never a button or an X; clicking it (or Enter) dismisses it. The open Sessions panel's top always ends 8px below the stack (expanded or at rest), its cards scrolling in what is left; It names only a page or control that exists, in plain words ("Fix it under Checks in the Start run dialog."); the control lives on that surface. These stay inline: field validation beside its input, anything inside a dialog or drawer (toasts are inert while one is open; a terminal Run/Rerun Start refusal closes the dialog and shows one 6000 ms “Run not started” toast with its catalog sentence), confirmations that need two choices, empty states, and a failed step's decision in Logs.
-A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border one step brighter; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
+A text field (the searches, a dialog input, a secret input) shows focus as the caret plus its thin border in the one blue; it has no second ring. A dialog's own surface is a script focus target (`tabindex="-1"`), not a Tab stop, and the focus rule does not count it as a control.
 Required browser slots without an observed session read “Not opened”; observed health failures stay “Unavailable”.
 
 ### Dialog rules
@@ -475,12 +550,12 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 
 - Show one operator-readable sentence or labelled row per fact; never an internal control, selector, task, node or field name.
 - Name a step's system as UCPath, CRM, Kuali and the like; local work shows no system.
-- Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Couldn't read" in a muted danger tone.
+- Show declared operator fields as aligned rows (label, eye or pencil icon, time, value). A value Relay failed to read reads "Could not read" in a muted danger tone.
 - Hide browser gestures whose label comes only from the UI registry; a gesture appears only through a declared operator label or field.
 - Hide task diagnostics: an info note with structured fields repeats the labelled rows. Warnings and errors still show.
-- Nothing sits between the timeline strip and the log lines. A notice about the run or its logs ("Couldn't refresh logs", "Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
+- One row between the timeline strip and the log lines holds an unconfirmed answer and stays while the lines scroll: "Answer not confirmed yet" in plain words at the left and, at the far right, a repeat icon named "Send the same answer again". While a replay is being sent the row stays and says "Pending" without a button. It also stays, under the header, while the logs cannot be read. Any other notice about the run ("Decision details unavailable", why the run cannot start) is words on one line under the title, at every width. The Refreshing spinner takes no width, so no notice moves or shrinks a header control. A screenshot Relay cannot read is said where it would stand: "Screenshot unavailable." on its log line, and in the card of a review that offers no answers because of it.
 - The timeline strip sits under the header: one equal-width bar per planned step, labelled below. It shows the moment a worker claims the run, with the first step's heading, before any step logs; a queued run keeps Queued.
-- Leave stage state to the timeline strip: no Pending, In progress, Completed or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
+- Leave stage state to the timeline strip: no Pending, In progress, Done or Failed lines. Skipped keeps one line, "Skipped · Not needed for this run"; a wait or cancel keeps its line.
 - Never write a "<step> completed" line for a step with no rows.
 - Label a capture with its step's system and "Browser"; its caption is its label, else its capture time.
 - A failed step follows the failure rule under Decisions: its failure title, the catalog sentence for its code, and the write outcome in operator words ("Nothing was written."). Never "Write state: …", a developer remark about the panel, or a failure code.
@@ -488,7 +563,7 @@ Shared by every workflow's served Logs (`projectRunLogs`); display only, so evid
 
 #### Steps
 
-- One time per step, in the left column. Rows inside the step have no time.
+- One time per step, in the left column, on the baseline of the text beside it. Rows inside the step have no time.
 - A step reads in order: page cards, clicks, captures, then its outcome line, then any decision.
 - A page card shows the page name and its mode (Fill, Read) on the right. Its values sit in rows under it, or in one table when the page lists records.
 - A click is a plain line with the pointer icon: "Clicked Search". Never draw it as a button.
@@ -508,7 +583,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - Picking one of several records has no card box. The step's own page card that lists them ("Search results") switches to mode Pick:
   - The icon column becomes the selection mark (an empty circle; a checked circle in the info colour when chosen), and the chosen row takes the selected surface.
   - Columns wrap between words. Department takes the spare width. When the words still do not fit, only Department, heading and cells, breaks inside a word, so names and employee IDs stay whole and the HR status stays in view at 1024 px. No value is cut off (operator decision on #795). A table that still does not fit scrolls sideways.
-  - A status that needs attention (On leave) takes the warning colour.
+  - A status that needs attention (On leave) takes the warning colour. The column that can warn (HR status, UCPath check) comes directly after the name.
   - Under the card come Confirm (primary) and Cancel run, the same buttons as every decision, with no line between. The question names the form for screen readers. Only the hire review keeps one quiet line there, because its unconfirmed matches are shown nowhere else. Confirm stays disabled until a row is chosen.
 - The last row of every pick is a fill row for the operator's own value. There is no "None of these" row: typing a value selects the fill row and clears any picked row, and picking a row clears the typed value. Confirm stays disabled until a typed value is valid. A typed employee ID is asked for only here, when Relay cannot find the person. A typed employee ID is never matched against the rows: Relay looks that ID up in a run that replaces this one, and the operator confirms the person it finds.
 - A match to approve shows a Request and UCPath table: no filled header, quiet column names, muted labels that start under the title, and the two values side by side in equal columns, at most 640px wide with full-width hairlines. A different value has a ≠ sign before it, is semibold in the warning colour and has a "differs" name for screen readers. A narrow log stacks the two values under their label.
@@ -519,7 +594,7 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 - An unconfirmed write (parked, or uncertain after a restart) asks "Did the <record> save in <system>?". The note says what did not confirm and where to check. The dropdown offers "Saved in <system>" (preselected; with a number input when that system issues one) and "Not saved, <what Relay does next>".
 - An Emergency Contact batch is one parent run for the PDF plus one member run per person, each with its own log. The queue row is titled with the PDF file name ("Scan_0412.pdf") and shows the standard member list with each person's status; there is no summary line. A failed member’s Logs body shows the failure and Retry. A rejected value adds the fix-and-retry input. The parent log reads the document, records the approval and lists the records handed to members.
 - A cancel in progress is one line with a loading icon. It has no actions.
-- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending and "Not confirmed yet." stand beside the buttons; the header says "Not confirmed", before every other notice, while that card is out of view. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
+- A refused answer is one `FailureNotice` line under the buttons of its own card, brought into view once when it arrives, and always a toast with the same sentence. Pending stands beside the buttons, except for a replay. "Answer not confirmed yet" stands only in the row above the log lines, never at the card. A question that is still open never says its answer is confirmed: a sent answer reads "Answer sent.", and a finished check says what it found in the neutral tone, or "Checked. Still unclear." when it could not tell. The transcript does not change.
 - Buttons are standard size: Confirm, then Cancel run. Cancel run is secondary, never ghost text.
 - No left rails, tinted bands, status pills inside the step, icon plus bold title plus grey subtitle, or helper paragraphs.
 
@@ -528,23 +603,25 @@ Every manual choice or input is one `DecisionCard` (`surfaces/run-detail/logs/de
 Review records opens in a dialog over the dashboard. The queue card, notification and Records item in the Logs More menu open the same dialog. The Logs panel stays in place behind the scrim.
 
 - Size: the shared lg width (880px) by up to 800px tall, capped to the window with 24px margins.
-- Header: `Review records` and the run name in grey; the standard 28px close. Escape and close keep the edits as a draft.
-- Body keeps the record cards: page viewer left (page label, zoom out, zoom in, full screen as 28px icon buttons), record list and form right. Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
-- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. There is no Add record: new records come from running another session.
-- Approval blockers appear beside Approve records and identify each affected record by position and
-  page. A contact selection blocker also appears on its editable record card.
+- Header: the Start run header, with `Review records` as the title and the workflow name small and muted below it; the standard 28px close. Escape and close keep the edits as a draft.
+- Body: the page (3/5) and the form (2/5) fill the dialog edge to edge, with one hairline between them, between records and above the footer. There are no cards or frames inside, and everything sits on `--ds-dialog-bg`. Everything lines up on the 20px dialog inset.
+- One scroll area holds the records. Each record's page stays in view while its form scrolls. The include box, name and status badge share one 44px row that stays on top of the form, level with the page's zoom out, zoom in and full screen buttons. `Record N` stands on its own line below, so the card keeps its height when that line also says `Selected`. A left-out record's name is muted.
+- Full screen makes the page viewer fill the dialog body (record column and footer hidden), the icon becomes Minimize with the tooltip "Exit full screen", and the page opens fit to the viewer. Escape leaves full screen first; a second Escape closes the dialog and keeps the draft.
+- Fields use the same edge as every other field, `ui-stroke-control`. Two short fields share a row, and a field without a partner takes the whole row. A field with a problem has an amber border and says `Needs review` or `Illegible` below it. Under the name, one line counts them (`3 fields to check`) and moves the focus to the first. A problem without a field keeps its own line there.
+- Footer: `N selected for approval` left; `Discard` and `Approve records` (primary) right. Each blocked record is one link (`Record 2 needs review`) that opens the record. The focus goes to the name when the reason stands below it (identity or contact address), and otherwise to the first field that says `Needs review`. A long list scrolls inside the footer. There is no Add record: new records come from running another session.
+- A contact selection blocker appears on its editable record card.
 - Emergency Contact records show only what the workflow needs. Employee: Employee ID, Employee name, Date completed, Home address, Cell phone, Home phone. Emergency contact: Name, Relationship, Address, Cell phone, Home phone, Work phone.
 - Built by `ReviewDialog` in `surfaces/run-detail/review/review-dialog.tsx` over the ds `Dialog`; no ds change.
 
 #### Status signals
 
-Each state keeps its own badge in the queue row and the run header, its own word in the step's time column, and its own timeline bar. Waiting uses one colour everywhere: the warning colour of the queue's Needs you band, the hatched timeline bar and the time column. Waiting, failed and parked runs sit under Needs you.
+Each state keeps its own badge in the queue row and the run header, its own word in the step's time column, and its own timeline bar. Waiting uses one colour everywhere: the warning colour of the queue's Needs you band, the hatched timeline bar and the time column. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Time column under the step time |
 | --- | --- | --- |
 | Waiting on Duo | Needs Duo (`awaiting-approval`, warning colour), hatched warning timeline bar | "Duo" and the wait time, warning colour; one muted line under the step title, "Approve the Duo push on your phone to sign in to <system>." |
 | Waiting for you | Review (`waiting`), hatched warning timeline bar | "Waiting" and the wait time, warning colour |
-| Write parked or uncertain submit | Write parked (`parked`, dashed), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
+| Write parked or uncertain submit | Write parked (`parked`), dashed warning outline timeline bar | "Parked" and the wait time, warning colour |
 | Failed | Failed (`failed`) | "Failed", danger colour |
 | Paused | Queued with the label Paused | "Paused", muted |
 | Cancelling | Cancelling (`cancelling`), muted timeline bar | "Cancelling", muted |
@@ -572,34 +649,40 @@ Explorer is a generated review spec of what a workflow does. It never shows simu
 
 Built in `surfaces/assistant/assistant-reply-parts.tsx` and `surfaces/shell/assistant-thread.tsx`.
 
-A chain is drawn as in the #1164 pick: a numbered plan in the reply (a plan part, one line per step: its number, a 12px state glyph, then the words; pending hollow circle, running spinner, done green check, failed red cross, skipped muted ban, waiting for yes muted hourglass), a yes line beneath it, and chain progress as `Step 2 of 4` in the session chip's meta line with its Stop pill. Steps wrap inside the 480px panel; the spinner stops with reduced motion or Animations off; Stop is the only button.
+The panel never shows a run live. A chain draws no plan: the runs it started stand in one table of links, a failed step says "Stopped at" with its name, and the approval of a later step is asked like any other.
 
 The assistant operates the dashboard through the operator's own commands and checks; it never edits workflows or code. It writes like a person: the answer sentence comes first, and it never explains behaviour that Relay enforces.
 
 #### How the panel shows data
 
-Everything in the panel is conversation: sentences and bullets. Links are blue and underlined, with a pointer cursor, and they only open data: a person, a run, a log, or Show in Queue. A link never acts. Actions happen only when the operator asks, or replies yes to a question. Only links use blue; a value that opens nothing uses the primary text color at medium weight. A proposal that Relay recorded uses the shared proposal frame: what will happen and its safety line, then the "Reply yes to" request in regular weight with an hourglass on its own row below a divider. A read-only proposal says that it saves nothing once, in its safety line. The frame comes from the served `proposals` marker, never from wording: text the model wrote, and text quoted from a file or worksheet, stays outside it. Once the proposal is closed, that row says "You replied yes · 09:31" with a check, or "Closed without a yes" with a ban icon after another message closed it, and no longer asks. The frame has no controls, because approval stays a typed yes. A reply that opens with a failure starts with a red alert icon. A list, table, heading or bold text the model writes becomes bullets, numbered items or bold text; a table row is one bullet with its column names. What Relay cannot read with certainty stays as written, and none of it gets a frame, a label, a link or an icon. Outside the proposal frame and run chips, the panel has no buttons, checkbox rows, cards, tables, tokens, tinted boxes or Undo controls. Red appears only on that icon and a failure word.
+Everything in the panel is conversation: sentences and bullets. Links in text are blue and underlined, with a pointer cursor, and they only open data: a person, a run, a log, or Show in Queue. In a table the name keeps the text color, a small quiet arrow stands at the right end of the row, the whole row opens the run, and the name is underlined on hover and focus. A link never acts. Actions happen only when the operator asks, or replies yes to a question. Only links in text use blue; a value that opens nothing uses the primary text color at medium weight. People and runs always stand in one table: a sentence as its title, quiet column names, full-width hairlines and the person first in medium weight, with no frame and no fill. More than eight rows show the first eight, then "Show all 23" opens the rest in place; a proposal that waits for a yes always shows every row. A proposal that Relay recorded says everything above its table in short sentences: "Start a dry run of Separations for 1 request with the browser hidden and no screenshots? Saves nothing. Reply yes to start." The question is in medium weight, the rest in regular weight. A real run says "Saves.", and a visible browser or "screenshots on" stands in the same place. Other options, such as "Skip OnBase filing.", stand before the request. The table lists every value a yes approves, and nothing follows it: no option line, no icon, no hint to change something. A plan with several steps asks once above the first step, and each step says "Saves." or "Saves nothing." The approval comes from the served `proposals` marker, never from wording: text the model wrote, and text quoted from a file or worksheet, never asks this way. After the yes the same table stays in place, says "Started Emergency Contact" and links each person to the run. A closed proposal that started nothing says "You replied yes · 09:31" with a check, or "Closed without a yes" with a ban icon. The approval has no controls, because it stays a typed yes. A reply that opens with a failure starts with a red alert icon. A list, table, heading or bold text the model writes becomes bullets, numbered items or bold text. A list where every item is a short label and its value is drawn as label and value rows, and rows that name the same columns become one table: a quiet header row, aligned columns and thin lines between rows. A table too wide for the panel scrolls sideways in its own focusable region, never the chat. Its first column stays in place, long text wraps at 240px, and a soft fade marks each side that has more. Its scrollbar shows only on hover or keyboard focus. Both keep every word. What Relay cannot read with certainty stays as written, and none of it gets a label, a link or an icon. Replies have no frames, checkbox rows, cards, tokens, tinted boxes or Undo controls, and their only buttons are "Show all" under a long table and Copy under the last answer. Red appears only on that icon and a failure word.
 
 | Amount | Shape |
 | --- | --- |
 | One fact | One sentence; the value in medium weight. |
-| A list (people, runs, values, options) | A sentence, then one bullet per item; names and run ids are blue links that open the run. |
-| More than 8 items that are not an approval | One sentence with the count and a "Show in Queue" or "Save to library" link. |
+| People or runs | The table above; each row opens its run. |
+| Other lists (values, options) | A sentence, then one bullet per item. |
+| More than 8 results that Relay does not list in the chat | One sentence with the count and a "Show in Queue" or "Save to library" link. |
 
 - **Changed and new values** use medium weight in the primary text color. A changed value shows the old one struck through and muted, then the new one. A source shared by every value is named once in the sentence ("From Kuali SIM-50112."). A value with its own source names it in brackets after the value ("(Scan_0412.pdf · page 2)"). Relay refuses a manual value with no source: a toast "Value needs a source", and a sentence saying what to provide.
-- **Starting a run** (anything that leaves the machine: saves, submits, re-filing, gate answers, starting OCR) is a sentence and bullets with the exact values, then one line: "Reply yes to file it, or tell me what to change." A batch lists every person and says "Reply yes to save all 3, or tell me which to skip or change." A run is real unless the operator asks for a dry run; then the sentence starts "Dry run, saves nothing."
-- **Approval is a typed yes that Relay recognises, never the model.** Relay treats the operator's next message as approval only when it is a short, explicit yes ("yes", "yes file it", "approve", "go ahead", "do it"). Anything else goes to the model as a change request, and it proposes again. The model can never approve. After a yes, the closed row of the frame records it ("You replied yes · 09:31"), or a muted line above the result when the proposal has no frame; whether each row was filed is shown by that row's own result.
-- **Running** is the session chip, which sits in the assistant message column with the assistant avatar to its left, like any reply. It has a spinner aligned to the title line, what is happening ("Checking UCPath…"), a muted line naming the workflow and person, and a fully rounded Stop pill. When the run ends, a mark replaces the spinner: a green check for Done, a red cross for Failed or Interrupted, a muted alert for Partially done and a muted stop sign for Stopped. The muted line then names the outcome and where it happened ("Failed · Step 2 of 3"). Read-only sessions (Person Lookup, UCPath or Kuali checks) start without asking and appear in Queue and Logs, with the line "Started by the assistant for <person> · read only". Watching runs uses the same chip; it lasts while any run started today is active, and a decision that needs the operator raises a sticky toast with Open.
+- **Starting a run** (anything that leaves the machine: saves, submits, re-filing, gate answers, starting OCR) is the question, "Saves." or "Saves nothing." and the request, then the table with the exact values. One run that saves ends with "Reply yes to file it."; a batch lists every person and says "Reply yes to save all 3." A run is real unless the operator asks for a dry run; then the question says "Start a dry run of" and the text says "Saves nothing."
+- **Approval is a typed yes that Relay recognises, never the model.** Relay treats the operator's next message as approval only when it is a short, explicit yes ("yes", "yes file it", "approve", "go ahead", "do it"). Anything else goes to the model as a change request, and it proposes again. The model can never approve. After a yes, the table of the proposal links the started runs, or the line "You replied yes · 09:31" records it when nothing started; whether each row was filed is shown by that row's own result.
+- **A started run** is a link in the table "Started Separations". It opens the run in Queue with its Logs. The chat shows no step, status, spinner, count or Stop for it; the operator follows and stops it there.
+- **A new day or a break of an hour** shows the day and time as one centred line above the question.
+- **Checks without approval.** Read-only sessions (Person Lookup, UCPath or Kuali checks) start without asking and appear in Queue and Logs, with the line "Started by the assistant for <person> · read only". Watching runs lasts while any run started today is active, and a decision that needs the operator raises a sticky toast with Open.
 - **Edits** (spreadsheets, library, settings, run names, filters) apply at once: one sentence with the old value struck through and the new value in medium weight, plus a success toast with no action. To undo, the operator asks ("undo the tracker change"); the assistant finds the change in its Activity, reverts it, and states it the same way ("Changed Separations tracker row 65 back: 04/24/2031 → 04/23/2031.").
 - **A stopped run** is the reason in one sentence (the failure word red), then a question ("Want me to retry from Read timecard?"); the operator replies yes.
 - **A failure** is "Failed: <what>. Nothing was saved." followed by a question ("Want me to try again?"), never a link.
 - **A choice** lists the options as bullets and asks for a reply ("Reply with its number."); ids may link to the record they name.
-- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message with no reply is a danger toast "No reply" with Retry; the message stays in the composer.
+- **Refusals and blocks** are one sentence: what was not done, the real reason and one link ("Not started: T00042871 is already pending, filed today 09:33. Open log"). A message that surely did not reach Relay is a toast "Message not sent"; its text and files stay in the composer. A second line stands there only when Send again is not enough ("This chat is too long. Start a new chat."). When that is unknown, a notice says so until Relay has checked what it received.
 - **Several matches for a navigation** ("Open today's EC failures"): Relay filters the Queue to them and opens the first in Logs, and the chat lists each one as a bullet link.
 
-- **A notice about the chat itself** (not saved, outcome unknown, a change that failed) is the same quiet line as `FailureNotice`, in the conversation. A notice that blocks the composer (account, plan, refused file) is a `FailureNotice` directly above it.
-- **A queued message** always says Queued; its Edit and Remove appear on hover or focus, and always on touch.
-- **An attached file** is a pill with its name and remove button. When it fails or stays out of the chat, it fills the composer's width: name, Retry and remove on one row, the reason below.
+- **A notice about the chat itself** (account, usage limit, model, not saved, outcome unknown) is one line about 40px high, 8px above the composer, with the fill and radius of the queue card: a thin icon, the text, and at most one action at the far right. Retry is an icon; any other action is a short text button. One shows at a time, the most important first. In a narrow panel the text is cut and stays on one line.
+- **A list that could not load** (Chats, Activity) or a chat whose history could not load shows only a centred icon, one line such as "Could not load chat history" and Retry: no older rows, no search and no second notice about it. The message the operator has just sent stays under it until its reply is there, and an account, sending or reply problem keeps its line above the composer. The Chats / Activity toggle and the composer stay.
+- **Queued messages** stand in one card 8px above the composer, with its fill and radius: one line per message in sending order, a hairline between rows, and quiet Edit and Remove icons at the right. No files show there. The card is as high as its rows up to three; with more it also shows the start of the fourth and scrolls. A notice stands above it. Edit opens the message in the composer; it keeps its place in the queue, and the unsent draft and the approval choice return afterwards. When the original leaves the queue during the edit, a grey line in the composer says so and names the files that are no longer attached.
+- **Waiting for a reply** is the words "Preparing a reply…" with a slow light passing over them; with reduced motion they stand still. After Stop it reads "Stopping…" until the reply ends. It is the only sign that Relay works, and the reply takes the same place.
+- **Rhythm**: text is 13px on 20px lines. 16px separates blocks, 8px a heading from what it names. The title, replies, tables, cards and composer share one left edge at 16px.
+- **An attached file** is a tile 64px high in one row at the top of the composer; the row scrolls sideways and fades at the edge. A picture fills a square. Any other file shows a small page with its type, its name cut in the middle, and the pages of a PDF or the size below. Remove appears on the tile corner on hover, keyboard focus and touch. While Relay reads the file, a spinner stands on the page. A file that failed says why in the second line, with Retry as an icon when that can help. A sent message shows the same tiles above its text at the right edge, as wide as their names; they scroll sideways only when they do not fit.
 
 #### Decisions in Logs
 
@@ -608,36 +691,42 @@ Everything in the panel is conversation: sentences and bullets. Links are blue a
 
 #### History
 
-The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). Rename and Delete appear on a chat's row on hover or focus. When they or New chat are off, they have the 45% opacity of every disabled icon button and no hover fill.
+The history icon opens History, with two tabs: Chats (the chat list) and Activity (today's reads, sessions, edits, approvals and refusals as rows, each opening its log). A chat is one row, its title at the left and its age at the right. Rename and Delete take the place of the age on hover or focus. When they or New chat are off, they have the 45% opacity of every disabled icon button and no hover fill.
 
 ### Data screens and notifications
 
 Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notifications/`.
 
 - Spreadsheets opens References with a segmented choice for Records. The choice appears only on the main page, never inside a spreadsheet or an import draft. Neither view has a description.
-- Records has one toolbar row: workflow, dates, result and Export. Export is a menu that asks for a workflow first when none is chosen. Export items without matching records are disabled. One line counts records and people. When some records are not fully identified, one button beside the counts names each kind. State the retained dates when the selection reaches outside them. Person is the first column, at least 170px wide and broken between words. A person's name stands once beside all of that person's rows, and the lines between those rows start after it. Every record without a verified person keeps its own row label in grey. The column names and the person's name stay in view while the page scrolls down or the table scrolls sideways. A page change scrolls the section to its top and leaves the focus on the pager. A table wider than the page scrolls sideways in its own focusable region. There a thin line marks the right edge of the Person cells, and a focused control never stops under them. A row opens its evidence, Open Logs and Copy run ID. Show the attempt only after the first. Evidence times say Pacific. Each evidence button names the person, the job and the attempt. Export names the chosen result beside the dates and the workbook. An unreadable run alert shows the short ID and the workflow label when available, with Retry, or Refresh selection after an export. Explain future dates without a Retry action.
+- Records has one toolbar row: workflow, dates, result and Export. Export is a menu that asks for a workflow first when none is chosen. Export items without matching records are disabled. One line counts records and people. When some records are not fully identified, one button beside the counts names each kind. State the retained dates when the selection reaches outside them. Person is the first column, at least 170px wide and broken between words. A person's name stands once beside all of that person's rows, and the lines between those rows start after it. Every record without a verified person keeps its own row label in grey. The column names and the person's name stay in view while the page scrolls down or the table scrolls sideways. A page change scrolls the section to its top and leaves the focus on the pager. A table wider than the page scrolls sideways in its own focusable region. There a thin line marks the right edge of the Person cells, and a focused control never stops under them. A row opens its evidence, Open Logs and Copy run ID. Show the attempt only after the first. Evidence times say Pacific. Each evidence button names the person, the job and the attempt. Export names the chosen result beside the dates and the workbook. An unreadable run alert shows the short ID and the workflow label when available, with Retry, or Refresh selection after an export. Explain future dates without a Retry action. A selection that could not load shows only the centered message, never the old table; a failed export is a row above the table, which stays.
 - Spreadsheets: in the dark theme a workbook cell fill is drawn as an 18% tint with the normal text colour; the light theme draws it in full.
-- Spreadsheets Ask Relay: an open library sheet has one secondary Ask Relay button at the right end of the search row, after Copy when cells are selected. It opens the assistant in place and focuses the composer, which names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to the button that opened it, Ask Relay or the launcher. An import draft has no Ask Relay button. Sample and unavailable environments keep it, as they keep the launcher.
-- Spreadsheets access: a sample shows no notice; an unavailable environment shows its one notice. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A failed catalog refresh keeps the last loaded list, search and actions visible beside Retry. Library changes require a fresh list.
+- Spreadsheets toolbar: an open spreadsheet has one row above the grid, 32px high and as wide as the grid and its panel: the search takes the free width, then the worksheet choice (left out for one worksheet) and, on a read-only sheet, Columns with its matched count. Copy joins the search while cells are selected. Below 640px the search takes its own line, also while the sheet loads. The worksheet list is a `DropdownMenu` and the columns are a `Popover`: both open over the sheet, and nothing on the page moves when they open, filter or close. A worksheet row has the name, the matched count and the check on the chosen one. More than seven worksheets add a find field above the list, which takes the focus. A sheet with formulas or formatting Relay cannot edit opens read-only without a visible sentence; the region around the grid has the reason as its description for screen readers. An amber dot on the worksheet choice marks a worksheet with unmatched columns and has a text for screen readers.
+- Spreadsheets and the assistant: the floating Assistant button is the way in. The composer names the captured rows ("All 11 rows in", "3 selected rows in", "5 matching rows in", then the worksheet and workbook). Closing the assistant returns focus to that button.
+- Spreadsheets access: a sample shows no notice; an unavailable environment shows its one notice. Search, tag filters, worksheet selection and preview stay available. Import, edit controls and external links are absent. A list that could not load shows only the centered message with Retry: no search, tag filter or rows. Import stays in the header, and the search text and filter are back with the list. Library changes require a fresh list.
 - Spreadsheets navigation: focus moves to the Spreadsheets link on open. It is the first control and the only way back in the page. Held Enter cannot activate it, activate Retry after a failed open or reopen a row. Failed opens announce the failure and focus Retry when focus is still with the workbook transition. It restores the focused row and list position.
 - Spreadsheets import: Import is a menu (From this computer, SharePoint link), never a dialog first. A picked file opens a draft page (name, tags, preview) with Discard and Add to library; the draft is not in the library until added. Discard and the Spreadsheets link drop an unchanged draft at once and ask first when its name, tags or columns changed. Cancel returns the focus to the control that asked. SharePoint import completion and feedback belong to the dialog that submitted the link and end when that dialog is dismissed.
 - Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a slanted pin, filled when pinned. An unpinned row shows its outline on hover and focus only, and always on touch. Download lives in ⋯.
-- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. Its top control lists the worksheets with "matched of total" and a search; a fully matched worksheet shows no note. A read-only sheet has no side panel: one line above the full-width grid holds the worksheet choice and the matched count, and the count opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
+- Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. The worksheet choice in the row above opens the worksheets there with "matched of total" and a search. A read-only sheet has no side panel: Columns in the row above the full-width grid opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
   panel explains that it needs setup and offers Set up column mapping when writes are available.
   Field pickers return after save readback confirms setup.
   The Spreadsheets link keeps an unconfirmed save or mapping copy pending while returning to the
   library. Reopening in the same dashboard session restores the held draft. Reload saved columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
-- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export says so in a warning `Banner` above the report. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
-- Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted during a same-authority reset. Actions that depend on the old result stay blocked until the current read settles.
+- Analytics: Export sits beside the page title because it exports the whole report; the period and workflow filters stay in the toolbar. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
+- Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted while a same-authority reset reads. Actions that depend on the old result stay blocked until the read settles. If it fails, the report or run list goes away and the centered message with Retry takes its place until a good read.
 - The bell's outline opens at the upper right around one blue dot while something is unread, and shows no
   number. With nothing unread the outline is closed at the same size. It opens Notifications in its own
   popover and leaves the workflow rail in place. Storage
-  notices keep their details in Notifications. Items of the same kind and subject fold into one with a count
-  and the latest time. Every item names its workflow and run and shows a relative time. The unread dot
-  stands before the title and the count beside it; the read toggle and Clear take the time's place on
-  hover and focus.
+  notices keep their details in Notifications. A row says what happened on its first line, with a short time at
+  the right, and names who and where on the second. It has no icon, dot or colour: unread is a heavier
+  first line. The same event on one day is one row that names up to three people, or two and how many
+  more. A row with several people opens in place, and each person links to their own run. Read and
+  unread, live and dry run, and runs whose mode is unknown never share a row. Unclear saves, reviews
+  and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
+  after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
+  names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
+  row has no bin and keeps its time; each one is erased on its own in the opened row.
 
 ### Motion
 
@@ -645,8 +734,7 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   place; `fast` 90ms for press and hover on a command; `enter` 150ms for something arriving; `exit`
   90ms for something leaving; `move` 220ms for a spatial change. Each is a transition, not a
   keyframe animation (`ds/theme/tokens.css`).
-- Travel is `--ds-travel-sm` (4px, a popover leaving its trigger) or `--ds-travel-md` (8px, a
-  dialog, toast or record arriving). Never hand-pick a distance.
+- Travel is `--ds-travel-sm` (4px, a popover leaving its trigger). Never hand-pick a distance.
 - Use `useDsEnterTransition` for an arrival that has no primitive-owned open state.
 - `prefers-reduced-motion` and the Animations preference (`data-motion="off"`, written by
   `useHubMotion` in `ds/theme/motion.ts`) remove motion (`ds/theme/hub-theme.css`).
@@ -657,6 +745,9 @@ Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) wit
 `:focus-visible` only. A control that fills a clipped card, such as a Queue card, draws the ring 2px inside its
 edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
+A surface that moves focus when it opens uses `focusOpened` (`lib/opened-focus.ts`): opened with the mouse, the focused
+control draws no ring until the next key press; opened with the keyboard, it draws the ring at once. The control
+shows no hover label until it is focused or pointed at again.
 
 ## Do's and Don'ts
 
@@ -675,7 +766,7 @@ failure names what to use instead.
   `toLocaleString` elsewhere.
 - Don't add a `.btn`, `.hub-btn`, `.hub-modal` or `.hub-field` rule; use the ds `Button`, `Dialog`
   or `Input`.
-- Don't use `font-mono` or `font-data` in `surfaces/run-detail/logs` or `surfaces/queue`.
+- Don't use a second font: no `font-mono`, `font-data` or fixed-width family anywhere in the dashboard.
 - Don't leave a CSS class selector that no `.ts`, `.tsx` or `.html` names.
 - Don't put a click handler on a non-button in the Duo setup window
   (`surfaces/shell/onboarding-setup.tsx`, `surfaces/shell/onboarding.tsx`).

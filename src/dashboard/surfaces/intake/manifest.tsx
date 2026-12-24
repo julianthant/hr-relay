@@ -10,12 +10,13 @@ import {
   Popover,
   PopoverContent,
   PopoverTrigger,
-  Table,
+  Table, TableScroll,
   TBody,
   TD,
   TH,
   THead,
   TR,
+  Tooltip,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -62,13 +63,13 @@ const DISPOSITION_LABEL: Record<ManifestStageRow["disposition"], string> = { val
 function ManifestRow({ row }: { row: ManifestStageRow }) {
   return (
     <TR>
-      <TD numeric align="right">{String(row.sourceRow)}</TD>
+      <TD align="right">{String(row.sourceRow)}</TD>
       <TD><Badge tone={row.tone}>{DISPOSITION_LABEL[row.disposition]}</Badge></TD>
-      <TD numeric>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
-      <TD numeric>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
+      <TD>{row.itemId === undefined ? "—" : abbreviated(row.itemId)}</TD>
+      <TD>{row.inputHash === undefined ? "—" : row.inputHash.slice(0, 10)}</TD>
       <TD className="max-w-[var(--ds-w-member-detail)]">
         <div className="flex min-w-0 items-center gap-[var(--ds-space-tight)]">
-          <span className="min-w-0 flex-1 truncate" title={row.parsedInput}>{row.parsedInput}</span>
+          <Tooltip content={row.parsedInput} whenCut><span className="min-w-0 flex-1 truncate">{row.parsedInput}</span></Tooltip>
           <IdentifierPopover
             label={`Show full evidence for source row ${String(row.sourceRow)}`}
             title={`Source row ${String(row.sourceRow)} evidence`}
@@ -84,8 +85,8 @@ function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly
   const page = useIntakeListPage(`manifest:${manifestId}:source-rows`, rows);
   return (
     <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)]">
-      <div className="max-w-full overflow-x-auto">
-        <Table label="Source row dispositions">
+      <TableScroll>
+        <Table label="Source row dispositions" on="page">
           <THead>
             <TR>
               <TH align="right">Row</TH>
@@ -99,7 +100,7 @@ function ManifestRows({ manifestId, rows }: { manifestId: string; rows: readonly
             {page.items.map((row) => <ManifestRow key={row.sourceRow} row={row} />)}
           </TBody>
         </Table>
-      </div>
+      </TableScroll>
       <EvidencePager label="Source row dispositions" page={page} />
     </div>
   );

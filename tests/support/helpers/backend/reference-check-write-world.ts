@@ -37,14 +37,15 @@ import { bindFixtureLogFiles } from "../storage/captured-logs.js";
 export const CANCEL_ROW_ACTION = { kind: "command", key: "cancel", label: "Cancel run", command: "cancel", expectedVersion: 1,
   intent: "neutral", icon: "cancel", placement: ["row"] } as unknown as ActionDescriptorWire;
 
-function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean) {
+function parkedWriteAnswer(database: Awaited<ReturnType<typeof prepareWrite>>["database"], parked: RunRecord, saved: boolean, transactionId?: string) {
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
   return { source: "dashboard", family: "run", type: saved ? "recheck-write" : "resolve-write-absent",
     target: { runId: parked.envelope.runId, expectedVersion: parked.version, writeIntentId: intent.writeIntentId,
       intentGeneration: intent.generation, writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
-    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}) } };
+    payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(saved ? { operatorConfirmedSaved: true } : {}),
+      ...(transactionId === undefined ? {} : { transactionId }) } };
 }
 
 function reviewActions({ database, clock, execution, h, descriptor, resolve }: Awaited<ReturnType<typeof prepareWrite>>) {
@@ -60,16 +61,17 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
     return execution.kernel.execute(resolution.request);
   };
 
-  const approveIdentity = (run: RunRecord, eid: string, chosenFrom: "checked" | "name-search" | "manual") => {
+  const answerIdentity = (run: RunRecord, answer: Readonly<{ decision: "approved"; eid: string; chosenFrom: "checked" | "name-search" | "manual" }>
+    | Readonly<{ decision: "rejected"; reason: string }>) => {
     const comparison = database.authority.runCheckpoints.latest(descriptor.id, current(run).envelope.itemId, "comparison");
     assert.ok(comparison);
-    const approval = IdentityApprovalResultSchema.parse({ decision: "approved", eid, chosenFrom, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
+    const approval = IdentityApprovalResultSchema.parse({ ...answer, evidenceDigest: MatchIdentityOutputSchema.parse(comparison.output.value).evidenceDigest });
     return command(run, { source: "dashboard", family: "gate", type: "resolve-gate", target: { runId: run.envelope.runId, gateId: "identity-approval", expectedVersion: current(run).version },
       payload: { result: { schemaHash: deriveSchemaHash(IdentityApprovalResultSchema, "output"), value: approval } } });
   };
   const cancel = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "cancel", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
   const retry = (run: RunRecord) => command(run, { source: "queue-row", family: "run", type: "retry", target: { runId: run.envelope.runId, expectedVersion: current(run).version } });
-  const answerSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), true));
+  const answerSaved = (run: RunRecord, transactionId?: string) => command(run, parkedWriteAnswer(database, current(run), true, transactionId));
   const answerNotSaved = (run: RunRecord) => command(run, parkedWriteAnswer(database, current(run), false));
   const events = (run: RunRecord) => {
     using logs = bindFixtureLogFiles(database, h.authority.profile, true);
@@ -83,7 +85,7 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
   const gateDeps = { runReader: reader, authority: { listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId) },
     projection: { queueSurface: () => ({ actions: [CANCEL_ROW_ACTION] }) },
     canonical: { reader, database, descriptors: { resolve } } } as unknown as RunDetailQueryDeps;
-  return { current, continueAnyway, approveIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
+  return { current, continueAnyway, answerIdentity, cancel, retry, answerSaved, answerNotSaved, events, checkLines, nodeSpans, gateDeps };
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,

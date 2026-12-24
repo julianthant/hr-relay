@@ -7,7 +7,6 @@ import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-har
 import { disposeHttpRouteHarness, harness } from "../../../support/helpers/backend/http-route-harness.js";
 import { chatGptStatusFixture } from "../../../support/helpers/chatgpt-status-fixture.js";
 import { STARTUP_READ_DEADLINE_MS } from "../../../../src/dashboard/app/startup/first-screen.js";
-import { ASSISTANT_FAILURES } from "../../../../src/models/dashboard/assistant.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { FIXTURE_DAY_WIRE } from "../../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { browseResult, selection } from "../../../support/helpers/dashboard/activity-wiring-fixtures.js";
@@ -71,11 +70,11 @@ it.each([
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
-    assert.match(app.firstDashboard(), /Couldn't load Analytics\./u);
+    assert.match(app.firstDashboard(), /Could not load Analytics/u);
     const region = app.host.querySelector<HTMLElement>('[aria-label="Analytics results"]');
     assert.ok(region);
     assert.equal(region.hasAttribute("aria-busy"), false);
-    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Couldn't load Analytics\./u);
+    assert.match(region.querySelector('[role="alert"]')?.textContent ?? "", /Could not load Analytics/u);
     assert.doesNotMatch(region.textContent ?? "", /No runs/u);
     assert.equal(reads, 1);
     assert.equal(app.paths.includes(browsePath), false);
@@ -137,7 +136,7 @@ for (const [page, at, loaded] of [["the queue", "/", "Person Lookup queue"], ["a
       console.log(`[frames ${at}] ${app.frames.join(" > ")}`);
       assert.deepEqual(app.frames, ["loading", "dashboard"]);
       assert.ok(app.firstDashboard().includes(loaded), `the first revealed frame lacks "${loaded}": ${app.firstDashboard().slice(0, 600)}`);
-      assert.doesNotMatch(app.firstDashboard(), /Couldn't load/u);
+      assert.doesNotMatch(app.firstDashboard(), /Could(?:n't| not) load/u);
     } finally { await app.stop(); }
   }, 60_000);
 }
@@ -235,6 +234,7 @@ it(`shows the date recovery, not an endless loader, for a cold link to a future 
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     assert.match(app.firstDashboard(), /Choose a valid date/u);
+    assert.ok(app.host.querySelector(".dashboard-queue-column .lucide-calendar-days"));
     const bar = app.host.querySelector('[aria-label="Session actions"]')?.textContent ?? "";
     assert.doesNotMatch(bar, /Loading/u, `the Sessions bar is settled: ${bar}`);
     if (view !== "") assert.match(app.host.querySelector('[aria-label="Sessions"]')?.textContent ?? "", /Sessions unavailable/u);
@@ -271,7 +271,7 @@ it(`shows the dashboard while a startup chat history write is still unanswered, 
     const panelText = () => app.host.querySelector('[aria-label="Assistant panel"]')?.textContent ?? "";
     assert.doesNotMatch(panelText(), /chat history/u, "the write is still pending, not expired as a read failure");
     await act(async () => { answer(new Response("refused", { status: 500 })); });
-    await vi.waitFor(() => assert.match(panelText(), /Couldn't load chat history\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(panelText(), /Could not load chat history/u), { timeout: 5_000, interval: 50 });
     await act(async () => { pressCommandJ(); });
     assert.equal(assistant()?.hidden, false, "Command+J opens the assistant once the dashboard shows");
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
@@ -307,7 +307,7 @@ it("ends a bootstrap read that never answers in the Reload notice", async () => 
   try {
     await act(async () => { await new Promise(resolve => setTimeout(resolve, STARTUP_READ_DEADLINE_MS - 1_000)); });
     assert.deepEqual(app.frames, ["loading"], "the loader holds while bootstrap is pending");
-    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Couldn't start Relay\./u), { timeout: 5_000, interval: 50 });
+    await vi.waitFor(() => assert.match(app.host.textContent ?? "", /Could not start Relay/u), { timeout: 5_000, interval: 50 });
     assert.equal(app.host.querySelector("[data-startup-loading]") === null, true);
     assert.ok(app.host.querySelector('button')?.textContent?.includes("Reload"));
   } finally { await app.stop(); }
@@ -318,17 +318,20 @@ it("shows the unsaved chat history notice, not a skeleton, when an old history i
   sessionStorage.setItem(`relay-assistant-history:${ASSISTANT_PROFILE_ID}`, JSON.stringify({ format: 1, profileId: ASSISTANT_PROFILE_ID,
     chats: [{ id: chat, title: "Old chat", minutes: 0, group: "Today" }], transcripts: {} }));
   const server = dashboardServer();
+  const connected = chatGptStatusFixture({ state: "connected", name: "Synthetic", email: "synthetic@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
   const app = await start({}, (url, init) => {
     const path = new URL(url).pathname;
     return path === "/api/v1/profile/state" ? Response.json(active)
+      : path === "/api/v1/settings/chatgpt-account" || path === "/api/v1/settings/chatgpt-account/check" ? Response.json(connected)
       : path === "/api/v1/assistant/history" && init?.method === "POST" ? new Response("refused", { status: 500 }) : server(url, init);
   });
   try {
     await vi.waitFor(() => assert.equal(app.frames.at(-1), "dashboard"), { timeout: 10_000, interval: 50 });
     assert.deepEqual(app.frames, ["loading", "dashboard"]);
     const panel = app.host.querySelector('[aria-label="Relay assistant"]');
-    assert.ok(panel?.textContent?.includes(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED), panel?.textContent ?? "no panel");
-    assert.equal(panel?.querySelector<HTMLButtonElement>('button[title="Rename chat"]')?.disabled, true);
+    assert.equal(panel?.querySelector(".hub-chat-notice-copy")?.getAttribute("data-hover-label"), "Chat not saved. Sending is paused.", panel?.textContent ?? "no panel");
+    assert.equal(panel?.querySelector("[data-slot='skeleton']") === null, true);
+    assert.equal(panel?.querySelector<HTMLButtonElement>('button.hub-chat-title')?.disabled, true);
   } finally { await app.stop(); sessionStorage.clear(); }
 }, 20_000);
 

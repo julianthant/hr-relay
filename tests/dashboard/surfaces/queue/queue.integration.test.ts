@@ -5,7 +5,7 @@ import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe,it,vi } from "vitest";
 import { queryQueueSummaries } from "../../../../src/backend/runs/queries/queue-summaries.js";
-import { groupQueueAttempts, partition, queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { groupQueueAttempts, partition, queueItemKey, queueScopeWorkflow } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { queueMemberLines, queueMemberKey, queueMemberSelection } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { queueRowAccessibleName, queueRowTitle, rowInfoFacts } from "../../../../src/dashboard/surfaces/queue/queue-model.js";
 import { visibleQueueKeys, queueKeyboardEntries } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
@@ -38,14 +38,14 @@ function rowWhere(predicate: (row: QueueSurfaceWire) => boolean): QueueSurfaceWi
   return row;
 }
 
-function panelMarkup(surfaces: readonly QueueSurfaceWire[]): string {
+function panelMarkup(surfaces: readonly QueueSurfaceWire[], open: readonly string[] = []): string {
   return renderToStaticMarkup(createElement(QueuePanel, {
     surfaces,
-    state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
+    state: { nowIso: FIXTURE_NOW, openWells: new Set(open), panelWorkflowId: "person-lookup" },
     handlers: { onSelect: () => undefined },
     actionsOf: (surface: QueueSurfaceWire) => surface.actions,
     workflowLabelOf: () => "Person Lookup",
-    panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY, isToday: true },
+    panel: { panelLabel: "Person Lookup" },
   }));
 }
 
@@ -89,9 +89,9 @@ describe("Queue consumes the served day boundary", () => {
     const selected: QueueRecordMember[] = [], native: string[] = [];
     try {
       await act(async () => root.render(createElement(QueuePanel, {
-        surfaces: served, state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), selectedMember: queueMemberSelection(recordMembers.members[1]) },
+        surfaces: served, state: { nowIso: FIXTURE_NOW, openWells: new Set([queueItemKey(surface)]), selectedMember: queueMemberSelection(recordMembers.members[1]) },
         handlers: { onSelect: runId => native.push(runId), onOpenMember: member => selected.push(member) },
-        workflowLabelOf: () => "Fixture", panel: { panelLabel: "Fixture", day: FIXTURE_DAY },
+        workflowLabelOf: () => "Fixture", panel: { panelLabel: "Fixture" },
       })));
       for (const member of surface.recordMembers.members) {
         const key = queueMemberKey(queueMemberSelection(member));
@@ -130,12 +130,14 @@ describe("Queue consumes the served day boundary", () => {
     );
     assert.deepEqual(new Set(visibleQueueKeys(selected)), new Set([operation.runId, ...operation.memberRunIds]));
 
-    const markup = panelMarkup(selected);
+    const markup = panelMarkup(selected, [queueItemKey(operation)]);
     assert.equal((markup.match(new RegExp(`data-demo-row-id="${operation.runId}"`, "gu")) ?? []).length, 1);
     for (const memberRunId of operation.memberRunIds) {
       assert.equal((markup.match(new RegExp(`data-demo-row-id="${memberRunId}"`, "gu")) ?? []).length, 1);
     }
-    assert.match(markup, new RegExp(`${operation.memberRollup.terminal} of ${operation.memberRollup.total} finished; ${operation.memberRollup.failed} failed`, "u"));
+    const { failed, terminal, total } = operation.memberRollup;
+    assert.match(markup, new RegExp(`${terminal - failed} of ${total} done`, "u"));
+    assert.equal(markup.includes(`${failed} failed`), failed > 0);
   });
 
   it("retains nested inline context, failure lines, linked gates and keyboard traversal", () => {
@@ -155,12 +157,13 @@ describe("Queue consumes the served day boundary", () => {
     assert.equal(queueScopeWorkflow(nested, served), parent.workflowId);
     assert.deepEqual(visibleQueueKeys(served), [parent.runId, failed.runId]);
     const markup = panelMarkup(served);
-    for (const row of [parent, failed]) assert.equal((markup.match(new RegExp(`data-demo-row-id="${row.runId}"`, "gu")) ?? []).length, 1);
+    assert.equal((markup.match(new RegExp(`data-demo-row-id="${parent.runId}"`, "gu")) ?? []).length, 1);
+    assert.equal((markup.match(new RegExp(`data-demo-row-id="${failed.runId}"`, "gu")) ?? []).length, 0);
     assert.doesNotMatch(markup, /Members of Inner group|Inner group/u);
     assert.match(markup, /Page 9/u);
   });
 
-  it("shows a member's Save and OnBase filing on one row and opens each target", async () => {
+  it("shows a member's Save and OnBase filing as one status and opens each target", async () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     const source = rowWhere(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
     if (source.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
@@ -168,10 +171,11 @@ describe("Queue consumes the served day boundary", () => {
     assert.ok(save && filed);
     const link = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs" };
     const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "failed", attempt: 1, version: 5 };
-    const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members: [{ kind: "record",
-      record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: "Example, Avery", status: "done", statusLabel: "Saved",
+    const served = { kind: "record", record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#1` }, title: "Example, Avery", status: "done", statusLabel: "Saved",
       childRunIds: [save, filed], target: { ...link, runId: save, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" },
-      filing: { state: "failed", saveLabel: "Saved", current } }] } });
+      filing: { state: "failed", saveLabel: "Saved", current } };
+    const finished = { ...served, record: { ...served.record, recordId: `${"b".repeat(64)}#emergency-contact#2` }, title: "Sample, Blake", filing: { ...served.filing, state: "filed" } };
+    const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: source.memberRunIds, members: [served, finished] } });
     if (surface.surfaceKind !== "operation" || surface.recordMembers === undefined) throw new Error("record fixture missing");
     const [member] = surface.recordMembers.members;
     const host = document.createElement("div"); document.body.append(host);
@@ -180,17 +184,19 @@ describe("Queue consumes the served day boundary", () => {
     try {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: [surface, ...source.memberRunIds.map(runId => rowWhere(row => row.runId === runId))],
-        state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
-        workflowLabelOf: () => "Emergency Contact", panel: { panelLabel: "Emergency Contact", day: FIXTURE_DAY },
+        state: { nowIso: FIXTURE_NOW, openWells: new Set([queueItemKey(surface)]) }, handlers: { onSelect: () => undefined, onOpenMember: opened => selected.push(opened) },
+        workflowLabelOf: () => "Emergency Contact", panel: { panelLabel: "Emergency Contact" },
       })));
       const line = host.querySelector<HTMLTableRowElement>("tr[data-queue-record-id]");
       assert.ok(line);
-      assert.match(line.lastElementChild?.textContent ?? "", /^SavedOnBase filing failed$/u);
-      assert.equal(line.title, "Example, Avery — saved, onbase filing failed");
-      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="OnBase filing failed for Example, Avery"]');
+      assert.match(line.lastElementChild?.textContent ?? "", /^Saved, OnBase failed$/u);
+      assert.equal(line.querySelector("td:first-child button > [data-hover-label]")?.getAttribute("data-hover-label"), "Example, Avery — saved, onbase failed");
+      const filing = line.querySelector<HTMLButtonElement>('button[aria-label^="Saved, OnBase failed for Example, Avery"]');
       assert.ok(filing);
       assert.match(filing.className, /text-ui-danger/u);
-      assert.doesNotMatch(line.lastElementChild?.querySelector("span")?.className ?? "", /text-ui-danger/u);
+      const fine = host.querySelector('tr[data-queue-record-id$="#emergency-contact#2"]');
+      assert.equal(fine?.lastElementChild?.textContent, "Saved");
+      assert.doesNotMatch(fine.outerHTML, /text-ui-danger|--ds-status-failed/u);
       await act(async () => filing.click());
       assert.deepEqual(selected, [{ ...member, target: current }]);
       selected.length = 0;
@@ -225,7 +231,7 @@ describe("Queue consumes the served day boundary", () => {
     assert.equal(operation.surfaceKind, "operation");
     if (operation.surfaceKind !== "operation") throw new Error("operation fixture changed shape");
     const members = operation.memberRunIds.map(runId => rowWhere(row => row.runId === runId));
-    const member = members[0];
+    const member = members[1];
     assert.ok(member);
     const host = document.createElement("div");
     document.body.append(host);
@@ -234,10 +240,10 @@ describe("Queue consumes the served day boundary", () => {
     try {
       await act(async () => root.render(createElement(QueuePanel, {
         surfaces: [operation, ...members],
-        state: { nowIso: FIXTURE_NOW, selectedRunId: operation.runId, openWells: new Set<string>() },
+        state: { nowIso: FIXTURE_NOW, selectedRunId: operation.runId, openWells: new Set([queueItemKey(operation)]) },
         handlers: { onSelect: runId => opened.push(runId) },
         workflowLabelOf: () => "Fixture",
-        panel: { panelLabel: "Fixture", day: FIXTURE_DAY },
+        panel: { panelLabel: "Fixture" },
       })));
       const line = host.querySelector<HTMLTableRowElement>(`tr[data-demo-row-id="${member.runId}"]`);
       assert.ok(line);
@@ -314,12 +320,12 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
         handlers: { onSelect: (runId) => opened.push(runId) },
         workflowLabelOf: () => "Person Lookup",
-        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
+        panel: { panelLabel: "Person Lookup" },
       })));
       assert.equal(host.querySelectorAll("[data-demo-row-id]").length, 1);
       assert.equal(host.querySelector("[data-demo-row-id]")?.getAttribute("data-demo-row-id"), String(newest.runId));
       assert.equal(host.querySelector("[data-demo-row-id]")?.getAttribute("aria-label"), queueRowAccessibleName(newest, FIXTURE_NOW));
-      assert.equal(host.querySelector("button[title=\"Attempt 2\"]")?.textContent?.trim(), "#2");
+      assert.equal(host.querySelector("button[data-hover-label=\"Attempt 2\"]")?.textContent?.trim(), "#2");
       const trigger = host.querySelector<HTMLButtonElement>(`button[aria-label="Attempts for ${queueRowTitle(newest)}"]`);
       assert.ok(trigger);
       await act(async () => trigger.click());
@@ -335,9 +341,9 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, selectedRunId: first.runId, openWells: new Set<string>(), panelWorkflowId: "person-lookup" },
         handlers: { onSelect: (runId) => opened.push(runId) },
         workflowLabelOf: () => "Person Lookup",
-        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
+        panel: { panelLabel: "Person Lookup" },
       })));
-      assert.equal(host.querySelector("button[title=\"Attempt 1\"]")?.textContent?.trim(), "#1");
+      assert.equal(host.querySelector("button[data-hover-label=\"Attempt 1\"]")?.textContent?.trim(), "#1");
       assert.deepEqual(groupQueueAttempts([first, newest])[0]?.attempts.map((entry) => entry.runId), [newest.runId, first.runId]);
     } finally {
       await act(async () => root.unmount());
@@ -363,7 +369,7 @@ describe("Queue consumes the served day boundary", () => {
       state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
       handlers: { onSelect: () => undefined, ...(onRenameTitle === undefined ? {} : { onRenameTitle }) },
       workflowLabelOf: () => "Person Lookup",
-      panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
+      panel: { panelLabel: "Person Lookup" },
     });
     const title = () => host.querySelector<HTMLElement>("[data-demo-row-title]");
     const input = () => host.querySelector<HTMLInputElement>('input[aria-label="Run name"]');
@@ -414,7 +420,7 @@ describe("Queue consumes the served day boundary", () => {
       state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
       handlers: { onSelect: () => undefined },
       workflowLabelOf: () => "Person Lookup",
-      panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
+      panel: { panelLabel: "Person Lookup" },
     });
     const root = createRoot(host);
     try {
@@ -430,7 +436,7 @@ describe("Queue consumes the served day boundary", () => {
         state: { nowIso: FIXTURE_NOW, openWells: new Set<string>(), panelWorkflowId: row.workflowId },
         handlers: { onSelect: () => undefined },
         workflowLabelOf: () => "Person Lookup",
-        panel: { panelLabel: "Person Lookup", day: FIXTURE_DAY },
+        panel: { panelLabel: "Person Lookup" },
       })));
       assert.equal(host.querySelector("[data-demo-row-title]")?.textContent, "Jordan");
       await act(async () => reloaded.unmount());
@@ -444,8 +450,8 @@ describe("Queue consumes the served day boundary", () => {
     const warned = rowWhere((row) => row.warnings.state === "present");
     const running = rowWhere((row) => row.status === "running" && row.endedAt.state === "absent");
     const warningMarkup = rowMarkup(warned);
-    assert.match(warningMarkup, /lucide-triangle-alert/u);
-    assert.match(warningMarkup, new RegExp(`>${String(warned.warnings.state === "present" ? warned.warnings.count : 0)}</span>`, "u"));
+    assert.match(warningMarkup, /data-queue-mark="doneWarnings"/u);
+    assert.match(warningMarkup, new RegExp(`${String(warned.warnings.state === "present" ? warned.warnings.count : 0)} warnings: `, "u"));
     assert.match(queueRowAccessibleName(running, FIXTURE_NOW), /running/u);
     const unavailable = QueueSurfaceWireSchema.parse({ ...running, subtitle: { state: "absent", reason: "Summary subtitle unavailable" } });
     assert.deepEqual(rowInfoFacts(unavailable).find((fact) => fact.label === "Subtitle"), {
@@ -516,12 +522,12 @@ describe("queue and run panel loading and status", () => {
   const single = () => rowWhere(row => row.surfaceKind === "single");
   const live = (status: QueueSurfaceWire["status"], liveMessage: QueueSurfaceWire["liveMessage"]) => QueueSurfaceWireSchema.parse({ ...single(), status, liveMessage });
 
-  it("draws the queue skeleton with the loaded bands and no workflow heading", () => {
+  it("draws the queue skeleton as quiet rows with no words and no workflow heading", () => {
     const html = renderToStaticMarkup(createElement(QueueSkeleton));
-    assert.match(html, /Needs you/);
-    assert.match(html, /Active/);
+    assert.match(html, /aria-label="Loading queue"/);
     assert.doesNotMatch(html, /Person Lookup/);
-    assert.equal(html.match(/border-t/g)?.length, 4);
+    assert.doesNotMatch(html, /Active|Finished today/);
+    assert.equal(html.match(/border-t/g), null);
   });
 
   it("draws the run panel skeleton with a header and the padded feed", () => {
@@ -577,7 +583,7 @@ describe("queue and run panel loading and status", () => {
     const panel = document.createElement("div");
     panel.innerHTML = renderToStaticMarkup(createElement(RunStateChips, { row: dry }));
     assert.match(panel.textContent ?? "", /Dry run/);
-    const mark = panel.querySelector("span[title^='Dry run']");
+    const mark = panel.querySelector("span[data-hover-label^='Dry run']");
     assert.ok(mark);
     assert.ok(mark.querySelector("svg") === null);
     const real = QueueSurfaceWireSchema.parse({ ...single(), dryRun: false });

@@ -143,7 +143,7 @@ async function openQueue({ FrontendBootstrapWireSchema }: Dependencies, browser:
   try { await queue.locator(readyQueueRow).first().waitFor(); }
   catch (cause) {
     const evidence = g4DayEvidence(await fetchG4Days({ origin, session, days: input.days, timeoutMs: G4_TIMEOUT_MS }), input.workflow);
-    const loadFailed = await queue.getByText("Couldn't load the queue.", { exact: true }).isVisible();
+    const loadFailed = await queue.getByText("Could not load the queue", { exact: true }).isVisible();
     throw new Error(`read-lanes-g4-initial-queue-unavailable ${JSON.stringify({ loadFailed, evidence })}`, { cause });
   }
   const settingsDocument = await client.editableSettings();

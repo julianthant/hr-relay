@@ -155,7 +155,7 @@ async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfSta
     }
     context.assertCurrent();
     if (count > PDF_PAGE_LIMIT) excluded.push([{ kind: "value", value: file.name },
-      { kind: "plain", text: ` · ${pageLabel(count)} · Over the ${String(PDF_PAGE_LIMIT)}-page limit. Split it and send again.` }]);
+      { kind: "plain", text: ` · ${pageLabel(count)} · Skipped: Over the ${String(PDF_PAGE_LIMIT)}-page limit. Split it and send again.` }]);
     else admitted.push({ file, count });
   }
   for (const { file, count } of admitted) {
@@ -173,7 +173,10 @@ const ask = " Describe the proposal and wait for typed yes.";
 
 function selectedWorkflow(ports: AssistantTypedProposalPorts, context: AssistantToolContext, workflow: string, dryRun: boolean) {
   const batch = ports.pdfBatch?.(context.conversationId);
-  const choices = batch === undefined ? undefined : pdfStartChoices(batch.operatorText, ports.workflowChoices());
+  const source = batch === undefined || context.pdfChoiceSource === undefined ? undefined
+    : ports.chainHistory.conversation(context.conversationId, ports.clock.now().toISOString())?.messages.find(row => row.id === context.pdfChoiceSource);
+  const text = source?.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
+  const choices = batch === undefined ? undefined : pdfStartChoices(text ?? batch.operatorText, ports.workflowChoices());
   const onbaseFiling = choices?.onbaseFiling;
   if (onbaseFiling === "unresolved") return { question: onbaseQuestion } as const;
   const selected = batch === undefined ? context.selectWorkflow?.(workflow) ?? workflow : workflow;

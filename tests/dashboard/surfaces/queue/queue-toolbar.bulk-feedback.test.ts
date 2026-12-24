@@ -84,6 +84,7 @@ it("names the historical Resume verb when a stale saved selection is refused", (
   assert.equal(notice.title, "Resume: nothing was sent");
   assert.equal(notice.tone, "danger");
   assert.equal(notice.detail, message);
+  assert.equal(notice.age, "now");
 });
 
 it("wraps the person and the reason of a result instead of cutting them", async () => {

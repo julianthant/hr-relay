@@ -113,7 +113,7 @@ describe("canonical Settings navigation", () => {
     const page = await mountFailedRead("keyboard");
     assert.deepEqual([...page.querySelectorAll('a[href^="?settings="]')].map(link => link.getAttribute("href")),
       APPROVED_NAV.flatMap(([, ids]) => ids).map(id => `?settings=${id}`));
-    assert.ok(page.textContent?.includes("Couldn't load settings."), page.textContent ?? "");
+    assert.ok(page.textContent?.includes("Could not load settings"), page.textContent ?? "");
     assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
   });
@@ -123,7 +123,7 @@ describe("canonical Settings navigation", () => {
     assert.equal(page.querySelector("#dashboard-settings-content")?.getAttribute("aria-describedby"), "dashboard-environment-notice");
     assert.equal(page.querySelectorAll("[data-notice]").length, 1);
     assert.equal(page.querySelector(".ds-page-heading-title")?.textContent, "General");
-    assert.match(page.textContent ?? "", /Couldn't load settings\./u);
+    assert.match(page.textContent ?? "", /Could not load settings/u);
   });
 
   it("reports a credential read failure instead of leaving its loading spinner", async () => {
@@ -138,7 +138,7 @@ describe("canonical Settings navigation", () => {
   it("opens the first section for the retired Archive destination without hiding a load failure or rendering Archive", async () => {
     const page = await mountFailedRead("archive");
     assert.doesNotMatch(page.textContent ?? "", /Archive page removed/u);
-    assert.match(page.textContent ?? "", /Couldn't load settings\./u);
+    assert.match(page.textContent ?? "", /Could not load settings/u);
     assert.equal(page.querySelector('a[href="?settings=archive"]') === null, true);
     assert.equal(page.querySelector('[aria-label="Archive"]') === null, true);
   });

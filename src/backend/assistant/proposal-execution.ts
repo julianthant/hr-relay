@@ -18,6 +18,7 @@ import { refuse, same, type StartEntry, duplicateReview, unreviewedDuplicate, st
 const ROW_REJECTION: Readonly<Record<z.infer<typeof CommandRejectionCodeSchema>, ErrorCatalogCode>> = {
   OCR_REVIEW_REFUSED: "OCR_REVIEW_REFUSED", RUN_CONTINUATION_REFUSED: "RUN_CONTINUATION_REFUSED", RUN_RESUME_AWAITS_RETRIED_MEMBERS: "RUN_RESUME_AWAITS_RETRIED_MEMBERS", WORKER_PAUSE_SETTLING: "WORKER_PAUSE_SETTLING",
   RUN_START_RESTART_REQUIRED: "RUN_START_RESTART_REQUIRED", SAMPLE_RUN_REFUSED: "SAMPLE_RUN_REFUSED",
+  RUN_START_ITEM_RAN_AGAIN: "RUN_START_ITEM_RAN_AGAIN",
   RUN_START_PLAN_EXPIRED: "RUN_START_PLAN_EXPIRED", RUN_START_READINESS_BLOCKED: "RUN_START_READINESS_BLOCKED", RUN_START_READINESS_UNAVAILABLE: "RUN_START_READINESS_UNAVAILABLE",
   RUN_START_READINESS_CHANGED: "RUN_START_READINESS_CHANGED", PREFLIGHT_EVIDENCE_EXPIRED: "PREFLIGHT_EVIDENCE_EXPIRED", PREFLIGHT_TIMEOUT: "PREFLIGHT_TIMEOUT",
   "invalid-state": "ASSISTANT_ROW_INVALID_STATE", "target-not-found": "ASSISTANT_ROW_TARGET_GONE", "target-deleted": "ASSISTANT_ROW_TARGET_GONE",
@@ -112,10 +113,10 @@ export const attribution = (ports: AssistantTypedProposalPorts, turn: AssistantA
 const refusalCode = (error: unknown) => ErrorCatalogCodeSchema.safeParse(error instanceof AssistantToolRefusal || error instanceof AssistantAuthorizationError ? error.code : undefined).data
   ?? "ASSISTANT_PROPOSAL_REFUSED";
 
-export function createRowCustody(ports: AssistantTypedProposalPorts) {
+export function createRowCustody(ports: AssistantTypedProposalPorts, hasQueuedFiles: (conversationId: string) => boolean) {
   const active = new Map<string, Readonly<{ command: CommandRequest; check: () => void }>>();
   const activeSubjects = new Set<string>();
-  return { ports, active, activeSubjects };
+  return { ports, active, activeSubjects, hasQueuedFiles };
 }
 type Custody = ReturnType<typeof createRowCustody>;
 type RowRequest = {
@@ -178,6 +179,7 @@ export async function runRow(custody: Custody, request: RowRequest) {
   let duplicate: SkippedStart | undefined;
   let result: CommandResult;
   try {
+    if (custody.hasQueuedFiles(turn.conversationId)) return "files-changed" as const;
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
     if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     active.set(commandId, { command, check: effectCheck(check, command, checkDuplicates, value => { duplicate = value; }) });

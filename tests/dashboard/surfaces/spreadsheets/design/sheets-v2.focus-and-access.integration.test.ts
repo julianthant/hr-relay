@@ -94,7 +94,7 @@ it('announces a safe open error, focuses Retry and returns to the row after reco
   const workbookOpen = vi.spyOn(served, 'workbookOpen').mockRejectedValueOnce(cause);
   await render(served);
   await enterRow();
-  await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /This spreadsheet couldn't be opened\./u));
+  await vi.waitFor(() => assert.match(host.querySelector('[role="alert"]')?.textContent ?? '', /Could not open this spreadsheet/u));
   assert.doesNotMatch(host.textContent ?? '', /private|synthetic-workbook/u);
   assert.equal(document.activeElement === button('Retry'), true);
   assert.equal(document.activeElement === button('Spreadsheets'), false);
@@ -126,9 +126,9 @@ it('keeps worksheet selection and reads across access changes without dispatchin
   await readyPreview();
   assert.ok(host.querySelector('button[aria-label^="Actions for "]'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  const alternate = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1];
   assert.ok(alternate);
-  const alternateName = alternate.querySelector('span')?.textContent;
+  const alternateName = alternate.querySelector('span.truncate')?.textContent;
   assert.ok(alternateName);
   assert.notEqual(host.querySelector('button[aria-label="Worksheet"]')?.textContent, alternateName);
   await click(alternate);
@@ -162,16 +162,17 @@ it('keeps worksheet selection and reads across access changes without dispatchin
 });
 
 const worksheetButton = () => host.querySelector<HTMLButtonElement>('button[aria-label="Worksheet"]');
-const worksheetRow = (name: string) => [...host.querySelectorAll<HTMLButtonElement>('ul[aria-label="Worksheets"] button')]
-  .find(row => row.querySelector('span')?.textContent === name);
+const worksheetRow = (name: string) => [...document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')]
+  .find(row => row.querySelector('span.truncate')?.textContent === name);
+const worksheetSearch = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
 
 async function openWorksheets(access: 'installed' | 'sample', query: string) {
-  await render(sheetsStoryServer().client, access);
+  await render(sheetsStoryServer({ seed: 'many' }).client, access);
   await enterRow();
   await readyPreview();
   worksheetButton()?.focus();
   await click(worksheetButton());
-  const search = host.querySelector<HTMLInputElement>('input[aria-label="Find a worksheet"]');
+  const search = worksheetSearch();
   assert.ok(search);
   await act(async () => {
     search.focus();
@@ -183,6 +184,20 @@ async function openWorksheets(access: 'installed' | 'sample', query: string) {
 
 const pressEscape = (element: Element) => act(async () => {
   element.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+});
+
+it.each(['installed', 'sample'] as const)('moves focus to the worksheet search when the list opens and back when it closes (%s)', async access => {
+  await render(sheetsStoryServer({ seed: 'many' }).client, access);
+  await enterRow();
+  await readyPreview();
+  worksheetButton()?.focus();
+  await click(worksheetButton());
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetSearch()));
+  const search = worksheetSearch();
+  assert.ok(search);
+  await pressEscape(search);
+  await vi.waitFor(() => assert.equal(worksheetSearch() === null, true));
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
 it.each([
@@ -198,10 +213,10 @@ it.each([
   assert.ok(row);
   row.focus();
   await click(row);
-  assert.equal(row.isConnected, false);
+  await vi.waitFor(() => assert.equal(row.isConnected, false));
   assert.equal(worksheetButton()?.textContent, name);
   assert.equal(worksheetButton()?.getAttribute('aria-expanded'), 'false');
-  assertElementIdentity(document.activeElement, worksheetButton());
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
 it.each([
@@ -215,32 +230,51 @@ it.each([
   assert.ok(held);
   held.focus();
   await pressEscape(held);
-  assert.equal(held.isConnected, false);
+  await vi.waitFor(() => assert.equal(held.isConnected, false));
   assert.equal(worksheetButton()?.textContent, 'Sheet1');
-  assertElementIdentity(document.activeElement, worksheetButton());
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, worksheetButton()));
 });
 
-it('leaves focus on the Columns button when Escape closes the worksheet list from there', async () => {
-  const search = await openWorksheets('sample', '');
+it('closes the columns with Escape, changes nothing and returns focus to their button', async () => {
+  const served = { ...sheetsStoryServer().client };
+  const writes = [
+    vi.spyOn(served, 'workbookLibraryAction'),
+    vi.spyOn(served, 'workbookImport'),
+    vi.spyOn(served, 'workbookCopyMapping'),
+    vi.spyOn(served, 'workbookSave'),
+    vi.spyOn(served, 'workbookClone'),
+  ];
+  await render(served, 'sample');
+  await enterRow();
+  await readyPreview();
   const columns = host.querySelector<HTMLButtonElement>('aside[aria-label="Columns"] h3 button');
   assert.ok(columns);
+  const popover = () => document.body.querySelector('[role="dialog"][aria-label="Columns"]');
+  const page = host.textContent;
   columns.focus();
-  await pressEscape(columns);
-  assert.equal(search.isConnected, false);
-  assertElementIdentity(document.activeElement, columns);
+  await click(columns);
+  assert.equal(columns.getAttribute('aria-expanded'), 'true');
+  await vi.waitFor(() => assert.equal(popover()?.contains(document.activeElement), true));
+  assert.ok(document.activeElement);
+  await pressEscape(document.activeElement);
+  await vi.waitFor(() => assert.equal(popover() === null, true));
+  await vi.waitFor(() => assertElementIdentity(document.activeElement, columns));
+  assert.equal(columns.getAttribute('aria-expanded'), 'false');
+  assert.equal(host.textContent, page);
+  assert.deepEqual(writes.map(write => write.mock.calls.length), [0, 0, 0, 0, 0]);
 });
 
-it('ignores a held Enter on the worksheet button', async () => {
+it.each(['Enter', ' '])('ignores a held key on the worksheet button ("%s")', async key => {
   await openWorksheets('installed', '');
-  const pressEnter = async (repeat: boolean) => {
-    const event = new KeyboardEvent('keydown', { key: 'Enter', repeat, bubbles: true, cancelable: true });
+  const press = async (repeat: boolean) => {
+    const event = new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true });
     await act(async () => {
       worksheetButton()?.dispatchEvent(event);
     });
     return event.defaultPrevented;
   };
-  assert.equal(await pressEnter(false), false);
-  assert.equal(await pressEnter(true), true);
+  assert.equal(await press(false), false);
+  assert.equal(await press(true), true);
 });
 
 it.each([
@@ -253,7 +287,7 @@ it.each([
   try {
     await click(worksheetRow('Sheet2'));
     assertElementIdentity(document.activeElement, worksheetButton());
-    assert.deepEqual(focus.mock.calls, [[{ preventScroll }]]);
+    assert.deepEqual(focus.mock.calls.filter((_, index) => focus.mock.contexts[index] === worksheetButton()), [[{ preventScroll }]]);
   } finally {
     focus.mockRestore();
     delete document.documentElement.dataset.hubInput;
@@ -396,7 +430,7 @@ it('keeps a sample library readable from the start without sending writes', asyn
   await readyPreview();
   assert.equal(document.activeElement === button('Spreadsheets'), true);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  const alternate = host.querySelectorAll('ul[aria-label="Worksheets"] button')[1];
+  const alternate = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1];
   assert.ok(alternate);
   await click(alternate);
   assert.equal(host.querySelector('button[aria-label*=" column,"]') === null, true);
@@ -443,7 +477,7 @@ it.each([
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await render({ ...client, workbookCatalog });
-    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u));
+    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
     await click(button('Import'));
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);

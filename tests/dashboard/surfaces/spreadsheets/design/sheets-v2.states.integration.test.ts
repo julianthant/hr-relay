@@ -57,7 +57,7 @@ it('draws nothing while the list is first read: a busy region, no guessed search
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(frame);
   assert.equal(frame.childElementCount, 0);
-  assert.equal(host.querySelector('[data-slot="skeleton"], .ds-table-toolbar, .sv2-card, .sv2-row') === null, true);
+  assert.equal(host.querySelector('[data-slot="skeleton"], .sv2-list, .sv2-row') === null, true);
 });
 
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {
@@ -121,7 +121,7 @@ it('offers column setup only with installed access and keeps the selected previe
   assert.match(columns(), /0 of 1/u);
   assert.doesNotMatch(columns(), /Email/u);
   await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
-  assert.match(columns(), /Not mapped: Email/u);
+  assert.match(document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
   assert.equal(button('Set up column mapping') === undefined, true);
   await render(undefined, 'unavailable');
   assert.equal(button('Set up column mapping') === undefined, true);
@@ -166,10 +166,11 @@ it('keeps a long worksheet list of a read-only spreadsheet in a short scrolling 
   await render(undefined, 'sample');
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   await click(host.querySelector('aside[aria-label="Columns"] button[aria-label="Worksheet"]'));
-  const list = host.querySelector('ul[aria-label="Worksheets"]');
-  assert.equal(list?.querySelectorAll('li').length, 40);
-  assert.ok(list.classList.contains('max-h-[280px]'));
-  assert.ok(list.classList.contains('overflow-y-auto'));
+  const rows = document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]');
+  assert.equal(rows.length, 40);
+  const list = rows[0].closest('[role="group"]')?.parentElement;
+  assert.equal(list?.classList.contains('max-h-[280px]'), true);
+  assert.equal(list?.classList.contains('overflow-y-auto'), true);
 });
 
 it.each([1, 40])('reserves existing mappings outside the workflow until explicitly cleared with %i preview rows', async rowCount => {
@@ -203,9 +204,10 @@ it.each([1, 40])('reserves existing mappings outside the workflow until explicit
   await click(panel.querySelector('h3 button'));
   for (const access of ['sample', 'unavailable', 'loading'] as const) {
     await render(undefined, access);
-    assert.match(panel.textContent ?? '', /NotesNotes/u);
-    assert.match(panel.textContent ?? '', /roster\.projectCodeProject code/u);
-    assert.ok(panel.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
+    const names = document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
+    assert.match(names, /NotesNotes/u);
+    assert.match(names, /roster\.projectCodeProject code/u);
+    assert.ok(document.body.querySelector('button[data-mapping-field]') === null, `mapping controls should be absent with ${access} access`);
   }
   assert.equal(wiring.adapter.change.mock.calls.length, 0);
 
@@ -359,7 +361,7 @@ it('maps a draft\'s columns in the side panel, copies them to the worksheets wit
   assert.equal(host.querySelector('th[data-marked]')?.textContent, 'Contact', 'the picked column is marked');
   await click(button('Use for all 2 worksheets'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['July1 of 1', 'August1 of 1']);
+  assert.deepEqual([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].map(node => node.textContent), ['July1 of 1', 'August1 of 1']);
   await click(button('Add to library'));
   const saved = wiring.adapter.importLocal.mock.calls.at(-1)?.[1] as EditableWorkbook;
   assert.deepEqual(saved.sheets.map(item => item.columnBindings?.[0]?.fieldId), ['email', 'email']);
@@ -407,7 +409,7 @@ it('shows competing and blank headers separately from ordinary unmapped columns'
   assert.equal(host.contains(field), false);
   assert.match(headers()[1]?.textContent ?? '', /Competing field match/u);
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  await click([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].find(item => item.textContent?.startsWith('Blank')));
+  await click([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].find(item => item.textContent?.startsWith('Blank')));
   assert.equal(host.querySelector('section[aria-label="Preview"] [role="status"]')?.textContent, 'Invalid header row. All header cells are blank.');
   assert.deepEqual(headers().map(header => header.textContent), ['Column A', 'Column B', 'Column C']);
   assert.match(host.querySelector('tbody')?.textContent ?? '', /Review later/u);
@@ -459,7 +461,7 @@ it('bounds a large preview while reaching, finding, mapping and copying rows out
   assert.equal(table.querySelector('th[data-marked]')?.textContent, 'Contact');
   await click(button('Use for all 2 worksheets'));
   await click(host.querySelector('button[aria-label="Worksheet"]'));
-  assert.deepEqual([...host.querySelectorAll('ul[aria-label="Worksheets"] button')].map(node => node.textContent), ['Current1 of 1', 'Archive1 of 1']);
+  assert.deepEqual([...document.body.querySelectorAll('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')].map(node => node.textContent), ['Current1 of 1', 'Archive1 of 1']);
   assert.equal(inactiveValue.mock.calls.length, 0, 'applying mappings does not format inactive rows');
 
   const write = vi.fn(async (_items: { formats: Record<string, Blob> }[]) => {});
@@ -547,7 +549,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
 
 it('shows a failure notice with one Retry button when the list cannot be read', async () => {
   wiring.error = 'down'; await render();
-  assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./);
+  assert.match(host.textContent ?? '', /Could not load spreadsheets/);
   const retry = [...host.querySelectorAll('button')].filter(node => node.textContent?.trim() === 'Retry');
   assert.equal(retry.length, 1);
   await click(retry[0]);
@@ -558,8 +560,8 @@ it('titles a failed sync as a sync', async () => {
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
-  assert.match(document.body.textContent ?? '', /Couldn't sync Roster\.xlsx/);
-  assert.doesNotMatch(document.body.textContent ?? '', /Couldn't save the change/);
+  assert.match(document.body.textContent ?? '', /Could not sync Roster\.xlsx/);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/);
 });
 
 it('offers Import inside an empty library', async () => {

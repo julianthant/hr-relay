@@ -150,20 +150,20 @@ resolved at its owning contract before workflow execution.
 | Feature intent | Read data and action | Persistence / completion rule | Frontend acceptance evidence |
 | --- | --- | --- | --- |
 | Choose and follow a workflow | Catalog capability → day/run snapshot → ordered events. Select exact run/attempt; issue only served action descriptors. | Authoritative run identity, status and revision come from the service. Local overlays must settle against the original command; refused/unknown results cannot invent success. | `tests/dashboard/surfaces/workflows/workflow-catalog-model.test.ts`, `tests/dashboard/app/commands/command-dispatch.test.ts`, and `tests/dashboard/client/subscriptions/subscription.test.ts`. |
-| Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; uncertain recovery reads the original operation. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-launch-recovery.integration.test.ts`. |
-| Inspect a log or act on a decision | Ordered steps, observations and evidence → the Logs body holds run commands and decision cards. The header keeps navigation, search and More. OCR Review opens the Records dialog through the route owner. Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `log-panel-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
+| Start or rerun work | Canonical inputs/options/steps → matching plan → reviewed start command. Rerun retains original lineage while creating a new attempt. | Persist accepted inputs and plan identity under the task contract. Cancellation creates no run; duplicate activation stays locked; a lost answer is looked up by command ID and never starts a second run. | `run-start-model.test.ts`, `start-plan-contract.test.ts`, and `run-start.lost-answer.integration.test.ts`. |
+| Inspect a log or act on a decision | Ordered steps, observations and evidence → the Logs body holds run commands and decision cards. The header keeps navigation, search and More. OCR Review opens the Records dialog through the route owner. Logs retain native review status and invalidated changes. The decision control is the command. | Preserve exact step/entry/record/run identity and revision. Review approval requires explicit consent and matching acknowledgment; uncertain external writes remain Write parked with reconciliation. | `logs-model.test.ts`, `log-decision-model.test.ts`, `review-wiring-adapter.test.ts` and `review.test.ts`. |
 | Correct OCR and match a person | Immutable source/page identity + editable extracted fields + included records → approve the reviewed input. Spreadsheet bindings supply canonical fields for matching; unresolved identity needs Person Lookup or operator resolution. | Bind approval to exact source, corrected record set and revision. Multiple/no matches remain explicit; never select a plausible identity silently. Approved inputs are immutable; parent/child joins and independent outcomes remain visible. Match policy belongs to the intake owner. | `spreadsheet-fields-model.test.ts`; OCR record/toolbar browser specs. |
 | Replace extraction or a reading step with manual input | PDF `ocrMode` selects extraction or manual review and retains the delegated review gate. | Persist mode and declared manual values in the accepted plan with their schema and provenance. The review binds corrections and selected membership to its exact source and revision. | `start-plan-contract.test.ts`, `workflow.manual-entry.integration.test.ts` under `tests/workflows/emergency-contact/`, and `review.test.ts`. |
 | Import, read and update a roster | File import → choose header/columns → optional canonical field bindings → register copy. SharePoint link import saves the original grid with prepared bindings. Explicit worksheet setup initializes missing bindings after a revision-bound save and readback. Workflow readers use field IDs, not display labels or column positions. | Preserve source/header/column provenance, mapping revision and stable row identity. File import persists only selected data. Preserve original linked data and leave competing link suggestions unmapped. Refuse duplicate bindings; show canonical value issues while retaining original library cells. Workflow execution validates rows through canonical coercers and the workflow schema; invalid typed patches refuse atomically. A workflow roster update needs the owning workflow's confirmed outcome and required approval; reconcile unknown outcomes before retry. Library changes and workflow writes use their respective backend owners. | `spreadsheet-mock-model.test.ts`, `spreadsheet-column-import-model.test.ts`, `spreadsheet-fields-model.test.ts`, `spreadsheet-editor-model.test.ts`. |
 | Confirm a completed action | Matching review, launch, rerun and deletion outcomes → shared success toast. Refused actions return no success notification; messages contain no entered field values. | Success uses exact matching command acknowledgment and readback. Preserve pending, refused and uncertain arms; an optimistic click cannot certify success. | `review.test.ts`. |
-| Save a setting | Effective/default/override metadata → typed edit → revision-bound save after typing settles (700 ms ordinary, 1200 ms credentials) or focus leaves the field → matching readback. Moving within a composite field does not flush; invalid drafts keep inline validation. Ordinary folders retain native pickers; app-data paths are read-only. | No Unsaved changes text. Only matching acknowledgment plus readback emits the shared value-free saved toast. Refusal emits a danger toast; conflict or uncertainty emits a warning toast. Retain drafts and exact retry identity; blur never automatically retries a failed attempt. Persisted and active revisions stay distinct; save feedback survives toast expiry. Protected values follow existing backend authority. | `settings-feedback.test.ts`, `settings.editor-surface.test.ts`, `settings.editor-refresh.test.ts`, `settings-protected-model.integration.test.ts`, `index.settings-path-picker.test.ts`. |
+| Save a setting | Effective/default/override metadata → typed edit → revision-bound save after typing settles (700 ms ordinary, 1200 ms credentials) or focus leaves the field → matching readback. Moving within a composite field does not flush; invalid drafts keep inline validation. Ordinary folders retain native pickers; app-data paths are read-only. | No Unsaved changes text. Only matching acknowledgment plus readback emits the shared value-free saved toast. A refusal, a conflict or a save that did not land is one row at the top of the page, or a toast once Settings is closed. Retain drafts and exact retry identity; blur never automatically retries a failed attempt. Persisted and active revisions stay distinct; save feedback survives toast expiry. Protected values follow existing backend authority. | `settings-feedback.test.ts`, `settings.editor-surface.test.ts`, `settings.editor-refresh.test.ts`, `settings-protected-model.integration.test.ts`, `index.settings-path-picker.test.ts`. |
 | Connect ChatGPT | Continue invokes the account port directly; show verified account state and acknowledged sign-out. | OAuth, consent, eligibility and secure token persistence are backend responsibilities. A logged-in identity alone does not establish subscription-based OCR eligibility. Keep expired, unavailable and usage-limit states distinct. | `chatgpt-account.test.ts` and the ChatGPT account browser specs. |
 | Manage a worker and keep an idle browser alive | Resource state → add/pause/resume/stop/remove command. A white five-minute ring requests refresh only while idle and every resource is ready. | Refresh the owned physical browser session, not the dashboard page. Backend checks session identity, ownership/generation and busy/replaced refusal. Rearm only after matching acknowledgment; use/unavailability/unmount cancels the timer. No uncertain/refused automatic resubmission. | `session-preview-command-model.served.test.ts`, `session-idle-model.test.ts`. Pending controls hydrate from native operations after remount; use, another control, replacement, unavailable authority or unmount cancels the ring. Only all exact physical acknowledgments rearm it. |
 | Inspect readiness | Served Preflight/storage checks with scope/fingerprint/time → rerun → remedy navigation. | Retain completed geometry during rerun; acknowledge the checked identity/time. A remedy navigates, never repairs merely by rendering. Missing checks remain explicit. | `settings-preflight.integration.test.ts`; Preflight browser spec. |
 | Find a run or open a notice | Complete authoritative search / canonical inbox event → validated exact destination. Mark read separately from resolution. | Signed `sc1` pages retain one query, facet set and snapshot through completion. Refused or expired cursors fail visibly. Read/unread/read-all and canonical snooze use the shared command executor and matching readback; uncertainty retains the original attempt without automatic retry. | `search-wiring-adapter.test.ts`, `inbox-wiring-adapter.test.ts`, `run-navigation.test.ts`, `dashboard-app.notifications.test.ts`; mocks retain the existing local fixtures and controls. |
 | Undo an edit or discarded review | Settings text fields retain native typing undo without inline Undo buttons; unsaved date/folder selections revert within their field. A discarded OCR review restores with Ctrl+Z/Cmd+Z while focus remains in Records; approval cannot be reversed this way. | Preserve exact run identity and draft records through discard/restore. Do not turn text undo into a global run action or retry an uncertain write. | `settings-editor.test.ts`; `review.test.ts`. |
 | Review OCR document fields | Roster and document-type choices share one row. Supported direct choices exclude Verify. Every current OCR shape omits Notes; valid manually entered Employee IDs show no provenance warning. | Preserve manual identity provenance separately from verified lookup evidence. Employee IDs must match `^10\d{6}$`; invalid IDs, unknown records and other required approval fields still refuse release. Parent document type controls predefined fields. | `review.test.ts`, `workflow-catalog-model.test.ts`. |
-| Enter a date | Shared segmented date controls display MM/DD/YYYY, preserve month/day during year entry and retain partial segments during unrelated rerenders. | Keep ISO transport values separate from display formatting; the US-format parser and emitted four-digit year must round-trip. Invalid/incomplete edits remain editor state. | `date-format.test.ts`; `primitives-date.test.ts` checks date bounds, invalid drafts, calendar selection and partial-year publication. |
+| Enter a date | Shared segmented date controls display MM/DD/YYYY, preserve month/day during year entry and retain partial segments during unrelated rerenders. A field publishes the exact date its parts show; an empty part, a short year or a day such as 02/30 publishes an empty date at once. Settings shows the saved date again on leaving. | Keep ISO transport values separate from display formatting; the US-format parser and emitted four-digit year must round-trip. Invalid/incomplete edits remain editor state. Settings saves a date only while the field shows that date. | `date-format.test.ts`; `settings.date-saves.test.ts`; `primitives-date.shown-date.test.ts`; `primitives-date.test.ts` checks date bounds, invalid drafts, calendar selection and partial-year publication. |
 | Explain dashboard outcomes | Complete selected run population → period/status/workflow selection → matching population and exact Logs. Successful measured root runs alone supply workflow duration averages; all terminal runs supply duration tiles. | Count, export and drilldown must agree on one population. Missing duration differs from measured zero. Sorting/filtering precede paging; no labor-saving metric is implied. | `activity-drilldown.test.ts`, `activity-volume.test.ts`; Analytics filter browser spec. |
 | Explain a workflow | Stable definition/node/operation/field IDs, display conditions and sources → Explorer disclosure or source destination. | Use compiler/catalog authority; do not turn a preview definition into executable availability. Missing/withheld source values remain explicit. | `explorer-spec-view.integration.test.ts` and Explorer browser specs. |
 
@@ -191,7 +191,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Run detail, attempts | `queries/detail-queries.ts` | `run-detail.ts`: `GET /api/v1/runs/:runId`, `/attempt-history` |
 | Lazy run sections and rerun values | `queries/detail-queries.ts`, `queries/rerun-queries.ts` | `data.ts`, `trust.ts`: `GET /api/v1/runs/:runId/:section`; `data.ts`: `/rerun-values` |
 | Verified diagnostic bytes | `queries/detail-queries.ts` | `diagnostic-bundles.ts` serves `GET /api/v1/diagnostic-bundles/:bundleId/manifest` and `/attachments/:artifactId` under the bundle path. `trust.ts` serves `GET /artifacts/v1/:artifactId` |
-| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
+| ChatGPT account | `queries/chatgpt-account-queries.ts` | `chatgpt-account.ts`: `GET /api/v1/settings/chatgpt-account`, `/sign-in/:attemptId`; `POST /assistant-key`, `/check`, `/sign-in`, `/sign-in/:attemptId/cancel` under the account path |
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
@@ -201,7 +201,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
 | Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
-| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
+| Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`, `startCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/start-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 
 `FrontendBootstrapWire` carries actor, server clock, descriptor/config identity, workflows,
@@ -322,6 +322,29 @@ and on Check outcome. A recorded rejection settles the attempt as refused, relea
 toasts once. A recorded success still needs exact served readback. A command with no audit, or one
 whose recorded request differs, stays uncertain.
 
+Read-only `/api/v1/start-commands/:commandId` returns a local-operator Start's journaled request and
+audited result, or `pending` while the command has no audit. A Start that Relay has accepted and not
+journaled yet, because another Start of its workflow is still being prepared, is also `pending`. It
+returns `unavailable` when Relay does not have such a Start for the local operator: the command never
+arrived, it ended before it was journaled, or it belongs to another operator, another command family or a
+workflow that is no longer registered.
+
+The Start dialog reads it when the answer to Start run or Rerun is lost, and goes on through the
+current client after a backend restart. A recorded start closes the dialog as an answered one does, and
+a recorded refusal shows as an answered refusal does. The dialog stays locked, and can be closed, while
+the record is `pending` or cannot be read. For that time it shows one line, "Relay has not answered yet.
+Check the Queue before you start this again." A one-click Rerun shows its dialog in the same state. The
+line goes when the lookup ends. The dialog unlocks with its input and without a message only when the
+last read after every wait is `unavailable`. Start with the same reviewed plan then sends the same
+command ID. Before a changed plan for one of the same items is sent, the dialog reads the earlier start
+again: if that start ran, the dialog closes with its result and sends nothing. The browser keeps nothing
+of a start after the dialog closes or the page reloads. The Queue shows each recorded run.
+
+In a workflow that allows one active run per item, a Start is refused with `RUN_START_ITEM_RAN_AGAIN`
+when a run of its item was created after the plan and has ended. An active run of the item refuses the
+Start as before. A start request that arrives late therefore cannot add a second run. Workflows that
+allow parallel runs have no such check.
+
 Read-only `/api/v1/run-commands/:commandId/resume-result` returns a local-operator Resume's target
 and the runs its audit changed, with each run's version before and after, or `unavailable`. Resume
 readback confirms only when the reported runs equal those changes, the selected run's change starts
@@ -402,15 +425,16 @@ Replay preserves the marker in `already-applied`. Unmarked empty results, tagged
 and marker claims for other requests refuse validation.
 
 A Start's applied result returns once its runs commit and never carries `workerStartup`; worker
-startup runs after the reply. Confirmed readback closes the Start dialog, clears the retained
-submission and shows the started toast. A startup that fails later shows on the workflow's worker
+startup runs after the reply. Confirmed readback closes the Start dialog
+and shows the started toast. A startup that fails later shows on the workflow's worker
 cards and in the sticky queued-run notice. A queueing Resume or Retry keeps its applied result
 and run targets when worker startup fails; its `workerStartup` field distinguishes refused startup from
 unknown startup without changing enqueue authority. Startup failure remains a terminal diagnostic.
 
 A pre-dispatch validation failure can say Nothing was sent. A failure after dispatch is unknown:
 the backend may have recorded the command. Retain the original request/command identity and check
-that attempt before another submission. Unknown external writes remain parked and offer
+that attempt before another submission. A Start follows its own read-only lookup above and blocks no
+other start. Unknown external writes remain parked and offer
 `recheck-write` or `resolve-write-absent` with exact intent identity. Recheck reads the real system;
 the operator does not supply completion proof. A matching record settles
 the write only with declared [attempt attribution](write-safety.md#attempt-attribution), or, when the
@@ -458,7 +482,8 @@ planning. Start confirmation and live row choices check that revision. Old run r
 keep their original bytes for historical evidence.
 
 Runs with captured workbook references advertise the lazy `workbook-writes` section. Native receipt
-events order its existing Logs decision rows. Row choices carry the original receipt digest and live
+events order its existing Logs decision rows. Their `order` is the cursor in `timeline.db`, the same
+sequence as the run's Logs rows. An event that `timeline.db` does not hold follows every stored row. Row choices carry the original receipt digest and live
 workbook revision; confirmations send only worksheet/row identity through `resolve-workbook-row`.
 Readback requires both the resolved original receipt and the applied command-derived operation.
 Refused live revalidation refreshes the served choices without changing the retained write values.
@@ -575,8 +600,9 @@ A day subscription can request `deferMonthCounts=true`. Its first snapshot sets
 Reading past that snapshot starts the full month-count proof. The stream sends the result in a
 later `change.monthCountResult` with `state: "available"` and the count array as `value`. A proof refusal
 reports `state: "unavailable"` with code `DASHBOARD_READ_FAILED`. A resumed subscription requests
-the counts again. Later full snapshots carry proved counts in their payload. The ordinary day
-subscription supplies month counts in its first snapshot.
+the counts again. The proof starts only once the connection has sent everything it holds. An opened run's
+logs can still wait for a count read that is already running. Later full snapshots carry proved counts in
+their payload. The ordinary day subscription supplies month counts in its first snapshot.
 
 The dashboard client always requests `deferMonthCounts=true` and renders the day from the first snapshot.
 `onDay` reports a `monthCounts` state: `pending` for a snapshot with `monthCountsPending`, `ready` once
@@ -607,16 +633,16 @@ the handoff, and a rows-only `change` when the projection folds records that sti
 refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
-5 s and sent as a retryable refusal; a timed-out or failed read is read again every 5 s while a
-connection still has the run open. A cut-off read's cause row names the phase it was in and the time
-it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
+5 s and sent as a retryable refusal; a timed-out or failed read, or one refused with
+`READ_LANE_RESTARTED`, is read again every 5 s while a connection still has the run open. A cut-off read's cause row names the phase
+it was in and the time it spent preparing, waiting for pending timeline writes, on the read lane and finishing. A run read
 waits for queued timeline work that affects its requested runs before opening the lane's log snapshot.
 If that work is pending without a queued drain, the read asks the writer to flush the batch
 and waits only for the relevant acknowledgments. An unrelated flush can remain queued while the read
 serves. If the read is aborted, its commit wait ends and the writer continues processing its queue.
-After a failed read, Logs keeps the run's last logs under a warning. `subscriptions/row-store.ts`
-records each `LOGS_IDENTITY_REFUSED` or `TARGET_NOT_FOUND` refusal and each panel not yet checked, and
-the old logs stay hidden until a panel passes the identity check. The record outlives a run or day change.
+After one failed read, Logs keeps showing the run's last logs. After a second in a row it hides them until a
+read works. `subscriptions/row-store.ts` records which runs failed twice, each `LOGS_IDENTITY_REFUSED` or
+`TARGET_NOT_FOUND` refusal and each panel not yet checked, and the old logs stay hidden until a panel passes the identity check. These records outlive a run or day change.
 The model lane pins active and open run details and panels. Each render records the run keys,
 checkpoint items and SQLite tables it reads across native and history snapshots. A matching commit
 refreshes pinned bodies at the committed sequence and drops unpinned copies. The model also refreshes
@@ -624,8 +650,8 @@ pinned bodies when the presentation log advances or worker facts change. A read 
 model within its deadline or fails with `DASHBOARD_READ_MODEL_UNAVAILABLE`. Capture availability
 is verified for each request. In one tab, a newer detail request for the same run or a panel batch
 for the same set of runs supersedes the pending read with HTTP 409 and `READ_SUPERSEDED`.
-Navigation serves lazy sections, log search and attempt history. A refusal the read returned is not retried. Overflow, close and
-generation change empty the outbox and abort reads nobody else is owed.
+Navigation serves lazy sections, log search and attempt history. Any other refusal the read
+returned is not retried. Overflow, close and generation change empty the outbox and abort reads nobody else is owed.
 
 Eligible native step notes ride a `run-notes` envelope directly from the timeline writer after commit.
 It leaves the day cursor alone and can pass a pending panel read once the run's initial panel has
@@ -653,9 +679,8 @@ while the notice and linked run revisions and their display evidence still match
 
 An `assistant` row says which chats changed. It holds a server start ID, a change number and up to 20
 recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
-after a stored message, reply, queue or chat change, a run notice, a new task, a task step, a stop or
-cross-check progress. A run that a chat started or watches also reports the chat within about a second
-of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
+after a stored message, reply, queue or chat change, a run notice, a new task, a task step or a stop.
+A run that a chat started or watches also reports the chat within about a second of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
 dashboard reads the chat list with the attention count. When the number of the open chat changes, it
 also reads that chat, even with the panel closed. A hidden window reads once on return. A new server ID
 makes the dashboard read the list and the open chat again. When the row lists 20 chats and the open

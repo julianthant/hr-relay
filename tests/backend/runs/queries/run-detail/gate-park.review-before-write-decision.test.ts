@@ -121,6 +121,7 @@ describe("hireReviewDecision", () => {
     assert.ok(existing?.input?.kind === "candidate");
     assert.equal(existing.input.table.title, "UCPath matches");
     assert.equal(existing.input.table.typed, undefined);
+    assert.deepEqual(existing.input.table.columns.map(({ id }) => id), ["name", "check", "eid"]);
     assert.deepEqual(existing.input.table.rows.map(row => [row.id, row.cells]), [[sameName.emplId, [
       { columnId: "name", value: sameName.name }, { columnId: "eid", value: "••••0002" }, { columnId: "check", value: "No Person Org record", tone: "attention" }]]]);
     assert.equal(existing.confirm?.tone, "destructive");

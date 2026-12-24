@@ -12,6 +12,7 @@ import { sameHeaderWorksheets, spreadsheetHeaderDiagnostics } from '../../../../
 import { cellText } from '../../../../rules/spreadsheets/cell-text.js';
 import { stamp, syncFailureWhy, type Field, type Sheet } from './sheets-v2-model.js';
 import { datasetOf, mappingOf, matchedCount, type Mapping } from './sheets-v2-dataset-model.js';
+import { TOOLBAR_ROW, TOOLBAR_SEARCH, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
 import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './sheets-v2-ui.js';
 
 type SheetDetailProps = {
@@ -78,9 +79,12 @@ function copyControl(document: EditableWorkbook, worksheetId: string, onCopy: (w
   return { count: sameHeaderWorksheets(document, worksheetId).length, busy: draft !== undefined && draft.phase !== 'saved', onCopy: () => onCopy(worksheetId) };
 }
 
-export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair, readOnlyReason, mappingUnavailable, draft }: {
+const uneditableReason = ({ hasFormulas, unsupportedMetadata }: EditableWorkbook) =>
+  hasFormulas || unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined;
+
+export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair, previewOnly, mappingUnavailable, draft }: {
   document: EditableWorkbook; fields: readonly Field[]; onMap: (worksheet: string, patch: Mapping) => void; onCopy: (worksheet: string) => void;
-  readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; readOnlyReason?: string;
+  readOnly?: boolean; repair?: { missing: ReadonlySet<string>; onRepair: (worksheet: string) => void }; previewOnly?: boolean;
   mappingUnavailable?: { reason: string; catalogReadFailed?: boolean }; draft?: SpreadsheetDraft;
 }) {
   const [tab, setTab] = useState(document.sheets[0].id);
@@ -103,7 +107,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const canMap = !readOnly && intent?.worksheetId === undefined;
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
-  const notice = readOnlyReason !== undefined ? { reason: readOnlyReason, readOnly: true } : needsRepair && !catalogReadFailed
+  const notice = previewOnly ? { readOnly: true, reason: uneditableReason(document) } : needsRepair && !catalogReadFailed
     ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
   return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
@@ -115,23 +119,24 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
 
 export function SheetDetailGrid({ sheet, draft, ...grid }: { sheet: Sheet; draft: SpreadsheetDraft } & Omit<Parameters<typeof WorkbookGrid>[0], 'document' | 'draft'>) {
   const { toast } = useToasts();
-  const readOnlyReason = useDashboardReadOnlyReason() ? '' : grid.readOnlyReason ?? (draft.document.hasFormulas || draft.document.unsupportedMetadata ? 'This spreadsheet contains formulas or formatting Relay cannot edit.' : undefined);
+  const readOnlyDashboard = useDashboardReadOnlyReason() !== undefined;
   const why = syncFailureWhy(sheet), failedAt = sheet.sync?.lastFinishedAt;
   useEffect(() => { if (why) toast({ tone: 'danger', key: `sheets-sync-${sheet.id}`, title: 'Sync failed', description: why }); }, [why, failedAt, sheet.id, toast]);
-  return <WorkbookGrid {...grid} document={draft.document} draft={draft} readOnlyReason={readOnlyReason} />;
+  return <WorkbookGrid {...grid} document={draft.document} draft={draft} previewOnly={readOnlyDashboard || uneditableReason(draft.document) !== undefined} />;
 }
 
 export function SheetDetailGridSkeleton({ name }: { name: string }) {
   const readOnly = useDashboardReadOnlyReason() !== undefined;
   return <LoadingRegion label={`Opening ${name}`}><div aria-hidden>
-    <div className="ds-toolbar-row mb-3 flex items-center justify-between gap-2"><Skeleton className="h-8 w-[280px] rounded-full" /><Skeleton className={`h-8 w-24 ${dsRadius.lg}`} /></div>
-    {readOnly && <SkeletonText className="mb-3 h-[var(--ds-row-control-h)] w-36" />}
+    <div className="@container mb-3"><div className={`${TOOLBAR_ROW} ${TOOLBAR_TRACKS[readOnly ? 'readOnly' : 'panel'][1]}`}>
+      <Skeleton className={`h-8 rounded-full ${TOOLBAR_SEARCH}`} /><Skeleton className={`h-8 ${dsRadius.lg}`} />{readOnly && <Skeleton className={`h-8 w-32 ${dsRadius.lg}`} />}
+    </div></div>
     <div className={readOnly ? undefined : 'grid grid-cols-[minmax(0,1fr)_304px] items-start gap-3'}>
       <div className="h-[min(70vh,640px)] overflow-hidden sv2-card border border-ui-stroke">
-        <div className="bg-ui-table px-2.5 py-1.5 ds-text-meta"><SkeletonText className="w-2/5" /></div>
+        <div className="px-2.5 py-1.5 ds-text-meta"><SkeletonText className="w-2/5" /></div>
         {Array.from({ length: 16 }, (_, row) => <div key={row} className="border-t border-ui-stroke px-2.5 py-1 ds-text-body"><SkeletonText className={row % 2 ? "w-3/5" : "w-4/5"} /></div>)}
       </div>
-      {!readOnly && <div className="grid gap-2 sv2-card border border-ui-stroke p-2"><Skeleton className={`h-[var(--ds-row-control-h)] w-full ${dsRadius.lg}`} />
+      {!readOnly && <div className="grid gap-2 sv2-card border border-ui-stroke p-2">
         {Array.from({ length: 8 }, (_, row) => <div key={row} className="flex min-h-6 items-center justify-between px-2 ds-text-ui"><SkeletonText className="w-24" /><SkeletonText className="w-16" /></div>)}</div>}
     </div>
   </div></LoadingRegion>;

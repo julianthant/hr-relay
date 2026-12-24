@@ -6,18 +6,16 @@ import {
   AssistantModelPreferenceViewSchema, type AssistantModelPreferenceView, ASSISTANT_ATTACHMENT_TYPES,
   ASSISTANT_ATTACHMENT_UPLOAD_MS, type AssistantStageResult, ASSISTANT_CONTEXT_MEDIA_MAX_BYTES,
   ASSISTANT_CONTEXT_TEXT_MAX_BYTES, type AssistantAttachmentRecord, type AssistantUserContentPart, assistantInputMedia,
-  type AssistantInputItem, AssistantTurnOperationSchema, type AssistantM1ConversationWire,
-  type AssistantTurnOperationResult,
+  type AssistantInputItem, type AssistantM1ConversationWire,
 } from "../../models/dashboard/assistant.js";
 import { type AssistantM1HistoryRepository, type AssistantQueuedTurn, AssistantHistoryRefusal } from "../storage/sqlite/assistant-history.js";
 import type { createAssistantRunWatcher } from "./run-watcher.js";
 import { assistantFailurePart, type AssistantSessionRead, type ServerReplyBinding } from "./replies.js";
 import type { DebugEventSchema } from "../../models/events/timeline.js";
-import { emitFaultWithCauses } from "../logs/debug-events.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { RunRecord } from "../../models/run/record.js";
 import { z } from "zod";
-import type { ChatGptAccountService } from "../accounts/chatgpt-account-service.js";
+import type { AssistantAccount } from "../accounts/assistant-access-router.js";
 import type { Clock } from "../../rules/time/clock.js";
 import { type AssistantReferenceTable, maskOperatorText, maskStoredSsn } from "./references.js";
 import type { createAssistantSessionAuthorization } from "./authorization.js";
@@ -31,16 +29,18 @@ import type { WorksheetCheckPorts } from "./worksheet-check.js";
 import { servedProposals } from "./worksheet-check-plan.js";
 import { captureNamedCheck } from "./worksheet-check-scope.js";
 import {
-  AssistantProtocolError, closure, proposalTurn, noReply, serviceState, admitTurn, type Turn, type ActiveTurn, type ServiceState,
+  AssistantProtocolError, closure, proposalTurn, noReply, serviceState, acceptTurn, activeTurn, beginTurn, type Turn, type ActiveTurn, type ServiceState,
 } from "./turn-state.js";
+import { changeTurn, drainAnswer, kickQueue, servedQueue } from "./turn-queue.js";
 import { settleTurn } from "./turn-settlement.js";
 import { runModelTurn } from "./model-turn.js";
+import { carriedSteps, replayedRows, type Handover } from "./turn-steering.js";
 
 export interface AssistantServiceOptions {
   readonly activity?: { read(this: void, search?: string): AssistantActivityWire };
   readonly debugEvents?: { emit(event: Omit<z.input<typeof DebugEventSchema>, "build" | "pid">): void | Promise<void> };
   readonly readModelPreference?: () => AssistantModelPreferenceView;
-  readonly account: Pick<ChatGptAccountService, "inferAssistant" | "listAssistantModels" | "readAssistantModels" | "readAuthority" | "revalidateAuthority">;
+  readonly account: AssistantAccount;
   readonly assertComposition?: () => void;
   readonly owner: () => Readonly<{ profileId: string; epoch: number }>;
   readonly actorId: string;
@@ -114,29 +114,34 @@ export interface AssistantM1ServiceOptions extends Omit<AssistantServiceOptions,
   readonly watchView?: ReturnType<typeof createAssistantRunWatcher>["view"];
   readonly crossCheck?: WorksheetCheckPorts;
   readonly startedRunLabel?: (run: RunRecord) => string;
-  readonly tools: () => Readonly<{ plugins: readonly AssistantPlugin[]; sessions?: Pick<ReturnType<typeof createAssistantSessionAuthorization>, "start">;
+  readonly tools: (approvalMode: ActiveTurn["approvalMode"]) => Readonly<{ plugins: readonly AssistantPlugin[];
+    sessions?: ReturnType<ReturnType<typeof createAssistantSessionAuthorization>["forTurn"]>;
     bindings(table: AssistantReferenceTable, acceptedTurn: AssistantAcceptedTurn): readonly ServerReplyBinding[] | Promise<readonly ServerReplyBinding[]> }>;
   readonly readSession?: AssistantSessionRead;
 }
 
 function assembleInput(ctx: ActiveTurn, facts: AssistantWorkflowFacts, chosen: string | undefined, prompt: string | undefined) {
-  const { history, now, request, table, options, conversationId, acceptance, masked, messageId } = ctx;
+  const { history, now, request, table, options, acceptance, masked, messageId, carry } = ctx;
   let textBytes = 0;
   const files = (messageId: string) => {
     const rows = history.turnAttachments(messageId, now());
     for (const row of rows) if (ASSISTANT_ATTACHMENT_TYPES[row.mediaType].content === "text") textBytes += row.byteLength;
     return rows;
   };
-  const selectedRun = request.subjectRef === undefined ? undefined : selectedRunReference(request.subjectRef);
+  const selectedRun = request.subjectRef === undefined ? carry?.selectedRun : selectedRunReference(request.subjectRef);
   const assembled = table.assemble(() => admitted([
     { role: "developer", content: developerPrompt(facts, selectedRun === undefined ? undefined : table.issue("R", selectedRun.runId,
       options.runReferenceLabel(selectedRun.runId, selectedRun.revision), { expand: selectedRun.runId, version: selectedRun.revision }), now().slice(0, 10), { chains: options.chains !== undefined,
       requested: chosen === "ucpath-check" ? chosen : undefined }) + (prompt ?? "") },
-    ...history.replay(conversationId, acceptance.ordinal, now()).map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
+    ...replayedRows(ctx, carry?.ordinal ?? acceptance.ordinal)
+      .map(row => row.messageId === undefined ? replayed(row) : userTurn(maskStoredSsn(row.modelText), files(row.messageId), table)),
+    ...(carry?.turns ?? []).flatMap(turn => [userTurn(turn.text, files(turn.messageId), table), ...carriedSteps(ctx, turn)]),
     userTurn(masked, files(messageId), table),
   ], textBytes), value => "input" in value);
   return "code" in assembled ? assembled : { input: assembled.input, selectedRun };
 }
+
+const historyFull = (input: readonly AssistantInputItem[], spareBytes = 0) => structureBytes(input) + spareBytes > MAX_HISTORY_BYTES;
 
 async function followAssistantProposal(ctx: ActiveTurn): Promise<Turn> {
   const { include, includeAnyway, typedYes, signal, assertCurrent, failure } = ctx;
@@ -151,80 +156,20 @@ async function followAssistantProposal(ctx: ActiveTurn): Promise<Turn> {
 async function hydrateAssistantSessions(input: Readonly<{
   read: AssistantSessionRead | undefined;
   parts: ReadonlyMap<string, Parameters<AssistantSessionRead>[0]>;
-  chainSessions: ReadonlyMap<string, string>;
   signal: AbortSignal | undefined;
   assertCurrent: (() => void) | undefined;
 }>): Promise<AssistantM1ConversationWire["sessions"]> {
-  const { read, parts, chainSessions, signal, assertCurrent } = input;
+  const { read, parts, signal, assertCurrent } = input;
   const sessions: AssistantM1ConversationWire["sessions"] = [];
   if (read === undefined || parts.size === 0) return sessions;
   for (const part of parts.values()) {
     signal?.throwIfAborted();
     const current = await read(part, signal);
-    if (current === null) continue;
-    const { session, interrupted } = current;
-    sessions.push(interrupted ? { ...session, state: "cancelled", meta: "cancelled" }
-      : { ...session, meta: chainSessions.get(session.runId) ?? session.meta });
+    if (current !== null) sessions.push(current);
   }
   signal?.throwIfAborted();
   assertCurrent?.();
   return sessions;
-}
-
-function kickQueue(state: ServiceState, conversationId: string): void {
-  const { live, options, now, draining } = state;
-  const recordQueueFailure = (error: unknown) => queueFailure(state, error);
-  queueMicrotask(() => {
-    if (state.queueClosed || live.has(conversationId)) return;
-    try {
-      const head = options.history().queueHead(conversationId, now());
-      if (head === undefined) return;
-      const task = respond(state, head.request, new AbortController().signal, head).then(envelope => {
-        if (envelope.kind === "result" && envelope.result.state === "no-reply" && envelope.receipt === undefined) {
-          recordQueueFailure(new AssistantHistoryRefusal(envelope.result.reason));
-        }
-      }, recordQueueFailure);
-      draining.add(task);
-      void task.finally(() => { draining.delete(task); });
-    } catch (error) { recordQueueFailure(error); }
-  });
-}
-
-function queueFailure(state: ServiceState, error: unknown): void {
-  if (error instanceof AssistantHistoryRefusal && error.code === "ASSISTANT_CONVERSATION_STALE") return;
-  emitFaultWithCauses(state.options.debugEvents, undefined, error, { category: "http", area: "assistant-turn", reason: "queue-drain-failed", code: "ASSISTANT_UNAVAILABLE" });
-}
-
-function changeQueue(state: ServiceState, history: AssistantM1HistoryRepository, operation: Exclude<z.output<typeof AssistantTurnOperationSchema>, { operation: "stop" }>, id: string) {
-  const { options, answerCommand, now, liveAnswers } = state;
-  const text = operation.operation === "enqueue" ? operation.request.message : operation.operation === "edit" ? operation.message : undefined;
-  const approval = text !== undefined && answerCommand(text);
-  const selection = operation.operation === "enqueue" ? options.selectedModel() : undefined;
-  selection?.assertCurrent();
-  const captured = operation.operation === "enqueue" ? { ...operation, request: captureNamedCheck(options.crossCheck?.workbooks, operation.request) } : operation;
-  if (history.changeQueue(captured, now(), selection?.preference, approval)) {
-    if (operation.operation === "enqueue" && approval) liveAnswers.set(id, operation.request.messageId);
-    if (operation.operation !== "enqueue" && liveAnswers.get(id) === operation.messageId) liveAnswers.delete(id);
-  }
-  kickQueue(state, id);
-}
-
-function changeTurn(state: ServiceState, input: unknown): AssistantTurnOperationResult {
-  const { queueClosed, options, live, now, operatorStop, failure } = state;
-  const parsed = AssistantTurnOperationSchema.safeParse(input);
-  if (!parsed.success) return { state: "refused", code: "ASSISTANT_INVALID" };
-  if (queueClosed) return { state: "refused", code: "ASSISTANT_UNAVAILABLE" };
-  const operation = parsed.data, id = operation.operation === "enqueue" ? operation.request.conversationId : operation.conversationId;
-  try {
-    const history = options.history();
-    if (operation.operation === "stop") {
-      const active = live.get(id);
-      if (active?.messageId !== operation.messageId || history.queueView(id, now())?.activeId !== operation.messageId) throw new AssistantHistoryRefusal("ASSISTANT_CONVERSATION_STALE");
-      active.controller.abort(operatorStop);
-      options.changed?.(id);
-    } else changeQueue(state, history, operation, id);
-    return { state: "updated" };
-  } catch (error) { return { state: "refused", code: failure(error, new AbortController().signal) }; }
 }
 
 async function chainTurn(ctx: ActiveTurn, kind: "answer" | "retry"): Promise<Turn> {
@@ -254,32 +199,24 @@ async function answerTurn(ctx: ActiveTurn): Promise<Turn> {
   } catch (error) { return { reason: failure(error, signal) }; }
 }
 
-function executeTurn(ctx: ActiveTurn): Promise<Turn> {
+function executeTurn(ctx: ActiveTurn): Promise<Turn | Handover> {
   const { proposalAnswer, shown, retryChain, priorChain, includeAnyway, typedYes, failedReply, include } = ctx;
   if (proposalAnswer !== null && shown?.chainSteps !== undefined) return chainTurn(ctx, "answer");
   if (retryChain && priorChain !== undefined) return chainTurn(ctx, "retry");
   if (proposalAnswer !== null) return answerTurn(ctx);
   if (includeAnyway || typedYes && (failedReply || include !== undefined)) return followAssistantProposal(ctx);
-  return runModelTurn(ctx, assembleInput, input => structureBytes(input) > MAX_HISTORY_BYTES);
+  return runModelTurn(ctx, { assemble: assembleInput, historyFull });
 }
 
 const capturedRequest = (state: ServiceState, request: z.output<typeof AssistantM1RequestSchema>, queued: AssistantQueuedTurn | undefined) =>
   queued === undefined ? captureNamedCheck(state.options.crossCheck?.workbooks, request) : request;
 
-async function respond(state: ServiceState, input: unknown, requestSignal: AbortSignal, queued?: AssistantQueuedTurn): Promise<AssistantM1RespondEnvelope> {
-  const parsed = AssistantM1RequestSchema.safeParse(input);
-  if (!parsed.success) return noReply("ASSISTANT_INVALID");
-  const request = parsed.data, { conversationId } = request;
-  const controller = new AbortController(), signal = AbortSignal.any([requestSignal, controller.signal]);
-  const incoming: Parameters<typeof admitTurn>[1] = { request, controller, signal, queued };
+async function runAdmitted(state: ServiceState, active: ActiveTurn): Promise<AssistantM1RespondEnvelope> {
+  const { options, assertOwner, conversationId, controller } = active;
   try {
-    incoming.request = capturedRequest(state, request, queued);
-    const result = admitTurn(state, incoming);
-    if (result.repeat !== undefined) return result.repeat;
-    const { active } = result;
-    const turn: Turn = active.lostAnswer ? { reason: "ASSISTANT_PROPOSAL_EXPIRED" } : await executeTurn(active);
-    const { options, assertOwner } = active;
-    const settled = settleTurn(active, turn);
+    const turn = active.lostAnswer ? { reason: "ASSISTANT_PROPOSAL_EXPIRED" } as const : await executeTurn(active);
+    if ("next" in turn) drainAnswer(state, runAdmitted(state, turn.next));
+    const settled = "next" in turn ? turn.settled : settleTurn(active, turn);
     let { envelope } = settled;
     try { await options.debugEvents.emit({ category: "http", phase: "settled", correlationId: randomUUID(), area: "assistant-usage", reason: "accepted-turn", assistantUsage: settled.usage }); }
     catch (error) {
@@ -288,15 +225,26 @@ async function respond(state: ServiceState, input: unknown, requestSignal: Abort
     }
     if (envelope.kind === "result" || envelope.history.state === "observed") assertOwner();
     return AssistantM1RespondEnvelopeSchema.parse(envelope);
-  } catch (error) {
-    if (incoming.accepted !== undefined) throw error;
-    return AssistantM1RespondEnvelopeSchema.parse(noReply(state.failure(error, signal)));
   } finally {
     if (state.live.get(conversationId)?.controller === controller) {
       state.live.delete(conversationId);
-      kickQueue(state, conversationId);
+      kickQueue(state, conversationId, respond);
     }
   }
+}
+
+async function respond(state: ServiceState, input: unknown, requestSignal: AbortSignal, queued?: AssistantQueuedTurn): Promise<AssistantM1RespondEnvelope> {
+  const parsed = AssistantM1RequestSchema.safeParse(input);
+  if (!parsed.success) return noReply("ASSISTANT_INVALID");
+  const controller = new AbortController(), signal = AbortSignal.any([requestSignal, controller.signal]);
+  let active: ActiveTurn;
+  try {
+    const result = acceptTurn(state, { request: capturedRequest(state, parsed.data, queued), controller, signal, queued });
+    if (result.repeat !== undefined) return result.repeat;
+    active = activeTurn(result.stored);
+  } catch (error) { return AssistantM1RespondEnvelopeSchema.parse(noReply(state.failure(error, signal))); }
+  beginTurn(active);
+  return runAdmitted(state, active);
 }
 
 function attachmentStage(state: ServiceState) {
@@ -326,7 +274,7 @@ function attachmentStage(state: ServiceState) {
 }
 
 function conversations(state: ServiceState) {
-  const { options, now, crossChecks, checks, live, liveAnswers, references, skipped } = state;
+  const { options, now, checks, live, liveAnswers, references, skipped, steered } = state;
   return {
     historyView: (): AssistantHistoryWire => {
       const history = options.history().list(now()), watches = options.watchView?.();
@@ -337,7 +285,6 @@ function conversations(state: ServiceState) {
       const history = options.history(), instant = now(), view = history.conversation(z.uuid().parse(id), instant), readSession = options.readSession;
       if (view === undefined) return undefined;
       const parts = new Map(view.messages.flatMap(message => message.payload.parts.flatMap(part => part.kind === "session" ? [[part.runId, part] as const] : [])));
-      const crossCheck = crossChecks.get(id)?.();
       const latest = options.chains?.latest(id);
       const chain = (() => {
         if (options.chains === undefined || latest === undefined || latest.state !== "running" && latest.state !== "stopped") return undefined;
@@ -347,12 +294,11 @@ function conversations(state: ServiceState) {
           || canonicalJsonStringify(last?.payload.parts[0] ?? null) === canonicalJsonStringify(parts[0]))) return undefined;
         return AssistantChainProgressSchema.parse({ id: latest.id, state: latest.state, parts });
       })();
-      const chainSessions = new Map<string, string>();
-      for (const part of chain?.parts ?? []) if (part.kind === "session") { parts.set(part.runId, part); chainSessions.set(part.runId, part.meta); }
-      const turnQueue = history.queueView(id, instant);
-      const sessions = await hydrateAssistantSessions({ read: readSession, parts, chainSessions, signal, assertCurrent: options.assertComposition });
+      for (const part of chain?.parts ?? []) if (part.kind === "session") parts.set(part.runId, part);
+      const turnQueue = servedQueue(state, id, history.queueView(id, instant));
+      const sessions = await hydrateAssistantSessions({ read: readSession, parts, signal, assertCurrent: options.assertComposition });
       return { ...view, turnQueue, sessions, ...servedProposals(options, checks, { id, view, history, instant }),
-        ...(chain === undefined ? {} : { chain }), ...(crossCheck === undefined ? {} : { crossCheck }) };
+        ...(chain === undefined ? {} : { chain }) };
     },
     history(input: unknown): AssistantHistoryResult {
       const operation = AssistantHistoryOperationSchema.safeParse(input);
@@ -365,6 +311,7 @@ function conversations(state: ServiceState) {
           references.clear(result.conversationId);
           checks.clear(result.conversationId);
           skipped.delete(result.conversationId);
+          steered.delete(result.conversationId);
         }
         return result;
       } catch (error) { if (error instanceof AssistantHistoryRefusal) return { state: "refused", code: error.code }; throw error; }
@@ -377,13 +324,13 @@ export function createAssistantM1Service(options: AssistantM1ServiceOptions) {
   const { now, live, draining, liveAnswers } = state;
   return Object.freeze({
     respond: (input: unknown, signal: AbortSignal) => respond(state, input, signal),
-    changeTurn: (input: unknown) => changeTurn(state, input),
-    resumeQueuedTurns() { for (const id of options.history().queuedConversations(now())) kickQueue(state, id); },
+    changeTurn: (input: unknown) => changeTurn(state, input, respond),
+    resumeQueuedTurns() { for (const id of options.history().queuedConversations(now())) kickQueue(state, id, respond); },
     async closeQueuedTurns() {
       state.queueClosed = true;
       liveAnswers.clear();
       for (const { controller } of live.values()) controller.abort();
-      await Promise.all(draining);
+      while (draining.size > 0) await Promise.all(draining);
     },
     activity: options.activity?.read,
     models() {

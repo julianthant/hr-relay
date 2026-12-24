@@ -58,7 +58,7 @@ async function mount(deletion: () => Promise<Response>) {
 }
 
 function button(name: string, within: ParentNode = document): HTMLButtonElement {
-  const control = [...within.querySelectorAll("button")].find(candidate => candidate.textContent?.trim() === name);
+  const control = [...within.querySelectorAll("button")].find(candidate => (candidate.getAttribute("aria-label") ?? candidate.textContent?.trim()) === name);
   assert.ok(control, `missing ${name}`);
   return control;
 }
@@ -66,7 +66,7 @@ function button(name: string, within: ParentNode = document): HTMLButtonElement 
 it("enables the served account control and deletes only after explicit confirmation", async () => {
   const response = Promise.withResolvers<Response>();
   const { requests, profileReads } = await mount(() => response.promise);
-  const trigger = button("Erase");
+  const trigger = button("Erase Relay data");
   assert.equal(trigger.disabled, false);
   assert.doesNotMatch(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Try again when connected/u);
   assert.deepEqual(requests, []);
@@ -83,7 +83,7 @@ it("enables the served account control and deletes only after explicit confirmat
   await act(async () => button("Erase Relay data", dialog).click());
   assert.deepEqual(requests, [{ path: "/api/v1/profile/delete-account", body: { confirmed: true,
     expectedProfileId: "00000000-0000-4000-8000-000000000001", expectedEpoch: 1 } }]);
-  assert.equal(button("Erasing…").disabled, true);
+  assert.equal(button("Erasing Relay data").disabled, true);
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, "Erasing Relay data…"));
   assert.match(document.querySelector('[aria-label="Account"]')?.textContent ?? "", /Erasing Relay data…/u);
   assert.deepEqual(profileReads, [null]);
@@ -97,12 +97,12 @@ it("enables the served account control and deletes only after explicit confirmat
 
 it.each(["logoutIncomplete", "resumable"])("holds a signed-out deletion reply with %s across Settings navigation", async flag => {
   const { requests, profileReads } = await mount(async () => Response.json({ state: "signed-out", [flag]: true }));
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   const message = flag === "logoutIncomplete" ? "Workspace closure is incomplete. Quit Relay completely, then reopen it."
-    : "Relay couldn’t confirm data erasure. Reload Relay to check the workspace.";
+    : "Relay could not confirm data erasure. Reload Relay to check the workspace.";
   assert.deepEqual(profileReads, [null]);
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
   for (const name of ["General", "Account"]) {
@@ -111,7 +111,7 @@ it.each(["logoutIncomplete", "resumable"])("holds a signed-out deletion reply wi
     await act(async () => link.click());
   }
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
-  const trigger = button("Erase");
+  const trigger = button("Erase Relay data");
   assert.equal(trigger.disabled, true);
   await act(async () => trigger.click());
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
@@ -126,10 +126,10 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
       : outcome === "busy" ? { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }
         : { state: outcome, code: "PROFILE_ACCOUNT_DELETION_REFUSED" });
   });
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
-  const message = outcome === "lost" ? "Relay couldn’t confirm data erasure. Reload Relay to check the workspace."
+  const message = outcome === "lost" ? "Relay could not confirm data erasure. Reload Relay to check the workspace."
     : outcome === "cancelling" ? "Data erasure is still pending. Reload Relay to check the workspace."
       : outcome === "busy" ? "Wait for Relay to finish the current operation. Reload Relay to check the workspace."
         : "Account not deleted. Quit Relay completely, then reopen it.";
@@ -137,14 +137,14 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
   assert.equal(button("Reload").disabled, false);
   assert.equal(document.querySelector('[aria-label="Duo security keys"] button[aria-label="Retry"]') === null, true);
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
-  assert.equal(button("Erase").disabled, true);
-  await act(async () => button("Erase").click());
+  assert.equal(button("Erase Relay data").disabled, true);
+  await act(async () => button("Erase Relay data").click());
   for (const name of ["General", "Account"]) {
     const link = [...document.querySelectorAll<HTMLAnchorElement>(".settings-nav-group a")].find(candidate => candidate.textContent === name);
     assert.ok(link); await act(async () => link.click());
   }
   assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent, message);
-  assert.equal(button("Erase").disabled, true);
+  assert.equal(button("Erase Relay data").disabled, true);
   assert.doesNotMatch(document.body.textContent ?? "", /private transport diagnostic|Set up Relay/u);
   assert.equal(requests.length, 1);
   assert.deepEqual(profileReads, [null]);
@@ -154,13 +154,25 @@ for (const outcome of ["refused", "error", "busy", "cancelling", "lost"] as cons
 it("names the unresolved save when it refuses a deletion", async () => {
   const { requests } = await mount(async () => Response.json({ state: "refused", code: "PROFILE_DELETION_SAVE_UNRESOLVED",
     busyCounts: { runs: 1, writes: 1, duo: 0, artifacts: 0, children: 0, commands: 0 } }, { status: 409 }));
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Your account can't be deleted while a save is unresolved."));
+    "Your account cannot be deleted while a save is unresolved."));
   assert.equal(button("Reload").disabled, false);
+  assert.equal(requests.length, 1);
+});
+
+it.each(["PROFILE_DELETION_SAVE_UNRESOLVED", "PROFILE_LOGOUT_BLOCKED"])("names the run whose Mark as failed record is damaged when %s refuses a deletion", async code => {
+  const runId = "00000000-0000-4000-8000-000000000001";
+  const { requests } = await mount(async () => Response.json({ state: "refused", code, unreadableWriteRunId: runId }, { status: 409 }));
+  await act(async () => button("Erase Relay data").click());
+  const dialog = document.querySelector('[role="dialog"]');
+  assert.ok(dialog);
+  await act(async () => button("Erase Relay data", dialog).click());
+  await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
+    `Could not delete your account: the Mark as failed record for run ${runId} is damaged.`));
   assert.equal(requests.length, 1);
 });
 
@@ -171,30 +183,30 @@ it.each([
   { state: "cancelling", operationId: "00000000-0000-4000-8000-000000000002" },
 ])("says a recorded deletion finishes at the next start after %o", async reply => {
   const { requests } = await mount(async () => Response.json({ ...reply, deletionRecorded: true }));
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
     "Relay tries to finish the deletion at the next start. Quit Relay completely, then reopen it."));
-  assert.equal(button("Erase").disabled, true);
+  assert.equal(button("Erase Relay data").disabled, true);
   assert.equal(requests.length, 1);
 });
 
 it.each(["PROFILE_ACCOUNT_DELETION_REFUSED", "RUNTIME_CUSTODY_UNCERTAIN"])("does not say that the account was kept after %s when the request is unknown", async code => {
   await mount(async () => Response.json({ state: "error", code, deletionRecorded: "unknown" }));
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]');
   assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent,
-    "Relay couldn’t finish or confirm the account deletion. Quit Relay completely, then reopen it."));
+    "Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it."));
 });
 
 it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply arrives later", async movement => {
   const reply = Promise.withResolvers<Response>();
   const { requests, profileReads } = await mount(() => reply.promise);
-  await act(async () => button("Erase").click());
+  await act(async () => button("Erase Relay data").click());
   const dialog = document.querySelector('[role="dialog"]'); assert.ok(dialog);
   await act(async () => button("Erase Relay data", dialog).click());
   await vi.waitFor(() => assert.equal(document.activeElement?.textContent, "Erasing Relay data…"));
@@ -204,8 +216,8 @@ it.each(["stay", "move"])("preserves keyboard focus on %s when an erase reply ar
   if (movement === "move") search.focus();
   await act(async () => reply.reject(new TypeError("private transport diagnostic")));
   assert.equal(document.activeElement === (movement === "move" ? search : status), true);
-  assert.match(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent ?? "", /couldn’t confirm data erasure/u);
-  assert.equal(button("Erase").disabled, true);
+  assert.match(document.querySelector('[aria-label="Account"] [role="alert"]')?.textContent ?? "", /could not confirm data erasure/u);
+  assert.equal(button("Erase Relay data").disabled, true);
   assert.equal(requests.length, 1);
   assert.deepEqual(profileReads, [null]);
 });

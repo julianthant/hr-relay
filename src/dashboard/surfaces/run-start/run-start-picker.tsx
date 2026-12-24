@@ -1,5 +1,5 @@
 import { createElement, memo, useLayoutEffect, useMemo, useRef } from "react";
-import { SearchInput } from "../../ds/ui.js";
+import { SearchInput, Tooltip } from "../../ds/ui.js";
 import { dsFg, dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
@@ -13,14 +13,12 @@ type PickerReason = Extract<WorkflowCatalogEntry["launch"], { state: "unavailabl
 function PickerEntry({ node, selected, locked, reason, onChange }: {
   node: PickerNode; selected: boolean; locked: boolean; reason: PickerReason | undefined; onChange: (id: string) => void;
 }) {
-  return <li>
-    <button type="button" aria-current={selected ? "page" : undefined} aria-label={node.entry.label} className={`${dsFocus} disabled:cursor-not-allowed disabled:text-ui-muted`}
-      disabled={locked || reason !== undefined} title={reason === undefined ? node.entry.label : `${node.entry.label}: ${reason.reason}`}
-      aria-description={reason?.reason} onClick={() => onChange(node.entry.id)}>
+  const button = <button type="button" aria-current={selected ? "page" : undefined} aria-label={node.entry.label} className={`${dsFocus} disabled:pointer-events-none disabled:text-ui-muted`}
+      disabled={locked || reason !== undefined} aria-description={reason?.reason} onClick={() => onChange(node.entry.id)}>
       <span className="truncate">{node.entry.label}</span>{node.harness && <WorkflowHarnessTag harness={node.harness} />}
       {reason !== undefined && <span className="ml-auto shrink-0 text-caption text-ui-muted">{reason.label}</span>}
-    </button>
-  </li>;
+    </button>;
+  return <Tooltip content={reason?.reason ?? node.entry.label} side="right" variant="wrap" whenCut={reason === undefined}><li>{button}</li></Tooltip>;
 }
 
 export const RunWorkflowPicker = memo(function RunWorkflowPicker({ catalog, value, locked = false, onChange, query, onQuery }: {

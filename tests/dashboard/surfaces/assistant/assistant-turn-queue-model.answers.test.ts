@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
 import { act, createElement, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { useAssistantPanel, type AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
+import { useAssistantPanel, type AssistantFile, type AssistantPorts } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 import assert from 'node:assert/strict';
-import { it } from 'vitest';
+import { it, vi } from 'vitest';
 import { isTypedYes } from '../../../../src/backend/assistant/typed-proposals.js';
 import { AssistantHistoryRefusal } from '../../../../src/backend/storage/sqlite/assistant-history.js';
 import type { AssistantQueries } from '../../../../src/dashboard/client/index.js';
 import { createAssistantController, useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { historyFor } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-state.js';
+import { AssistantFilesRecalled } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import {
@@ -130,11 +131,11 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
     workbook: { name: 'Book.csv', themes: {}, hasFormulas: false, sheets: [] } };
   const controller = createAssistantController(client, { authority: 'selected', view: 'queue' }, historyFor(history, id));
   let composer!: ReturnType<typeof useComposer>;
-  let panel!: ReturnType<typeof useAssistantPanel>;
+  const toast = vi.fn(() => 'toast');
   function Harness() {
-    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
+    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false, toast });
     const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
-    panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
+    const panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
     composer = useComposer({ initialText: 'yes', onSend: panel.send });
     return null;
   }
@@ -163,7 +164,7 @@ it.each(['held spreadsheet save', 'history refresh before queue read'])('keeps a
       gate.resolve();
       await sending;
     });
-    assert.equal(panel.error, ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
+    assert.deepEqual(toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY }]]);
     assert.equal(composer.text, 'yes');
     assert.deepEqual(composer.files, [file]);
     assert.equal(storage.proposals().open(id)?.snapshot.id, second);
@@ -200,5 +201,171 @@ it('refuses a duplicate worksheet check after autosave when the original send la
   } finally {
     controller.retire();
     server.close();
+  }
+});
+
+it('refuses the message sent after its files were read again when the earlier one arrived in the meantime', async () => {
+  const server = assistantHistoryServer();
+  const { repository } = server;
+  const sent: Enqueue[] = [];
+  const served = answerClient(server, sent);
+  let lost = true;
+  const client = { ...served, async assistantChangeTurn(operation) {
+    if (!lost) return served.assistantChangeTurn(operation);
+    assert.ok(operation.operation === 'enqueue');
+    sent.push(operation);
+    throw new TypeError('lost request');
+  } } satisfies AssistantQueries;
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  const send = { revision: controller.displayedRevision(), spreadsheets: [], checked: {} };
+  try {
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true }), { message: ASSISTANT_UNKNOWN_NOTICE });
+    lost = false;
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], { ...send, attachmentsLeftOut: true, filesRecalled: true }), AssistantFilesRecalled);
+    assert.equal(sent.length, 1);
+    const earlier = sent[0];
+    assert.ok(earlier);
+    repository.changeQueue(earlier, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
+    await controller.refreshQueue(new AbortController().signal);
+    assert.equal(controller.snapshot().turnQueue?.items.length, 1);
+    await assert.rejects(() => controller.enqueue('File this', 'ask', [], send), { message: ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_STALE });
+    assert.equal(sent.length, 2);
+    assert.deepEqual(repository.queueView(id, server.now())?.items.map(({ messageId }) => messageId), [earlier.request.messageId]);
+  } finally {
+    controller.retire();
+    server.close();
+  }
+});
+
+async function loseYes(ports: AssistantPorts = {}, files: readonly AssistantFile[] = []) {
+  Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
+  const server = assistantHistoryServer();
+  const now = server.now();
+  const storage = assistantM1HistoryFixture({ now, acceptedAt: now, profileId: server.profileId }, server.database);
+  const sent: Enqueue[] = [];
+  const reads = { failing: false };
+  const client = answerClient(server, sent, () => reads.failing);
+  const history = await createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const id = history.chats.selectedId?.();
+  assert.ok(id);
+  storeProposal(storage, storage.input(id), 'Start one dry run');
+  const controller = createAssistantController(client, { authority: 'selected' }, historyFor(history, id));
+  const conversationPort = { initial: () => ({ id, title: 'Chat', files: [] }) };
+  const shown: { composer?: ReturnType<typeof useComposer>; error?: string | null } = {};
+  function Harness() {
+    const served = useAssistantController(client, server.profileId, { readModels: false, shellMounted: false });
+    const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
+    const panel = useAssistantPanel({ conversationPort, ports, served: { ...served, state, queue: controller } });
+    shown.composer = useComposer({ initialText: 'yes', onSend: panel.send });
+    shown.error = panel.error;
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  await act(async () => root.render(createElement(Harness)));
+  const read = () => act(async () => { await controller.followQueue(new AbortController().signal); });
+  const composer = () => shown.composer ?? assert.fail();
+  await read();
+  await act(async () => composer().setFiles(files));
+  reads.failing = true;
+  await act(async () => { await composer().send(); });
+  assert.equal(shown.error, ASSISTANT_UNKNOWN_NOTICE);
+  assert.equal(composer().text, 'yes');
+  const lost = sent[0] ?? assert.fail();
+  const next = storeProposal(storage, { ...storage.input(id, 'yes'), messageId: lost.request.messageId, queued: true }, 'Start two dry runs');
+  reads.failing = false;
+  const close = async () => {
+    await act(async () => root.unmount());
+    controller.retire();
+    server.close();
+  };
+  return { server, storage, sent, lost, next, id, now, read, composer, error: () => shown.error, controller, close };
+}
+
+it('clears a yes whose reply was lost once the chat shows it, and takes a later yes as a new message', async () => {
+  const { server, storage, sent, lost, next, id, now, read, composer, error, controller, close } = await loseYes();
+  try {
+    await read();
+    assert.equal(controller.snapshot().messages.at(-1)?.text, 'Start two dry runs');
+    assert.equal(composer().text, '');
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+    await act(async () => composer().setText('yes'));
+    await act(async () => { await composer().send(); });
+    assert.equal(error(), null);
+    assert.equal(composer().text, '');
+    assert.equal(sent.length, 2);
+    const later = sent[1] ?? assert.fail();
+    assert.notEqual(later.request.messageId, lost.request.messageId);
+    assert.equal(later.request.expectedRevision, storage.revision(id));
+    const head = server.repository.queueHead(id, now);
+    assert.equal(head?.request.messageId, later.request.messageId);
+    assert.equal(head?.mayAnswer, true);
+    assert.equal(storage.proposals().open(id)?.snapshot.id, next);
+  } finally {
+    await close();
+  }
+});
+
+it('sends a message once when the chat shows it while a second Send still saves its spreadsheet', async () => {
+  const saves = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  let started = 0;
+  saves[0]?.resolve();
+  const onRegisterSpreadsheet = () => saves[started++]?.promise ?? assert.fail();
+  const book: AssistantFile = { id: 'book', name: 'Book.csv', status: 'Attached', stage: { state: 'spreadsheet' },
+    workbook: { name: 'Book.csv', themes: {}, hasFormulas: false, sheets: [] } };
+  const { server, sent, id, now, read, composer, error, close } = await loseYes({ onRegisterSpreadsheet }, [book]);
+  try {
+    assert.deepEqual(composer().files, [book]);
+    let sending!: Promise<void>;
+    await act(async () => { sending = composer().send(); });
+    assert.equal(started, 2);
+    await read();
+    assert.equal(composer().text, '');
+    await act(async () => {
+      saves[1]?.resolve();
+      await sending;
+    });
+    assert.equal(sent.length, 1);
+    assert.deepEqual(server.repository.queueView(id, now)?.items, []);
+    assert.equal(error(), null);
+    assert.equal(composer().text, '');
+    assert.deepEqual(composer().files, []);
+  } finally {
+    await close();
+  }
+});
+
+it('never lets the lost yes answer the proposal that came after it', async () => {
+  const { server, storage, sent, next, id, now, composer, error, close } = await loseYes();
+  try {
+    await act(async () => { await composer().send(); });
+    assert.equal(composer().text, '');
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+    assert.deepEqual(server.repository.queueView(id, now)?.items, []);
+    assert.equal(storage.proposals().open(id)?.snapshot.id, next);
+  } finally {
+    await close();
+  }
+});
+
+it('keeps a text and a file changed after the unclear send when the chat shows the message', async () => {
+  const { sent, read, composer, error, close } = await loseYes();
+  const file: AssistantFile = { id: 'later', name: 'later.pdf', status: 'Attached' };
+  try {
+    await act(async () => {
+      composer().setText('Also the second person');
+      composer().setFiles([file]);
+    });
+    await read();
+    assert.equal(composer().text, 'Also the second person');
+    assert.deepEqual(composer().files, [file]);
+    assert.equal(error(), null);
+    assert.equal(sent.length, 1);
+  } finally {
+    await close();
   }
 });

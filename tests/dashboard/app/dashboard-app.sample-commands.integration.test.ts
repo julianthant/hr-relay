@@ -115,7 +115,7 @@ it("keeps queue and notification navigation local in a sample with all writes bl
   const bell = document.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]');
   assert.ok(bell);
   await click(bell);
-  for (const label of ["Mark all read", "Mark as read", "Clear notification", "Clear all"]) {
+  for (const label of ["Mark all read", "Erase", "Clear all"]) {
     const control = button(label);
     assert.ok(control.disabled, label);
     await click(control);
@@ -169,7 +169,7 @@ it("keeps the Assistant locked without a notice while the environment is still l
   });
   assert.ok(panel.querySelector("textarea")?.disabled);
   assert.ok(button("New chat").disabled);
-  assert.doesNotMatch(panel.textContent ?? "", /still loading|unavailable|read-only|View connection settings/iu);
+  assert.doesNotMatch(panel.textContent ?? "", /still loading|unavailable|read-only|Open Settings/iu);
   assert.deepEqual(writes, []);
 });
 
@@ -196,7 +196,7 @@ it("keeps existing Assistant history navigable without creating, selecting or ed
     assert.ok(composer?.disabled);
     const reason = [...document.querySelectorAll("#hub-panel-assistant .sr-only")].map(node => node.textContent);
     assert.ok(reason.includes("Sample dashboard is read-only."));
-    assert.doesNotMatch(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /View connection settings/u);
+    assert.doesNotMatch(document.querySelector("#hub-panel-assistant")?.textContent ?? "", /Open Settings/u);
     await click(button("History"));
     const row = [...document.querySelectorAll<HTMLButtonElement>(".hub-chat-open")].find(node => node.textContent?.includes("Synthetic first chat"));
     assert.ok(row);

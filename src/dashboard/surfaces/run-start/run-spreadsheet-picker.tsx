@@ -1,9 +1,10 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { ChevronDown, Plus, Table2, X } from "lucide-react";
-import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip, TooltipProvider } from "../../ds/ui.js";
+import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger, IconButton, SearchInput, Tooltip } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { DropdownMenuGroup, DropdownMenuLabel } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem } from "../../ds/primitives/dropdown-menu-selection.js";
+import { handleSearchMenuKey } from "../../ds/primitives/overlay-model.js";
 import { RunHeading, RunList, RunListRow } from "../../ds/primitives/run-list.js";
 
 export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: string }
@@ -11,19 +12,6 @@ export interface SheetWorksheet { readonly sheetId: string; readonly sheetName: 
 export interface PickerOption { readonly libraryId: string; readonly name: string; readonly description?: string; readonly pinned: boolean; readonly disabled: boolean }
 
 const GUIDANCE = "Pinned spreadsheets show here.";
-
-function handleSearchMenuKey(event: KeyboardEvent<HTMLElement>, search: HTMLInputElement | null, close: () => void): void {
-  if (event.key === "Escape" && event.target === search) {
-    event.preventDefault();
-    event.stopPropagation();
-    close();
-    return;
-  }
-  if (event.key !== "ArrowUp" || event.target !== event.currentTarget.querySelector('[role="menuitem"], [role="menuitemcheckbox"], [role="menuitemradio"]')) return;
-  event.preventDefault();
-  event.stopPropagation();
-  search?.focus();
-}
 
 export function SpreadsheetPicker({ label, options, busy, onPick }: {
   label: string; options: readonly PickerOption[]; busy: boolean; onPick: (libraryId: string) => void;
@@ -45,11 +33,11 @@ export function SpreadsheetPicker({ label, options, busy, onPick }: {
       </div>
       {needle === "" && found.length > 0 && <DropdownMenuGroup><DropdownMenuLabel>Pinned</DropdownMenuLabel></DropdownMenuGroup>}
       {found.length === 0 && <p className="m-0 p-2 text-body text-ui-muted">{needle === "" ? GUIDANCE : "No spreadsheets match."}</p>}
-      {found.length > 0 && <TooltipProvider>{found.map(option => <Tooltip key={option.libraryId} content={option.name} side="left" variant="wrap"><div role="group" aria-label={option.name}>
+      {found.length > 0 && <>{found.map(option => <Tooltip key={option.libraryId} content={option.name} side="right" variant="wrap" whenCut><div role="group" aria-label={option.name}>
         <DropdownMenuItem disabled={option.disabled} onClick={() => onPick(option.libraryId)}>
           <DropdownMenuItemCopy title={option.name} description={option.description} />
         </DropdownMenuItem>
-      </div></Tooltip>)}</TooltipProvider>}
+      </div></Tooltip>)}</>}
     </DropdownMenuContent>
   </DropdownMenu>;
 }

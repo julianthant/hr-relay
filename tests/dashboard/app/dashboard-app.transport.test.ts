@@ -20,9 +20,9 @@ function servedSessionMocks(workflows: Parameters<typeof MOCK_WORKFLOW_COMPOSITI
 }
 
 it("renders an authenticated child workflow without a public launch source", async () => {
-  const parent = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation");
+  const parent = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
   assert.ok(parent?.surfaceKind === "operation");
-  const member = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === parent.memberRunIds[0]);
+  const member = FIXTURE_DAY_WIRE.queueSurfaces.find(row => row.runId === parent.memberRunIds[1]);
   assert.ok(member);
 
   const rows = [parent, { ...member, workflowId: "ocr-page", status: member.status === "queued" ? "blocked" as const : "queued" as const }];
@@ -30,6 +30,7 @@ it("renders an authenticated child workflow without a public launch source", asy
     queueSurfaces: rows, attemptHistory: undefined });
   const h = await mount();
   await h.deliver(day);
+  await act(async () => h.host.querySelector<HTMLButtonElement>("[data-queue-chevron]")?.click());
   assert.ok(h.host.textContent?.includes(parent.title));
   assert.ok(h.host.textContent?.includes(member.title));
   const memberLine = h.host.querySelector(`[data-demo-row-id="${member.runId}"]`);
@@ -84,6 +85,17 @@ describe("real mounted dashboard through the typed mock transport", () => {
     await act(async () => recover.click());
     assert.equal(h.host.querySelectorAll('[aria-label="Session Panel"]').length, 1);
     assert.equal(h.host.querySelectorAll('button[data-assistant-launcher]').length, 1);
+  });
+  it("opens an available workflow from a launch link whose workflow is gone", async () => {
+    const view = encodeURIComponent(JSON.stringify({ launchServed: "removed-workflow", workflow: "removed-workflow" }));
+    const h = await mount({ workflowComposition: servedSessionMocks, search: `start=1&view=${view}` });
+    const recover = [...h.host.querySelectorAll("button")].find(button => button.textContent === "Open dashboard");
+    assert(recover);
+    await act(async () => recover.click());
+    await settle();
+    assert.doesNotMatch(h.host.textContent ?? "", /Workflow unavailable/u);
+    assert.equal(h.host.querySelector('[aria-label="Queue header"] h2')?.textContent, "Person Lookup");
+    assert.equal(new URLSearchParams(window.location.search).has("view"), false);
   });
   it('keeps slow bootstrap in loading geometry until a parsed response arrives', async () => {
     let resolve!: (response: Response) => void;

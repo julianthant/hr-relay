@@ -12,6 +12,7 @@ import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-l
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { ocrChildRetryAvailable } from "../lifecycle/ocr-review-authority.js";
+import { earlierSaveBlocksRetry, memberEarlierSave } from "./run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable } from "./run-retry.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
 
@@ -27,7 +28,6 @@ function filingSlot(repositories: Repositories, member: RunRecord) {
   if (groups.length > 1 || children.length > 1) throw new RunContinuationRefusedError("emergency-contact-filing-slot-ambiguous");
   const slot = children[0];
   if (slot === undefined) return undefined;
-  // groups() validated the continuation; its member inherits the filing a source member already delegated.
   const owners = new Set([member.envelope.runId, ...member.envelope.continuation?.sources.map(({ runId }) => runId) ?? []]);
   const owner = finishedEmergencyContactFilingAncestors(repositories, slot.child)?.member.envelope.runId;
   if (owner === undefined || !owners.has(owner)) throw new RunContinuationRefusedError("emergency-contact-filing-slot-owner-mismatch");
@@ -66,9 +66,9 @@ function filingState(repositories: Repositories, slot: Group["children"][number]
     case "parked-write": return "verification";
     case "queued": return history.length > 1 ? "retry-queued" : "queued";
     case "terminal":
-      if (child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted") return "failed";
       if (child.lifecycle.outcome === "done") return completedFilingState(repositories, slot);
-      return filedDespiteStop(repositories, child) ? "filed-after-stop" : "cancelled";
+      if (filedDespiteStop(repositories, child)) return "filed-after-stop";
+      return child.lifecycle.outcome === "failed" || child.lifecycle.outcome === "interrupted" ? "failed" : "cancelled";
     default: return history.length > 1 ? "retrying" : "filing";
   }
 }
@@ -111,7 +111,6 @@ function readFilingAttempts(repositories: Repositories, run: RunRecord): RunDeta
     return { runId, partitionDay, version, attempt: number };
   });
   const current = slot.child, status = deriveRunStatus(current);
-  // The authenticated retry lineage carries a continuation for held-join retries.
   const stopAllowed = slot.attempt === "retry" && current.envelope.continuation === undefined
     ? (status === "queued" || status === "running") && repositories.writeIntents.listByRun(current.envelope.runId).every(intent =>
         intent.status !== "parked" && (intent.status !== "attempting" || runClaim(current) !== undefined))
@@ -126,6 +125,6 @@ export function childRunControls(canonical: RunDetailQueryDeps["canonical"], run
     const filingAttempts = readFilingAttempts(repositories, run);
     const retryAvailable = ocrChildRetryAvailable(repositories, canonical.reader, run, resolve)
       || aggregateMemberRetryAvailable(repositories, canonical.reader, run, resolve);
-    return { filingAttempts, retryAvailable };
+    return { filingAttempts, retryAvailable: retryAvailable && !earlierSaveBlocksRetry(memberEarlierSave(canonical, run)) };
   });
 }

@@ -36,6 +36,7 @@ import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import type { SessionFactoryHarness } from "../phase1f-executor-harness.js";
 import type { WorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
 import { ocrPageStore } from "../../../../src/workflows/ocr-page/task-registry.js";
+import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { readManualOcrReadingTask } from "../../../../src/workflows/ocr-page/tasks/read-manual-reading.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import { I9LookupError, type I9LookupInput } from "../../../../src/models/systems/i9/read-section2-signer.js";
@@ -58,7 +59,7 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   parent?: WorkflowModule; ocr?: Pick<WorkflowModule, "descriptor"> & Partial<Pick<WorkflowModule, "stores">>; ocrPage?: WorkflowModule;
   startSteps?: OcrFixtureStartSteps;
   lookupNames?: readonly string[]; employeeIds?: readonly (string | null)[]; recordPages?: readonly number[]; pauseAtLookup?: boolean; holdPages?: boolean; formType?: OcrFormType; sessions?: SessionFactoryHarness;
-  failManualPageOnce?: number; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
+  failManualPageOnce?: number; earlierWriteIntentId?: string; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
   signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
   reviewedPages?: readonly ReviewedPageFacts[]; operatorEvidence?: boolean;
   screenshotCapture?: NonNullable<Parameters<World["executorHarness"]>[0]>["screenshotCapture"];
@@ -109,6 +110,9 @@ function reviewDrivers(options: ReviewOptions) {
       if (options.manualPageFailure?.(args.input.page.sourcePage) === true) return args.ctx.fail("INCONSISTENT_INPUTS", "Synthetic manual page reading refused.");
       if (!failedPage && args.input.page.sourcePage === options.failManualPageOnce) {
         failedPage = true;
+        if (options.earlierWriteIntentId !== undefined) {
+          throw new TaskError(readManualOcrReadingTask.contract.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId: options.earlierWriteIntentId });
+        }
         return args.ctx.fail("INCONSISTENT_INPUTS", "Synthetic first page-read failure.");
       }
       return readManualOcrReadingTask.impl.run(args);

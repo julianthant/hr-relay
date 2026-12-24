@@ -15,21 +15,14 @@ import { separationsWorkflow } from "../../../src/workflows/separations/workflow
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { createSeparationsSessionDrivers, KRONOS_DONE_BY_HAND } from "../../support/helpers/separations-session-drivers.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
-import { createDeterministicKualiDriver, createKualiFakeWorld } from "../../../src/backend/systems/kuali/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { parsePersonOrgGridRows, searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
-import { createDeterministicUcpathSmartHrWorldDriver, createUcpathSmartHrFakeWorld } from "../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
-import { UCPATH_PERSON_ORG_DETAIL_READY, UCPATH_PERSON_ORG_DETAIL_SCREEN, UCPATH_PERSON_ORG_DISPLAYED_EID, UCPATH_PERSON_ORG_SEARCH_READY,
-  UCPATH_PERSON_ORG_SEARCH_SCREEN } from "../../../src/models/ui/ucpath-person-org.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
-import { FINALIZATION_JOB_SUMMARY_READ, FINALIZATION_NAME_SEARCH_OUTPUT } from "../../support/helpers/kuali-finalization-fixtures.js";
-import { KUALI_SEPARATION_FORM_TYPE } from "../../../src/models/ui/kuali-separation-document.js";
-import { COMPOSITION_ACTION_ID, COMPOSITION_DOCUMENT_NAME, COMPOSITION_LAST_DAY_WORKED, COMPOSITION_SEPARATION_DATE, COMPOSITION_DOCUMENT,
-  COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT,
-  COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
@@ -37,6 +30,7 @@ const proof = stepProofModuleOf("separations-reference-check");
 assert.ok(proof);
 const { descriptor } = proof;
 const INPUT = { emplId: "10000001", employeeName: "Lee, Jordan" };
+const FIVE_HOURS_MS = 5 * 60 * 60 * 1000;
 const ROW_ONLY_NAME = "Zebedee Quillfeather";
 const START_GATE = "reference-field-review-start";
 const APPROVAL_GATE = "reference-field-review-approval";
@@ -124,56 +118,52 @@ describe("Separations reference spreadsheet check", () => {
 
 describe("Separations composition with a reference spreadsheet", () => {
   const REFERENCE_GATE = "reference-field-review-document";
-  const OMIT_KRONOS = [{ step: "kronos-timecard", facts: { lastDayWorked: "06/12/2026", separationDate: "06/19/2026" } }];
+  const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean; failStaging?: () => boolean }> = {}) {
+    loseTermination?: () => boolean; failStaging?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
-    const kuali = createKualiFakeWorld({ actionId: COMPOSITION_ACTION_ID, documentNumber: COMPOSITION_DOCUMENT, displayedEid: COMPOSITION_EID });
-    kuali.separationForm = { formType: KUALI_SEPARATION_FORM_TYPE, employeeName: COMPOSITION_DOCUMENT_NAME, eid: options.documentEid ?? COMPOSITION_EID, employeeType: "Student",
-      studentTitleCode: "4921 - STDT 2", division: "Campus Dining and Retail", location: "Synthetic Hall", terminationType: "Move out of Area",
-      lastDayWorked: COMPOSITION_LAST_DAY_WORKED, separationDate: COMPOSITION_SEPARATION_DATE, additionalComments: "", requestAcknowledged: false,
-      timekeeperName: "", timekeeperComments: "", terminationEffectiveDate: "", department: "- - -", payrollTitleCode: "", payrollTitle: "",
-      submittedTerminationTemplate: false, transactionNumber: "", finalPay: null };
-    const ucpath = createUcpathSmartHrFakeWorld({ emplId: COMPOSITION_EID, displayedName: COMPOSITION_UCPATH_NAME, nextTransactionId: COMPOSITION_RECEIPT });
+    const drivers = createSeparationsSessionDrivers(clock, options.documentEid), { kuali, ucpath } = drivers;
     const searches: Parameters<ReturnType<typeof createDeterministicUcpathPersonOrgDriver>["searchPersonOrg"]>[0][] = [];
     const sessions = sessionFactoryHarness({
       kuali: () => {
-        const driver = createDeterministicKualiDriver(kuali, clock);
+        const driver = drivers.kualiDriver();
         return { ...driver, stageSeparationFinalization: (input: Parameters<typeof driver.stageSeparationFinalization>[0]) => {
           options.beforeKualiFinalization?.();
           return driver.stageSeparationFinalization(input);
         } };
       },
       ucpath: () => {
-        const person = createDeterministicUcpathPersonOrgDriver(FINALIZATION_NAME_SEARCH_OUTPUT, FINALIZATION_JOB_SUMMARY_READ);
-        const filing = createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now());
-        const personScreens: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_SCREEN, UCPATH_PERSON_ORG_DETAIL_SCREEN];
-        const personStates: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_READY, UCPATH_PERSON_ORG_DETAIL_READY];
-        return { ...person, scanTerminationTransactions: filing.scanTerminationTransactions, 
-          stageTermination: (input: Parameters<typeof filing.stageTermination>[0]) => {
+        const driver = drivers.ucpathDriver();
+        return { ...driver,
+          stageTermination: (input: Parameters<typeof driver.stageTermination>[0]) => {
             if (options.failStaging?.() === true) throw new Error("Synthetic UCPath outage");
-            return filing.stageTermination(input);
+            return driver.stageTermination(input);
           },
-          stagePendingTerminationSweep: filing.stagePendingTerminationSweep,
           commit: async (id: never, capability: never) => {
-            if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return filing.commit(id, capability);
+            if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return driver.commit(id, capability);
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
             throw new Error("Synthetic lost UCPath submission");
+          },
+          readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
+            if (options.personMissing?.() === true) {
+              return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+            }
+            const title = options.onJobSummary?.();
+            const read = await driver.readJobSummary(input);
+            if (title === undefined || read.state !== "read") return read;
+            return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };
           },
           searchPersonOrg: (input: typeof searches[number]) => {
             searches.push(input);
             const outcome = options.searchOutcome;
-            if (outcome === undefined) return person.searchPersonOrg(input);
+            if (outcome === undefined) return driver.searchPersonOrg(input);
             return searchPersonOrgWithPagePort(() => undefined, {
               search: async () => outcome,
               drill: async () => assert.fail("a nonmatching row must never be opened"),
               returnToResults: async () => assert.fail("a nonmatching row must never be opened"),
             }, input);
-          },
-          goto: (next: never) => personScreens.includes(next) ? person.goto(next) : filing.goto(next),
-          waitFor: (stateId: never) => personStates.includes(stateId) ? person.waitFor(stateId) : filing.waitFor(stateId),
-          read: (id: never) => id === UCPATH_PERSON_ORG_DISPLAYED_EID ? person.read(id) : filing.read(id) };
+          } };
       },
     });
     const f = await world.fixture(separationsDescriptor, sessions);
@@ -423,6 +413,56 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.generation, Number(intentGeneration) + 1);
   });
 
+  async function answerSavedLater(waitedMs: number, laterTitle?: string) {
+    const jobReads: (string | undefined)[] = [];
+    const c = await composition({ loseTermination: () => true, onJobSummary: () => {
+      jobReads.push(jobReads.length === 0 ? undefined : laterTitle);
+      return jobReads.at(-1);
+    } });
+    c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
+      displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.systemClock.setWall(c.clock.now());
+    const started = c.begin([]);
+    const parked = await c.execute(started);
+    assert.ok(parked.lifecycle.state === "parked-write", JSON.stringify(parked.lifecycle));
+    const { writeIntentId, intentGeneration } = parked.lifecycle;
+    assert.equal(c.database.authority.writeIntents.get(writeIntentId)?.taskId, "ucpath/create-termination");
+    const filed = c.ucpath.events.filter(event => event.startsWith("commit:"));
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
+      startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.clock.advanceWall(waitedMs);
+    c.systemClock.setWall(c.clock.now());
+    assert.equal(c.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");
+    const ended = await c.execute(started);
+    const settled = c.database.authority.writeIntents.get(writeIntentId);
+    assert.ok(settled?.status === "committed" && settled.generation === intentGeneration, JSON.stringify([ended.lifecycle, settled]));
+    assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("commit:")), filed);
+    return { c, ended, jobReads };
+  }
+
+  it("finalizes Kuali after Saved on a termination behind a committed pending sweep, without filing again", async () => {
+    const { c, ended } = await answerSavedLater(60_000);
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "done", JSON.stringify(ended.lifecycle));
+    assert.ok(c.kuali.persistedFinalization);
+  });
+
+  it("confirms the filing and reads the job again before Kuali when Saved comes five hours later", async () => {
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS);
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "done", JSON.stringify(ended.lifecycle));
+    assert.equal(jobReads.length, 2);
+    assert.ok(c.kuali.persistedFinalization);
+  });
+
+  it("confirms the filing but leaves Kuali alone when the job changed before Saved came five hours later", async () => {
+    const { c, ended, jobReads } = await answerSavedLater(FIVE_HOURS_MS, "CHANGED TITLE");
+    assert.ok(ended.lifecycle.state === "terminal" && ended.lifecycle.outcome === "failed", JSON.stringify(ended.lifecycle));
+    assert.equal(jobReads.length, 2);
+    assert.ok(!c.kuali.persistedFinalization);
+    assert.equal(c.kuali.events.some(event => event.startsWith("commit:")), false);
+  });
+
   it("reruns unfinished steps after an interruption with the pending sweep done by hand, without filing again", async () => {
     const abort = new AbortController();
     const c = await composition({ beforeKualiFinalization: () => abort.abort() });
@@ -466,6 +506,26 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.nodeSpans(wrong, "pending-set"), [], "the run stops at the approval, before UCPath is touched");
     const bound = await c.execute(c.begin([], false, review(COMPOSITION_EID)));
     assert.ok(bound.lifecycle.state === "terminal" && bound.lifecycle.outcome === "done", JSON.stringify(bound.lifecycle));
+  });
+
+  it.each([
+    { answer: { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" }, label: "Approve match" },
+    { answer: { decision: "rejected", reason: "Rejected in Logs" }, label: "Reject match" },
+  ] as const)("keeps who answered the person review once it is $answer.decision", async ({ answer, label }) => {
+    let missing = true;
+    const c = await composition({ personMissing: () => missing });
+    const stopped = await c.execute(c.begin([], true));
+    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed" && stopped.lifecycle.failureId !== undefined, JSON.stringify(stopped.lifecycle));
+    missing = false;
+    const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+    const started = c.start({ operatorEmployeeId: COMPOSITION_EID }, [], true, { selectedStepKeys,
+      rerunSource: { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun", selectedStepKeys,
+        failureCorrection: { failureId: stopped.lifecycle.failureId, inputField: "operatorEmployeeId" } } });
+    assert.equal(c.parkedAt(await c.execute(started)), "identity-approval");
+    assert.equal(c.answerIdentity(started, answer).state, "applied");
+    const gate = GateDecisionWireSchema.parse(buildRunGate({ ...c.gateDeps, operatorName: () => "Fixture Operator" }, started.envelope.runId, undefined, c.current(started)));
+    assert.ok(gate.state === "resolved", JSON.stringify(gate));
+    assert.deepEqual(gate.answer, { optionId: answer.decision, label, at: gate.resolvedAt, actor: { kind: "person", name: "Fixture Operator" } });
   });
 
   it("skips identity approval when the document carries the Employee ID and the Kronos timecard is omitted", async () => {

@@ -12,7 +12,6 @@ import { FixtureCommandBinding } from "../../../support/helpers/dashboard/comman
 import { settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
-import { readLaunchRecovery } from "../../../../src/dashboard/surfaces/run-start/run-launch-recovery.js";
 import { buildWorkflowCatalog } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
 import { RerunValuesSnapshotSchema } from "../../../../src/models/dashboard/rerun-values.js";
 import { RerunWarningRequestSchema, RerunWarningWireSchema } from "../../../../src/models/dashboard/rerun-warning.js";
@@ -205,7 +204,7 @@ describe("a one-click rerun", () => {
       await settleLong();
       assert.deepEqual(calls, { loading: 1, checking: 1, planning: 1, submitting: 1 });
       assert.deepEqual([applied, h.closed], [[typed.workflowId], [false]]);
-      assert.equal(readLaunchRecovery(window.sessionStorage, h.ACTOR_ID), null, "no readback is left behind");
+      assert.equal(window.sessionStorage.length, 0, "nothing is left behind");
     });
 
   it("reads its source again when the workflow it was restored for changed", async () => {
@@ -313,7 +312,7 @@ describe("what a rerun keeps of its source", () => {
   it("sends the operator to Start run when the original PDF is gone", async () => {
     const { dialog, plans } = await openOneClick({}, { workflow: pdf, source: pdfSource({ fileName: "one.pdf" }) });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.deepEqual(plans, []);
   });
 
@@ -349,7 +348,7 @@ describe("what a rerun keeps of its source", () => {
       spreadsheets: [{ typeId: workflow.workbookReference?.id, libraryId: "gone", sheetId: "s1" }] });
     const { dialog, plans } = await openOneClick(RUN_DIALOG_REFERENCE_READS, { workflow, source: value, rerunInOneClick: false });
     await settleLong();
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.disabled("Next"), true);
     assert.deepEqual(plans, []);
   });

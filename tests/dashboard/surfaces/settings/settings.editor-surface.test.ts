@@ -157,7 +157,7 @@ describe("editable Settings surface", () => {
     const transport = await settingsClient([]);
     const host = await mountSettingsPage(transport.client, "credentials", { backToRun: true, searchTarget: "profile.displayName" });
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 100)); });
-    assert.ok(host.querySelector(".settings-fix-banner"));
+    assert.match(host.querySelector(".settings-notices")?.textContent ?? "", /: change the highlighted setting$/u);
     const row = host.querySelector('[data-settings-path="profile.displayName"]');
     assert.equal(row?.getAttribute("data-held"), "true");
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 1600)); });

@@ -3,14 +3,11 @@ import { shortcutActionForEvent, shortcutLabel, useShortcutPreferences } from ".
 import { useContext, useEffect, useRef, useState } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { Search } from "lucide-react";
-import { Tooltip } from "../../../ds/ui.js";
-import { dsFocus } from "../../../ds/theme/tokens.js";
-import { cn } from "../../../lib/class-names.js";
+import { IconButton, Tooltip } from "../../../ds/ui.js";
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
+import { visibleFocusTarget } from "../mac-window-model.js";
 import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
-
-const iconButton = cn("inline-flex size-7.5 shrink-0 items-center justify-center rounded-md text-ui-secondary hover:bg-ui-hover hover:text-ui-primary disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent", dsFocus);
 
 export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, onResult }: {
   data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string;
@@ -34,10 +31,16 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
     return () => window.removeEventListener("keydown", onKey);
   }, [preferences, setOpen, setQuery, revealed]);
   return <div className="rail-search">
-    <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}><button ref={trigger} type="button" aria-label="Search" aria-haspopup="dialog" aria-expanded={open} className={iconButton} onClick={() => { setQuery(""); setOpen(true); }}><Search aria-hidden className="size-4" /></button></Tooltip>
+    <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}>
+      <IconButton ref={trigger} variant="ghost" size="sm" label="Search" title="" aria-haspopup="dialog" aria-expanded={open}
+        icon={<Search aria-hidden className="size-4" />} onClick={() => { setQuery(""); setOpen(true); }} />
+    </Tooltip>
     <SearchPalette open={open && revealed} onOpenChange={next => { setOpen(next); setQuery(""); if (!next) setNotice(""); }} query={query} onQuery={value => { setQuery(value); setNotice(""); }}
       data={data} workflows={workflows} startKey={startKey} notice={notice}
       handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
-      onCloseAutoFocus={event => { event.preventDefault(); trigger.current?.focus(); }} />
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (trigger.current !== null) visibleFocusTarget(trigger.current).focus();
+      }} />
   </div>;
 }

@@ -11,20 +11,24 @@ type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
 type Change = (operation: AssistantTurnOperation) => Promise<void>;
 type Revisions = Readonly<{ conversation?: number; queue?: number }>;
 
-class AssistantTurnDeliveryUnknown extends Error {
+export class AssistantTurnDeliveryUnknown extends Error {
   constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
 }
 
-const progressOf = ({ chain, sessions, crossCheck, proposals }: AssistantM1ConversationWire) => JSON.stringify([chain, sessions, crossCheck, proposals]);
+export class AssistantFilesRecalled extends Error {}
+
+const progressOf = ({ chain, sessions, proposals, turnQueue }: AssistantM1ConversationWire) =>
+  JSON.stringify([chain, sessions, proposals, turnQueue?.steerId]);
 
 function queueViewChanged(last: AssistantM1ConversationWire | undefined, view: AssistantM1ConversationWire): boolean {
   return last?.revision !== view.revision || last.turnQueue?.revision !== view.turnQueue?.revision || progressOf(last) !== progressOf(view);
 }
 
+type Unresolved = { readonly operation: Enqueue; readonly key: string; readonly onReceived?: (() => void) | undefined; receivedKey?: string };
 type QueueTracking = Readonly<{
   pending: Set<string>;
   origins: Map<string, AssistantOrigin>;
-  unresolved: { current: { operation: Enqueue; key: string } | undefined };
+  unresolved: { current: Unresolved | undefined };
 }>;
 
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
@@ -59,6 +63,7 @@ function readbackSettled(operation: AssistantTurnOperation, readback: AssistantM
   switch (operation.operation) {
     case 'enqueue': return saved !== undefined || queued !== undefined;
     case 'edit': return queued?.message === operation.message;
+    case 'steer': return saved !== undefined || readback.turnQueue?.steerId === id;
     case 'stop': return saved?.code === 'ASSISTANT_CANCELLED';
     case 'remove': return saved === undefined && queued === undefined;
   }
@@ -69,9 +74,13 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
   if (readback === undefined || !readbackSettled(operation, readback)) throw new AssistantTurnDeliveryUnknown();
 }
 
-type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined }>;
+export type CheckedQueue = { revision?: number | undefined };
+type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
+  attachmentsLeftOut?: true | undefined; filesRecalled?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void }>;
 
-function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'message' | 'approvalMode' | 'attachments' | 'screen' | 'subjectRef' | 'worksheet'>, revisions: Revisions): Enqueue {
+type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
+
+function newEnqueue(ctx: ControllerContext, request: EnqueueContent, revisions: Revisions): Enqueue {
   const { conversationId, state: { turnQueue } } = ctx;
   const { conversation: expectedRevision, queue } = revisions;
   if (turnQueue === undefined || expectedRevision === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE);
@@ -82,42 +91,42 @@ function newEnqueue(ctx: ControllerContext, request: Pick<Enqueue['request'], 'm
 
 type ServedQueue = Readonly<{ displayedRevision: () => number | undefined; refresh: () => Promise<AssistantM1ConversationWire | undefined> }>;
 
-async function resolveUnresolved(
-  previous: Enqueue,
-  sameRequest: boolean,
-  served: ServedQueue,
-  onClear: (settled: boolean) => void,
-): Promise<number> {
+const alreadyReceived = () => new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+
+async function resolveUnresolved(tracking: QueueTracking, previous: Unresolved, key: string, served: ServedQueue): Promise<number> {
   const view = await served.refresh().catch(() => { throw new AssistantTurnDeliveryUnknown(); });
   if (view?.turnQueue === undefined) throw new AssistantTurnDeliveryUnknown();
-  const settled = readbackSettled(previous, view);
-  onClear(settled);
-  if (settled && sameRequest) throw new CatalogedError('ASSISTANT_EARLIER_MESSAGE_RECEIVED', { disposition: 'refused', retryable: true, wireText: 'catalog' });
+  const settled = readbackSettled(previous.operation, view);
+  finishEnqueue(tracking, previous.operation.request.messageId, settled);
+  if (settled && previous.key === key) throw alreadyReceived();
   return view.turnQueue.revision;
 }
 
 function finishEnqueue(tracking: QueueTracking, messageId: string, settled: boolean): void {
   tracking.unresolved.current = undefined;
-  if (settled) return;
-  tracking.pending.delete(messageId);
-  tracking.origins.delete(messageId);
+  if (!settled) forget(tracking, messageId);
+}
+
+function forget({ pending, origins }: QueueTracking, messageId: string): void {
+  pending.delete(messageId);
+  origins.delete(messageId);
 }
 
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision: conversation, spreadsheets, worksheet }: SendContext = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
+    { revision, spreadsheets, worksheet, attachmentsLeftOut, filesRecalled, checked = {}, atPress, onReceived }: SendContext
+      = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
-      ...(worksheet === undefined ? {} : { worksheet }) };
+      ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) };
     const previous = unresolved.current;
     const scope = worksheet === undefined ? undefined : [worksheet.kind, worksheet.libraryId, worksheet.sheetId, worksheet.rowIds];
     const key = JSON.stringify([message, attachments, spreadsheets, scope]);
-    const sameRequest = previous?.key === key;
-    const queue = previous === undefined ? undefined : await resolveUnresolved(previous.operation, sameRequest, served, settled => {
-      finishEnqueue(tracking, previous.operation.request.messageId, settled);
-    });
-    const submitted = newEnqueue(ctx, request, { conversation, queue });
+    if (atPress?.receivedKey === key) throw alreadyReceived();
+    if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
+    if (filesRecalled) throw new AssistantFilesRecalled();
+    const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const { messageId } = submitted.request;
     unresolved.current = { operation: submitted, key };
     pending.add(messageId);
@@ -126,10 +135,19 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
       await change(submitted);
       finishEnqueue(tracking, messageId, true);
     } catch (error) {
-      if (!(error instanceof AssistantTurnDeliveryUnknown)) finishEnqueue(tracking, messageId, false);
+      if (error instanceof AssistantTurnDeliveryUnknown) unresolved.current = { operation: submitted, key, onReceived };
+      else finishEnqueue(tracking, messageId, false);
       throw error;
     }
   };
+}
+
+function settleReceived(tracking: QueueTracking, view: AssistantM1ConversationWire): void {
+  const { current } = tracking.unresolved;
+  if (current?.onReceived === undefined || !readbackSettled(current.operation, view)) return;
+  current.receivedKey = current.key;
+  finishEnqueue(tracking, current.operation.request.messageId, true);
+  current.onReceived();
 }
 
 export function createTurnQueue(ctx: ControllerContext) {
@@ -151,6 +169,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     }
     settleReplies(tracking, view, ctx.conversationId, owner);
     settleRefusals(tracking, view, owner);
+    settleReceived(tracking, view);
     return { view, shown: true };
   }
   const refreshQueue = async (signal: AbortSignal, owner = ctx.binding) => (await readQueue(signal, owner))?.view;
@@ -172,12 +191,10 @@ export function createTurnQueue(ctx: ControllerContext) {
     refreshQueue,
     followQueue,
     displayedRevision,
+    unresolved: () => tracking.unresolved.current,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
-    removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => {
-      tracking.pending.delete(messageId);
-      tracking.origins.delete(messageId);
-    }),
+    removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => forget(tracking, messageId)),
     stopTurn: (messageId: string) => change({ ...target(messageId), operation: 'stop' }),
   };
 }

@@ -27,6 +27,7 @@ export const AssistantAcceptedTurnSchema = z.strictObject({
   conversationId: z.uuid(), messageId: z.uuid(), ordinal: PositiveIntSchema, acceptedRevision: PositiveIntSchema, acceptedAt: IsoInstantSchema,
   profileId: z.uuid(), epoch: PositiveIntSchema,
   proposalAnswer: z.strictObject({ proposalId: z.uuid(), proposalRevision: PositiveIntSchema, renderedMessageId: z.uuid(), renderedDigest: FingerprintSchema }).nullable(),
+  attachmentsLeftOut: z.literal(true).optional(),
 });
 export type AssistantAcceptedTurn = z.infer<typeof AssistantAcceptedTurnSchema>;
 
@@ -41,7 +42,7 @@ export type AssistantWorksheetScope = z.infer<typeof AssistantWorksheetScopeSche
 export const AssistantApprovalModeSchema = z.enum(["ask", "full-access"]);
 export type AssistantApprovalMode = z.infer<typeof AssistantApprovalModeSchema>;
 export const AssistantM1RequestSchema = AssistantRequestSchema.extend({ approvalMode: AssistantApprovalModeSchema.default("ask"),
-  worksheet: AssistantWorksheetScopeSchema.optional() });
+  worksheet: AssistantWorksheetScopeSchema.optional(), attachmentsLeftOut: z.literal(true).optional() });
 export type AssistantM1Request = z.input<typeof AssistantM1RequestSchema>;
 export const ASSISTANT_TURN_QUEUE_MAX = 8;
 const QueueRevision = z.number().int().nonnegative();
@@ -51,6 +52,7 @@ export const AssistantTurnOperationSchema = z.discriminatedUnion("operation", [
   z.strictObject({ operation: z.literal("edit"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision, message: AssistantM1RequestSchema.shape.message }),
   z.strictObject({ operation: z.literal("remove"), ...TurnQueueTarget, expectedQueueRevision: QueueRevision }),
   z.strictObject({ operation: z.literal("stop"), ...TurnQueueTarget }),
+  z.strictObject({ operation: z.literal("steer"), ...TurnQueueTarget }),
 ]);
 export type AssistantTurnOperation = z.input<typeof AssistantTurnOperationSchema>;
 export const AssistantTurnOperationResultSchema = z.discriminatedUnion("state", [
@@ -61,5 +63,5 @@ export type AssistantTurnOperationResult = z.infer<typeof AssistantTurnOperation
 const QueuedMessageSchema = z.strictObject({ messageId: z.uuid(), message: AssistantM1RequestSchema.shape.message,
   attachments: AssistantStoredMessageSchema.shape.attachments });
 export const AssistantTurnQueueSchema = z.strictObject({ revision: QueueRevision, activeId: z.uuid().nullable(),
-  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX) });
+  items: z.array(QueuedMessageSchema).max(ASSISTANT_TURN_QUEUE_MAX), steerId: z.uuid().optional() });
 export type AssistantTurnQueue = z.infer<typeof AssistantTurnQueueSchema>;

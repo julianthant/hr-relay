@@ -47,12 +47,17 @@ export interface AssistantScenario {
     provider: readonly ProviderStep[];
     uploads?: readonly Readonly<{ name: string; mediaType: string; bytes(): Promise<Uint8Array> }>[];
     repeatSend?: boolean;
+    attachmentsLeftOut?: true;
     changePlan?: boolean;
     separationBeforeTurn?: Readonly<Parameters<ReturnType<typeof typedProposalFixture>["separation"]>>;
     approvalMode?: AssistantM1Request["approvalMode"];
     fullAccess?: boolean;
     revokeAtEffect?: boolean;
     failLookup?: string;
+    duringPreflight?: (chat: Pick<Conversation, "service" | "conversationId" | "signal">, call: number) => Promise<void>;
+    duringRun?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
+    duringLookup?(chat: Pick<Conversation, "service" | "conversationId" | "signal">): Promise<void>;
+    afterReply?(chat: Pick<Conversation, "service" | "conversationId">): Promise<void>;
     unknownStart?: boolean;
     advanceEpoch?: boolean;
     stopDryRun?: boolean;
@@ -106,7 +111,7 @@ function conversation({ composed, personRun }: ReturnType<typeof scenarioAssista
   const service = composed.assistant;
   const conversationId = randomUUID(), signal = new AbortController().signal;
   assert.equal(service.history({ operation: "create", conversationId, title: scenario.name }).state, "saved");
-  const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments">) =>
+  const respond = (request: Pick<AssistantM1Request, "expectedRevision" | "messageId" | "message" | "approvalMode" | "attachments" | "attachmentsLeftOut">) =>
     service.respond({ ...request, conversationId }, signal);
   const privateValues = new Set<string>([SCENARIO_PERSON.name, SCENARIO_PERSON.eid, personRun.envelope.runId]);
   return { composed, service, conversationId, signal, respond, privateValues };
@@ -132,18 +137,28 @@ async function stageAttachments({ service, conversationId, signal, privateValues
   return { attachmentIds, firstRequest };
 }
 
+function prepareTurnHooks(state: State, chat: Conversation, turn: Turn) {
+  let preflight = 0;
+  const { duringPreflight } = turn;
+  state.proposals.knobs.beforePreflight = duringPreflight === undefined ? undefined : () => duringPreflight(chat, ++preflight);
+  state.controls.duringRun = turn.duringRun?.bind(turn, chat);
+  state.controls.duringLookup = turn.duringLookup?.bind(turn, chat);
+}
+
 async function sendTurn(state: State, chat: Conversation, provider: Provider, turn: Turn) {
   const { proposals, scenario, chainLookups, pdfUploads, proposalStore } = state;
   const { service, respond, conversationId, composed, privateValues } = chat;
   const view = await service.conversation(conversationId);
   assert.ok(view);
   prepareTurn(state, turn);
+  prepareTurnHooks(state, chat, turn);
   const { attachmentIds, firstRequest } = await stageAttachments(chat, turn, provider);
   const request = {
     expectedRevision: view.revision, messageId: randomUUID(), message: turn.message, approvalMode: turn.approvalMode,
-    ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }),
+    ...(attachmentIds.length === 0 ? {} : { attachments: attachmentIds }), ...(turn.attachmentsLeftOut && { attachmentsLeftOut: true as const }),
   };
   const envelope = AssistantM1RespondEnvelopeSchema.parse(await respond(request));
+  if (turn.afterReply !== undefined) await turn.afterReply(chat);
   if (turn.repeatSend) {
     const effects = proposals.submitted.length;
     assert.equal((await respond(request)).kind, "delivery");

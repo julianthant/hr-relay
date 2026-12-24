@@ -3,16 +3,16 @@ import type { ReactNode } from "react";
 import type { VirtuosoHandle } from "react-virtuoso";
 import { FileText } from "lucide-react";
 import { Button, EmptyState } from "../../ds/ui.js";
-import { dsBorder, dsIcon, dsRadius, dsSize, dsSurface, dsText } from "../../ds/theme/tokens.js";
+import { dsBorder, dsIcon, dsSize, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import type { QueueMemberSelection, QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { DashboardActionHandler } from "../shared/actions/actions.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
-import { queueDisplayGroups, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
-import { NO_ACTIONS, type QueueActionsOf } from "./queue-members-model.js";
+import type { QueueOrder, QueueSortKey } from "./queue-bands-model.js";
+import { NO_ACTIONS, queueMemberKey, type QueueActionsOf } from "./queue-members-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
-import { queueDigest, queueLines, rowHolds } from "./queue-lines-model.js";
+import { heldBands, keptSelection, queueBands, queueLines, rowHolds, useHeldPlaces, type KeptSelection } from "./queue-lines-model.js";
 import { QueueLineList, type QueueLineContext } from "./queue-lines.js";
 import type { LinkedRunWire, QueueSurfaceWire } from "./queue-model.js";
 
@@ -20,6 +20,7 @@ export interface QueueViewState {
   selectedRunId?: string;
   selectedMember?: QueueMemberSelection;
   openWells: ReadonlySet<string>;
+  kept?: ReadonlySet<string>;
   panelWorkflowId?: string;
   nowIso: string;
 }
@@ -44,26 +45,24 @@ interface QueueListing {
   order?: QueueOrder;
   sortNowIso?: string;
   filter?: QueueFilterScope;
+  scope?: string;
 }
 
 interface QueuePanelDay {
   panelLabel: string;
-  day: string;
-  isToday?: boolean;
   onStartRun?: () => void;
 }
 
 function queueEmpty(filter: QueueFilterScope | undefined, panelLabel: string, onStartRun: (() => void) | undefined) {
   return (
     <EmptyState
-      className="mx-[var(--ds-space-cozy)] mt-[var(--ds-space-cozy)]"
+      className="flex-1"
       icon={<FileText aria-hidden className={dsIcon.lg} />}
       title={filter === undefined
         ? "No runs on this day"
         : filter.kind === "needsYou"
           ? `No ${panelLabel} runs need your attention`
           : `No ${panelLabel} runs are ${filter.word}`}
-      {...(filter === undefined ? {} : { description: "Clear the filter to see all runs." })}
       {...(filter === undefined && onStartRun !== undefined ? { action: <Button size="sm" variant="secondary" onClick={onStartRun}>Start run</Button> } : {})}
     />
   );
@@ -76,8 +75,8 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter } = {},
-  panel: { panelLabel, day, isToday = false, onStartRun },
+  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter, scope } = {},
+  panel: { panelLabel, onStartRun },
   renderBody,
 }: {
   outcomes?: ReadonlyMap<string, QueueBusinessOutcome>;
@@ -92,25 +91,39 @@ export const QueuePanel = memo(function QueuePanel({
 }) {
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
   const { displayTop, itemByRunId } = useMemo(() => queueItemLayout(top), [top]);
-  const lines = queueLines(queueDisplayGroups(displayTop, sort, sortNowIso, order), filter === undefined);
+  const { held, hold, release } = useHeldPlaces(JSON.stringify([scope, sort, order, filter, state.panelWorkflowId]));
+  const [kept, setKept] = useState<KeptSelection>();
+  const [doneOpen, setDoneOpen] = useState(false);
+  const { selectedRunId, selectedMember } = state;
+  const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
+  const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), nowIso: sortNowIso }), held);
+  const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);
-  const selectedRunId = state.selectedRunId;
   useEffect(() => {
     if (selectedRunId === undefined) return;
     const index = lines.findIndex(line => line.kind === "row" && rowHolds(line.surface, selectedRunId, itemByRunId, membersOf));
     if (index >= 0) list.current?.scrollIntoView({ index, behavior: "auto" });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only a new selection scrolls; live reorders must not pull the view back
   }, [selectedRunId]);
-  const ctx: QueueLineContext = [day, isToday, displayTop.some(row => "kind" in row), queueDigest(displayTop),
-    state, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf];
+  const ctx: QueueLineContext = { onToggleDone: () => { setDoneOpen(open => !open); },
+    state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
   const body = (
-    <div ref={setScroller} data-queue-scroll className="min-h-0 flex-1 overflow-y-auto pb-3">
+    <div ref={setScroller} data-queue-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
+      onPointerEnter={() => { hold(bands); }}
+      onPointerDownCapture={event => {
+        const folding = event.target instanceof Element && event.target.closest("[aria-expanded]:not([aria-haspopup])") !== null;
+        setKept(before => keptSelection(before, selection, folding));
+      }}
+      onPointerLeave={() => {
+        release();
+        setKept(undefined);
+      }}>
       {top.length === 0 && queueEmpty(filter, panelLabel, onStartRun)}
-      <QueueLineList lines={lines} ctx={ctx} scroller={scroller} listRef={list} />
+      <div className="shrink-0"><QueueLineList lines={lines} ctx={ctx} scroller={scroller} listRef={list} /></div>
     </div>
   );
-  return <section aria-label="Queue" className={cn("flex min-h-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base, dsSurface.card)}>
+  return <section aria-label="Queue" className={"flex min-h-0 flex-col overflow-hidden"}>
     {renderBody ? renderBody(body) : <><div className={cn("flex shrink-0 items-center border-b px-3", dsSize.hBar, dsBorder.subtle)}><h2 className={cn(dsText.title, "truncate font-medium")}>{panelLabel}</h2></div>{body}</>}
   </section>;
 });

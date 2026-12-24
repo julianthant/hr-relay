@@ -1,10 +1,9 @@
 import { useContext, useRef, type Ref } from "react";
-import { Check } from "lucide-react";
+import { Check, TriangleAlert } from "lucide-react";
 import type { WorkflowStartWire } from "../../../models/dashboard/bootstrap.js";
 import type { InputRunSurface, UploadRunSurface } from "../../../models/workflow/ingress.js";
 import type { EnqueuePolicy, IconName } from "../../../models/workflow/presentation.js";
 import type { WorkflowModuleRole } from "../../../workflow-kit/validation/module-role.js";
-import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { BareButton, Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState } from "../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -13,7 +12,7 @@ import { RunAssistantContext, useRunDialogReportRef } from "./run-assistant-mode
 import { useRunStartDialog, type RunStartDialogProps } from "./run-start-dialog-model.js";
 import { RunStartFooter } from "./run-start-footer.js";
 import { RunWorkflowPicker } from "./run-start-picker.js";
-import { RunStartSections } from "./run-start-sections.js";
+import { RunStartNotice, RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
 export interface RunStartWorkflow {
@@ -69,7 +68,10 @@ function dialogDescription({ isRerun, workflow }: Lifecycle, rerun: RunStartDial
 }
 
 function UnavailableWorkflow({ reason, onClose, reportRef }: { reason: string; onClose: () => void; reportRef: Ref<HTMLDivElement> }) {
-  return <><DialogBody ref={reportRef}><EmptyState title="Workflow unavailable" description={reason} /></DialogBody><DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter></>;
+  return <>
+    <DialogBody ref={reportRef}><EmptyState icon={<TriangleAlert aria-hidden />} title="Workflow unavailable" description={reason} /></DialogBody>
+    <DialogFooter><Button onClick={onClose}>Close</Button></DialogFooter>
+  </>;
 }
 
 function focusOpened(event: Event, isRerun: boolean, returning: boolean): void {
@@ -100,8 +102,8 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const closeState = useRef({ hidden, focus: assistant?.focus, onCloseAutoFocus });
   closeState.current = { hidden, focus: assistant?.focus, onCloseAutoFocus };
   const closeFocus = (event: Event) => handleCloseFocus(event, closeState.current);
-  const { lifecycle, checks, fixCheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
-  const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps, send, authority } = lifecycle;
+  const { lifecycle, fixCheck, recheck, submit, gates, dialogView, notice } = useRunStartDialog(props);
+  const { isRerun, workflowId, sending, pickerQuery, setPickerQuery, pickWorkflow, drawn, draftKept, closeAndReset, update, setCustomizeSteps } = lifecycle;
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
@@ -118,14 +120,13 @@ export function RunStartDialog(props: RunStartDialogProps) {
         {launchRefusal ? <UnavailableWorkflow reason={launchRefusal} onClose={() => closeAndReset(false)} reportRef={reportRef} /> : <>
           <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             <StageBar lifecycle={lifecycle} path={gates.gates.path} />
-            {notice !== null && <div className="shrink-0 border-b border-ui-stroke px-5 py-3"><FailureNotice {...notice} /></div>}
-            {notice === null && draftKept && <p role="status" className="m-0 shrink-0 border-b border-ui-stroke px-5 py-2 text-caption text-ui-muted">Draft kept. Your earlier entries are still here.</p>}
+            <RunStartNotice view={dialogView} notice={notice} onGoToQueue={() => closeAndReset(false)} />
+            {notice === null && !dialogView.unanswered && draftKept && <p role="status" className="m-0 shrink-0 px-5 pt-3 text-center text-caption text-ui-muted">Draft kept</p>}
             <RunStartSections
               reportRef={reportRef}
               view={dialogView}
               actions={{
-                update, setCustomizeSteps, fixCheck, recheck: checks.recheck, retrySource: retrySourceOf(lifecycle),
-                replay: checks.readOnlyReason === undefined ? () => send({ type: "replay", authority: authority() }) : null,
+                update, setCustomizeSteps, fixCheck, recheck, retrySource: retrySourceOf(lifecycle),
               }}
             />
           </div>

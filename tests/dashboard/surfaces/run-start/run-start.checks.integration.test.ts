@@ -204,11 +204,11 @@ describe("the Run dialog's Checks section", () => {
     await reachChecks(dialog);
     assert.equal(h.buttons().filter(button => button.hasAttribute("data-run-check-fix")).length, 0);
     assert.match(dialog.text(), /This computer is low on disk space\. Free up space, then check again\./u);
-    assert.match(dialog.text(), /Can't reach CRM\. Check again in a moment\./u);
+    assert.match(dialog.text(), /Could not reach CRM\. Check again in a moment\./u);
     assert.ok(!/Node\.js|dependenc|configuration|data store|scope/iu.test(dialog.text()), "no developer words");
   });
 
-  it("shows one Checking row and a busy Start while checking", async () => {
+  it("shows a spinner on every check's line and a busy Start while checking", async () => {
     const pending = Promise.withResolvers<ReturnType<typeof h.readiness>>();
     const slow = await h.openDialog(h.stubClient({ readPreflight: () => pending.promise }));
     await slow.type(h.TYPED);
@@ -216,8 +216,8 @@ describe("the Run dialog's Checks section", () => {
     const section = document.body.querySelector('section[aria-label="Checks"]');
     const announcement = section?.querySelector('[role="status"]');
     assert.ok(announcement?.textContent?.includes("Checking"));
-    assert.equal(section?.querySelectorAll('[aria-label="Checking"]').length, 1);
-    assert.deepEqual(checkRows(), ["Checking"]);
+    assert.equal(section?.querySelectorAll('[role="img"][aria-label="Checking"]').length, 4);
+    assert.deepEqual(checkRows(), ["UCSD sign-in", "Browser tools", "Relay settings", "Other checks"]);
     assert.equal(passedMarks(), 0);
     assert.equal(h.buttons().find(button => h.buttonName(button) === "Start run")?.getAttribute("aria-busy"), "true");
     await act(async () => { pending.resolve(h.readiness([PASSING])); });
@@ -238,7 +238,7 @@ describe("the Run dialog's Checks section", () => {
     const fix = fixButton("Set fiscal year");
     assert.ok(fix && fix.tagName === "BUTTON" && fix.querySelector("svg") === null, "a plain button, not a status pill with an icon");
     const summary = [...(row?.querySelectorAll("div") ?? [])].find(node => node.textContent === FIXABLE.summary);
-    assert.equal(summary?.getAttribute("title"), FIXABLE.summary);
+    assert.equal(summary?.getAttribute("data-hover-label"), FIXABLE.summary);
     assert.ok(!summary?.className.includes("truncate"), "the summary wraps instead of cutting");
   });
 

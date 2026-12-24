@@ -92,8 +92,10 @@ type Preparations = WeakMap<object, { bundle: DiagnosticBundle; stages: StagedDi
 const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: boolean) => {
   const failures: unknown[] = [];
   for (const stage of stages) {
-    if (unpublishedOnly && stage.published) continue;
-    try { stage.dispose(); } catch (error) { failures.push(error); }
+    try {
+      if (unpublishedOnly && stage.published) stage.release();
+      else stage.dispose();
+    } catch (error) { failures.push(error); }
   }
   if (failures.length > 0) throw new AggregateError(failures, "diagnostic-stage-disposal-failed");
 };

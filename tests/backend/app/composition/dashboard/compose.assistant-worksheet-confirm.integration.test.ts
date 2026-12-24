@@ -8,11 +8,9 @@ import { type AssistantM1ServiceOptions, createAssistantM1Service } from "../../
 import type { WorksheetCheckPorts } from "../../../../../src/backend/assistant/worksheet-check.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { replyText } from "../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { RunRecordSchema } from "../../../../../src/models/run/record.js";
 import { AssistantTransportRequestSchema, clientDoor, withServedAssistant, type ServedAssistantFixture } from "../../../../support/helpers/backend/served-assistant.js";
 import { captured, fixtureRoster, openChat } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
-import { personLookupQueuedRun } from "../../../../support/helpers/phase1f-executor-harness.js";
 
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
@@ -51,7 +49,7 @@ function checkService({ context, clock, transport }: ServedAssistantFixture, por
     owner: () => ({ profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }),
     history: () => context.database.authority.assistantHistory, selectedModel: () => ({ preference: MODEL, assertCurrent() {} }),
     facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === 'person-lookup')), runReferenceLabel: () => 'Lookup',
-    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
+    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };
@@ -156,33 +154,6 @@ it.each([
   });
 });
 
-it('reports the chat as changed after each checked row', async () => {
-  await withServedAssistant(async fixture => {
-    const roster = oneRow(fixture), conversationId = randomUUID(), changed = vi.fn();
-    scriptModel(fixture);
-    const base = RunRecordSchema.parse(personLookupQueuedRun({ runId: randomUUID(), itemId: randomUUID(), dryRun: false }));
-    const run = RunRecordSchema.parse({ ...base, envelope: { ...base.envelope, workflow: 'onbase-lookup' } });
-    let beforeCount = 0;
-    const duringCount: unknown[][] = [];
-    const runs = { ...unusedRuns,
-      read: () => {
-        beforeCount = changed.mock.calls.length;
-        return { ...run, lifecycle: { state: 'terminal' as const, outcome: 'done' as const, endedAt: run.updatedAt } };
-      },
-      result: () => {
-        duringCount.push(...changed.mock.calls.slice(beforeCount));
-        return { state: 'found' as const };
-      } };
-    const { door } = checkService(fixture, { workbooks: () => roster.library,
-      presence: { workflowId: 'onbase-lookup', entry: eid => eid, admittedEid: () => EID, runs } }, async () => [run], changed);
-    const chat = await openChat(door, conversationId);
-    assert.match(replyText(await chat({ message: ON_FILE, worksheet: captured(roster, [1]) })), /Reply yes to start\.$/u);
-    assert.match(replyText(await chat({ message: 'yes' })), /^Checked 1 employee from 1 row /u);
-    assert.deepEqual(duringCount, [[conversationId]]);
-    roster.unchanged();
-  });
-});
-
 it('reports the chat as changed at once when the operator stops a running turn', async () => {
   await withServedAssistant(async fixture => {
     const conversationId = randomUUID();
@@ -215,6 +186,24 @@ it('answers a yes locally after a restart ended the proposal', async () => {
     restart();
     assert.equal(replyText(await chat({ message: 'yes' })), 'That worksheet check is no longer waiting for a yes, so I checked nothing. Ask again to get a new proposal.');
     assert.deepEqual(seen, { checks: 0, messages: 0 });
+    roster.unchanged();
+  });
+});
+
+it.each(['attached', 'left out'])('starts nothing for a yes with a file %s, and shows the proposal closed', async status => {
+  await withServedAssistant(async fixture => {
+    const roster = oneRow(fixture), { seen } = scriptModel(fixture), conversationId = randomUUID();
+    const { door, service } = checkService(fixture, { workbooks: () => roster.library, filings: () => assert.fail('no filing read expected') }, async () => assert.fail());
+    const chat = await openChat(door, conversationId), worksheet = captured(roster, [1]);
+    assert.match(replyText(await chat({ message: FILED, worksheet })), /Reply yes to start\.$/u);
+    const staged = await service().stage({ conversationId, name: 'correction.txt', contentType: 'text/plain',
+      read: async () => new TextEncoder().encode('Synthetic correction') }, new AbortController().signal);
+    assert.equal(staged.state, 'staged');
+    const files = status === 'attached' ? { attachments: [staged.attachment.id] } : { attachmentsLeftOut: true as const };
+    assert.equal(replyText(await chat({ message: 'yes', ...files })), 'Noted.');
+    assert.equal(replyText(await chat({ message: 'yes' })), 'Noted.');
+    assert.deepEqual((await service().conversation(conversationId))?.proposals?.map(({ state }) => state), ['superseded']);
+    assert.equal(seen.checks, 0);
     roster.unchanged();
   });
 });

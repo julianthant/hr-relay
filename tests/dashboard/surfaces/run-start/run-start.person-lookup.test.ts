@@ -28,7 +28,7 @@ describe("served Person Lookup Run and Rerun", () => {
       steps: descriptor.timeline.map(step => ({ key: step.key, state: "unfinished", nodes: step.nodes.map(node => ({ nodeId: node.id, state: "unfinished", reason: "not-recorded" })) })),
       values: [], transactions: [] });
     const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.disabled("Next"), true);
     assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
   });
@@ -109,7 +109,7 @@ describe("served Person Lookup Run and Rerun", () => {
       steps: descriptor.timeline.map(step => ({ key: step.key, state: "completed", nodes: step.nodes.map(node => ({ nodeId: node.id, state: "completed", reason: "checkpoint" })) })), values: [], transactions: [] });
     const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }),
       { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.stage(), "Steps");
     assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
     assert.equal(dialog.disabled("Next"), true);

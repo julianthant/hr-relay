@@ -19,7 +19,7 @@ import { assistantAccountPort, assistantChatsPort, assistantStoryClient, type As
 import { StoryFrame } from "./story-frame.js";
 
 const noop = () => undefined;
-const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: "00000000-0000-4000-8000-0000000000b1", name: file?.name ?? "file", status: "Attached" });
+const attached = (file?: File): Promise<AssistantFile> => Promise.resolve({ id: crypto.randomUUID(), name: file?.name ?? "file", status: "Attached" });
 const CONVERSATION: AssistantConversationPort = { initial: () => ({ id: "story-chat", title: "New chat", files: [] }) };
 const ACTIVE = "00000000-0000-4000-8000-0000000000c1", QUEUED = "00000000-0000-4000-8000-0000000000c2";
 export const CONNECTED: Extract<ChatGptAccountSnapshot, { state: "connected" }> = { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" };
@@ -44,6 +44,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
     items: props.queue === "queued" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
     displayedRevision: () => turnQueue.revision,
+    unresolved: () => undefined,
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
     async removeQueued(messageId) { setTurnQueue(current => ({ ...current, items: current.items.filter(item => item.messageId !== messageId) })); },
@@ -61,7 +62,8 @@ function Panel({ props }: { props: AssistantHostProps }) {
   const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
   return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
-    history={{ loading: props.loading ?? false, notice: props.historyNotice, modelPreference: props.modelPreference }} controls={{ title: "New chat", onOpenSettings: noop, onClose: noop }} />;
+    history={{ loading: props.loading ?? false, notice: props.historyNotice, onRetry: noop, modelPreference: props.modelPreference }}
+    controls={{ title: "New chat", onOpenSettings: noop, onClose: noop, onNewChat: noop }} />;
 }
 
 function Dock({ children, wide }: { children: ReactNode; wide: boolean }) {

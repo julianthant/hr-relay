@@ -65,7 +65,7 @@ describe("served Logs wiring", () => {
     assert.equal(retry.disabled, true);
     assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>("header button")].find(button => button.textContent === "Replay exact decision");
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("[data-log-notices] button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
     assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
@@ -150,13 +150,13 @@ describe("served Logs wiring", () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
     assert.throws(() => appendLogPage(page(RUN, 0, cursor), cursor, page(OTHER, 1)), /cannot append logs/);
   });
-  it("serves gate approvals as a pick or a confirm and offers no rejection the gate did not serve", () => {
+  it("serves gate approvals without a choice and offers no rejection the gate did not serve", () => {
     const fixtures = runIdentityFixtures();
-    for (const packet of [fixtures.ONE_CLICK, fixtures.CHOOSE, fixtures.NAME_MISMATCH]) {
+    for (const packet of [fixtures.ONE_CLICK, fixtures.NAME_MISMATCH]) {
       const gate = fixtures.gateDetail(packet);
       const option = gate.decision?.options[0];
-      if (gate.approvalShape === "choose-a-candidate") assert.equal(option?.input?.kind, "candidate");
-      else assert.equal(option?.input, undefined);
+      assert.ok(option);
+      assert.equal(option.input, undefined);
       assert.equal(gate.decision?.options.some(candidate => candidate.id === "reject"), false);
     }
   });
@@ -212,7 +212,7 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /No actions yet/);
   });
   it("retains supplied notes and locks decision controls when gate/capture authority is omitted", async () => {
-    const { gate, selected, open, bind, mount: mountGate } = prepareGate("CHOOSE");
+    const { gate, selected, open, bind, mount: mountGate } = prepareGate("NAME_MISMATCH");
     for (const omitted of ["node", "capture"] as const) {
       const incomplete = RunDetailWireSchema.parse({ ...open, captures: omitted === "capture" ? undefined : open.captures,
         gate: { state: "open", gateId: NOTE, ...(omitted === "node" ? {} : { nodeId: GATE_NODE }), label: gate.label, openedAt: AT, revision: 1 } });
@@ -277,13 +277,13 @@ describe("served Logs wiring", () => {
     const panel = (preview?: true) => createElement(TipClient, { client,
       children: createElement(DashboardCommandBindingProvider, { binding: h.binding, children: createElement(preview ? LogPreview : LogSample, { selection: selected }) }) });
     const root = await mount(panel());
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     await act(async () => root.render(panel(true)));
     assert.match(document.body.textContent ?? "", /Separation request verified/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Couldn't (?:load|refresh) logs|cross-source chronology unavailable/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|cross-source chronology unavailable/);
     await act(async () => root.render(panel()));
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     assert.deepEqual(reads, []);
   });

@@ -47,6 +47,10 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
+In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
+top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
+only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the bell moves into the row above the Queue panel.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
@@ -122,8 +126,9 @@ old instant and is tried again when the window next becomes visible or gets the 
 `day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
-Search typing replaces history; selection, pages, and stages push history. Native Back/Forward
-and breadcrumbs use the same owner.
+Search typing replaces history; selection, pages, and stages push history. A push names the
+workflow on screen in the entry it leaves, and in the new entry unless that names its own. Back and Forward
+return to the workflow each entry names. Native Back/Forward and breadcrumbs use the same owner.
 
 Private input values, document bytes, OCR edits, credentials, read state, pending commands, and
 workbook history remain outside URLs. They survive navigation within the mounted session, not
@@ -215,8 +220,9 @@ served revision. An accessible person/attempt name and tooltip identify the acti
 person selected it exposes no run action; it never chooses a representative or claims a batch mutation. Cancel,
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run whose external write is unresolved serves no Retry, Rerun or Delete.
-There is no grouping toggle. Queue bands and the finished digest count drawn
-rows; status-filter controls, calendar and Analytics retain their run-based populations.
+There is no grouping toggle. Queue section headings count drawn
+rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
+filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record
 is identified by its review-owner run and stable record ID; child histories can serve several records.
@@ -256,8 +262,9 @@ On a failed standalone run, Retry step in Logs opens the same Rerun review as Qu
 failure shows no write attempt and both actions match the current run revision. Opening the
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
-the save waits for an answer there, Retry step stays. Once that run has ended with the save unresolved,
-Retry step is not served and the failure names the system in which to finish the record. If another
+the save waits for an answer there, eligible retries stay available. If that run ends with the save
+unresolved, the failure card, Queue and Logs header stop offering Retry, including for batch and OCR
+members already on screen. The failure names the system in which to finish the record. If another
 change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
@@ -282,23 +289,28 @@ Served Logs combines action notes, declared operator observations, fences and de
 Selecting a run opens Logs beside Queue. An explicit step link takes priority. Otherwise, Logs
 opens at the latest unanswered decision with available choices in the first fresh snapshot, or the
 latest unanswered failure with screenshots when no such decision exists. This initial scroll leaves focus alone. Scrolling, jumping, or searching the retained logs takes priority,
-and refreshes and list remounts do not repeat the initial scroll. No selection shows No run open. A run missing from the
+and refreshes and list remounts do not repeat the initial scroll. No selection shows Select a run, or No run open when the queue is empty. A run missing from the
 loaded day shows Run unavailable. The served branch mounts `LogSample`, which reads exact run detail, immutable log pages and capture
 sections through the dashboard client. Failed served reads retain their unavailable or refused state.
 
 `LogPanel` receives selected-run header data, ordered `LogStep[]`, timeline stages, status,
 and decision callbacks. The header shows the row’s status, navigation, search and More.
 More offers log exports and, when available, opens Rerun or Records. Opening either dialog leaves the run unchanged.
-The header also holds member Pause and Stop and Retry. Nothing sits between the timeline strip and the log lines.
-An answer that is pending, unconfirmed or refused says so beside the buttons of its own decision card, with Replay
-exact decision for an unconfirmed one. The header says "Not confirmed" while that card is out of view, and holds a pending or
-unconfirmed answer whose card is gone. Every refusal is also a toast. A finished check says what it found,
+The header also holds member Pause and Stop and Retry. An answer that is pending or refused says so beside the buttons
+of its own decision card, and the header holds a pending answer whose card is gone. An unconfirmed answer says "Answer
+not confirmed yet" with the repeat icon "Send the same answer again" in the row between the timeline strip and the log
+lines, which stays in view while the lines scroll. While the replay is being sent, that row says "Pending" without a button. Every refusal is also a toast. A finished check says what it found,
 or "Checked. Still unclear." when it could not tell. A screenshot that cannot be read is said on its log line, and in the card
 of an identity review that offers no answers because of it.
 A run that cannot start says why under its title.
 Decision cards hold the actions for their steps. Opening a decision never approves it.
-The server sends a refused log panel again, so Logs has no Retry button. When a read fails after a good one,
-the loaded lines stay, decisions are off, and the header says "Couldn't refresh logs" until the next good read.
+The server reads a failed log panel again every 5 seconds, so Logs has no Retry button. When one read fails after a good one,
+the loaded lines stay with decisions off. When the next read fails too, or when the server will not read again by itself,
+`LogPanel` covers the timeline strip and the log lines, which come from the same read, and shows only "Could not load logs"
+under its icon, in the middle of the panel below the header. The covered `LogFeed` stays mounted, so the next good read brings back the reading
+position and every typed or chosen value. A run whose last two reads failed shows the message at once when it is opened again,
+also from another day, until a read works. Search and log exports are off while it is covered. An unconfirmed answer keeps its row.
+When no read has succeeded, the first failure shows the same words in the same place.
 
 `LogFeed` displays steps and chronological `fields`, `click`, `note`, and `decision` entries.
 A field has `id`, `time`, `kind` (`read`, `fill`, or `compute`), `label`, and `value`.
@@ -367,7 +379,7 @@ unavailable rather than looking like a successful receipt.
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
-activation, and refusal/recovery stays visible inside the launcher.
+activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
 explains why a spreadsheet has no compatible worksheet. For a single required field, it names
@@ -375,8 +387,11 @@ the field in that explanation. Unavailable spreadsheets cannot be selected.
 
 The shared layouts provide Input or Values, Options, and Checks. The stage rail
 contains only reachable stages. The same live region announces Checking and the result.
+Each check has its own line with its mark at the right. While Relay checks, UCSD sign-in, Browser tools,
+Relay settings and Other checks each show a spinner; the one answer replaces them all together.
 Problems come first, then the sign-in, browser and settings checks that passed, then Other checks for
 every other passed check. When every check passes the region announces All checks passed.
+After Check again on a failed check, focus moves from the dialog to that check's new result.
 When a workflow check fails for UCSD sign-in or Duo, Start and Rerun open Settings → Account
 once at review for confirmed missing setup. A failed Duo check uses current workspace-bound key
 inventory, including verified empty inventory after removal of the last key. The first missing username, password or Duo control
@@ -424,7 +439,7 @@ confirms a new capture of their current content. Ordinary Onboarding Rerun keeps
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
 
-A Rerun whose source read fails outside the error contract says "Couldn't read the earlier run. Try again." with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
+A Rerun whose source read fails outside the error contract says "Could not load the earlier run" with Retry, which reads the source again. A failure that carries the contract keeps its own sentence and shows Retry only when the server marks it retryable. A reply outside the contract reads "The dashboard could not read the server's reply." everywhere else.
 
 Parsed identifier entries trim and collapse whitespace, follow the declared separators, and deduplicate identities. The two-column preview retains the total count; each remove button updates the textbox and planned population. Normalization on blur preserves typing, while protected Match tuples retain their raw editor values and masked preview.
 
@@ -455,7 +470,8 @@ is live. Only Sessions Add workers adds more.
 ## OCR Records
 
 Records opens in a dialog over Logs. Each record card pairs its source PDF page with
-included/excluded state and grouped fields. Source page selection, zoom out/in, and Fit page keep
+included/excluded state and grouped fields. The page stays in view while the record's fields scroll,
+and a field that blocks approval or could not be read says so below its control. Source page selection, zoom out/in, and Fit page keep
 actual page identity. Missing or failed source images say so. Aspect ratio comes from loaded image
 dimensions. The record heading receives arrival focus. Served Add record creates a blank, unselected
 operator-added record through a revision-bound command and focuses its Employee ID. Approval freezes
@@ -488,8 +504,8 @@ names. A blank Address 2 stays explicitly blank.
 Approval remains blocked until the selected records have consistent, complete address evidence.
 Review uses the workflow's contact selection rule. Selected records for one employee block approval
 if they specify different contact changes, including different address modes with identical address
-fields. The footer identifies blocking records by position and source page. The affected cards stay
-editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
+fields. The footer names each blocking record by position and opens it at its name when the identity or address
+reason stands below it, and otherwise at the first field that needs review. The reason stays on the record. The affected cards stay editable. Deselect a conflicting record or save a correction to resolve the conflict. Draft
 corrections keep approval blocked until saved and confirmed.
 
 Selected valid records contribute to the approval count. Delegated OCR requires explicit approval
@@ -518,10 +534,12 @@ Closing the Records dialog returns to the same Logs panel.
 ### Emergency Contact filing
 
 A finished Emergency Contact batch with an unresolved OnBase filing shows **Done with a filing
-exception** in Queue. Each affected person has the Save result and a link to their current filing
-attempt in the same row. The filing's Logs show its failure or decision and link to earlier and
-current attempts, including attempts started on another day. An attempt opened on another day keeps
-its batch's workflow as the Queue scope.
+exception** in Queue. Each person's row has one status that covers the Save and the filing, and that
+status links to the current filing attempt. An unresolved filing keeps the person out of the
+finished count. If Relay has stored proof that OnBase saved the document, Queue counts the filing
+as finished even if the run stopped, failed or was interrupted. Logs keep the run's outcome, show
+its failure or decision and link to earlier and current attempts, including attempts started on
+another day. An attempt opened on another day keeps its batch's workflow as the Queue scope.
 
 For the current filing, Logs show Retry when Relay can prove a committed Save and an eligible
 pre-Import failure after the batch settles. Legacy held joins retain in-flight Retry and their
@@ -532,9 +550,12 @@ completion time and receipt.
 ## Notifications
 
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
-The inbox has All/Unread tabs, Mark all read, Clear all, individual read/unread controls, and exact destination actions.
-A row leads with the person or run (else the notice title) beside a status icon, with workflow and reason under it, and the age. Ages use whole elapsed days starting at 24 hours.
-The read/unread control and Clear, where a row can be cleared, take the place of the age on hover or focus. A cleared notice stays
+The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
+A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
+A dry-run row says Dry run after the people and workflow. Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
+A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. Opening a run marks its notice read; opening the list does not.
+Erase, where a row can be cleared, takes the place of the age on hover or focus. A row with several people names it Erase all and how many. It sends one command with the notices and revisions the row shows, so one that arrives later stays.
+A row with several people whose notices still wait on the operator has no Erase and keeps its age; each notice is erased on its own in the opened row. An erased notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
@@ -657,18 +678,31 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background, and a file that is gone or refused stops the send with one line. An unknown send
-keeps its uploaded copies for the comparison above. A received earlier message or an unavailable
-copy releases them, so the next Send uploads the files again. The server still refuses a copy that
+change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
+same text sent later is a new message. A Send pressed before that read is still the earlier message and
+sends nothing. Spreadsheets are saved to the library. Attached files upload
+when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
+cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
+is left out with the same mark and stays until the message is sent. Any other read failure or a
+refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+files from messages before the latest marked one. A message with attachments or the mark supersedes
+an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
+left-out files for the comparison above. A received earlier message releases them, so the next Send
+reads the files again. When the earlier message is absent or different, the same Send reads the
+left-out files again before its one new request. That request keeps the queue revision of the check, so
+it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
+the files again once with a new request. The server still refuses a copy that
 another message holds.
 A refused or unknown send keeps the draft and its file list. A successful queued send clears the
 unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits or a run from the chat is live, it is also read two seconds after the
-last read, even when the panel is closed. An idle chat has no timer, and a hidden window reads nothing.
+returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
+closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
+no timer, and a hidden window reads nothing.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
@@ -701,7 +735,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 ### General and ChatGPT account
 
-General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a toast if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
+General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
 **Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
@@ -712,8 +746,9 @@ without automatic retry or an erasure claim. While held, the same client cannot 
 or read protected Duo keys. Incomplete closure or an erasure refusal requiring restart tells the
 operator to quit Relay completely and reopen it. When a refused, failed or pending reply carries
 `deletionRecorded: true`, the message says that Relay tries to finish the deletion at the next start.
-An erasure refusal without it says that the account is not deleted. With `"unknown"`, the message says
-that Relay couldn’t finish or confirm the deletion.
+An erasure refusal without it says that the account is not deleted, or names the run whose Mark as failed
+record is damaged. With `"unknown"`, the message says
+that Relay could not finish or confirm the deletion.
 Reload checks the workspace through the ordinary startup read.
 The confirmation returns focus to the status or refusal when the erase button is disabled.
 When startup withdraws an unfinished erasure, the workspace shows a notice above every page until the
@@ -727,9 +762,18 @@ with ChatGPT invokes `signIn` directly with plan use requested. There is no inte
 sign-in dialog. The model distinguishes loading, signed-out, expired, unavailable, and connected,
 with plan-use state separate from identity. An expired session reads `Session expired` with Reconnect,
 which signs the expired account out and then starts sign-in. Where the runtime refuses renewal (staging
-and development copies) it offers Disconnect instead, and the question says that this copy can't renew
+and development copies) it offers Disconnect instead, and the question says that this copy cannot renew
 the session. A copy also shows the Connection row. Choosing Subscription there toasts that it lasts until
-Relay restarts. A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
+Relay restarts. Choosing API key replaces the ChatGPT row with an API key row. Without a key it has a private field and a check icon named Save API key,
+and the connection switches when the key is saved. The field empties on Save and Relay never shows the key again: a saved key shows
+eight dots, a pencil named Edit API key and a bin named Remove API key. Enter saves. Escape drops the typed key or leaves the edit, and with
+nothing to drop it closes Settings. While Relay checks a key the field is off and the check spins as Checking API key. Remove asks once and returns to Subscription. A refused key reads `This key did not work`
+in small neutral text with a thin icon. When Relay cannot use the key file or its folder, the row says so with
+Remove only; if that fails, it says to delete the key in the API key file or check its folder. On Subscription a line under
+Connection names the problem without the instruction. A failure message leaves when the operator types.
+Text with white space inside is refused in the browser and not sent.
+Focus returns to the field, Edit API key, Remove API key or the chosen connection after each action, unless the operator clicked elsewhere.
+A failed check reads `ChatGPT unavailable` with Retry; unknown unavailable state never implies stored credentials. OCR diagnostics
 live in Preflight, outside the account panel. Sign-out requires acknowledgment. Usage links to
 `https://chatgpt.com/settings/usage`. OAuth, consent, eligibility, usage limits, and secure token
 persistence require the backend account adapter. A displayed preview identity never proves plan access.
@@ -759,9 +803,12 @@ Workflow configuration shows read-only Timekeeper name and Timekeeper initials f
 pseudonym field. Storage credential checks list only the three current protected settings.
 
 Ordinary typing saves after 700 ms and credential typing after 1200 ms, or when focus leaves the
-whole field. Moving between segments of a composite does not flush. Invalid drafts keep inline
+whole field. A date saves only while its field shows it: an empty part, a year under
+four digits or a day such as 02/30 is no date, and leaving the field then shows the saved date again.
+After Backspace or Delete a whole date waits until focus leaves.
+Moving between segments of a composite does not flush. Invalid drafts keep inline
 validation. Pending saves lock controls. Matching acknowledgment and readback produce the shared
-value-free toast; refusal uses danger and conflict/uncertainty uses warning. Save recovery remains
+value-free toast; a refusal, conflict or save that did not land is one row that stays in view at the top of the page and is announced on every failed try, or a toast once Settings is closed. Save recovery remains
 after toast expiry. Blur never retries a failed/uncertain attempt. Text fields keep native undo,
 while unsaved date/folder choices revert within their field.
 
@@ -802,7 +849,7 @@ Origin-wide browser preferences are never read or adopted.
 
 ## Spreadsheets
 
-Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows a worksheet picker, searchable grid and a Columns panel. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
+Spreadsheets opens References by default. References lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a separate read-only view in Spreadsheets. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
 groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
@@ -820,9 +867,9 @@ server's day until the clock's day changes. A refused default day is corrected t
 that names no day falls back to the last known server day, otherwise the day before the refused one.
 Typed and linked dates are never changed.
 Paging and download authority stay in memory. A pending download disables paging.
-Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A stale digest
-keeps the previous results marked and disables paging, Logs navigation and exports until the
-operator refreshes. An unreadable run failure displays the short run ID and the workflow label
+Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
+a stale digest hides the previous results and disables exports until the operator reads again. A failed
+export keeps them. An unreadable run failure displays the short run ID and the workflow label
 when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow and result, even from an
@@ -1014,9 +1061,10 @@ are decorative. Pending filter reads retain
 controls and settled rows, mark stale authority, and refuse row navigation and export until settlement.
 A same-authority reset keeps the last complete report and browse together, including the focused
 Runs or Logs control. The browser reads the current population before refreshing its browse.
-If a population or browse refresh fails, loaded Runs and Logs keep the retained pair visible with
-the failure reason and one Retry. Paging, opening Logs from stale rows, and exporting retained data
-remain blocked until a fresh read succeeds. An authority change clears the retained pair.
+If a population or browse refresh fails, the report, Runs or Logs leave the screen and one centered
+message with Retry takes their place. Focus inside them moves to Analytics results or the Runs heading.
+The old report stays hidden while Retry reads, and exporting remains blocked until a fresh read
+succeeds. An authority change clears the retained pair.
 Successful root runs supply workflow averages; all terminal runs supply duration tiles. Measured
 zero, empty known zero and unavailable measurements remain distinct. Unknown readback evidence stays
 unavailable; production and test transactions remain separate from run counts.
@@ -1099,7 +1147,30 @@ canonical command authorization. `src/backend/assistant/service.ts` runs one too
   A response carries at most one call. An unknown tool or malformed arguments end the turn as a typed refusal.
 - A tool refusal (stale reference, unavailable read, oversized output) returns its catalog code and text to the model.
   If no later call of that tool succeeds, the turn ends `refused` with that code; model prose never replaces it.
-- At most eight model calls run per turn, each tool output is at most 16 KB, and the history stays under 80,000 bytes.
+- `turn-steering.ts` takes waiting messages into a running model answer. Before each further call the answer checks the
+  queue and carries any proposal closure notice forward. If a message waits, the first message is stored as answered and the waiting one is accepted in the same
+  transaction. The next model call gets the tool results so far and the new message. Runs already started stay in the
+  chat above the new message. The same start call then returns `already-started` and starts nothing.
+- A message taken in keeps the strictest access of the answer: one Ask message keeps every later start at Ask. The files
+  of earlier messages are read from storage again. Earlier reasoning goes along only for the same model and account.
+- A message taken in keeps the workflow the operator named and the selected run of the answer. A message that names another
+  workflow or selects another run gets its own answer, and `steer` ends the running one first.
+- A waiting message that does not fit in the input stays queued, and the running answer goes on without it.
+- A request that changes something in Relay, such as a setting, an undo or a watch, is never joined with another message.
+  It finishes first, or `steer` ends it as `ASSISTANT_CANCELLED` before it applies.
+- If a joined answer stops, fails or is lost in a restart, later model input leaves out the messages it had taken over. An
+  instruction whose answer started a run and then failed is left out too. The reply that names the started run stays.
+- `steer` closes the current model request at once. A tool call always finishes and is recorded first, and the served
+  queue names the message in `steerId` until then. A proposal the operator has not seen is withdrawn.
+- An answer that carries out a yes, a chain, a retry or a confirmed check takes in no message. A message that Relay answers
+  itself, such as a worksheet check, waits for the answer to end. `steer` ends the running answer and starts it. A message
+  taken in never counts as a yes.
+- A yes with a file or a file left out waits like any other file message, including after an edit or restart.
+  It goes to the model. If it closes a typed proposal, Relay adds "Nothing was started." to the reply,
+  even when the answer continues with another message. A bare yes with a PDF can reuse the workflow and
+  OnBase choice from the closed proposal’s source message. The new proposal names the new PDF and needs a fresh yes.
+- Stop ends the answer even when it names an earlier message of the same answer.
+- At most eight model calls run per turn, including those that `steer` closed. Each tool output is at most 16 KB, and the history stays under 80,000 bytes.
 - The answer's references of the current generation are replaced by the served values before it leaves the backend.
 
 Read tools wrap the dashboard's own query owners (`src/backend/app/composition/dashboard/assistant-reads.ts`): cross-date search
@@ -1114,21 +1185,31 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay resolves an open proposal from the next explicit typed answer bound to its rendered message and digest. Each eligible row is claimed once, rechecked against current authority, and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+
+Before each approved saving step Relay checks the same chat’s queue in the transaction that records the
+step start. It checks again immediately before claiming each row, including rows outside a plan.
+A waiting file or a mark that a file was left out leaves the remaining rows unclaimed. The plan says
+"Stopped because a newer message changes the files." Claimed rows finish once and their runs remain visible.
+Lookups can continue. Retry requires a new review even if the waiting message was removed after the stop.
 
 To answer a waiting UCPath save decision, Relay requires a unique prior operator transaction selection audited against the parked write attempt and a finished Check in UCPath run that reports that exact transaction saved. A chain can run the check and then request a separate typed yes. Relay verifies the binding again at yes and queues the existing read-only recheck. Run Detail serves the assistant’s attribution and a reference to the check run after the recheck proves the save.
 
+Turning Full access on or off sets every waiting message to Ask in the same transaction as the settings save. A running
+answer keeps Full access only while it stays on. `authorization.ts` compares settings revisions, so two other saves
+between two checks also end it.
+
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
-dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
-command. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
+dry runs when the turn and profile allow Full access. The chat links each started run
+and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
-lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
 An Emergency Contact worksheet check (`src/backend/assistant/worksheet-check.ts`) reads up to 200 rows and needs a mapped
-Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. Ask Relay beside
-Search this sheet opens the Assistant over the open sheet with focus in the composer, which names those
+Employee ID column. The operator selects cells, searches an open sheet or leaves the whole sheet displayed. The floating
+Assistant button opens the Assistant over the open sheet with focus in the composer, which names those
 rows and offers Remove. A later selection or search changes them. A new question uses the current
 capture and needs one. An answer to a pending source question, including the two full answers Relay
 suggests, uses the original capture. A repeat or short follow-up uses the current capture, or the
@@ -1146,7 +1227,8 @@ and the evidence source. Only a plain `yes` starts it, and only while that propo
 was visible at Send, as for typed proposals. A yes with other words shows the proposal again. A new request
 replaces it. A yes sent with a different capture, or after the workbook changed, is refused. A yes sent
 without a capture still counts, so changing screens does not cancel it. The pending check sits beside the
-retained result in `src/backend/assistant/worksheet-check-plan.ts` and ends when Relay restarts or the chat is
+retained result in `src/backend/assistant/worksheet-check-plan.ts`. A yes with a file attached or left out
+closes the proposal and marks it superseded. The pending check also ends when Relay restarts or the chat is
 cleared. If the latest reply is a proposal and no check is pending, Relay answers a yes locally and asks for a new request.
 Follow-ups and exports of a finished result start no lookups and need no yes.
 
@@ -1169,7 +1251,7 @@ The result stays in memory until Relay restarts or the chat is cleared.
   Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
 - OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
-  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  admits only transaction-free reads, in the same waves of 20 with the same Stop as the cross-check
   (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
   refuse the group. That group and later groups remain unchecked. A found document does not show
   that Relay filed it.
@@ -1194,7 +1276,7 @@ live message then reads "Finishing the save first", and a pending pause otherwis
 this step on Resume".
 
 Queue footers expose Pause and Resume from served `pauseControl`, preserving their timing, attempt,
-trace and other actions. A recorded pause uses the outline Queued style with a Paused label; requests
+trace and other actions. A recorded pause uses the Queued style with a Paused label; requests
 remain Pausing until recorded. Logs marks the corresponding timeline boundary. The queue toolbar
 pauses every run in the application lifecycle snapshot, including runs outside the selected day.
 The served pause record identifies its origin as `operator`, `shutdown`, or `sign-out`. Operator
@@ -1210,7 +1292,11 @@ that startup is still pending the worker card reads Starting and no notice shows
 the Cancelled pill credits the operator only for their own cancel and otherwise shows Relay's reason
 (the profile logged out, a never-claimed run from a previous day was cancelled at startup, or a
 member's sign-in failed and no worker was left). Command-Q opens
-“Pause all and quit?” with Keep working and confirmation, without a run list. A pending quit shows a
+“Quit Relay?” with Keep working and confirmation, without a run list. If a Mark as failed record is damaged,
+the dialog names the run, says that Relay cannot open the workspace again until the record is repaired, and
+offers Keep working and Quit anyway. Keep working has the focus, and Escape keeps Relay open. The app window
+asks the same when the operator closes it. Quit anyway stops Relay without a clean close. In the app window the
+next Quit exits. A pending quit shows a
 banner until the runtime settles; no submit is interrupted. Unavailable authority disables controls,
 and unknown closure never becomes a completed pause or clean shutdown. Exact command recovery keeps
 the original targets and request identity. Interrupted runs open Rerun with unfinished steps selected.
@@ -1231,7 +1317,8 @@ provenance keeps resolution authority false. Check again uses the confirmed idle
 check with its exact worker and write target; unavailable workers disable table commands. A typed
 transaction number uses the existing exact-ID recheck and supplies only a read request. Retained
 evidence must match the original occurrence, descriptor, task implementation and closed recovery
-activity. Neither table resolution can grant authority while selectors remain unverified.
+activity. When only the implementation changed, the table is unavailable and Mark as failed
+remains available. Neither table resolution can grant authority while selectors remain unverified.
 
 ### Full dry-run preview presentation
 
@@ -1263,7 +1350,9 @@ clipboard failures, and ordinary folder controls without file effects.
 
 A clean installation opens the workspace directly. University credentials and Duo status live in
 **Settings → Account**. Old setup links open the current workspace when the server confirms access.
-Startup failures show the reason. A failed read offers **Reload**. Runtime start failure, incomplete
+Startup failures show the reason, including the run whose Mark as failed record is damaged. For that
+run they also say that the data is kept, that reopening does not help and that support must repair the
+record. A failed read offers **Reload**. Runtime start failure, incomplete
 closure, refused erasure and incomplete startup conversion require quitting Relay completely and
 reopening. If Relay reports multiple local workspace records, the operator can ask support to check
 which one to open.

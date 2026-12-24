@@ -46,7 +46,7 @@ const drill = (title: string, selection: Partial<ActivityBrowse>, ready: string,
 const VIEW = {
   loaded: scene("The report for the week"),
   loading: scene("The report being read", { report: { scenario: "loading" }, story: { ready: 'text="Analytics"', slowFetch: { region: '[aria-label="Loading analytics report"]' } } }),
-  unavailable: scene("The report could not be read", { report: { scenario: "unavailable" }, story: { ready: 'text="Couldn\'t load Analytics."' } }),
+  unavailable: scene("The report could not be read", { report: { scenario: "unavailable" }, story: { ready: 'text="Could not load Analytics"' } }),
 } satisfies Record<ActivityViewState["state"], Story>;
 
 type ReportContents = Exclude<ActivitySampleState, "normal" | "loading" | "unavailable">;
@@ -66,7 +66,7 @@ const PICK = {
 } satisfies Record<View, Story>;
 
 const METRIC = {
-  completed: drill("Completed runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
+  completed: drill("Done runs of a workflow", { workflow: "sample-separations" }, '[aria-label="Search runs"]'),
   outstanding: drill("Outstanding runs", { metric: "outstanding" }, '[aria-label="Search runs"]'),
   failed: drill("Failed runs", { metric: "failed" }, '[aria-label="Search runs"]'),
   timed: drill("Runs with a recorded time", { metric: "timed" }, '[aria-label="Search runs"]'),
@@ -85,7 +85,7 @@ const BROWSE = {
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
   "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
   "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result."'),
-  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This page is unavailable. Return to Analytics and choose a total."' } }),
+  "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This list is gone"' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),
   "outstanding-status": drill("Outstanding runs show their status", { metric: "outstanding" }, 'text="Status"'),
 } satisfies Record<Browse, Story>;
@@ -93,7 +93,7 @@ const BROWSE = {
 type Export = "exporting" | "failed";
 const EXPORT = {
   exporting: scene("An export waiting on its file", { report: { export: "never" }, play: click("Export"), story: { ready: 'button[aria-busy="true"]' } }),
-  failed: scene("An export that did not complete", { report: { export: "fail" }, play: click("Export"), story: { ready: `text="Couldn't export the report."` } }),
+  failed: scene("An export that did not complete", { report: { export: "fail" }, play: click("Export"), story: { ready: `text="Could not export report"` } }),
 } satisfies Record<Export, Story>;
 
 const AUDIT_FIXES = "#532";

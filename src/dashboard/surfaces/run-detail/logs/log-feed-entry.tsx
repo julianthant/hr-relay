@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { CircleCheck, CircleX, LoaderCircle } from "lucide-react";
 import type { DecisionOptionWire } from "../../../../models/dashboard/run-decision.js";
 import { ClickLine } from "../../shared/steps/click-line.js";
@@ -17,6 +18,13 @@ const STEP_STATE_ICON = { done: CircleCheck, active: LoaderCircle, failed: Circl
 
 const submitPresentation = (screenshots: readonly LogScreenshot[]) => screenshots.some(shot => shot.boundary === "before-submit" || shot.boundary === "after-submit") ? "submit" as const : undefined;
 
+function TimedRow({ time, children }: { time: string; children: ReactNode }) {
+  return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] items-baseline gap-x-3">
+    <time className="text-caption tabular-nums text-ui-muted">{time}</time>
+    {children}
+  </div>;
+}
+
 function logNote(entry: EntryOf<"note">) {
   const Icon = entry.state === undefined ? undefined : STEP_STATE_ICON[entry.state];
   return <NoteLine message={entry.message} tone={entry.tone} announce={entry.announce} announceKey={entry.id}
@@ -30,12 +38,12 @@ function decisionEntry(entry: EntryOf<"decision">, timeInStep: boolean, onDecisi
     onAnswer={onDecision && !entry.disabled ? (option, answer) => onDecision(entry.id, option, answer) : undefined}
     onCancel={onCancelRun ? () => onCancelRun(entry.id) : undefined} />;
   if (timeInStep) return block;
-  return <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3"><time className="pt-4 text-caption tabular-nums text-ui-muted">{entry.time}</time>{block}</div>;
+  return <TimedRow time={entry.time}>{block}</TimedRow>;
 }
 
 function fieldsEntry(entry: EntryOf<"fields">) {
   const framed = entry.title !== undefined || entry.result !== undefined;
-  return <PageCard className="[--ds-surface-1:var(--ui-table)]" title={entry.title} bare={!framed}>
+  return <PageCard className="[--ds-surface-1:var(--ui-fill)]" title={entry.title} bare={!framed}>
     <FieldRows padded={framed}>
       {entry.fields.map(field => <FieldRow key={field.id} kind={field.kind} label={field.label} value={field.value} unread={field.unread} mark={field.mark} />)}
     </FieldRows>
@@ -43,12 +51,11 @@ function fieldsEntry(entry: EntryOf<"fields">) {
   </PageCard>;
 }
 
-const noteEntry = (entry: EntryOf<"note">) => <div className="grid min-w-0 grid-cols-[var(--spacing-log-time)_minmax(0,1fr)] gap-x-3">
-  <time className="pt-2 text-caption tabular-nums text-ui-muted">{entry.time}</time>
+const noteEntry = (entry: EntryOf<"note">) => <TimedRow time={entry.time}>
   <div className="min-w-0" data-log-note-message={entry.indexedMessage && entry.captureFailure === undefined ? entry.id : undefined}>
     {logNote(entry)}{entry.captureFailure && <RequiredCaptureStatus state={entry.captureFailure} />}
   </div>
-</div>;
+</TimedRow>;
 
 function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHandler, onCancelRun?: CancelHandler) {
   switch (entry.kind) {

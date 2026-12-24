@@ -157,7 +157,7 @@ it('shows the title of an open sample spreadsheet with no read-only tag', async 
 it('keeps the column names of a read-only spreadsheet behind the count', async () => {
   await openLibrary('sample');
   await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
-  const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
+  const columns = () => document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '';
   const count = host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button');
   assert.match(count?.textContent ?? '', /^Columns \d+ of \d+$/u);
   assert.equal(count?.getAttribute('aria-expanded'), 'false');
@@ -165,6 +165,79 @@ it('keeps the column names of a read-only spreadsheet behind the count', async (
   await click(count);
   assert.equal(count?.getAttribute('aria-expanded'), 'true');
   assert.match(columns(), /Legal name/u);
+});
+
+const cells = () => host.querySelector('[role="region"][aria-label="Worksheet cells"]');
+
+it('opens a spreadsheet with formulas for reading only, with one row of controls and the reason for screen readers only', async () => {
+  const { client } = sheetsStoryServer({ seed: 'formulas' });
+  const served = { ...client };
+  const save = vi.spyOn(served, 'workbookSave');
+  const copyMapping = vi.spyOn(served, 'workbookCopyMapping');
+  await renderLibrary(served, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.doesNotMatch(host.textContent ?? '', /formulas|formatting|cannot edit|read.only/iu);
+  assert.equal(cells()?.getAttribute('aria-description'), 'This spreadsheet contains formulas or formatting Relay cannot edit.');
+  assert.ok(cells()?.querySelector('table[aria-label="Worksheet table"]:not([role])'));
+  const row = host.querySelector('section[aria-label="Preview"] .ds-toolbar-row');
+  const controls = () => [...row?.querySelectorAll('input, button:not([aria-label="Clear search"])') ?? []].map(node => node.getAttribute('aria-label') ?? node.textContent);
+  assert.deepEqual(controls(), ['Search this sheet', 'Worksheet', 'Columns 1 of 1']);
+
+  const cell = host.querySelector<HTMLElement>('tbody td:nth-child(2)');
+  assert.ok(cell);
+  await act(async () => {
+    cell.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    window.dispatchEvent(new MouseEvent('mouseup'));
+    cell.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    cell.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  });
+  assert.deepEqual(controls(), ['Search this sheet', 'Copy', 'Worksheet', 'Columns 1 of 1']);
+  assert.equal(cells()?.querySelector('input, textarea, [contenteditable]') === null, true);
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
+  assert.equal(document.body.querySelector('button[data-mapping-field]') === null, true);
+  assert.equal(save.mock.calls.length + copyMapping.mock.calls.length, 0);
+});
+
+it('describes a worksheet whose columns do not all match to a screen reader', async () => {
+  await openLibrary('sample');
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  const picker = () => host.querySelector<HTMLElement>('button[aria-label="Worksheet"]');
+  const description = () => document.getElementById(picker()?.getAttribute('aria-describedby') ?? '')?.textContent;
+  assert.equal(description(), 'Sheet1');
+  assert.equal(cells()?.hasAttribute('aria-description'), false);
+  await click(picker());
+  await click(document.body.querySelectorAll<HTMLElement>('[role="menu"][aria-label="Worksheets"] [role="menuitemradio"]')[1]);
+  assert.equal(description(), 'Sheet2, only 0 of 1 columns matched');
+});
+
+it.each(['installed', 'sample'] as const)('leaves the page as it is while the worksheet list or the columns are open (%s)', async access => {
+  await openLibrary(access);
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  const outline = () => [...host.querySelectorAll('section[aria-label="Preview"] :is(div, input, button, table)')].map(node => `${node.tagName} ${node.className}`);
+  const closed = outline();
+  await click(host.querySelector<HTMLElement>('button[aria-label="Worksheet"]'));
+  assert.ok(document.body.querySelector('[role="menu"][aria-label="Worksheets"]'));
+  assert.deepEqual(outline(), closed);
+  if (access === 'installed') return;
+  await click(host.querySelector<HTMLElement>('aside[aria-label="Columns"] h3 button'));
+  assert.ok(document.body.querySelector('[role="dialog"][aria-label="Columns"]'));
+  assert.deepEqual(outline(), closed);
+});
+
+it('puts the worksheet choice beside the search in the editable view and leaves it out for one worksheet', async () => {
+  await openLibrary();
+  await click(host.querySelector<HTMLElement>('li[aria-label="Onboarding list.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.ok(host.querySelector('.ds-toolbar-row input[aria-label="Search this sheet"]'));
+  assert.ok(host.querySelector('.ds-toolbar-row button[aria-label="Worksheet"]'));
+  await click(button('Spreadsheets'));
+  await click(host.querySelector<HTMLElement>('li[aria-label="Imported contacts.xlsx"]'));
+  await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
+  assert.equal(host.querySelector('button[aria-label="Worksheet"]') === null, true);
 });
 
 it('caps a long menu at 280px and scrolls the rest', async () => {
@@ -176,11 +249,10 @@ it('caps a long menu at 280px and scrolls the rest', async () => {
   assert.ok(menu.classList.contains('overflow-y-auto'));
 });
 
-it('mentions the tag filter in the no-match text only while one is set', async () => {
+it('says that no spreadsheet matches the search', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
-  assert.match(host.textContent ?? '', /No spreadsheets match\.\s*Try another name\./u);
-  assert.doesNotMatch(host.textContent ?? '', /clear the tag filter/u);
+  assert.match(host.textContent ?? '', /No spreadsheets match(?!\.)/u);
 });
 
 it('offers the record exports before the table rows', async () => {

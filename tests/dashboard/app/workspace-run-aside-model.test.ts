@@ -169,7 +169,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   const epoch = {};
   function LaunchHarness() {
     const [route, setRoute] = useState<AppRouteState>({ start: false });
-    const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn() };
+    const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn(), showWorkflow: vi.fn() };
     launch = useWorkspaceLaunch({ route, setRoute, onPopstateRef: { current: undefined }, nativeHistory }, epoch, "person-lookup",
       input => {
         notices.push(input.title);

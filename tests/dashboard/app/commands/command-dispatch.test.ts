@@ -1,6 +1,5 @@
 import { composeCommandRequest, type CommandAction } from "../../../../src/dashboard/app/commands/command-dispatch.js";
-import { type IdentityGateDetail } from "../../../../src/dashboard/surfaces/run-detail/identity/identity-ceremony.js";
-import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { RunDetailWireSchema, type IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
 import { CommandRequestSchema, DashboardCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { createIdentityCeremonyFixtures, identityApprovalAction } from "../../../support/helpers/dashboard/identity-ceremony-fixtures.js";
 import assert from "node:assert/strict";
@@ -8,13 +7,11 @@ import { describe, it } from "vitest";
 
 const NOW = "2026-08-14T17:00:00.000Z";
 const CHECKED = "10833507";
-const NAME_SEARCH = "10203262";
 
 const runId = (n: number): string =>
   `${String(n).repeat(8)}-${String(n).repeat(4)}-4${String(n).repeat(3)}-8${String(n).repeat(3)}-${String(n).repeat(12)}`;
 
-const { ONE_CLICK, CHOOSE, NAME_MISMATCH, gateDetail } =
-  createIdentityCeremonyFixtures(NOW, CHECKED, NAME_SEARCH, runId);
+const { ONE_CLICK, NAME_MISMATCH, gateDetail } = createIdentityCeremonyFixtures(NOW, CHECKED, runId);
 
 function commandAction(input: Record<string, unknown>): CommandAction {
   return {
@@ -84,7 +81,7 @@ describe("composeCommandRequest — the run family", () => {
   });
 });
 
-function available(detail: IdentityGateDetail) {
+function available(detail: IdentityGateDetailWire) {
   return { state: "available" as const, value: detail };
 }
 
@@ -100,7 +97,6 @@ describe("composeCommandRequest — the identity gate (ref write-safety §14.4)"
 
   it("composes an approval from the served refs only, and the dashboard union accepts it", () => {
     const section = gateSection();
-    assert.equal(section.value.approvalShape, "one-click");
     const composed = composeCommandRequest(
       APPROVE,
       { runId: runId(1), expectedVersion: 3 },
@@ -153,70 +149,25 @@ describe("composeCommandRequest — the identity gate (ref write-safety §14.4)"
   });
 });
 
-const CEREMONY_APPROVE: CommandAction = identityApprovalAction("Approve");
+describe("composeCommandRequest — approving the one person a review names", () => {
+  const TARGET = { runId: runId(1), expectedVersion: 3 };
+  const compose = (detail: IdentityGateDetailWire) => composeCommandRequest(
+    identityApprovalAction("Approve"), TARGET, { ...CONTEXT, gateId: "identity-approval", gate: available(detail) });
 
-describe("composeCommandRequest — the ceremonies reach the identity-answer endpoint", () => {
-  const GATE_CONTEXT = { ...CONTEXT, gateId: "identity-approval" } as const;
-
-  it("composes a PICKED candidate from a name-mismatch review by the picked option's ref", () => {
+  it("approves the served person when the form name differs from UCPath", () => {
     const detail = gateDetail(NAME_MISMATCH);
-    const picked = detail.options[0];
-    const composed = composeCommandRequest(
-      CEREMONY_APPROVE,
-      { runId: runId(1), expectedVersion: 3 },
-      { ...GATE_CONTEXT, gate: available(detail), gateAnswer: { decision: "approved", optionRef: picked.ref } },
-    );
+    const composed = compose(detail);
     assert.equal(composed.state, "ready");
     if (composed.state !== "ready") return;
     const parsed = DashboardCommandRequestSchema.parse(composed.request);
     if (parsed.family !== "gate" || parsed.type !== "answer-identity-gate") return assert.fail("expected answer-identity-gate");
-    assert.deepEqual(parsed.payload, { decision: "approved", gateRef: detail.gateRef, optionRef: picked.ref });
+    assert.deepEqual(parsed.payload, { decision: "approved", gateRef: detail.gateRef, optionRef: detail.options[0]?.ref });
   });
 
-  it("still composes the ONE ceremony whose answer is a served fact", () => {
-    const composed = composeCommandRequest(
-      CEREMONY_APPROVE,
-      { runId: runId(1), expectedVersion: 3 },
-      { ...GATE_CONTEXT, gate: available(gateDetail(ONE_CLICK)) },
-    );
-    assert.equal(composed.state, "ready");
-  });
-
-  it("REFUSES a pick when no operator answer was supplied", () => {
-    const composed = composeCommandRequest(
-      CEREMONY_APPROVE,
-      { runId: runId(1), expectedVersion: 3 },
-      { ...GATE_CONTEXT, gate: available(gateDetail(NAME_MISMATCH)) },
-    );
-
+  it.each([["nobody", 0], ["two people", 2]] as const)("REFUSES a review that names %s", (_name, count) => {
+    const detail = gateDetail(NAME_MISMATCH);
+    const composed = compose({ ...detail, options: Array.from({ length: count }, () => detail.options[0]) });
     assert.equal(composed.state, "refused");
-    assert.match(composed.state === "refused" ? composed.reason : "", /no operator answer was supplied/u);
-  });
-
-  it("REFUSES a ref the review never served, even with an answer supplied", () => {
-    const composed = composeCommandRequest(
-      CEREMONY_APPROVE,
-      { runId: runId(1), expectedVersion: 3 },
-      {
-        ...GATE_CONTEXT,
-        gate: available(gateDetail(NAME_MISMATCH)),
-        gateAnswer: { decision: "approved", optionRef: "00000000-0000-4000-8000-0000000000ff" },
-      },
-    );
-    assert.equal(composed.state, "refused");
-  });
-
-  it("REFUSES an unsupported ceremony outright — no payload, no send", () => {
-    const forged = {
-      ...gateDetail(CHOOSE),
-      approvalShape: "biometric-scan",
-    } as unknown as IdentityGateDetail;
-    const composed = composeCommandRequest(
-      CEREMONY_APPROVE,
-      { runId: runId(1), expectedVersion: 3 },
-      { ...GATE_CONTEXT, gate: available(forged), gateAnswer: { decision: "approved", optionRef: forged.options[0].ref } },
-    );
-    assert.equal(composed.state, "refused");
-    assert.match(composed.state === "refused" ? composed.reason : "", /^This decision can’t be approved here\. Update Relay, then try again\.$/u);
+    assert.match(composed.state === "refused" ? composed.reason : "", /does not name exactly one person/u);
   });
 });

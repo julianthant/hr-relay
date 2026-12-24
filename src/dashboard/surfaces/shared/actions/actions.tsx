@@ -11,12 +11,7 @@ import {
   intentPill,
   outcomeAction,
 } from "./actions-model.js";
-import {
-  BareButton,
-  ConfirmDialog,
-  FailureNotice,
-  Notice,
-} from "../../../ds/ui.js";
+import { BareButton, ConfirmDialog, FailureNotice, Notice, Tooltip } from "../../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsRadius } from "../../../ds/theme/tokens.js";
 import {
   actionsAt,
@@ -104,27 +99,28 @@ export function OutcomeActionButton({
 
   if (action.key === "open-gate") {
     return (
-      <BareButton
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          void onAction(action, target);
-        }}
-        title={action.label}
-        aria-label={action.label}
-        className={cn(
-          "inline-flex shrink-0 cursor-pointer items-center justify-center border",
-          "h-[var(--ds-h-xs)] w-[var(--ds-h-xs)]",
-          "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]",
-          "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
-          dsRadius.sm,
-          dsFocus,
-          dsMotion.fast,
-          className,
-        )}
-      >
-        <ArrowUpRight aria-hidden className={dsIcon.sm} />
-      </BareButton>
+      <Tooltip content={action.label}>
+        <BareButton
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            void onAction(action, target);
+          }}
+          aria-label={action.label}
+          className={cn(
+            "inline-flex shrink-0 cursor-pointer items-center justify-center border",
+            "h-[var(--ds-h-xs)] w-[var(--ds-h-xs)]",
+            "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]",
+            "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
+            dsRadius.sm,
+            dsFocus,
+            dsMotion.fast,
+            className,
+          )}
+        >
+          <ArrowUpRight aria-hidden className={dsIcon.sm} />
+        </BareButton>
+      </Tooltip>
     );
   }
 

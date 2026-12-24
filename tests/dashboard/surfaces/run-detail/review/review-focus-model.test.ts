@@ -21,6 +21,7 @@ afterEach(async () => {
   root = undefined;
   document.body.replaceChildren();
   vi.useRealTimers();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -28,8 +29,8 @@ const view = (selectionHeld: boolean): RecordReviewProps => ({ runId: "synthetic
   approval: { selectedCount: 2 }, cards: ["first", "second"].map(id => ({ name: `Example, ${id}`, pages: [], selectionHeld,
     record: { id, page: 1, kind: "emergency-contact", selected: true, warnings: [], fields: [{ key: "contact.name", label: "Full Name", value: "Example" }] } })) });
 
-async function show(selectionHeld: boolean) {
-  await act(async () => root?.render(createElement(RecordReview, view(selectionHeld))));
+async function show(selectionHeld: boolean, focusId?: string) {
+  await act(async () => root?.render(createElement(RecordReview, { ...view(selectionHeld), focusId })));
   await act(async () => vi.advanceTimersByTimeAsync(20));
 }
 
@@ -61,4 +62,36 @@ it.each([{ change: "starts", held: false }, { change: "ends", held: true }])("le
   await act(async () => second(FIELD).focus());
   await show(!held);
   assert.equal(document.activeElement === second(FIELD), true);
+});
+
+it("brings a requested record to the top of the list and leaves the list in place otherwise", async () => {
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(640);
+  const second = await mount(false);
+  const list = second(HEADING).closest<HTMLElement>('[aria-label="Record review cards"]');
+  assert.ok(list);
+  assert.equal(list.scrollTop, 0);
+  await show(false, "second");
+  assert.equal(document.activeElement === second(HEADING), true);
+  assert.equal(list.scrollTop, 640);
+});
+
+it.each<{ problem?: string; unconfirmed?: string; approvalError?: string; expected: string; lands: string }>([
+  { problem: "Needs review", expected: FIELD, lands: "the first field to check" },
+  { problem: undefined, expected: HEADING, lands: "the name when no field has a problem" },
+  { problem: "Illegible", expected: HEADING, lands: "the name when the only field problem does not block approval" },
+  { problem: "Illegible", unconfirmed: "Several UCPath matches", expected: HEADING, lands: "the name above an unconfirmed identity, not an illegible field" },
+  { problem: "Needs review", unconfirmed: "Several UCPath matches", expected: HEADING, lands: "the name above an unconfirmed identity, not a field to check" },
+  { problem: "Illegible", approvalError: "Choose one contact address", expected: HEADING, lands: "the name above an address reason, not an illegible field" },
+])("opens a blocked record from beside Approve at $lands", async ({ problem, unconfirmed, approvalError, expected }) => {
+  vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(640);
+  const second = await mount(false);
+  const props = view(false);
+  const blocked = props.cards.map(card => card.record.id === "first" ? card
+    : { ...card, approvalError, record: { ...card.record, unconfirmed, blockers: ["Not looked up"], fields: card.record.fields.map(field => ({ ...field, problem })) } });
+  await act(async () => root?.render(createElement(RecordReview, { ...props, cards: blocked, actions: { onApprove: () => {} } })));
+  const open = document.querySelector<HTMLButtonElement>('[aria-label="Blocking records"] button');
+  assert.equal(open?.textContent, "Record 2 needs review");
+  await act(async () => open?.click());
+  assert.equal(document.activeElement === second(expected), true);
+  assert.equal(second(HEADING).closest<HTMLElement>('[aria-label="Record review cards"]')?.scrollTop, 640);
 });

@@ -115,7 +115,7 @@ it("never paints unknown or warning completion evidence as verified", async () =
         data: { state: "loaded", report }, period: { range: report.range, today: selected.report.to, onRange: () => {} },
         browsing: { selection: { metric: "outstanding", page: 0 }, onSelection: () => {}, browse: { state: "loaded", total: 1, totalMatches: 1, start: 0, rows: [run] } },
       })));
-      const statusTitles = [...host.querySelectorAll<HTMLElement>("[title]")].map(element => element.title);
+      const statusTitles = [...host.querySelectorAll("[data-hover-label]")].map(element => element.getAttribute("data-hover-label"));
       assert.equal(statusTitles.includes(DS_STATUS.verifiedDone.meaning), false);
       assert.equal(statusTitles.includes(DS_STATUS.doneWarnings.meaning), true);
       assert.match(host.textContent ?? "", /Done/);
@@ -348,7 +348,9 @@ it("retains a coherent completed report and browse across population refresh, fa
     assert.deepEqual(state!.data, firstReport); assert.deepEqual(state!.browse, firstBrowse);
     assert.equal(state!.notice, ERROR_CATALOG.DASHBOARD_READ_FAILED.text);
     assert.equal(state!.pending, false); assert.equal(state!.exportReady, false);
-    assert.ok(host.querySelector('a[aria-label^="Open logs for"][aria-disabled="true"]'));
+    assert.equal(host.querySelectorAll('a[aria-label^="Open logs for"], table').length, 0);
+    assert.deepEqual([...host.querySelectorAll('[role="alert"]')].map(alert => alert.textContent),
+      [`Could not load Analytics ${ERROR_CATALOG.DASHBOARD_READ_FAILED.text}`]);
     await act(async () => root.render(render(false)));
     await act(async () => root.render(render(true)));
     assert.deepEqual(state!.data, { state: "loaded", report: projectActivityPopulation(b) });
