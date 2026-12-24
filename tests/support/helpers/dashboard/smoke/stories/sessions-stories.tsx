@@ -22,7 +22,7 @@ const bar = (title: string, data: SessionsViewState, { open = true, operations, 
     {...(operations === undefined ? {} : { operations })} /></StoryFrame>, ...extra });
 
 const TOAST_TITLES = ["Workers added", "Worker removed", "Idle sessions refreshed"] as const;
-const TOAST_NAMES = ["Hiring tracker 2027-28 for the College of Letters.xlsx", "Onboarding.xlsx", "Separations tracker with every campus unit.xlsx"] as const;
+const TOAST_NAMES = ["Hiring_tracker_2027-28_for_the_College_of_Letters.xlsx", "Onboarding.xlsx", "Separations_tracker_with_every_campus_unit.xlsx"] as const;
 function RaiseToast({ count, named = false }: { count: number; named?: boolean }) {
   const { toast } = useToasts();
   const [mounted, setMounted] = useState(false);

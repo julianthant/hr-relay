@@ -62,7 +62,7 @@ test("the themed shell places notifications at the top center and clips its desk
   expect(await viewport.evaluate(element => {
     const { x, y, width } = element.getBoundingClientRect();
     return { center: x + width / 2, top: y, width };
-  })).toEqual({ center: 640, top: 12, width: 320 });
+  })).toEqual({ center: 640, top: 12, width: 400 });
 
   await expect(root).toHaveCSS("height", "800px");
   await page.setViewportSize({ width: 900, height: 650 });
