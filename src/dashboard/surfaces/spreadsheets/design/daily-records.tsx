@@ -2,7 +2,8 @@ import { Fragment, useRef, useState, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ChevronRight, ClipboardList } from "lucide-react";
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
-  FailureNotice, IconButton, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, Spinner, Table, TableMark, TableScroll, TableSkeleton, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
+  FailureNotice, IconButton, KeyValueList, Notice, PageHeading, PageTop, Popover, PopoverContent, PopoverTrigger, Spinner,
+  Table, TableMark, TableScroll, TableSkeleton, TableStatus, TBody, TD, TH, THead, Tooltip, TR,
 } from "../../../ds/ui.js";
 import { dsFocus, dsIcon } from "../../../ds/theme/tokens.js";
 import { DAILY_RECORD_RESULT_LABELS, DailyRecordSchema, DAILY_RECORDS_PAGE_SIZE, type DailyRecord } from "../../../../models/dashboard/daily-records.js";
@@ -64,8 +65,8 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot: { exporting, value }, readOnly } = model;
-  const nothingKept = value?.coverage.firstDay === null;
+  const { snapshot: { exporting, failure, value }, readOnly } = model;
+  const nothingKept = !failure && value?.coverage.firstDay === null;
   const trigger = <DropdownMenuTrigger asChild>
     <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined || nothingKept}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>

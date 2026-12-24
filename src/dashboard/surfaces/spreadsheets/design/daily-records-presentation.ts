@@ -39,7 +39,7 @@ const recordDatesProblem = (dates: DateRange, today: string) => customDatesProbl
 function datesLine({ day, ...finished }: FinishedDates, { query, snapshot }: DailyRecordsViewModel): string | undefined {
   if (finished.from === query.from && finished.to === query.to) return undefined;
   const problem = recordDatesProblem(finished, day);
-  const shown = snapshot.value?.selection;
+  const shown = snapshot.failure ? undefined : snapshot.value?.selection;
   if (problem && shown) return `${problem} Showing ${datesLabel(shown.from, shown.to)}.`;
   return snapshot.failure?.kind === "future" && problem?.endsWith("is after today.") ? undefined : problem;
 }

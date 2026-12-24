@@ -458,6 +458,38 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Could not load records/u);
   }));
 
+it("stops saying that there are no records when reading Today again fails", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const { client } = sheetsStoryServer();
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, "empty"));
+  const button = (label: string) => [...host.querySelectorAll("button")].filter(element => element.textContent?.trim() === label);
+  const exportReason = () => host.querySelector('[role="group"][aria-label="No records yet"]');
+  setupRecordsDom();
+  try {
+    await act(async () => root.render(createElement(DashboardClientProvider, { client: { ...client, dailyRecords },
+      children: createElement(ServedClockContext.Provider, { value: createServedClock("2026-12-21T20:00:00Z") },
+        createElement(TooltipProvider, null, createElement(DailyRecords))),
+    })));
+    await vi.waitFor(() => assert.match(host.textContent ?? "", /No records yet/u));
+    assert.ok(exportReason());
+    dailyRecords.mockRejectedValueOnce(new Error("read failed"));
+    await chooseRecordDates(host, "Today");
+    await vi.waitFor(() => assert.match(alertText(host) ?? "", /^Could not load records/u));
+    assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
+    assert.ok(exportReason() === null);
+    assert.equal(button("Retry").length, 1);
+    dailyRecords.mockImplementationOnce(async query => dailyRecordsFixture(query));
+    await act(async () => button("Retry")[0]?.click());
+    await vi.waitFor(() => assert.match(host.textContent ?? "", /101 records/u));
+    assert.ok(alertText(host) === undefined);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
 it("offers the shortcuts and Custom date as plain rows with a check on the present one", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host }) => {
     await act(async () => host.querySelector<HTMLElement>('button[aria-label$=" Dates"]')?.click());

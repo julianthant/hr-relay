@@ -148,6 +148,17 @@ it("says End is after today beside a failed load, without reading", () =>
     assert.deepEqual(reads().slice(3), []);
   }));
 
+it("names no shown dates when reading the same day again failed", () =>
+  withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server, press }) => {
+    server("2026-12-21", true);
+    await press();
+    assert.match(alertText(host) ?? "", /^Could not load records/u);
+    await chooseRecordDates(host, "Custom date");
+    await typeRecordDate(host, 4, ["2", "2", "Enter"], false);
+    assert.equal(datesStatus(host), "End is after today.");
+    assert.deepEqual(reads().slice(2), []);
+  }));
+
 it("keeps the line of unread typed dates over midnight and reads them when the date is finished again", () =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads, server, midnight }) => {
     await chooseRecordDates(host, "Last 7 days");
