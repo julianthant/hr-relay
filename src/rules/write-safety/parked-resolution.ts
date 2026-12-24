@@ -4,6 +4,7 @@ import { WriteAttemptRecordSchema, WriteIntentRecordSchema, type AbsentEvidence,
 import { CommandAuditRecordSchema, type CommandRequest } from "../commands/commands.js";
 import { parseCommand } from "../commands/parse-command.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../identity/ids.js";
+import { sha256Hex } from "../validation/sha256.js";
 import { canonicalJsonStringify } from "../validation/canonical-json.js";
 
 export const SAVED_BUILD_CHANGED_MESSAGE = "Saved cannot confirm a write parked by an earlier Relay build.";
@@ -38,7 +39,17 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
       || command.target.intentGeneration !== intent.generation || command.target.writeAttemptId !== intent.currentAttemptId
       || command.target.bindingProofDigest !== intent.bindingProofDigest || command.payload.occurrenceKeyDigest !== intent.idempotencyKeyDigest;
   if (auditMismatch() || targetMismatch() || !isCurrentWriteAttempt(intent, attempt)) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
-  authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
+  if (audit.cancelledSave === undefined) authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
+  else {
+    const { before, attemptDigest } = audit.cancelledSave;
+    if (command.type === "fail-read-back" || audit.result.state !== "applied" || audit.result.commandId !== command.commandId
+      || audit.result.affectedTargets.length !== 1 || audit.result.affectedTargets[0]?.family !== "run"
+      || audit.result.affectedTargets[0].runId !== intent.runId || audit.versionChanges.length !== 0
+      || attemptDigest !== sha256Hex(canonicalJsonStringify(attempt))
+      || canonicalJsonStringify({ ...before, updatedAt: request.requestedAt, recheck: request }) !== canonicalJsonStringify(intent)) {
+      throw new ParkedWriteAuditMismatchError("cancelled-save-audit-mismatch");
+    }
+  }
   return { intent, attempt, command, audit };
 }
 

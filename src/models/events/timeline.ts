@@ -9,6 +9,7 @@ import {
 } from "../../rules/identity/ids.js";
 import { LedgerEntryPayloadSchema } from "../../rules/runs/ledger.js";
 import { NoteWireSchema, SpanEventWireSchema, type SpanEventWire } from "./span-wire.js";
+import { WriteIntentRecordSchema } from "../../rules/write-safety/write-safety.js";
 import { RecoveryActivitySchema } from "../run/recovery-activity.js";
 import { DebugEventSchema } from "./timeline-diagnostics.js";
 
@@ -36,7 +37,9 @@ export const TimelinePayloadSchema = z.discriminatedUnion("kind", [
     attempt: PositiveIntSchema, traceId: TraceIdSchema, claimGeneration: PositiveIntSchema, libraryId: z.string().min(1),
     operationId: z.string().min(1), receiptDigest: FingerprintSchema, at: IsoInstantSchema, resolvedBy: CommandIdSchema.optional() }),
   RecoveryActivitySchema.extend({ kind: z.literal("recovery-activity-started") }),
-  RecoveryActivitySchema.extend({ kind: z.literal("recovery-activity-ended"), endedAt: IsoInstantSchema }),
+  RecoveryActivitySchema.extend({ kind: z.literal("recovery-activity-ended"), endedAt: IsoInstantSchema,
+    settlement: z.strictObject({ after: WriteIntentRecordSchema, proofDigest: FingerprintSchema,
+      checkpoint: TimelineCheckpointReferenceSchema.optional(), checkpointDigest: FingerprintSchema.optional(), digest: FingerprintSchema }).optional() }),
   z.strictObject({
     kind: z.literal("write-parked"), runId: RunIdSchema, workflow: WorkflowIdSchema,
     attempt: PositiveIntSchema, traceId: TraceIdSchema, nodeId: NodeIdSchema,

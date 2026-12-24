@@ -108,6 +108,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
     await relay.press(saveCard, /^Confirm$/u);
     await relay.waitFor(confirmDialog, "the failure to be confirmed");
+    assert.match(confirmDialog()?.textContent ?? "", /Relay cannot save this record again/u);
     await relay.press(confirmDialog, /^Mark as failed$/u);
     await relay.ends(relay.runId, "failed");
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);

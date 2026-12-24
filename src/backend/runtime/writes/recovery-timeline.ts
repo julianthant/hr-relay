@@ -25,6 +25,7 @@ export class RecoveryActivityError extends WorkerControlRefusal {
 }
 
 export type RecoveryReadInput = Readonly<{
+  answer?: NonNullable<import("../../../models/run/recovery-activity.js").RecoveryActivity["cancelledSave"]>;
   operation: "diagnostic-recovery" | "parked-write-check";
   repositories: AuthorityRepositories;
   run: RunRecord;
@@ -45,7 +46,9 @@ function startActivity(input: RecoveryReadInput) {
   if (instance === undefined) throw new RecoveryActivityError(new Error("recovery-instance-unavailable"));
   const runVersion = run.version;
   const activity = RecoveryActivitySchema.parse({
-    activityId: randomUUID(), operation: input.operation,
+    activityId: input.answer === undefined ? randomUUID() : deriveStableUuid("cancelled-save-read", input.answer.commandId),
+    ...(input.answer === undefined ? {} : { cancelledSave: input.answer }),
+    operation: input.operation,
     runId: run.envelope.runId, workflow: run.envelope.workflow, attempt: run.envelope.attempt,
     traceId: run.envelope.traceId, nodeId: input.node.id, writeIntentId: intent.writeIntentId,
     generation: intent.generation, writeAttemptId: intent.currentAttemptId, openedAt: probe.clock.now().toISOString()

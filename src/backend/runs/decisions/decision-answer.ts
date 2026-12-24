@@ -5,6 +5,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { confirmsSavedWrite } from "../../../rules/write-safety/parked-resolution.js";
 import { authenticateStoredParkedWriteRecheck } from "../../storage/sqlite/authority-run-evidence.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { cancelledSaveHistory } from "../trust/cancelled-save-receipt.js";
 import { PARKED_WRITE_RECORDS } from "./decision-catalog.js";
 import type { RunDetailQueryDeps } from "../queries/run-detail-types.js";
 
@@ -72,10 +73,27 @@ export function settledSaveDecisions(repositories: SavedDecisionReads, run: RunR
     .sort((left, right) => left.order - right.order);
 }
 
+function answeredSaves(repositories: AuthorityRepositories, run: RunRecord, operatorName: () => string | undefined) {
+  const decisions = settledSaveDecisions(repositories, run, operatorName);
+  const history = cancelledSaveHistory(repositories, run);
+  if (history?.after.status !== "retryable") return decisions;
+  const { eventId, after, answer } = history;
+  const event = repositories.timelineEvents.get(eventId);
+  if (event === undefined) throw new Error("SAVE_DECISION_ORDER_MISSING");
+  const option = { id: "not-saved", label: "Not saved", send: { via: "command", family: "run", type: "resolve-write-absent" } } as const;
+  const decision: RunDecisionWire = {
+    type: answer.before.parkedCode === "unknown" ? "write-unknown" : "write-parked",
+    title: savedDecisionText(after.taskId, false).title,
+    options: [option],
+    answer: decisionAnswerer(repositories.commands, operatorName)(answer.command.commandId, option, after.resolvedAt),
+  };
+  return [...decisions, { id: eventId, order: event.cursor, decision }];
+}
+
 export function runDetailDecisions({ canonical, operatorName }: Pick<RunDetailQueryDeps, "canonical" | "operatorName">,
   run: RunRecord, workflowAvailable: boolean, decision: RunDecisionWire | undefined) {
   const database = canonical?.database;
   const settled = workflowAvailable && database !== undefined && operatorName !== undefined
-    ? database.withAuthorityReadSnapshot(() => settledSaveDecisions(database.authority, run, operatorName)) : [];
+    ? database.withAuthorityReadSnapshot(() => answeredSaves(database.authority, run, operatorName)) : [];
   return { ...(decision === undefined ? {} : { decision }), ...(settled.length === 0 ? {} : { settledSaveDecisions: settled }) };
 }

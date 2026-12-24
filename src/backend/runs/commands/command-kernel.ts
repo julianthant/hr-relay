@@ -242,6 +242,7 @@ const applyCommand = (dependencies: CommandKernelDependencies, request: CommandR
         completedAt: now,
         versionChanges: application.versionChanges,
         affectedDependencyIds: application.affectedDependencyIds,
+        ...(application.cancelledSave === undefined ? {} : { cancelledSave: application.cancelledSave }),
         ...(application.writeResolution === undefined ? {} : {writeResolution:application.writeResolution}),
       });
       preferenceCurrent?.();

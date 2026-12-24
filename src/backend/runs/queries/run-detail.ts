@@ -1,6 +1,6 @@
 import { readStoredGateRecords, readStoredRunWorkflow } from "./stored-run-read.js";
 import { runDetailDecisions } from "../decisions/decision-answer.js";
-import { availableSections } from "./run-detail/availability.js";
+import { availableSections, cancelledQuestion } from "./run-detail/availability.js";
 import { serveRunProjection, type ServedRunProjection } from "../projections/served-run-projection.js";
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -121,7 +121,7 @@ export function buildRunDetail(
     context: detailContext(facts),
     ...(captures === undefined ? {} : { captures }),
     ...(omittedSteps.length === 0 ? {} : { omittedSteps }),
-    availableSections: availableSections(workflowAvailable, authority, deps.trust, { captures, review: reviewAvailable }),
+    availableSections: availableSections(workflowAvailable, authority, deps.trust, { captures, review: reviewAvailable, cancelled: cancelledQuestion(deps, authority) !== undefined }),
   }, authority, id => deps.authority.getRun(id));
 }
 

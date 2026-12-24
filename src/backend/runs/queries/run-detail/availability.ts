@@ -1,3 +1,4 @@
+import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { runResultCurrent } from "../../../storage/sqlite/delegation-refresh.js";
@@ -10,11 +11,16 @@ export function runWorkflowAvailable(deps: Pick<RunDetailQueryDeps, "canonical" 
   return readStoredRunWorkflow(deps, run).state === "registered";
 }
 
+export function cancelledQuestion(deps: RunDetailQueryDeps, run: RunRecord) {
+  const repositories = deps.canonical?.database.authority;
+  return repositories === undefined ? undefined : cancelledSave(repositories, run)?.intent;
+}
+
 export function availableSections(
   workflowAvailable: boolean,
   authority: RunRecord,
   trust?: RunDetailTrustDeps,
-  { captures, review = false }: { captures?: RunCaptureAvailabilityWire; review?: boolean } = {},
+  { captures, review = false, cancelled = false }: { cancelled?: boolean; captures?: RunCaptureAvailabilityWire; review?: boolean } = {},
 ): readonly ("logs" | "receipt" | "context-data" | "context-attempts" | "failure" | "captures" | "parked-write" | "identity-gate" | "review" | "workbook-writes")[] {
   const { lifecycle } = authority;
   const terminal = lifecycle.state === "terminal";
@@ -28,7 +34,7 @@ export function availableSections(
       ? (["failure"] as const)
       : []),
     ...(captures?.state === "available" ? (["captures"] as const) : []),
-    ...(lifecycle.state === "parked-write" ? (["parked-write"] as const) : []),
+    ...(lifecycle.state === "parked-write" || cancelled ? (["parked-write"] as const) : []),
     ...(lifecycle.state === "parked-gate" && String(lifecycle.gateId) === IDENTITY_GATE_ID ? (["identity-gate"] as const) : []),
   ];
 }

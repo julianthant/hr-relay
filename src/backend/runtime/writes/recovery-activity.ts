@@ -135,8 +135,9 @@ function requireResult(failure: Error | undefined, closureFailure: unknown, { no
   if (failure !== undefined) throw failure;
 }
 
-async function executeRecoveryRead<Output>(input: RecoveryReadInput,
-  read: (deps: ProbeReadDeps, options: RecoveryReadOptions) => Promise<Output>) {
+export async function executeRecoveryRead<Output>(input: RecoveryReadInput,
+  read: (deps: ProbeReadDeps, options: RecoveryReadOptions) => Promise<Output>,
+  settle?: (activity: Activity["activity"], output: Output) => boolean) {
   const timeline = openActivity(input);
   const state: ReadState = {};
   let outcome: Output | undefined;
@@ -150,6 +151,14 @@ async function executeRecoveryRead<Output>(input: RecoveryReadInput,
     });
   } catch (error) {
     failure = error instanceof Error ? error : new Error("Recovery probe failed", { cause: error });
+  }
+  if (failure === undefined && settle !== undefined && outcome !== undefined) {
+    try {
+      input.signal.throwIfAborted();
+      if (settle(timeline.activity, outcome)) return { output: outcome, activityId: timeline.activity.activityId };
+    } catch (error) {
+      failure = error instanceof Error ? error : new Error("Recovery settlement failed", { cause: error });
+    }
   }
   requireResult(failure, state.closureFailure, timeline.close());
   return { output: outcome!, activityId: timeline.activity.activityId };

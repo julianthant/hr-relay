@@ -9,7 +9,7 @@ import { ParkedWriteCheckResultSchema, type ParkedWriteCheckTarget, type ParkedW
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
 import type { ParkedWriteCheckAcknowledgement } from "../../../rules/commands/commands.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
-import { isRunningParkedCheck } from "../../../rules/write-safety/parked-resolution.js";
+import { confirmsSavedWrite, isRunningParkedCheck, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -222,6 +222,11 @@ function requestResolution(deps: WriteResolutionDependencies, repositories: Auth
     ...(transactionId === undefined ? {} : { transactionId })
   };
   const requested = WriteIntentRecordSchema.parse({ ...intent, recheck, version: intent.version + 1, updatedAt: context.now });
+  if (context.run.lifecycle.state === "terminal") {
+    if (context.run.lifecycle.outcome !== "cancelled" || context.command.type === "fail-read-back") throw new Error("cancelled-save-required");
+    const outcome = { run: context.run, intent: requested };
+    return { outcome, applyAfterAudit: () => outcome };
+  }
   const { cancelRequested: _stop, cancelSummary: _summary, ...resumingWrite } = context.run;
   const run = RunRecordSchema.parse({
     ...resumingWrite, envelope: { ...resumingWrite.envelope, startAt: nodeId },
@@ -271,7 +276,14 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
       }
       if (context.command.type !== "recheck-write") throw new Error("write-recheck-command-required");
       requireResolvableIntent(context);
-      const { node } = requireResolutionTarget(deps, repositories, context, "recheck");
+      const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "recheck");
+      if (context.run.lifecycle.state === "terminal" && context.intent.status === "parked") {
+        const refusal = savedAnswerFenceRefusal({ writeSafety: node.commit.uses.writeSafety, intent: context.intent,
+          probePolicy: node.probePolicy, sourceBound: context.run.envelope.sourceBound !== undefined });
+        if (!sameBuild || confirmsSavedWrite(context.command) && refusal !== undefined) {
+          rejectCommandRequest(context.command, "policy-refused", refusal ?? "This save belongs to a different Relay build. Check the system by hand.");
+        }
+      }
       return requestResolution(deps, repositories, context, String(node.id));
     },
 
@@ -284,6 +296,9 @@ export function createWriteResolutionExecutor(deps: WriteResolutionDependencies)
         rejectCommandRequest(context.command, "invalid-state", "Resolution must attest the exact new write occurrence");
       }
       const { node, sameBuild } = requireResolutionTarget(deps, repositories, context, "operator-confirmed-absent");
+      if (context.run.lifecycle.state === "terminal" && (!sameBuild || node.onAbsence === "stay-parked")) {
+        rejectCommandRequest(context.command, "policy-refused", "Relay cannot confirm absence for this save. Check the system by hand.");
+      }
       const policy = node.commit.uses.writeSafety.idempotency.recoveryAbsence;
       if (policy.kind === "unprovable") {
         const { taskId } = context.intent;

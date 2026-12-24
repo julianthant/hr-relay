@@ -9,6 +9,7 @@ import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { requireLifecycleApplied } from "../../runs/lifecycle/run-record-service.js";
 import { runWorkerLoop, WorkerLoopReportSchema, type WorkerLoopReport } from "../../runtime/workers/worker-loop.js";
+import { nextCancelledAnswer, readCancelledAnswer } from "../../runtime/writes/cancelled-save-read.js";
 import { createWriteSequencer } from "../../runtime/writes/write-sequencer.js";
 import { resolveConfigWithProvenance } from "../config/resolve.js";
 import { readSettings } from "../../runtime/settings/settings-runtime.js";
@@ -180,7 +181,22 @@ function loopDependencies(runtime: WorkerRuntime, connection: Connection): Worke
 function composeOwnedWorkerRuntime(runtime: WorkerRuntime, connection: Connection): Pick<WorkerLoopDependencies, "claimNext"> {
   const { assertCurrent, runtimePreflight, stopController, logChannel, log, debugEvents, workerId, database, input, lifecycle } = runtime;
   return {
-    claimNext: (request, sessions) => {
+    claimNext: async (request, sessions) => {
+      assertCurrent();
+      const answer = nextCancelledAnswer(database, request.workflow, request.now);
+      if (answer !== undefined && !connection.control.stopRequested) {
+        const { execution, ids, clock, scheduler, ownedResources, resolved } = runtime;
+        const stores = await execution.prepareStores(request.workflow);
+        const configureRun = () => {
+          assertCurrent();
+          sessions.configureExecution(request.workflow, stores);
+          const resources = ownedResources.forRun(answer.run);
+          sessions.configureRunResources(resources);
+          return resources;
+        };
+        await readCancelledAnswer({ database, descriptor: execution.descriptor, workerId, ids, assertCurrent, sessions, configureRun, gateSources: runtime.gateSources,
+          signal: stopController.signal, probe: { stores, clock, scheduler, taskDeadlineMs: resolved.config.timeouts.taskMs, log, sessions } }, answer);
+      }
       assertCurrent();
       return claimWithPreflight({
         preflight: runtimePreflight, signal: stopController.signal,

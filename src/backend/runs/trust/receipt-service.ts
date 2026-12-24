@@ -1,3 +1,4 @@
+import { cancelledReceiptInputs } from "./cancelled-save-receipt.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
 import { createFailureResolutionQuery } from "../queries/failure-resolution.js";
 import { authenticateWorkbookReferenceExecution } from "../workbooks.js";
@@ -155,7 +156,7 @@ export function createReceiptService(deps: ReceiptServiceDeps): ReceiptService {
       const failure = store.getFailure(run.lifecycle.failureId) as FailureRecord;
       assertTrustEvidenceIdentity(run, failure, "failure");
     }
-    const outcome = ensureRunEvidenceReceipt({ ...store,
+    const outcome = ensureRunEvidenceReceipt({ ...store, ...cancelledReceiptInputs(repositories, run),
       readConfirmedWrite: intentId => repositories.writeIntents.getPublication(intentId),
       readReusedWrite: intentId => {
         const intent = repositories.writeIntents.get(intentId);
