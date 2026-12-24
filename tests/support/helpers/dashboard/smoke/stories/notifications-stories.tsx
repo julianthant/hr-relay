@@ -116,7 +116,8 @@ const COMBINATION = {
   "all-read": popover("Unread chosen with everything read", notificationsReady(NOTICE_BY_TONE.positive), {}, { show: "unread" }),
   "read-only": popover("A read-only dashboard: Clear all is off", POPOVER_FEW, {
     render: () => <DashboardAccessContext value="sample"><PopoverScene state={POPOVER_FEW} /></DashboardAccessContext> }),
-  "local-loading": popover("A command notice while the inbox loads", { state: "loading", local: [NOTICE_BY_KIND.command] }),
+  "local-loading": popover("A command notice while the inbox loads", { state: "loading", local: [NOTICE_BY_KIND.command] },
+    { slowFetch: { region: '[aria-label="Loading notifications"]' } }),
   "local-unavailable": popover("A command notice when the inbox cannot be read", { state: "unavailable", reason: "Try again in a moment.", local: [NOTICE_BY_KIND.command] }),
   gone: popover("A notice whose run was deleted", notificationsReady(POPOVER_GONE)),
   "open-failed": popover("A run failed to open from Notifications", POPOVER_FEW, {}, { openError: "Could not open this run" }),
