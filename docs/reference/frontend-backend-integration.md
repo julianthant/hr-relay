@@ -681,7 +681,8 @@ An `assistant` row says which chats changed. It holds a server start ID, a chang
 recently changed chat IDs with their own numbers, and no text or person. Relay sends it at most 100 ms
 after a stored message, reply, queue or chat change, a run notice, a new task, a task step or a stop.
 A run that a chat started or watches also reports the chat within about a second of a state change. A saved draft or an expired chat does not send it. When the change number moves, the
-dashboard reads the chat list with the attention count. When the number of the open chat changes, it
+dashboard reads the chat list with the attention count. A chat list or chat that was just loaded is not
+read again while its number stays the same. When the number of the open chat changes, it
 also reads that chat, even with the panel closed. A hidden window reads once on return. A new server ID
 makes the dashboard read the list and the open chat again. When the row lists 20 chats and the open
 one is not among them, the dashboard reads the open chat after every change, because a dropped chat has

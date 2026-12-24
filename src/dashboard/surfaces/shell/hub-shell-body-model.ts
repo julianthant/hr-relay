@@ -57,8 +57,8 @@ export function useShellPanel(settingsOpen: boolean, runAside?: HubRunAside) {
   return [opened, element, reset] as const;
 }
 
-export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown) {
-  return [useAssistantHistory(client, true, authority), useState(false)] as const;
+export function useShellHistory(client: Parameters<typeof useAssistantHistory>[0], authority: unknown, rows: Parameters<typeof useAssistantHistory>[3]) {
+  return [useAssistantHistory(client, true, authority, rows), useState(false)] as const;
 }
 
 export function useHistoryList([listed, keepListed]: readonly [boolean, (listed: boolean) => void]) {

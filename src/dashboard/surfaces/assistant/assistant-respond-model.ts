@@ -3,11 +3,11 @@ import {
   ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND, AssistantModelPreferenceViewSchema,
   type AssistantM1RespondEnvelope, type AssistantModelPreferenceView,
 } from '../../../models/dashboard/assistant.js';
-import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantTurn } from './assistant-model.js';
+import { assistantSetupCommand, assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState, type AssistantTurn } from './assistant-model.js';
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions,
+  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions, retainEdit,
   type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
 import { savePreference } from './assistant-controller-commands.js';
@@ -162,9 +162,24 @@ async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTi
   }
 }
 
+function editShows({ draft, turn }: AssistantState, value: string): boolean {
+  const offersRetry = (text: string) => turn.state === 'failed' && text === turn.prompt;
+  return offersRetry(draft) !== offersRetry(value) || assistantSetupCommand(draft) !== assistantSetupCommand(value);
+}
+
+function editDraft(ctx: ControllerContext, action: Extract<AssistantAction, { type: 'edit' }>): void {
+  const next = assistantReducer(ctx.state, action);
+  if (editShows(ctx.state, action.value)) publish(ctx, next);
+  else retainEdit(ctx, next);
+}
+
 export function controllerAction(ctx: ControllerContext, action: AssistantAction, timer: ProgressTimer): void {
   const { type } = action;
   if (ctx.retired || type === 'settle' || type === 'fail' || type === 'uncertain') return;
+  if (action.type === 'edit') {
+    editDraft(ctx, action);
+    return;
+  }
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
   if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
   const previous = ctx.state;

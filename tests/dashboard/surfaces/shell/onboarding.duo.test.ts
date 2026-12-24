@@ -22,7 +22,7 @@ async function verifyFinishFocus(step: "ready" | "duo") {
     cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
     async complete() { completed++; if (uncertain) throw new Error("lost response"); return { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; },
   };
-  const props = { port, step, onCancelled() {}, onDashboard() { navigated++; } };
+  const props = { port, step, onDashboard() { navigated++; } };
   const finish = () => {
     const label = step === "ready" ? "Go to dashboard" : "Finish setup";
     const button = [...host.querySelectorAll("button")].find(control => control.textContent === label);
@@ -60,7 +60,7 @@ it("Finish navigates only after the matching active completion settles", async (
     cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
   let navigated = 0;
   try {
-    await act(async () => root.render(createElement(Onboarding, { port, step: "ready", onCancelled() {}, onDashboard() { navigated++; } })));
+    await act(async () => root.render(createElement(Onboarding, { port, step: "ready", onDashboard() { navigated++; } })));
     await act(async () => host.querySelector<HTMLButtonElement>("main button:not(ol button)")!.click());
     assert.equal(navigated, 0);
     await act(async () => { reply.resolve({ state: "active", profileId: onboarding.profileId, epoch: 1, duoState: "ready" }); });
@@ -80,7 +80,7 @@ it("a late Finish result cannot navigate a replacement draft", async () => {
     openPortal: async () => ({ state: "refused", code: "PROFILE_AUTHORITY_UNAVAILABLE" }), onboarding: draft,
     cancel: unused, cancelDuo: unused, start: unused, confirmDuo: unused, complete: () => reply.promise };
   let navigated = 0;
-  const props = { step: "ready" as const, onCancelled() {}, onDashboard() { navigated++; } };
+  const props = { step: "ready" as const, onDashboard() { navigated++; } };
   try {
     await act(async () => root.render(createElement(Onboarding, { ...props, port })));
     await act(async () => host.querySelector<HTMLButtonElement>("main button:not(ol button)")!.click());
@@ -103,7 +103,7 @@ it("leaving a draft requires confirmed cancellation", async () => {
     complete: unused, cancelDuo: unused, start: unused, confirmDuo: unused,
     async cancel() { cancelled++; return allow ? { state: "signed-out" } : { state: "refused", code: "PROFILE_TRANSITION_BLOCKED" }; } };
   let cancellations = 0;
-  const props = { port, step: "duo" as const, onCancelled() { cancellations++; }, onDashboard() { throw new Error("early dashboard"); } };
+  const props = { port, step: "duo" as const, onDashboard() { cancellations++; } };
   const details = () => { const button = [...host.querySelectorAll<HTMLButtonElement>("footer button")].find(button => button.textContent === "Cancel setup");
     assert.ok(button); return button; };
   try {
@@ -156,7 +156,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
   const port: ServedOnboardingPort = { reopenBrowser: unavailable, onboarding, unavailable: true,
     showBrowser: unavailable, openPortal: unavailable, complete: unavailable, cancel: unavailable, cancelDuo: unavailable, start: unavailable, confirmDuo: unavailable };
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port })));
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
     assert.match(host.textContent ?? "", /Security keyNot confirmed/);
     assert.doesNotMatch(host.textContent ?? "", /outcome unknown|Needs review|may already have been added/);
@@ -164,7 +164,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
     assert.doesNotMatch(host.textContent ?? "", /Security key is next|Start with a security key|then add a security key|Security key not added/);
     for (const state of ["pending", "unavailable"] as const) {
       const currentPort = { ...port, unavailable: false, onboarding: { ...onboarding, methods: { ...onboarding.methods, key: { ...onboarding.methods.key, state } } } };
-      await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: currentPort })));
+      await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: currentPort })));
       assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
       assert.match(host.textContent ?? "", state === "pending" ? /Security keyPending/ : /Security keyUnavailable/);
       assert.doesNotMatch(host.textContent ?? "", /Start with a security key|Next, add a security key/);
@@ -246,7 +246,7 @@ it("opening the setup browser spins the button and leaves the instruction in pla
   const instruction = () => host.querySelector("header p")?.textContent;
   const show = () => host.querySelector<HTMLButtonElement>(".actions button:last-child");
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port })));
     const before = instruction();
     assert.equal(before?.includes("Chromium window named"), false);
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Setup window is open");
@@ -276,7 +276,7 @@ it("a Duo attempt says what it waits for and adds Still waiting after ten second
   vi.useFakeTimers();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const pending = (attemptId: string) => ({ ...idleMethod, state: "pending" as const, attemptId });
-  const render = (attemptId: string) => act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: duoPort(duoDraft(pending(attemptId))) })));
+  const render = (attemptId: string) => act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: duoPort(duoDraft(pending(attemptId))) })));
   const line = () => host.querySelector(".window-state strong")?.textContent;
   try {
     await render("00000000-0000-4000-8000-000000000003");
@@ -296,7 +296,7 @@ it("opening the setup window says so and adds Still opening after ten seconds", 
   vi.useFakeTimers();
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {}, port: duoPort(duoDraft(idleMethod, { state: "opening", generation: 1 })) })));
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port: duoPort(duoDraft(idleMethod, { state: "opening", generation: 1 })) })));
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Opening setup window…");
     await act(async () => { vi.advanceTimersByTime(10_000); });
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Still opening setup window…");
@@ -310,7 +310,7 @@ it("Finish setup on the served Duo screen shows its own pending state, and a pen
   let completes = 0, cancels = 0;
   const primary = () => host.querySelector<HTMLButtonElement>(".actions button:last-child");
   try {
-    await act(async () => root.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {},
+    await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {},
       port: duoPort(draft, { complete: () => { completes++; return new Promise(() => undefined); } }) })));
     assert.equal(primary()?.textContent, "Finish setup");
     await act(async () => { primary()?.click(); primary()?.click(); });
@@ -319,7 +319,7 @@ it("Finish setup on the served Duo screen shows its own pending state, and a pen
     assert.equal(primary()?.getAttribute("aria-busy"), "true");
     await act(async () => root.unmount());
     const second = createRoot(host);
-    await act(async () => second.render(createElement(Onboarding, { step: "duo", onCancelled() {}, onDashboard() {},
+    await act(async () => second.render(createElement(Onboarding, { step: "duo", onDashboard() {},
       port: duoPort(draft, { cancel: () => { cancels++; return new Promise(() => undefined); } }) })));
     const cancel = [...host.querySelectorAll<HTMLButtonElement>(".actions button")].find(button => button.textContent === "Cancel setup");
     assert.ok(cancel);

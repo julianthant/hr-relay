@@ -14,15 +14,17 @@ type SearchInput = Readonly<{ commandScope: WorkspaceScope; catalog: WorkspaceCa
   labelOf: (workflowId: string) => string }>;
 
 const noHarnessSearch = (): undefined => undefined;
+const NO_ROWS: WorkspaceRows["queueRows"] = [];
 
 export function useWorkspaceSearch({ commandScope: { client, epoch }, catalog: { harness, workflows }, dayView: { today, day, problem }, rows: { queueRows }, route, labelOf }: SearchInput) {
   const harnessSearch = (harness?.useSearch ?? noHarnessSearch)({ today, day, unavailable: problem, rows: queueRows, workflowLabel: labelOf });
   const enabled = harnessSearch === undefined && route.view?.search === true;
-  const queue = useMemo(() => new Map(queueRows.map(row => [String(row.runId), row])), [queueRows]);
+  const searchedRows = enabled ? queueRows : NO_ROWS;
+  const queue = useMemo(() => new Map(searchedRows.map(row => [String(row.runId), row])), [searchedRows]);
   const served = useSearchWiring({ client, enabled, query: route.view?.searchQuery ?? "", today, epoch, workflows, queue });
-  const library = useLibrarySheets(client, enabled, epoch);
+  const { sheets, unavailable } = useLibrarySheets(client, enabled, epoch);
   return useMemo(() => harnessSearch !== undefined ? { ...harnessSearch, sheets: harness?.paletteSheets }
-    : { ...served, sheets: library.sheets, sheetsUnavailable: library.unavailable }, [harnessSearch, harness, served, library]);
+    : { ...served, sheets, sheetsUnavailable: unavailable }, [harnessSearch, harness, served, sheets, unavailable]);
 }
 
 export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings }: WorkspaceNavigation, openNotification: ReturnType<typeof useNotificationOpening>) {

@@ -74,6 +74,23 @@ it("keeps the approved table and links each row to its run", () => {
   assert.deepEqual([more, view.linked], [[], true]);
 });
 
+function startedTitle(browser: string, screenshots: string) {
+  const said = [text(bold("Start Emergency Contact")), LIST, text(plain(`Runs in a ${browser} browser, screenshots ${screenshots}.`))];
+  const [table] = tables(approvalView(said, text(plain("Reply yes to save all 2.")), answered([0, 1], true), SESSIONS));
+  return table.title;
+}
+
+it.each([
+  ["visible", "off", "Started Emergency Contact with the browser visible and no screenshots"],
+  ["visible", "on", "Started Emergency Contact with the browser visible and screenshots on"],
+])("names a visible browser after the yes: %s browser, screenshots %s", (browser, screenshots, title) => {
+  assert.equal(startedTitle(browser, screenshots), title);
+});
+
+it("does not name a hidden browser after the yes", () => {
+  assert.equal(startedTitle("hidden", "on"), "Started Emergency Contact");
+});
+
 it("counts only the runs that started and leaves the other rows without a link", () => {
   const [table] = tables(shown(answered([1], false)));
   assert.equal(table.title, "Started Emergency Contact for 1 of 2 people");

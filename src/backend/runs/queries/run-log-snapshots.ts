@@ -55,7 +55,7 @@ export function logSnapshotsFor(deps: RunDetailQueryDeps, provided?: RunNoteScan
   return created;
 }
 
-export function logIdOf(entry: RunLogScanEntry): string {
+export function logIdOf(entry: Pick<RunLogScanEntry, "line">): string {
   return logIdAt(entry.line);
 }
 

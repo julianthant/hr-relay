@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
@@ -123,6 +123,13 @@ export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunRes
   return unread && snapshot !== undefined;
 }
 
+function useStable<A extends unknown[]>(run: ((...args: A) => void) | undefined) {
+  const latest = useRef(run);
+  latest.current = run;
+  const stable = useCallback((...args: A) => latest.current?.(...args), []);
+  return run && stable;
+}
+
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
@@ -141,7 +148,7 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
     : { state: command.state, feedback: command.feedback }),
     [visibleSteps, commandEntryId, command]);
-  const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
+  const decide = useStable<Parameters<LogDecisionHandler>>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
       return;
@@ -151,14 +158,14 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     const key = option.send.actionKey;
     const action = row.actions.find(candidate => candidate.key === key);
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  }, [failure, rerun, resource, row.actions, onAction, target, writable]);
+  });
   const retryRun = useCallback(() => {
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
     decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, unconfirmed,
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
-    cancelRun: cancelRunOf(row, writable, onAction, target),
+    cancelRun: useStable(cancelRunOf(row, writable, onAction, target)),
   };
 }
 
