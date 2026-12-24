@@ -1,6 +1,7 @@
 import { createNativeBrowserProbe, DEFAULT_BROWSER_LAUNCHER } from "../../../../src/backend/runtime/browser/native-browser.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { enumerateProfileCredentialMembership } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { createContentAddressedArtifactWriter, decodeStoredArtifact } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { type OfflineMaintenanceOperation } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
@@ -99,6 +100,38 @@ it("refuses a registered browser directory missing from disk as a membership mis
       await assert.rejects(f.inventory.prepareShutdown(), { message: "profile-closure-browser-custody-unproved", code: "PROFILE_BROWSER_MEMBERSHIP_MISMATCH" });
     } finally { renameSync(held, directory); }
   } finally { if (f === undefined) await base.close(); else await f.cleanup(); }
+});
+
+it("shutdown waits for evidence publication to remove its temporary hard link and refuses a lasting second link", async () => {
+  const f = await fixture();
+  const bytes = Buffer.from("synthetic evidence");
+  const digest = createHash("sha256").update(bytes).digest("hex");
+  const path = join(f.admission.artifactRoot, `${digest}.artifact`);
+  const custody = f.context.database.custody;
+  const read = custody.readProfileResourceCustody.bind(custody);
+  const spy = vi.spyOn(custody, "readProfileResourceCustody");
+  let shutdown: Promise<unknown> | undefined;
+  try {
+    const writer = createContentAddressedArtifactWriter({
+      admission: f.admission,
+      injectFault(step) {
+        if (step !== "published") return;
+        assert.equal(lstatSync(path).nlink, 2);
+        const { ref } = decodeStoredArtifact(JSON.parse(readFileSync(path, "utf8")), digest);
+        spy.mockImplementation(() => ({ ...read(), artifactReferences: [ref] }));
+        shutdown = f.inventory.prepareShutdown().catch((error: unknown) => error);
+      },
+    });
+    await writer.put(bytes, { mediaType: "text/plain" });
+    assert.ok(shutdown);
+    assert.equal(lstatSync(path).nlink, 1);
+    assert.equal(await shutdown, undefined);
+    linkSync(path, join(f.admission.artifactRoot, "second-link"));
+    await assert.rejects(f.inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
+  } finally {
+    spy.mockRestore();
+    await f.cleanup();
+  }
 });
 
 function nativeKey(f: Awaited<ReturnType<typeof fixture>>) {
