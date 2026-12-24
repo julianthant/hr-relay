@@ -3,7 +3,7 @@ import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/as
 import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantInline, type AssistantPlanStepState } from "../../../../../../src/models/dashboard/assistant.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
-import { QUEUE_STORY_DAY, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
+import { QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -94,7 +94,7 @@ const PREFLIGHT = {
 function activity(title: string, surfaces: ReturnType<typeof queueStoryRow>[]): Story {
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column"><h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
+      <QueuePanel surfaces={surfaces} outcomes={new Map()} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: new Set(), nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup" }} handlers={{ onSelect: noop }}
         actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} /></div>
     <div className="dashboard-log-column" />

@@ -35,6 +35,7 @@ export function servedWorkflowId(descriptors: RowReadSource["descriptors"], work
 export type { QueueRowRead };
 
 class QueueRowRead {
+  readonly earlierSaveRuns = new Map<string, string>();
   readonly #runs: Map<string, RunRecord>;
   readonly #parents: Map<string, QueueParent | null>;
   readonly #links = new Map<string, LinkedRunView>();

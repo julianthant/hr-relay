@@ -37,99 +37,73 @@ const tone = (className: string | undefined): string => {
   return className.split(' ').filter(name => /^(bg-|ring|border-\[color|border-transparent|text-ui-|text-\[color)/u.test(name)).sort().join(' ');
 };
 const classes = (list: string): string => list.split(' ').sort().join(' ');
-const badge = (host: Element) => host.querySelector('[data-queue-labels] [data-slot="badge"]');
+const mark = (host: Element) => host.querySelector('[data-queue-mark]');
 
-const MUTED = 'text-[color:var(--ds-fg-muted)]';
-const RUNNING_FG = 'text-[color:var(--ds-status-running-fg)]';
-const statusPill = (name: string, text: string) => `bg-[var(--ds-status-${name}-bg)] border-[color:var(--ds-status-${name}-border)] ${text}`;
+const statusFg = (name: string) => `text-[color:var(--ds-status-${name}-fg)]`;
 
-const ROWS: readonly { name: string; row: Record<string, unknown>; label: string; chip: string; subline: string }[] = [
-  { name: 'waiting', row: { status: 'awaiting-approval' }, label: 'Review', subline: 'text-ui-info',
-    chip: 'bg-[var(--ds-queue-info-bg)] border-[color:var(--ds-queue-info-border)] text-ui-info' },
-  { name: 'failed', row: { status: 'failed' }, label: 'Failed', subline: 'text-ui-danger',
-    chip: 'bg-[var(--ds-queue-danger-bg)] border-[color:var(--ds-queue-danger-border)] text-ui-danger' },
-  { name: 'parked', row: { status: 'blocked' }, label: 'Write parked', subline: 'text-[color:var(--ds-status-parked-fg)]',
-    chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
-  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', subline: 'text-[color:var(--ds-status-parked-fg)]',
-    chip: statusPill('parked', 'text-[color:var(--ds-status-parked-fg)]') },
-  { name: 'running', row: { status: 'running' }, label: 'Running', subline: RUNNING_FG, chip: statusPill('running', 'text-ui-info') },
-  { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', subline: RUNNING_FG, chip: statusPill('running', RUNNING_FG) },
-  { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', subline: MUTED,
-    chip: 'bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
-  { name: 'starting', row: { status: 'queued' }, label: 'Starting', subline: RUNNING_FG,
-    chip: 'bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
-  { name: 'verified done', row: { status: 'done' }, label: 'Done', subline: MUTED,
-    chip: 'bg-[var(--ds-status-verified-done-solid-bg)] border-transparent text-[color:var(--ds-status-verified-done-solid-fg)]' },
-  { name: 'done with warnings', row: { status: 'partial' }, label: 'Done', subline: MUTED,
-    chip: statusPill('done-warnings', 'text-[color:var(--ds-fg-secondary)]') },
-  { name: 'cancelled', row: { status: 'cancelled' }, label: 'Cancelled', subline: MUTED,
-    chip: statusPill('cancelled', 'text-[color:var(--ds-status-cancelled-fg)]') },
+const ROWS: readonly { name: string; row: Record<string, unknown>; label: string; tone: string; line: string }[] = [
+  { name: 'waiting', row: { status: 'awaiting-approval' }, label: 'Review', tone: 'text-[color:var(--ds-info-fg)]', line: live.value },
+  { name: 'failed', row: { status: 'failed' }, label: 'Failed', tone: statusFg('failed'), line: live.value },
+  { name: 'parked', row: { status: 'blocked' }, label: 'Write parked', tone: statusFg('parked'), line: live.value },
+  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', tone: statusFg('parked'), line: `Interrupted · ${live.value}` },
+  { name: 'running', row: { status: 'running' }, label: 'Running', tone: statusFg('running'), line: live.value },
+  { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', tone: statusFg('running'), line: live.value },
+  { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', tone: statusFg('queued'), line: `Paused · ${live.value}` },
+  { name: 'starting', row: { status: 'queued' }, label: 'Starting', tone: statusFg('queued'), line: live.value },
+  { name: 'verified done', row: { status: 'done' }, label: 'Done', tone: statusFg('verified-done'), line: '' },
+  { name: 'done with warnings', row: { status: 'partial' }, label: 'Done with warnings', tone: statusFg('done-warnings'), line: '1 warning: Done with warnings' },
+  { name: 'cancelled', row: { status: 'cancelled' }, label: 'Cancelled', tone: statusFg('cancelled'), line: live.value },
 ];
 
 const BADGES = ['waiting', 'failed', 'parked', 'interrupted', 'running', 'cancelling', 'queued', 'queued', 'verifiedDone', 'doneWarnings', 'cancelled'];
 
-it('projects the lifecycle chip status and served subline', () => {
+it('projects the lifecycle mark status and second line', () => {
   assert.deepEqual(ROWS.map(({ row }) => rowPresentation(surfaceWith(row)).badge.status), BADGES);
   for (const expected of ROWS) {
     const view = rowPresentation(surfaceWith(expected.row));
-    assert.deepEqual(view.subline, { text: live.value, tone: expected.subline }, expected.name);
+    assert.equal(view.line, expected.line, expected.name);
   }
   assert.equal(rowPresentation(surfaceWith({ status: 'queued' })).badge.label, 'Starting');
   assert.equal(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.label, undefined);
-  assert.deepEqual(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.pauseControl, paused);
-  assert.equal(rowPresentation(surfaceWith({ status: 'running', liveMessage: absent })).subline.text, undefined);
+  assert.equal(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.paused, true);
+  assert.equal(rowPresentation(surfaceWith({ status: 'running', liveMessage: absent })).line, '');
 });
 
-it('renders the lifecycle chip labels and tones through the shared status badge', () => {
+it('renders the lifecycle labels and tones on the one state mark', () => {
   for (const expected of ROWS) {
-    const chip = badge(draw(surfaceWith(expected.row)));
-    assert.equal(chip?.textContent, expected.label);
-    assert.equal(tone(chip?.getAttribute('class') ?? undefined), classes(expected.chip));
+    const drawn = mark(draw(surfaceWith(expected.row)));
+    assert.equal(drawn?.textContent, expected.label);
+    assert.equal(tone(drawn?.querySelector('svg')?.getAttribute('class') ?? undefined), classes(expected.tone));
   }
 });
 
-it('pins every pipeline step title and tone', () => {
-  const steps = [
-    ['done', 'bg-ui-info', { durationSec: 65, executions: 2 }, 'Step done 1m 05s ×2 (done)'],
-    ['active', 'bg-ui-info ring-1 ring-ui-info ring-offset-1 ring-offset-[var(--ds-surface-1)]', { durationSec: 9 }, 'Step active 9s (active)'],
-    ['pending', 'bg-[var(--ds-border)]', {}, 'Step pending (pending)'],
-    ['failed', 'bg-[var(--ds-danger)]', {}, 'Step failed (failed)'],
-    ['blocked', 'bg-[var(--ds-status-waiting-mark)]', {}, 'Step blocked (blocked)'],
-    ['skipped', 'bg-[var(--ds-border-subtle)]', {}, 'Step skipped (skipped)'],
-    ['cancelled', 'bg-[var(--ds-status-cancelled-mark)]', {}, 'Step cancelled (cancelled)'],
-  ] as const;
-  const pipeline = steps.map(([state, , measured]) => ({ id: `step-${state}`, label: `Step ${state}`, state, ...measured }));
-  const view = rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline }));
-  assert.deepEqual(view.steps.map(step => step.title), steps.map(step => step[3]));
-  assert.deepEqual(view.steps.map(step => tone(step.tone)), steps.map(step => classes(step[1])));
-  assert.equal(view.steps.some(step => step.moving), false);
-  assert.deepEqual(rowPresentation(surfaceWith({ status: 'running', pipeline })).steps.filter(step => step.moving)
-    .map(step => step.id), ['step-active']);
+it('counts the current step on the second line of a working run', () => {
+  const states = ['done', 'active', 'pending', 'failed', 'blocked', 'skipped', 'cancelled'] as const;
+  const pipeline = states.map(state => ({ id: `step-${state}`, label: `Step ${state}`, state }));
+  assert.equal(rowPresentation(surfaceWith({ status: 'running', pipeline })).line, `Step 2 of 7 · ${live.value}`);
+  assert.equal(rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline })).line, `Paused · ${live.value}`);
 });
 
 const headerSurface = surfaceWith({ status: 'done', dryRun: true, resolvedInstances: [{ system: 'ucpath', instance: 'test' }],
   warnings: { state: 'present', count: 2, first: 'Check the record' } });
 
-it('pins the header chip tones', () => {
+it('keeps one tag at most and puts the warnings on the second line', () => {
   const view = rowPresentation(headerSurface);
-  const quiet = 'border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)]';
-  assert.equal(tone(view.chips.workflow), classes(`${quiet} text-[color:var(--ds-recess-fg-quiet)]`));
-  assert.equal(tone(view.chips.test?.className), classes('border-[color:var(--ds-info-border)] bg-[var(--ds-info-bg)] text-[color:var(--ds-info-fg)]'));
-  assert.equal(view.chips.warning?.title, 'Check the record');
-  assert.equal(view.chips.warning?.count, 2);
-  assert.equal(tone(view.chips.warning?.className),
-    classes('border-[color:var(--ds-status-waiting-border)] bg-[var(--ds-status-waiting-bg)] text-[color:var(--ds-status-waiting-fg)]'));
+  assert.equal(view.tag?.label, 'Dry run');
+  assert.match(view.tag?.title ?? '', /^Dry run: nothing is written\. .+/u);
+  assert.equal(view.line, '2 warnings: Check the record');
+  assert.equal(rowPresentation(QueueSurfaceWireSchema.parse({ ...headerSurface, dryRun: false })).tag?.label, 'Test');
 });
 
-it('renders the projected header chips on the row', () => {
+it('renders the projected tag and line on the row', () => {
   const host = draw(headerSurface);
-  const chip = (text: string) => [...host.querySelectorAll('span')].find(node => node.textContent === text);
-  const view = rowPresentation(headerSurface);
-  assert.equal(chip('Person Lookup')?.className, view.chips.workflow);
-  assert.equal(chip('Dry run')?.getAttribute('data-hover-label'), view.chips.rehearsal?.title);
-  assert.ok(chip('Dry run')?.querySelector('svg') === null);
-  assert.equal(chip('test')?.className, view.chips.test?.className);
-  assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);
+  const tags = host.querySelectorAll('[data-queue-labels]');
+  assert.equal(tags.length, 1);
+  assert.equal(tags[0]?.textContent, 'Dry run');
+  assert.equal(tags[0]?.getAttribute('data-hover-label'), rowPresentation(headerSurface).tag?.title);
+  assert.ok(tags[0]?.querySelector('svg') === null);
+  assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · 2 warnings: Check the record');
+  assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('data-hover-label'), '2 warnings: Check the record');
 });
 
 it('names the delegated run each linked panel kind waits on', () => {
@@ -147,10 +121,10 @@ it('says Waiting on only while the linked run is unfinished', () => {
 });
 
 it('withholds the parked note only while a withheld action is still served', () => {
-  const note = (key?: string) => rowPresentation(surfaceWith({ status: 'blocked' }), { actions: key === undefined ? []
-    : [{ key }] }).parkedNote;
+  const note = (key?: string) => rowPresentation(surfaceWith({ status: 'blocked', liveMessage: absent }), { actions: key === undefined ? []
+    : [{ key }] }).line;
   assert.equal(note(), PARKED_NOTE);
-  for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), undefined, key);
+  for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), 'Check whether the write landed.', key);
   for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
 });
 
@@ -166,7 +140,7 @@ it('renders the wait reason on an operation with inline members while Resume is 
       actions: held ? [] : [resume] });
     const host = document.createElement('div');
     host.innerHTML = renderToStaticMarkup(createElement(QueueRow, { surface, members, actionsOf: candidate => candidate.actions,
-      state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Emergency Contact' }));
+      state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set([String(surface.runId)]) }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Emergency Contact' }));
     assert(host.querySelectorAll('tr[data-demo-row-id]').length > 0, 'members render inline');
     const resumeButton = [...host.querySelectorAll('button')].some(button => button.getAttribute('aria-label') === 'Resume' || button.textContent === 'Resume');
     return { text: host.textContent ?? '', resumeButton };
@@ -185,15 +159,15 @@ it('keeps the distinguishing end of long titles visible and the full title on ho
   const tails = drawn.map(host => host.querySelector('[data-queue-title-tail]')?.textContent);
   assert.notEqual(tails[0], tails[1]);
   assert.ok(tails[0]?.endsWith('-a.pdf'));
-  drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('title'), titles[index]));
+  drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('data-hover-label'), titles[index]));
   assert.ok(!draw(surfaceWith({ status: 'queued', displayName: absent, title: 'Short title' })).querySelector('[data-queue-title-tail]'));
 });
 
-it('shows an interrupted run as Interrupted in the Needs you band, apart from a parked write', () => {
-  assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'interrupted' })).badge.status), 'attention');
+it('shows an interrupted run as Interrupted in the Failed band, apart from a parked write', () => {
+  assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'interrupted' })).badge.status), 'failed');
   assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'blocked' })).badge.status), 'attention');
-  assert.notEqual(badge(draw(surfaceWith({ status: 'interrupted' })))?.textContent, badge(draw(surfaceWith({ status: 'blocked' })))?.textContent);
-  assert.equal(rowPresentation(surfaceWith({ status: 'interrupted' })).parkedNote, undefined);
+  assert.notEqual(mark(draw(surfaceWith({ status: 'interrupted' })))?.textContent, mark(draw(surfaceWith({ status: 'blocked' })))?.textContent);
+  assert.ok(!rowPresentation(surfaceWith({ status: 'interrupted', liveMessage: absent })).line.includes(PARKED_NOTE));
 });
 
 it('badges a selected attempt with the status of the band the row sits in', () => {

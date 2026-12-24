@@ -1,31 +1,97 @@
-import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
-import { bandOf, type QueueBandKey } from "./queue-bands-model.js";
+import { useState, useSyncExternalStore } from "react";
+import { dsStatusOf } from "../shared/status/status-model.js";
+import { placedGroups, queueDisplayGroups, rowBand, type QueueBandKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
+import { queueItemKey } from "./queue-items-model.js";
+import { memberNeed } from "./queue-members-fold-model.js";
 import { NO_MEMBERS } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import type { QueueRowProps } from "./queue-row.js";
 
 type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
-type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[] };
+type QueueBandGroup = { key: QueueBandKey | null; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
 
-export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "digest" } | { kind: "row"; surface: DisplayRow };
+export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
-export type QueueDigest = readonly [done: number, warned: number, failed: number, cancelled: number];
+type QueuePlaces = ReadonlyMap<string, Readonly<{ band: QueueBandKey | null; index: number }>>;
 
-export function queueLines(bands: readonly QueueBandGroup[], showDigest: boolean): QueueLine[] {
-  return bands.flatMap(band => band.rows.length === 0 ? [] : [
-    ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
-    ...(band.key === "finished" && showDigest ? [{ kind: "digest" as const }] : []),
-    ...band.rows.map(surface => ({ kind: "row" as const, surface })),
-  ]);
+const DONE_SHOWN = 5;
+
+export function queueBands(
+  rows: readonly DisplayRow[], membersOf: MembersOf, { sort, order = "newest", nowIso }: { sort: QueueSortKey; order?: QueueOrder; nowIso: string },
+): readonly QueueBandGroup[] {
+  if (sort !== "attention") return queueDisplayGroups(rows, sort, nowIso, order);
+  return placedGroups(rows, order, nowIso, row => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf)));
 }
 
-export function queueDigest(displayTop: readonly DisplayRow[]): QueueDigest {
-  const finished = displayTop.filter((surface) => bandOf(dsStatusOf(surface.status)) === "finished");
-  const digestOf = (status: ProposedStatus): number =>
-    finished.filter((surface) => dsStatusOf(surface.status) === status).length;
-  return [digestOf("verifiedDone"), digestOf("doneWarnings"), digestOf("failed"), digestOf("cancelled")];
+export function queueLines(bands: readonly QueueBandGroup[], done: Readonly<{ open: boolean; folds: boolean }>, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
+  const hasOpenWork = bands.some(band => band.key !== "finished" && band.key !== "cancelled" && band.rows.length > 0);
+  return bands.flatMap((band): QueueLine[] => {
+    if (band.rows.length === 0) return [];
+    const foldable = done.folds && band.key === "finished" && hasOpenWork && band.rows.length > DONE_SHOWN + 1;
+    const folded = foldable && !done.open && !band.rows.slice(DONE_SHOWN).some(isSelected);
+    const shown = folded ? band.rows.filter((row, index) => index < DONE_SHOWN || band.moved?.has(row) === true) : band.rows;
+    const hidden = band.rows.length - shown.length;
+    return [
+      ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
+      ...shown.map(surface => ({ kind: "row" as const, surface })),
+      ...(hidden > 0 || (foldable && done.open) ? [{ kind: "fold" as const, hidden }] : []),
+    ];
+  });
+}
+
+function placeKey(row: DisplayRow): string {
+  return "kind" in row ? row.key : queueItemKey(row);
+}
+
+function queuePlaces(bands: readonly QueueBandGroup[]): QueuePlaces {
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ band: key, row })));
+  return new Map(placed.map(({ band, row }, index) => [placeKey(row), { band, index }] as const));
+}
+
+export function heldBands(bands: readonly QueueBandGroup[], held: QueuePlaces | undefined): readonly QueueBandGroup[] {
+  if (held === undefined) return bands;
+  const placed = bands.flatMap(({ key, rows }) => rows.map(row => ({ own: key, band: key, index: Number.MAX_SAFE_INTEGER, ...held.get(placeKey(row)), row })));
+  return bands.map(band => {
+    const drawn = placed.filter(entry => entry.band === band.key).sort((a, b) => a.index - b.index);
+    return { ...band, rows: drawn.map(entry => entry.row), moved: new Set(drawn.filter(entry => entry.own !== band.key).map(entry => entry.row)) };
+  });
+}
+
+let windowBlurs = 0;
+
+function subscribeBlur(changed: () => void): () => void {
+  const blurred = () => {
+    windowBlurs += 1;
+    changed();
+  };
+  window.addEventListener("blur", blurred);
+  return () => { window.removeEventListener("blur", blurred); };
+}
+
+export function useHeldPlaces(listing: string) {
+  const blurs = useSyncExternalStore(subscribeBlur, () => windowBlurs, () => 0);
+  const scope = `${listing}:${String(blurs)}`;
+  const [held, setHeld] = useState<Readonly<{ scope: string; places: QueuePlaces }>>();
+  const current = held?.scope === scope;
+  if (held !== undefined && !current) setHeld(undefined);
+  return {
+    held: current ? held.places : undefined,
+    hold: (bands: readonly QueueBandGroup[]) => { setHeld({ scope, places: queuePlaces(bands) }); },
+    release: () => { setHeld(undefined); },
+  };
+}
+
+export type KeptSelection = ReadonlySet<string> | undefined;
+
+export function keptSelection(before: KeptSelection, selection: readonly string[], folding: boolean): KeptSelection {
+  if (folding) return undefined;
+  return selection.every(id => before?.has(id) === true) ? before : new Set([...before ?? [], ...selection]);
+}
+
+export function warnedCount(rows: readonly DisplayRow[]): number {
+  return rows.filter(row => dsStatusOf(row.status) === "doneWarnings").length;
 }
 
 export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): boolean {
@@ -37,7 +103,7 @@ export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: Readon
 
 export function queueLineKey(line: QueueLine, itemByRunId: ReadonlyMap<string, QueueItemGroup>): string {
   if (line.kind === "band") return `band:${line.band.key}`;
-  if (line.kind === "digest") return "digest";
+  if (line.kind === "fold") return "fold";
   if ("kind" in line.surface) return line.surface.key;
   return itemByRunId.get(String(line.surface.runId))?.key ?? String(line.surface.runId);
 }
@@ -70,10 +136,11 @@ function rowBelongsTo(props: QueueRowProps, id: string | undefined): boolean {
 export function queueRowPropsEqual(before: QueueRowProps, after: QueueRowProps): boolean {
   const { state: beforeState, handlers: beforeHandlers, ...beforeProps } = before;
   const { state: afterState, handlers: afterHandlers, ...afterProps } = after;
-  const { selectedRunId: beforeSelected, ...beforeView } = beforeState;
-  const { selectedRunId: afterSelected, ...afterView } = afterState;
+  const { selectedRunId: beforeSelected, kept: beforeKept, ...beforeView } = beforeState;
+  const { selectedRunId: afterSelected, kept: afterKept, ...afterView } = afterState;
   if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers)
     || !shallowEqual(beforeView, afterView)) return false;
+  if (beforeKept !== afterKept && (after.batch !== undefined || after.surface.surfaceKind === "operation")) return false;
   if (beforeSelected === afterSelected) return true;
   return !rowBelongsTo(after, beforeSelected) && !rowBelongsTo(after, afterSelected);
 }

@@ -19,8 +19,8 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void): string {
   const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members } });
   assert.ok(surface.surfaceKind === "operation");
   return renderToStaticMarkup(createElement(GroupMemberList, {
-    surface, itemKey: "group", members: [], workflowLabelOf: () => "Emergency Contact",
-    state: { nowIso: FIXTURE_NOW, openWells: new Set(open ? ["group"] : []) },
+    surface, group: { key: "group", fold: open ? "all" : "open" }, members: [], workflowLabelOf: () => "Emergency Contact",
+    state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() },
     handlers: { onSelect: () => undefined, onToggleWell: () => undefined, onOpenRoster },
   }));
 }
@@ -33,4 +33,19 @@ describe("queue member roster link", () => {
   it("offers no full list without a destination handler", () => {
     assert.doesNotMatch(memberListMarkup(false), /View full list/u);
   });
+});
+
+it("reads a person's served second line out with the name, and no reason for a missing one", () => {
+  assert.ok(source && source.surfaceKind === "operation", "operation fixture missing");
+  const [first, second] = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.surfaceKind !== "operation");
+  const members = [
+    QueueSurfaceWireSchema.parse({ ...first, subtitle: { state: "present", value: "Emergency Contact · page 3" } }),
+    QueueSurfaceWireSchema.parse({ ...second, subtitle: { state: "absent", reason: "No subtitle" } }),
+  ];
+  const markup = renderToStaticMarkup(createElement(GroupMemberList, {
+    surface: source, group: { key: "group", fold: "all" }, members, workflowLabelOf: () => "OnBase",
+    state: { nowIso: FIXTURE_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined },
+  }));
+  assert.equal(markup.match(/<button[^>]*aria-pressed=/gu)?.length, 2);
+  assert.deepEqual([...markup.matchAll(/<button[^>]*aria-description="([^"]*)"/gu)].map(match => match[1]), ["Emergency Contact · page 3"]);
 });

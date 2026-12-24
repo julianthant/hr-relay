@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { attentionQueueKeys, queueKeyboardEntries, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
 import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
@@ -25,7 +25,9 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle,
   });
   const entries = useMemo(() => new Map(queueKeyboardEntries(surfaces, sort, sortNowIso, order).map(entry => [entry.key, entry])), [surfaces, sort, sortNowIso, order]);
+  const [keyMoves, setKeyMoves] = useState(0);
   const onSelectQueueKey = useCallback((key: string) => {
+    setKeyMoves(count => count + 1);
     const entry = entries.get(key);
     if (entry === undefined) throw new Error("queue-keyboard-target-unavailable");
     if (entry.kind === "record") openQueueMember(entry.member);
@@ -38,6 +40,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
-  const listing = useMemo(() => ({ sort, order, sortNowIso, filter: queueFilterScope(filter) }), [sort, order, sortNowIso, filter]);
+  const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, keyMoves]);
+  const listing = useMemo(() => ({ sort, order, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, sortNowIso, filter, scope]);
   return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing };
 }

@@ -9,6 +9,59 @@ import { captureNode } from "../../support/helpers/owned-child.js";
 import { fixture } from "../../support/helpers/scripts/affected-plan-world.js";
 import { job, workflowSources } from "../../support/helpers/scripts/workflow-steps.js";
 
+it("keeps changed and required landing tests and lists distant importers past the six jobs", () => {
+  const changed = "tests/changed.integration.test.ts";
+  const required = "tests/backend/assistant/plugins/workflows/facts.integration.test.ts";
+  const near = Array.from({ length: 4 }, (_, i) => `tests/z-${i}.integration.test.ts`);
+  const far = ["tests/a.integration.test.ts", "tests/b.integration.test.ts"];
+  const times = Object.fromEntries([...near, ...far].map(file => [file, 1800]));
+  const { root, write, commit } = fixture({ ...times, [changed]: 1810, [required]: 1810 });
+  write("src/workflows/source.ts", "export const value = 1;");
+  write("src/barrel.ts", 'import "./workflows/source.js";');
+  write(required, "");
+  for (const file of near) write(file, 'import "../src/workflows/source.js";');
+  for (const file of far) write(file, 'import "../src/barrel.js";');
+  const base = commit();
+  write("src/workflows/source.ts", "export const value = 2;");
+  write(changed, "");
+  const plan = createAffectedTestsPlanner(root)(base, commit(), 6);
+  expect(plan.shards).toHaveLength(6);
+  expect(plan.shards.flat().sort()).toEqual([changed, required, ...near].sort());
+  expect(plan.pastCap).toEqual(far);
+  expect(plan.core).toBe(true);
+});
+
+it("counts missing landing times at the positive integration mean when filling six jobs", () => {
+  const { root, write, commit } = fixture({
+    "tests/a.integration.test.ts": 100,
+    "tests/b.integration.test.ts": 100,
+    "tests/c.integration.test.ts": 700,
+    "tests/zero.integration.test.ts": 0,
+    "tests/unit.test.ts": 9000,
+  });
+  const files = Array.from({ length: 37 }, (_, i) => `tests/new-${i}.integration.test.ts`).sort();
+  write("src/source.ts", "export const value = 1;");
+  for (const file of files) write(file, 'import "../src/source.js";');
+  const base = commit();
+  write("src/source.ts", "export const value = 2;");
+  const plan = createAffectedTestsPlanner(root)(base, commit(), 6);
+  expect(plan.shards.map(shard => shard.length)).toEqual([6, 6, 6, 6, 6, 6]);
+  expect(plan.shards.flat().sort()).toEqual(files.slice(0, 36));
+  expect(plan.pastCap).toEqual(files.slice(36));
+});
+
+it("runs every affected landing file when a small change fits one job", () => {
+  const { root, write, commit } = fixture();
+  const files = ["tests/a.integration.test.ts", "tests/b.integration.test.ts"];
+  write("src/source.ts", "export const value = 1;");
+  for (const file of files) write(file, 'import "../src/source.js";');
+  const base = commit();
+  write("src/source.ts", "export const value = 2;");
+  expect(createAffectedTestsPlanner(root)(base, commit(), 6)).toEqual({
+    core: false, shardCount: 1, shards: [files], pastCap: [], excluded: [],
+  });
+});
+
 it("balances every file from the stopped six-job landing run", () => {
   const times: Record<string, number> = stoppedRun;
   const { root, write, commit } = fixture(times);

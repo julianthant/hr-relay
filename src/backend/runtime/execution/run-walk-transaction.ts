@@ -5,7 +5,7 @@ import { DryRunSampleSchema, type DryRunBinding } from "../../../models/workflow
 import { z } from "zod";
 import { TaskError } from "../../../workflow-kit/errors.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
-import { JsonValueSchema, canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { JsonValueSchema, canonicalJsonStringify, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { TransactionDryRunPreviewSchema, TransactionOutcomeSchema, type TransactionDryRunPreview } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { RuntimeFlowNode, RuntimeScope } from "../../../models/workflow/graph.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
@@ -150,6 +150,31 @@ async function transactionFailure(walk: Walk, node: Extract<RuntimeFlowNode, { k
   return await failNode(node, node.commit.uses.id, error);
 }
 
+function readFacts(value: JsonValue | undefined) {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return canonicalJsonStringify(value ?? null);
+  return canonicalJsonStringify(Object.fromEntries(Object.entries(value).filter(([field]) => field !== "observedAt")));
+}
+
+async function repeatExpiredReads(walk: Walk, confirmed: RuntimeFlowNode) {
+  const { transitionTo, runningLifecycle, checkCancellation } = walk.context;
+  const { outputs, scopeFor } = walk.state;
+  const { startAt, repeatedReads } = walk.preparedPlan;
+  if (confirmed.id !== startAt) return;
+  for (const node of repeatedReads) {
+    if (node.kind !== "task") throw new Error(`expired read "${node.id}" is not a task`);
+    walk.interruptBeforeFence(node.id);
+    checkCancellation();
+    const filedWith = readFacts(outputs[node.id]);
+    await transitionTo(runningLifecycle(node.id));
+    const outcome = await walk.executeTaskNode(node, scopeFor(node.dependsOn));
+    if (outcome !== undefined) return outcome;
+    if (readFacts(outputs[node.id]) !== filedWith) {
+      return await walk.failNode(node, node.uses.id, new TaskError(node.uses.id, "RESUME_VALIDATION_FAILED",
+        `"${node.id}" changed after "${confirmed.id}" was filed; later steps were not started`));
+    }
+  }
+}
+
 export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNode, { kind: "transaction" }>) {
   const { deps, descriptor, envelope, runId, getRun, transitionTo, runningLifecycle } = walk.context;
   const { scopeFor, previewOnly } = walk.state;
@@ -193,4 +218,5 @@ export async function executeTransaction(walk: Walk, node: Extract<RuntimeFlowNo
   } catch (error) {
     return transactionFailure(walk, node, error);
   }
+  return repeatExpiredReads(walk, node);
 }

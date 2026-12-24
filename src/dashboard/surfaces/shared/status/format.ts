@@ -1,6 +1,5 @@
-import { formatCalendarDate, formatDuration, formatInstantDate } from "../../../lib/date-format.js";
+import { formatDuration, formatInstantDate } from "../../../lib/date-format.js";
 
-/** Keep signed served intervals so clock skew cannot masquerade as zero elapsed. */
 export function elapsedSecondsBetween(fromIso: string, toIso: string): number {
   const from = Date.parse(fromIso);
   const to = Date.parse(toIso);
@@ -9,7 +8,6 @@ export function elapsedSecondsBetween(fromIso: string, toIso: string): number {
   return Math.round((to - from) / 1000);
 }
 
-/** Settled runs require their recorded end; unknown durations retain reasons instead of substituting now. */
 export function runTiming(
   surface: {
     readonly status: string;
@@ -22,8 +20,6 @@ export function runTiming(
 ): { text: string; title?: string } | undefined {
   if (surface.status === "queued") return undefined;
   if (surface.endedAt.state === "present") {
-    // Bare: the number stands alone. What keeps it from a live elapsed is the row's
-    // terminal status beside it, not a word in front of it.
     return { text: formatDuration(elapsedSecondsBetween(surface.startedAt, surface.endedAt.value)) };
   }
   if (isTerminalStatus(surface.status)) {
@@ -32,34 +28,26 @@ export function runTiming(
   return { text: formatDuration(elapsedSecondsBetween(surface.startedAt, nowIso)) };
 }
 
-
-/** Dashboard dates use MM/DD/YYYY; canonical partitions and instants stay unchanged. */
-export function dayLabel(day: string): string { return formatCalendarDate(day); }
 export function fmtInstantDay(iso: string): string { return formatInstantDate(iso); }
-
 
 export function pluralize(n: number, noun: string, pluralNoun?: string): string {
   return n === 1 ? noun : pluralNoun ?? `${noun}s`;
 }
 
-/** The count and the noun together — `3 columns`. */
 export function plural(n: number, noun: string, pluralNoun?: string): string {
   return `${n} ${pluralize(n, noun, pluralNoun)}`;
 }
 
-/** Keep full opaque identifiers reachable beside the shared eye-scan prefix. */
 export const SHORT_HASH_PREFIX = 8;
 
 export function shortHash(value: string): string {
   return value.slice(0, SHORT_HASH_PREFIX);
 }
 
-/** Descriptor versions are single integers; never invent a minor version. */
 export function versionTag(version: number): string {
   return `v${String(version)}`;
 }
 
-/** Display app major/minor; reject malformed served versions rather than silently printing raw text. */
 export function fmtAppVersion(appVersion: string): string {
   const parts = appVersion.split(".");
   const [major, minor] = parts;
@@ -78,7 +66,6 @@ export function fmtAppVersion(appVersion: string): string {
   return `${major}.${minor}`;
 }
 
-/** `app 0.1` — where the number needs to say WHICH version it is. */
 export function appVersionTag(appVersion: string): string {
   return `app ${fmtAppVersion(appVersion)}`;
 }
