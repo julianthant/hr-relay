@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { dataOriginViewsOf } from "../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import { buildRunLogsSection, buildRunLogsWhole } from "../../../../src/backend/runs/queries/run-logs.js";
-import { LogRowWireSchema } from "../../../../src/models/dashboard/run-detail/logs.js";
+import { LogRowWireSchema } from "../../../../src/models/dashboard/run-detail.js";
 import { createRunQueueProjectionTestWorld } from "../../../support/helpers/backend/run-queue-projection-world.js";
 import { uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupModule } from "../../../support/helpers/registered-workflows.js";

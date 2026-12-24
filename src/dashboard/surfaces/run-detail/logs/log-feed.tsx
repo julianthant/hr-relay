@@ -64,12 +64,13 @@ function track<T>(targets: RefObject<Map<string, T>>, key: string, node: T | nul
 
 function stepEntry(step: LogStep, entry: LogStep["entries"][number], first: boolean, [, , , scroll, , , , onDecision, onCancelRun]: FeedContext) {
   const answered = entry.kind === "decision" && entry.decision.answered;
+  const handlers = entry.kind === "decision" ? { onDecision, onCancelRun } : undefined;
   const focusable = entry.kind === "decision" && !answered || step.header === false && first;
   return <div key={entry.id}
     ref={node => track(scroll.entryTargets, JSON.stringify([step.id, entry.id]), node)}
     tabIndex={focusable ? -1 : undefined}
     className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
-    <LogEntryView entry={entry} onDecision={onDecision} onCancelRun={onCancelRun} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
+    <LogEntryView entry={entry} {...handlers} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
   </div>;
 }
 

@@ -67,7 +67,12 @@ function entryBody(entry: LogEntry, timeInStep: boolean, onDecision?: DecisionHa
   }
 }
 
-export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: { entry: LogEntry; timeInStep: boolean; onDecision?: DecisionHandler; onCancelRun?: CancelHandler }) {
+export const LogEntryView = memo(function LogEntryView({ entry, timeInStep, onDecision, onCancelRun }: {
+  entry: LogEntry;
+  timeInStep: boolean;
+  onDecision?: DecisionHandler;
+  onCancelRun?: CancelHandler;
+}) {
   const screenshots = entry.kind === "fields" || entry.kind === "click" ? entry.screenshots : undefined;
   return <>
     {entryBody(entry, timeInStep, onDecision, onCancelRun)}
