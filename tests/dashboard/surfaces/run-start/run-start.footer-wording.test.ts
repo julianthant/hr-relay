@@ -51,4 +51,17 @@ describe("Run dialog footer and priority wording", () => {
     assert.match(dialog.text(), /Priority/u);
     assert.doesNotMatch(dialog.text(), /Interactive|Bulk/u);
   });
+  it("gives a plan refused for a run in progress one row with its own way to the queue", async () => {
+    const refusal = { entry: 1, code: "active-run-exists" as const, message: "Synthetic active run" };
+    const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async () => ({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), planned: [], refused: [refusal] }) }));
+    await dialog.type(h.TYPED);
+    await dialog.press("Next");
+    await dialog.press("Start run");
+    const rows = [...document.querySelectorAll('[role="alert"][data-notice]')];
+    assert.equal(rows.length, 1);
+    assert.match(rows[0]?.textContent ?? "", /already has a run in progress\.Go to queue$/u);
+    assert.equal(dialog.disabled("Start run"), true);
+    await dialog.press("Go to queue");
+    assert.equal(h.closed.at(-1), false);
+  });
 });

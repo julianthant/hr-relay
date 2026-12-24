@@ -1,3 +1,4 @@
+import { Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
@@ -33,12 +34,13 @@ function GridHead({ grid: { windowed, columns, marked, heads, headerReview }, he
       const trimmed = original.trim();
       const label = trimmed ? original + header.slice(trimmed.length) : header;
       const issue = headerReview?.competing?.get(c);
-      return <th key={header} ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
-        aria-colindex={windowed ? c + 2 : undefined} title={original || header}
+      return <Tooltip key={header} content={original || header} whenCut variant="wrap"><th
+        ref={windowed ? undefined : element => { heads.current[c] = element; }} scope="col" data-marked={c === marked || undefined}
+        aria-colindex={windowed ? c + 2 : undefined}
         className="whitespace-nowrap px-2.5 py-1.5 text-left align-top ds-text-meta font-medium text-ui-muted">
         <span className={windowed ? 'block truncate whitespace-pre' : 'whitespace-pre'}>{label}</span>
         {issue && <span className="block truncate text-[color:var(--warning)]">{issue}</span>}
-      </th>;
+      </th></Tooltip>;
     })}
     {columns.after > 0 && <th aria-hidden="true" />}
   </tr></thead>;
@@ -138,7 +140,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     const html = `<table>${rows.map(row => `<tr>${row.map(cell => `<td style="${style(cell)}">${esc(cell.text)}</td>`).join('')}</tr>`).join('')}</table>`;
     const text = rows.map(row => row.map(cell => cell.text).join('\t')).join('\n');
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast({ tone: 'success', title: `Copied ${cellCount === 1 ? '1 cell' : `${cellCount} cells`}` }); }
-    catch { toast({ tone: 'danger', title: "Couldn't copy the cells" }); }
+    catch { toast({ tone: 'danger', title: "Could not copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
     if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;

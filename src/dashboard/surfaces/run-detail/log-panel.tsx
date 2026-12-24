@@ -1,6 +1,6 @@
 import { memo, useCallback, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { dsFocus } from "../../ds/theme/tokens.js";
-import { DelayedSpinner } from "../../ds/ui.js";
+import { DelayedSpinner, Tooltip } from "../../ds/ui.js";
 import { DASHBOARD_LOGS_REGION_ID } from "../settings/settings-model.js";
 import { LogFeed, type LogDecisionHandler, type LogTools } from "./logs/log-feed.js";
 import type { SearchLogNotes } from "./logs/log-feed-search.js";
@@ -44,7 +44,9 @@ function LogHeader({ title, status, subtitle, notices, refreshing, searching, la
   }, []);
   const stacked = searching && level === 2;
   return <header className="shrink-0 border-b border-ui-stroke bg-ui-table px-4 py-[7px] min-h-11">
-    <div ref={attachRow} className={cn("flex min-h-6 min-w-0 items-center gap-3", stacked && "flex-wrap")}><h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24" : "min-w-16")} title={title}>{title}</h2>{status && <span className="flex shrink-0 items-center gap-2">{status}</span>}
+    <div ref={attachRow} className={cn("flex min-h-6 min-w-0 items-center gap-3", stacked && "flex-wrap")}>
+      <Tooltip content={title} whenCut variant="wrap"><h2 ref={heading} className={cn("m-0 truncate text-heading", searching ? "min-w-24" : "min-w-16")}>{title}</h2></Tooltip>
+      {status && <span className="flex shrink-0 items-center gap-2">{status}</span>}
       <LogHeaderCompact.Provider value={level > 0}>
         <span className={cn("relative ml-auto flex items-center", level > 0 ? "gap-0.5" : "gap-2", searching ? "min-w-0 [&>:not([role=search])]:shrink-0" : "shrink-0", stacked && "w-full flex-wrap justify-end [&>[role=search]]:w-auto [&>[role=search]]:min-w-[300px] [&>[role=search]]:flex-1")}>
           {refreshing && <span className="absolute inset-y-0 -left-2 flex items-center [&>span]:flex [&_svg]:size-3"><DelayedSpinner /></span>}
@@ -130,7 +132,7 @@ export const LogPanel = memo(function LogPanel({ title, steps, timeline, onDecis
   const [searching, setSearching] = useState(false);
   const { notices, content, initialStepId, openingReady, cover, searchNotes, afterStep, timeNote, trailingContent } = body;
   const head: PanelHeadProps = { title, header, searching, onSearching: setSearching };
-  return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("ui-theme-scope flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-table)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
+  return <section ref={regionRef} id={DASHBOARD_LOGS_REGION_ID} tabIndex={-1} aria-label="Selected run logs" className={cn("flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-ui-stroke bg-ui-panel font-ui text-ui-primary [--ds-control-bg:var(--ui-fill)] [--ds-control-fg:var(--ui-primary)] [--ds-control-bg-hover:var(--ui-hover)] [--ds-border-strong:var(--ui-stroke-control)] [--ds-focus-ring:var(--ui-info)]", regionRef && dsFocus)}>
     {content ? <><PanelHead {...head} />{notices}{content}</> : <LogFeed steps={steps} afterStep={afterStep} timeNote={timeNote}
       area={{ trailingContent, covered: cover !== undefined }} initialStepId={initialStepId} openingReady={openingReady} onDecision={onDecision} onCancelRun={onCancelRun}
       searchNotes={searchNotes} navigation={feedNavigation(head, timeline, { notices, cover })} />}

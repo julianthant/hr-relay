@@ -60,6 +60,7 @@ function showFailure(reason: string): void {
 }
 
 function showBackupNotice(line: string): void {
+  if (line === "The last stop did not finish." && origin === undefined && window && !window.isDestroyed()) void window.loadURL(noticePage("Relay is starting", line));
   if (origin !== undefined || window === undefined || window.isDestroyed() || !line.startsWith("[dashboard] finishing the last quit-time backup")) return;
   void window.loadURL(noticePage("Relay is saving a backup", "The last quit did not finish its backup. Relay opens when the backup is done."));
 }
@@ -174,7 +175,7 @@ function stopTrial(): void {
   else if (!stopping) stopBackend(backend);
 }
 
-async function activeRuns(): Promise<number | undefined> {
+async function activeRuns(): Promise<number | string | undefined> {
   if (sessionCredential === undefined) return undefined;
   return await countActiveRuns(window, origin, sessionCredential);
 }

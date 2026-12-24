@@ -87,7 +87,7 @@ export function Tab({
         "border-b-2 border-transparent -mb-px",
         "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
         "data-[state=active]:font-semibold data-[state=active]:text-[color:var(--ds-fg)]",
-        "disabled:cursor-not-allowed disabled:opacity-45",
+        "disabled:opacity-45",
         className,
       )}
     >

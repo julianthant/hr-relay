@@ -1,6 +1,6 @@
-import { ExternalLink } from 'lucide-react';
+import { ExternalLink, Table2 } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { BodySection, EmptyState, FailureNotice } from '../../../ds/ui.js';
+import { BodySection, EmptyState, FailureNotice, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import { LoadingRegion } from '../../shared/loading/loading.js';
 import type { SheetFold } from './sheets-v2-filter-model.js';
@@ -36,8 +36,9 @@ export function SheetRow({ sheet, actions }: { sheet: Sheet; actions: RowActions
     }}
     className={`${COLS} sv2-row cursor-pointer border-t border-ui-stroke ds-text-ui hover:bg-ui-hover`}>
     <div className="min-w-0">
-      <div className="sv2-row-title truncate" title={sheet.name}>{sheet.run
-        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`} onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div>
+      <Tooltip content={sheet.name} whenCut variant="wrap"><div className="sv2-row-title truncate">{sheet.run
+        ? <button type="button" className="max-w-full truncate bg-transparent p-0 text-left hover:underline" aria-label={`${sheet.name}, open run logs`}
+          onClick={event => { stop(event); actions.logs(sheet); }}>{sheet.name}</button> : sheet.name}</div></Tooltip>
       <div className="sv2-row-desc truncate tabular-nums text-ui-muted"><span>Updated {stamp(sheet.updatedAt)}</span></div>
     </div>
     <TagsFit sheet={sheet} after={!actions.readOnly && <TagMenu name={sheet.name} tags={sheet.tags} bank={actions.bank} onChange={tags => actions.tags(sheet.id, tags)} />} />
@@ -65,7 +66,7 @@ export function SheetTable({ title, heading = title, sheets, actions, fold }: { 
 export function SheetCatalogStatus({ error, loading, empty, retry, importMenu }: {
   error: string; loading: boolean; empty: boolean; retry: () => void; importMenu?: ReactNode;
 }) {
-  if (error) return <FailureNotice className={empty ? 'grid min-h-[60vh] place-content-center' : 'mb-5'} sentence="Couldn't load spreadsheets." action={{ label: 'Retry', onClick: retry }} />;
+  if (error) return <FailureNotice empty className="min-h-[60vh]" sentence="Could not load spreadsheets" action={{ label: 'Retry', onClick: retry }} />;
   if (loading) return <LoadingRegion label="Loading spreadsheets">{null}</LoadingRegion>;
-  return empty ? <EmptyState title="No spreadsheets yet" description="Import a workbook or add a SharePoint link." action={importMenu} /> : null;
+  return empty ? <EmptyState className="min-h-[60vh]" icon={<Table2 aria-hidden />} title="No spreadsheets yet" action={importMenu} /> : null;
 }

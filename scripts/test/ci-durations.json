@@ -853,7 +853,6 @@
   "tests/dashboard/surfaces/run-detail/logs-model.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/log-panel.test.ts": 0.2,
   "tests/dashboard/surfaces/run-detail/logs/log-decision-model.test.ts": 0.4,
-  "tests/dashboard/surfaces/run-detail/logs/log-decision.reference.test.ts": 0.1,
   "tests/dashboard/surfaces/run-detail/logs/log-feed-model.test.ts": 0,
   "tests/support/fixtures/dashboard/log-preview/log-fixture.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/logs/log-sample.test.ts": 0.4,

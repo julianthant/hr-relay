@@ -54,7 +54,9 @@ async function closeReenrolment({ sessions, profileRuntime }: ProfileContext, ac
 async function drainForDeletion(active: Selection, commit: AccountDeletionCommit) {
   await active.runtime.drainForLogout(commit).catch((error: unknown) => {
     if (error instanceof ProfileSessionRefusedError && error.code === "PROFILE_LOGOUT_BLOCKED" && error.busyCounts !== undefined && error.busyCounts.writes > 0) {
-      throw new ProfileSessionRefusedError("PROFILE_DELETION_SAVE_UNRESOLVED", { busyCounts: error.busyCounts });
+      throw new ProfileSessionRefusedError("PROFILE_DELETION_SAVE_UNRESOLVED", {
+        busyCounts: error.busyCounts, unreadableWriteRunId: error.unreadableWriteRunId,
+      });
     }
     throw error;
   });

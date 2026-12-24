@@ -55,9 +55,9 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
   { name: 'running', row: { status: 'running' }, label: 'Running', subline: RUNNING_FG, chip: statusPill('running', 'text-ui-info') },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', subline: RUNNING_FG, chip: statusPill('running', RUNNING_FG) },
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', subline: MUTED,
-    chip: 'bg-transparent border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
+    chip: 'bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
   { name: 'starting', row: { status: 'queued' }, label: 'Starting', subline: RUNNING_FG,
-    chip: 'bg-transparent border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
+    chip: 'bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)] text-[color:var(--ds-status-queued-fg)]' },
   { name: 'verified done', row: { status: 'done' }, label: 'Done', subline: MUTED,
     chip: 'bg-[var(--ds-status-verified-done-solid-bg)] border-transparent text-[color:var(--ds-status-verified-done-solid-fg)]' },
   { name: 'done with warnings', row: { status: 'partial' }, label: 'Done', subline: MUTED,
@@ -126,7 +126,7 @@ it('renders the projected header chips on the row', () => {
   const chip = (text: string) => [...host.querySelectorAll('span')].find(node => node.textContent === text);
   const view = rowPresentation(headerSurface);
   assert.equal(chip('Person Lookup')?.className, view.chips.workflow);
-  assert.equal(chip('Dry run')?.getAttribute('title'), view.chips.rehearsal?.title);
+  assert.equal(chip('Dry run')?.getAttribute('data-hover-label'), view.chips.rehearsal?.title);
   assert.ok(chip('Dry run')?.querySelector('svg') === null);
   assert.equal(chip('test')?.className, view.chips.test?.className);
   assert.equal(host.querySelector('[title="Check the record"]')?.className, view.chips.warning?.className);

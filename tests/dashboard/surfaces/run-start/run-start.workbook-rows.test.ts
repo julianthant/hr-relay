@@ -356,6 +356,6 @@ it("shows only the spinner while saved rows load, and one sentence with its butt
   assert.deepEqual(alerts(), []);
   await act(async () => fail(new Error("offline")));
   await h.settle();
-  assert.deepEqual(alerts(), [`Couldn't read the rows of ${entry.name}.`]);
-  assert.ok(h.buttons().some(button => h.buttonName(button) === "Refresh reference data"));
+  assert.deepEqual(alerts(), [`Could not read ${entry.name}`]);
+  assert.ok(h.buttons().some(button => h.buttonName(button) === "Retry"));
 });

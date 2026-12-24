@@ -72,7 +72,7 @@ describe("mounted Rerun uses source authority and the ordinary launch host", () 
   it("a stale source refuses in the mounted launcher before warning navigation or plan allocation", async () => {
     const h = await setup(); const source = await h.completeSource();
     const before = h.authoritySnapshot(); await mount(h, { ...source, version: PositiveIntSchema.parse(source.version - 1) });
-    assert.match(text(), /Couldn't read the earlier run\./u);
+    assert.match(text(), /Could not load the earlier run/u);
     assert.doesNotMatch(text(), /source-stale/u);
     assert.equal(button("Retry").disabled, false);
     assert.equal(button("Next").disabled, true);

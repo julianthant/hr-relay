@@ -1,7 +1,7 @@
 import type { OcrFormType } from "../../../../models/ocr/form-registry.js";
 
 export type ReviewField = Readonly<{
-  key: string; label: string; value: string; description?: string;
+  key: string; label: string; value: string; description?: string; problem?: string;
   kind?: "date" | "boolean" | "relationship" | "contact-address-mode"; section?: string; readOnly?: boolean;
 }>;
 export type ReviewRecordView = Readonly<{
@@ -65,6 +65,20 @@ export function reviewFieldBlocks(fields: readonly ReviewField[]): readonly (rea
 export function reviewFieldPresentation(field: ReviewField): { wide: boolean; multiline: boolean } {
   const multiline = /\b(?:notes|comments|instructions|additional information)\b/iu.test(field.label);
   return { wide: multiline || /\b(?:street|address|email|title|citizenship)\b/iu.test(field.label), multiline };
+}
+
+function sharesRow(field: ReviewField, next: ReviewField | undefined): boolean {
+  if (next === undefined || [field, next].some(item => item.kind === "boolean" || reviewFieldPresentation(item).wide)) return false;
+  return /\bphone\b/iu.test(field.label) === /\bphone\b/iu.test(next.label);
+}
+
+export function halfWidthFields(fields: readonly ReviewField[]): ReadonlySet<string> {
+  const keys = new Set<string>();
+  for (const [index, field] of fields.entries()) {
+    if (keys.has(field.key) || !sharesRow(field, fields[index + 1])) continue;
+    keys.add(field.key).add(fields[index + 1].key);
+  }
+  return keys;
 }
 
 export function reviewPageChange(record: ReviewRecordView, readOnly: boolean, onChange?: (record: ReviewRecordView) => void): ((page: number) => void) | undefined {

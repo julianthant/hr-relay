@@ -29,7 +29,7 @@ the served operator/date facts and those IDs remain fixed while the plan is revi
 
 A typed input control is a boolean switch or a `kind: "date"` control. A date control is one
 MM/DD/YYYY value for the whole start. The start plan refuses every entry with the control's declared
-`refusal` when a required date is missing or invalid. When entries carry different valid dates, it
+`refusal` when a required date is missing or invalid. A year below 1000 is no date. When entries carry different valid dates, it
 refuses every entry with `<label> must be one date for every entry in this start.` instead.
 Otherwise each run's canonical input holds the ISO date, and its raw input keeps the typed text.
 `submitsMode: false` keeps a single-mode surface's mode out of submissions. Work Study uses it for
@@ -639,6 +639,7 @@ Missing context is refused, not replaced with an empty object or contract exampl
 called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
+During a `recheck-write`, the walk stops at the transaction being checked and at earlier settled ones.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
 
 A stale fact names its checkpoint, task, field, age, limit, consuming transaction, and graph path.
@@ -795,6 +796,8 @@ cannot replace the stored result.
 `validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
 `src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
+A new start checks typed values with `typedStepFactsSchema`, which refuses a date with a year below
+1000. A stored run reads its values with `stepOmissionFactsSchema`, which accepts every calendar day.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

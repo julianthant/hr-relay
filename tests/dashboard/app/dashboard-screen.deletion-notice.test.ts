@@ -64,8 +64,8 @@ it("shows why the deletion did not finish until the operator dismisses it", asyn
 it("keeps the notice and says so when dismissing it fails", async () => {
   const { host, dismissals } = await mount(() => Response.json({ state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" }, { status: 500 }));
   await dismissNotice(host);
-  await vi.waitFor(() => assert.ok(alertWith(host, "Relay couldn\u2019t dismiss the notice.")));
-  assert.ok(alertWith(host, "Relay couldn\u2019t dismiss the notice.")?.textContent?.includes("Try again."));
+  await vi.waitFor(() => assert.ok(alertWith(host, "Relay could not dismiss the notice.")));
+  assert.ok(alertWith(host, "Relay could not dismiss the notice.")?.textContent?.includes("Try again."));
   assert.ok(alertWith(host, sentence));
   assert.deepEqual(dismissals, [{ noticeId }]);
 });

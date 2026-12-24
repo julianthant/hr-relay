@@ -173,7 +173,7 @@ it.each(['clear', 'move'])('refuses an attempt to %s an operator-owned Notes bin
   bindings[2].fieldId = null;
   bindings[2].basis = 'unmapped';
   expect(() => f.service.save(f.id, filled.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_VERSION_CONFLICT' }));
-  const message: unknown = expect.stringMatching(/Reload saved columns by discarding the unsaved changes and reopening the spreadsheet\. Keep fields with saved edits or captured keys on their original columns\. If you can’t verify a cleared field’s original column, keep this spreadsheet and import a verified source separately\./u);
+  const message: unknown = expect.stringMatching(/Reload saved columns by discarding the unsaved changes and reopening the spreadsheet\. Keep fields with saved edits or captured keys on their original columns\. If you cannot verify a cleared field’s original column, keep this spreadsheet and import a verified source separately\./u);
   expect(() => f.service.save(f.id, saved.version, remapped)).toThrow(expect.objectContaining({ code: 'WORKBOOK_MAPPING_SAVE_REFUSED', message }));
   expect(f.service.read(f.id)).toEqual(saved);
 

@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { act } from "react";
 import { afterEach, describe, it } from "vitest";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
@@ -76,5 +77,16 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.partialDeepStrictEqual(answers[0]?.answer, { decision: "rejected", reason: "Rejected in Logs" });
     assert.equal(relay.stored.writeIntents(), 0);
     assert.match((await relay.waitFor(failureCard, "the reason the run stopped")).textContent ?? "", /The person match was rejected\..*No changes were made\./u);
+  }, 180_000);
+
+  it("ends the run at once from Cancel run and ignores Escape", async () => {
+    const relay = await runWaitingOnPerson();
+    await act(async () => { relay.card.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
+    await relay.waitingOnAnswer(relay.runId);
+    await relay.press(answerCard, /^Cancel run$/u);
+    assert.ok(confirmDialog() === null, "the card asks for no second confirmation");
+    await relay.ends(relay.runId, "cancelled");
+    assert.deepEqual(relay.stored.gateAnswers(relay.runId), []);
+    assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
 });

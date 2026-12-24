@@ -47,7 +47,7 @@ export function pauseTimeline(timeline: readonly LogTimelineStage[], state: "run
 export const LOG_TIMELINE_STYLES: Readonly<Record<LogTimelineState, { label: string; color: string; bar: string }>> = {
   completed: { label: "Done", color: "text-ui-positive", bar: "bg-ui-positive" },
   active: { label: "In progress", color: "text-ui-info", bar: "bg-ui-info" },
-  waiting: { label: "Waiting", color: "text-ui-warning", bar: "bg-[repeating-linear-gradient(45deg,var(--ui-warning)_0_4px,var(--ui-table)_4px_8px)]" },
+  waiting: { label: "Waiting", color: "text-ui-warning", bar: "bg-[repeating-linear-gradient(45deg,var(--ui-warning)_0_4px,var(--ui-fill)_4px_8px)]" },
   parked: { label: "Parked", color: "text-ui-warning", bar: "border border-dashed border-ui-warning bg-ui-table" },
   interrupted: { label: "Interrupted", color: "text-ui-warning", bar: "border border-ui-warning bg-ui-table" },
   cancelling: { label: "Cancelling", color: "text-ui-muted", bar: "bg-ui-stroke-control" },

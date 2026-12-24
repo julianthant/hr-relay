@@ -7,9 +7,11 @@ import type { RunExistence, RunRecordRefusal } from "../../../models/config/auth
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { isTerminalRunState, type RunRecord } from "../../../models/run/record.js";
 import type { StartPlanRecord } from "../../../models/run/start-plan.js";
+import { unreadableSaveMessage } from "../../../models/runtime/dashboard-control.js";
 import type { CommandRequest } from "../../../rules/commands/commands.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { readOcrSnapshotsAuthority, readOcrReviewAuthority, ocrReviewDescriptor } from "../lifecycle/ocr-review-authority.js";
 import { lifecycleCommandId, type RelatedRunChange, type RunMutationOutcome } from "../lifecycle/run-record-service.js";
 import type { CommandKernelDependencies } from "./command-kernel.js";
@@ -67,6 +69,11 @@ export function requireDescriptorMatchesEnvelope(
 export function requireStoredRunContract(dependencies: CommandKernelDependencies, request: CommandRequest, run: RunRecord): void {
   const descriptor = requireStoredRunWorkflow(dependencies, request, run);
   if (!matchesRegisteredWorkflow(run, descriptor)) reject(request, "schema-mismatch", ERROR_CATALOG.WORKBOOK_RUN_OUTDATED.text);
+}
+
+export function requireReadableEnding(repositories: AuthorityRepositories, request: CommandRequest, run: RunRecord): void {
+  const { runId } = run.envelope;
+  if (hasUnreadableEnding(repositories, run)) reject(request, "invalid-state", unreadableSaveMessage("resume the run", runId));
 }
 
 export function requireRun(

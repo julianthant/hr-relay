@@ -28,7 +28,7 @@ describe_m0("Chip — shared fact semantics", () => {
       { children: "filed after signing", label: "ticket", title: "ticket filed after signing" },
     ));
     assert_m0.match(html, /ticket/u);
-    assert_m0.match(html, /title="ticket filed after signing"/u);
+    assert_m0.match(html, /data-hover-label="ticket filed after signing"/u);
     assert_m0.match(html, /whitespace-nowrap/u);
     assert_m0.match(html, /min-w-0 truncate/u);
   });

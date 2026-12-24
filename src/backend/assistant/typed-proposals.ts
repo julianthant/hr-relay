@@ -12,7 +12,7 @@ import type { OcrSourceService } from "../runs/commands/ocr-source-service.js";
 import type { StartPlanService } from "../runs/commands/start-plan-service.js";
 import type { RunRecordService } from "../runs/lifecycle/run-record-service.js";
 import { requireTrustRun } from "../runs/trust/run-reader.js";
-import type { AssistantM1Attempt } from "../storage/sqlite/assistant-history.js";
+import type { AssistantM1Attempt, AssistantM1HistoryRepository } from "../storage/sqlite/assistant-history.js";
 import type { AssistantProposalRepository } from "../storage/sqlite/assistant-proposals.js";
 import type { AssistantChainRepository } from "../storage/sqlite/assistant-chains.js";
 import { AssistantAuthorizationError } from "./authorization.js";
@@ -28,6 +28,7 @@ import { proposalPlugin } from "./proposal-tools.js";
 import { type SkippedStart, attribution, createRowCustody, runRow } from "./proposal-execution.js";
 
 export { acceptedAnswer, assistantProposalMarks };
+export const FILE_STOP = "Stopped because a newer message changes the files.";
 
 const TYPED_YES = new Set(["yes", "yes file it", "approve", "go ahead", "do it"]);
 const normalizedAnswer = (text: string) => text.normalize("NFKC").toLowerCase().replace(/[.,!]/gu, " ").replace(/\s+/gu, " ").trim();
@@ -38,12 +39,21 @@ export function isTypedYes(text: string, proposal?: AssistantProposalSnapshot): 
 }
 export const isIncludeAnyway = (text: string): boolean => normalizedAnswer(text) === "include them anyway";
 
+type ChatMessage = AssistantM1ConversationView["messages"][number];
+export function changesFiles(message: ChatMessage | { attachments?: readonly string[] | undefined; attachmentsLeftOut?: true | undefined }): boolean {
+  if (message.attachments?.length) return true;
+  if (!("payload" in message)) return message.attachmentsLeftOut === true;
+  const { recording } = message.payload;
+  return recording.kind === "accepted-turn" && recording.acceptedTurn.attachmentsLeftOut === true;
+}
+
 export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum(["awaiting-yes", "blocked", "all-skipped"]), count: z.number().int().min(0).max(ASSISTANT_START_ROWS_MAX) });
 export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => draft.failure === undefined && draft.rows.length > 0;
 
 export interface AssistantTypedProposalPorts {
   readonly store: Pick<AssistantProposalRepository, "issue" | "open" | "read" | "rendered" | "claimAnswer" | "supersede" | "claimRow" | "settleRow" | "hasRowCommand" | "needsYou">;
   readonly chainAnswerTurn?: AssistantProposalRepository["answerTurn"];
+  readonly chainHistory: Pick<AssistantM1HistoryRepository, "conversation" | "queuedTurns">;
   readonly chainStore?: Pick<AssistantChainRepository, "byStep">;
   readonly descriptors: { resolve(workflowId: string): AnyWorkflowDescriptor | undefined };
   served(workflowId: string): boolean;
@@ -70,8 +80,8 @@ export type PlannedInputs = Readonly<{ capturedAt: string; runs: readonly Readon
 export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["messages"]) {
   const end = messages.at(-1);
   if (end?.role !== "operator" || end.kind !== "turn" || end.delivery !== "sending") return undefined;
-  const start = messages.findLastIndex(({ role, attachments, payload: { recording } }) => role === "operator" && (attachments.length > 0
-    || recording.kind === "accepted-turn" && (recording.acceptedTurn.proposalAnswer !== null || recording.acceptedTurn.attachmentsLeftOut === true)));
+  const start = messages.findLastIndex(message => message.role === "operator" && (changesFiles(message)
+    || message.payload.recording.kind === "accepted-turn" && message.payload.recording.acceptedTurn.proposalAnswer !== null));
   const attached = messages[start]?.attachments;
   if (attached === undefined || !attached.some(file => /\.pdf$/iu.test(file.name))) return undefined;
   const operatorText = end.payload.parts.flatMap(part => part.kind === "text" ? part.runs.flatMap(run => run.kind === "plain" ? [run.text] : []) : []).join("\n");
@@ -102,7 +112,10 @@ function answerReply(ports: AssistantTypedProposalPorts, turn: AssistantAccepted
       lines.push(`${n}: not done (${result.code}).`);
       text("Not done: ", row, [{ kind: "plain", text: " — " }, { kind: "failure", code: result.code, text: "Failed" }, { kind: "plain", text: `: ${ERROR_CATALOG[result.code].text}` }]);
     } else if (result?.state === "not-started") { lines.push(`${n}: not done.`); text("Not done: ", row, []); }
-    else { lines.push(`${n}: unknown.`); text("Couldn't finish this: ", row, [{ kind: "plain", text: ". Check it before trying again." }]); }
+    else {
+      lines.push(`${n}: unknown.`);
+      text("Could not finish this: ", row, [{ kind: "plain", text: ". Check it before trying again." }]);
+    }
   });
   return { parts, modelText: `The operator replied yes to: ${snapshot.label}${snapshot.dryRun ? " (dry run)" : ""}. ${lines.join(" ")}` };
 }
@@ -133,6 +146,8 @@ const answerIsCurrent = (ports: AssistantTypedProposalPorts, turn: AssistantAcce
 const currentChainAnswer = (ports: AssistantTypedProposalPorts, proposalId: string, stepId: string) => {
   const turn = ports.chainAnswerTurn?.(proposalId);
   if (turn === undefined || !answerIsCurrent(ports, turn)) return undefined;
+  const chat = ports.chainHistory.conversation(turn.conversationId, ports.clock.now().toISOString());
+  if (chat === undefined || chat.messages.some(message => message.ordinal >= turn.ordinal && changesFiles(message))) return undefined;
   const chain = ports.chainStore?.byStep(stepId);
   const step = chain?.steps.find(step => step.id === stepId);
   const approval = step?.events.findLast(event => event.phase === "approved" || event.phase === "proposal");
@@ -213,6 +228,7 @@ async function runChainStep(custody: Custody, proposalId: string, stepId: string
     if (state === undefined) refuse();
     if (state.state === "not-started") {
       const duplicate = await runRow(custody, { turn, snapshot: record.snapshot, row, check, signal, options: step });
+      if (duplicate === "files-changed") return { stopped: true as const, runIds };
       if (duplicate !== undefined) duplicateParts.push({ kind: "text", runs: skippedRuns(row, duplicate.match) });
     }
     const result = rowResult(ports, proposalId, row.id);
@@ -275,11 +291,21 @@ async function answer(custody: Custody, attempt: AssistantM1Attempt, signal: Abo
     }
   }
   const skipped = new Map<string, SkippedStart>();
+  const settledReply = () => answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
   for (const row of snapshot.rows) {
     const duplicate = await runRow(custody, { turn, snapshot, row, check, signal });
+    if (duplicate === "files-changed") {
+      if (row.operation.kind === "run-action" && row.operation.action === "recheck-write") {
+        const modelText = `${FILE_STOP} I left it unanswered.`;
+        return { modelText, parts: [{ kind: "text" as const, runs: [{ kind: "plain" as const, text: modelText }] }] };
+      }
+      const reply = settledReply();
+      return { modelText: reply.modelText + " " + FILE_STOP,
+        parts: [...reply.parts, { kind: "text" as const, runs: [{ kind: "plain" as const, text: FILE_STOP }] }] };
+    }
     if (duplicate !== undefined) skipped.set(row.id, duplicate);
   }
-  const reply = answerReply(ports, turn, ports.store.read(snapshot.id) ?? refuse(), skipped);
+  const reply = settledReply();
   if (skipped.size === 0) return reply;
   if (workflowId === undefined) refuse("ASSISTANT_PROPOSAL_CHANGED");
   return { ...reply, include: includeSkipped(ports, snapshot, workflowId, skipped) };
@@ -297,7 +323,8 @@ function issueChain(ports: AssistantTypedProposalPorts, drafts: readonly ChainDr
 }
 
 export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts) {
-  const custody = createRowCustody(ports);
+  const hasQueuedFiles = (id: string) => ports.chainHistory.queuedTurns(id, ports.clock.now().toISOString()).some(({ request }) => changesFiles(request));
+  const custody = createRowCustody(ports, hasQueuedFiles);
   const { active } = custody;
   return Object.freeze({
     plugin: proposalPlugin(ports, AssistantProposalToolOutputSchema),
@@ -314,6 +341,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
       const record = ports.store.read(id);
       return record?.snapshot.chainSteps === undefined ? undefined : record;
     },
+    hasQueuedFiles,
     hasCurrentChainAnswer: (proposalId: string, stepId: string) => currentChainAnswer(ports, proposalId, stepId) !== undefined,
     answerChain(attempt: AssistantM1Attempt, signal: AbortSignal, check: () => void, approveStep: (stepId: string) => void) {
       return answerChain(ports, attempt, { signal, check }, approveStep);

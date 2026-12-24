@@ -27,7 +27,7 @@ afterEach(async () => {
 
 function assertRefusedAdd(panel: Element, trigger: HTMLButtonElement) {
   assert.equal(panel.querySelector('[role="alert"]')?.textContent, undefined, "a refusal is a toast, not an inline panel");
-  assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Couldn't add workers"]);
+  assert.deepEqual([...document.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent), ["Could not add workers"]);
   assert.match(document.querySelector('[data-slot="toast-description"]')?.textContent ?? "", /Worker control was refused/);
   assert.equal(panel.querySelectorAll("article").length, 0);
   assert.equal(trigger.disabled, false);

@@ -50,11 +50,6 @@ export function timeoutInput(leaf: EditableSettingsLeafWire, value: number): str
   return fraction === 0n ? String(whole) : `${String(whole)}.${String(fraction).padStart(3, "0").replace(/0+$/u, "")}`;
 }
 
-export function timeoutReadableValue(leaf: EditableSettingsLeafWire, value: unknown): string {
-  if (typeof value !== "number") throw new Error("settings-timeout-value-invalid");
-  return `${timeoutInput(leaf, value)} seconds`;
-}
-
 export function timeoutValue(leaf: EditableSettingsLeafWire, raw: string): number {
   const match = /^(0|[1-9]\d*)(?:\.(\d+))?$/u.exec(raw);
   if (match === null) throw new Error("settings-timeout-input-invalid");

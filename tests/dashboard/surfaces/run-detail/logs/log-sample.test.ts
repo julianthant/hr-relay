@@ -190,28 +190,9 @@ describe('compact run headers', () => {
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onOpenLinked })));
       const back = host.querySelector<HTMLButtonElement>('header button[aria-label="Back to Spring onboarding"]'); assert.ok(back);
+      assert.equal(back.hasAttribute('title'), false);
       act(() => back.click());
       assert.deepEqual(onOpenLinked.mock.calls.map(call => call[0].runId), [parent.runId]);
-    } finally { act(() => root.unmount()); host.remove(); }
-  });
-
-  it.each([true, false])('renders one root batch Retry in the header and uses its separate callback (%s)', available => {
-    const run: MockRun = { id: 'batch-header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
-    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), status: 'failed', parent: null,
-      session: { state: 'present', itemScope: 'session', sessionId: '00000000-0000-4000-8000-000000000902', origin: { kind: 'start-plan', startPlanId: '00000000-0000-4000-8000-000000000903', actorId: 'local-operator' },
-        presentation: { layout: 'batch', groupInQueue: true, version: 1, startedAt: '2026-08-03T16:10:00.000Z' } },
-      actions: [{ key: 'retry-batch-member', label: 'Retry', kind: 'command', command: 'retry', expectedVersion: 1, intent: 'neutral', icon: 'retry', placement: ['banner'] }] });
-    const onAction = vi.fn(), onBatchMemberRetry = vi.fn();
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed batch person' }, availableSections: ['logs'] },
-      logs: {}, unavailableEvidence: [] }, ...(available ? { onBatchMemberRetry } : {}) });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
-    const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-    try {
-      act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
-      const buttons = host.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]'); assert.equal(buttons.length, 1);
-      assert.ok(buttons[0].closest('header'));
-      assert.equal(buttons[0].disabled, !available); act(() => buttons[0].click());
-      assert.equal(onBatchMemberRetry.mock.calls.length, Number(available)); assert.equal(onAction.mock.calls.length, 0);
     } finally { act(() => root.unmount()); host.remove(); }
   });
 
@@ -306,7 +287,8 @@ describe('compact run headers', () => {
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Dry run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
     projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     const listeners = new Set<(arrival: Arrival) => void>();
-    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '', control: async () => true, canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
+    const inbox: InboxWiring = { state: { state: 'ready', items: [], pinned: [] }, notice: '',
+      canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
       onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } };
     const emissions: string[] = [];
     const session: { setOpen: (open: boolean) => void } = { setOpen: () => undefined };

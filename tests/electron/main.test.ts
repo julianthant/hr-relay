@@ -135,6 +135,15 @@ it("replays a spawn failure raised before the backend watcher attaches", async (
   expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain("The backend could not start: spawn refused");
 });
 
+it("shows the backend stop notice while the app starts", async () => {
+  const { INCOMPLETE_STOP_NOTICE } = await import("../../src/backend/app/bootstrap/stop-limit.js");
+  const { child, loadURL } = await shell();
+  child.stderr.write(`${INCOMPLETE_STOP_NOTICE}\n`);
+  await vi.waitFor(() => { expect(loadURL).toHaveBeenCalledTimes(2); });
+  expect(decodeURIComponent(loadURL.mock.calls[1][0])).toContain(INCOMPLETE_STOP_NOTICE);
+  child.emit("exit", 1, null);
+});
+
 it("says it is saving a backup while a start makes up the one the last quit missed", async () => {
   const { child, loadURL } = await shell();
   child.stderr.write("[dashboard] another line\n[dashboard] finishing the last quit-time backup.\n");
@@ -197,10 +206,39 @@ it.each([
   fetch.mockResolvedValue({ ok: true, json: async () => ({ targets }) });
   app.emit("window-all-closed");
   await vi.waitFor(() => { expect(child.send).toHaveBeenCalledOnce(); });
-  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle", { headers: { "x-relay-session": "fixture-session" } });
+  expect(fetch).toHaveBeenCalledWith(origin + "/api/v1/application-lifecycle?quit=1", { headers: { "x-relay-session": "fixture-session" } });
   if (detail === undefined) expect(question).not.toHaveBeenCalled();
   else expect(question).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ detail }));
   child.emit("exit", 1, null);
+});
+
+it.each([
+  { answer: "Keep working", response: 1, stops: 0 },
+  { answer: "Quit anyway", response: 0, stops: 1 },
+])("names the run whose Mark as failed record is damaged and follows $answer", async ({ response, stops }) => {
+  const { app, child, question, fetch, onSendHeaders } = await shell();
+  const runId = "00000000-0000-4000-8000-000000000001";
+  question.mockResolvedValue({ response });
+  child.stdout.write("dashboard BFF listening on 127.0.0.1:3938\n");
+  child.emit("message", { type: "hrauto-dashboard-ready" });
+  onSendHeaders.mock.calls[0][0]({ url: "http://127.0.0.1:3938", requestHeaders: { "X-Relay-Session": "fixture-session" } });
+  fetch.mockResolvedValue({ ok: true, json: async () => ({ unreadableWriteRunId: runId }) });
+  app.emit("window-all-closed");
+  await vi.waitFor(() => { expect(question).toHaveBeenCalledExactlyOnceWith(expect.anything(), {
+    type: "warning", message: `Could not quit: the Mark as failed record for run ${runId} is damaged.`,
+    detail: "If you quit, Relay cannot open this workspace again until the record is repaired.",
+    buttons: ["Quit anyway", "Keep working"], defaultId: 1, cancelId: 1,
+  }); });
+  await vi.waitFor(() => { expect(child.send).toHaveBeenCalledTimes(stops); });
+  expect(app.exit).not.toHaveBeenCalled();
+  child.emit("exit", 1, null);
+  expect(app.exit).not.toHaveBeenCalled();
+  await vi.waitFor(() => {
+    app.emit("window-all-closed");
+    expect(app.exit).toHaveBeenCalledExactlyOnceWith(0);
+  });
+  expect(question).toHaveBeenCalledOnce();
+  expect(child.send).toHaveBeenCalledTimes(stops);
 });
 
 it("pauses the backend group only at the force deadline and reports an unavailable browser census", async () => {

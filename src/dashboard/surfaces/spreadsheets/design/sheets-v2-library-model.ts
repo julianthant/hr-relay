@@ -69,7 +69,7 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
   return { back, resetBack };
 }
 
-const notAdded = ({ failed }: SheetToasts, reason: string) => failed("Couldn't add the spreadsheet", reason);
+const notAdded = ({ failed }: SheetToasts, reason: string) => failed("Could not add the spreadsheet", reason);
 
 async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean) {
   const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
@@ -115,7 +115,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     } catch {
       if (readImportDraft()?.id !== id) return;
       setImportDraft(undefined);
-      toasts.failed("Couldn't read that file", 'Choose an .xlsx or .csv file.');
+      toasts.failed("Could not read that file", 'Choose an .xlsx or .csv file.');
     }
   };
   const onDiscard = () => {
@@ -162,7 +162,7 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     resetBack();
     void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
       if (result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
-        failed("Couldn't save the columns", result.reason);
+        failed("Could not save the columns", result.reason);
       }
     });
   };
@@ -170,7 +170,7 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     if (!canEdit() || !openId) return;
     void copyMapping(adapter, openId, worksheet, canEdit).then(result => {
       if (result.state === 'confirmed') added('Columns copied');
-      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Couldn't copy the columns", result.message);
+      else if (adapter.draft(openId)?.phase !== 'unconfirmed') failed("Could not copy the columns", result.message);
     });
   };
   return { back, resetBack, mapping: { onMap, onCopy }, repair: (worksheet: string) => onMap(worksheet, null) };

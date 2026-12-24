@@ -17,14 +17,14 @@ const badgeVariants = cva(
     variants: {
       tone: {
         neutral:
-          "border-[color:var(--ds-recess-border)] bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg)]",
+          "border-transparent bg-[var(--ds-recess-bg)] text-[color:var(--ds-recess-fg)]",
         info: "bg-[var(--ds-info-bg)] border-[color:var(--ds-info-border)] text-[color:var(--ds-info-fg)]",
         success:
           "bg-[var(--ds-success-bg)] border-[color:var(--ds-success-border)] text-[color:var(--ds-success-fg)]",
         warning:
           "bg-[var(--ds-status-waiting-bg)] border-[color:var(--ds-status-waiting-border)] text-[color:var(--ds-status-waiting-fg)]",
         danger:
-          "bg-[var(--ds-danger-quiet)] border-[color:var(--ds-danger-border)] text-[color:var(--ds-danger)]",
+          "bg-[var(--ds-danger-quiet)] border-transparent text-[color:var(--ds-danger)]",
         attention:
           "bg-[var(--ds-status-waiting-solid-bg)] border-transparent text-[color:var(--ds-status-waiting-solid-fg)] font-semibold",
         infoOutline:

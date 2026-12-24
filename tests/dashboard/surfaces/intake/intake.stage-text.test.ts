@@ -80,7 +80,7 @@ describe("Intake renders each stage through the workspace", () => {
     const source = host.querySelector('section[aria-label="Source file"]');
     assert.ok(source !== null);
     assert.match(source.textContent ?? "", /Chosen by Relay\./u);
-    assert.ok(source.querySelector('[title="This file already became runs."]') !== null);
+    assert.ok(source.querySelector('[data-hover-label="This file already became runs."]') !== null);
   });
 
   it("mapping names the visible action, column and field of a suggestion", async () => {

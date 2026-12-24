@@ -25,7 +25,7 @@ async function mount(over: Partial<AccountPage>, credentialsReady?: boolean) {
     details: async () => ({ state: "changed", account: values }),
     ...over };
   const render = (access: "installed" | "sample" | "unavailable") => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
-    createElement(ToastProvider, { children: createElement(AccountSettings, { page, credentialsReady, ucpath: null, deleteAccount: null }) }))));
+    createElement(ToastProvider, { children: createElement(AccountSettings, { page, saveProblem: { report() {}, clear() {} }, credentialsReady, ucpath: null, deleteAccount: null }) }))));
   await render("installed");
   return render;
 }
@@ -58,6 +58,27 @@ describe("Settings > Account Security group", () => {
     assert.ok(button("Edit timekeeper initials"));
   });
 
+  it.each([
+    { fields: "saved", saved: true, line: undefined },
+    { fields: "missing", saved: false, line: "Save your UCSD username and password first." },
+  ])("shows Not set up beside Set up Duo with $fields UCSD fields", async ({ saved, line }) => {
+    await mount({ duoNotSetUp: true }, saved);
+    const row = duoRow();
+    assert.ok(row);
+    assert.equal(row.querySelector(".ds-field-description")?.textContent, line);
+    assert.equal(row.querySelector(".ds-result-row-value")?.textContent, "Not set upSet up Duo");
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(control => control.textContent), ["Set up Duo"]);
+    assert.equal(row.querySelector("button")?.disabled, !saved);
+  });
+
+  it("shows why Duo setup did not open in place of Not set up", async () => {
+    const reason = "Duo setup is still open for this profile. Finish or cancel it.";
+    await mount({ duoNotSetUp: true, onDuoSetup: async () => reason }, true);
+    await act(async () => duoRow()?.querySelector("button")?.click());
+    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, reason);
+    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, `${reason}Set up Duo`);
+  });
+
   it("holds first Duo setup in sample or unavailable access and ignores an earlier Begin", async () => {
     const pending = Promise.withResolvers<void>();
     const begin = vi.fn(async (present?: () => boolean) => {
@@ -86,7 +107,7 @@ describe("Settings > Account Security group", () => {
     await mount({});
     assert.equal(duoRow()?.textContent, "DuoSet up");
     assert.equal(button("Set up again")?.textContent, "");
-    assert.equal(button("Set up again")?.getAttribute("title"), "Set up again");
+    assert.equal(button("Set up again")?.getAttribute("data-hover-label"), "Set up again");
   });
 
   it("runs the served re-enrolment from Set up again", async () => {
@@ -148,7 +169,9 @@ describe("Settings > Account Security group", () => {
     await mount({});
     for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
       const action = document.querySelector(`button[aria-label="${label}"]`);
-      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("title"), label);
+      assert.ok(action);
+      assert.equal(action.textContent, "");
+      assert.equal(action.getAttribute("data-hover-label"), label);
     }
     assert.match(document.body.textContent ?? "", /Added /u);
     assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);

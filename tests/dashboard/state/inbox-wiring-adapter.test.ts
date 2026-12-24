@@ -11,7 +11,7 @@ import { FailureIdSchema, RunIdSchema } from "../../../src/rules/identity/ids.js
 import { NotificationCommandRequestSchema, CommandResultSchema } from "../../../src/rules/commands/commands.js";
 import { FIXTURE_DAY_WIRE } from "../../support/fixtures/dashboard/fixture-queue.js";
 import { verifyShellCommandEffect } from "../../../src/dashboard/app/commands/command-dispatch.js";
-import { ERROR, failureId, firstItem, harness, id, now, publication, row, runId, targetOf, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { ERROR, failureId, firstItem, harness, id, now, openItem, publication, row, runId, targetOf, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(unmountInboxHarness);
@@ -69,6 +69,30 @@ it("folds a failure repeated across runs into one item per workflow, person and 
     ["00000000-0000-4000-8000-0000000000b1", "Notification", 6, "3 hr ago", false]]);
   assert.deepEqual(foldRows(rows)[0].map(entry => entry.notificationId.slice(-2)), ["a2", "a4", "a3", "a1"]);
 });
+it.each([
+  { kind: "gate-opened", summary: undefined, text: "Waiting for review", first: true },
+  { kind: "write-parked", summary: undefined, text: "Save not confirmed", first: true },
+  { kind: "verified-done", summary: undefined, text: "Done", first: undefined },
+  { kind: "run-failed", summary: "UCPath sign-in failed.", text: "UCPath sign-in failed", first: true },
+  { kind: "run-failed", summary: "UCPath could not be reached.", text: "UCPath could not be reached", first: undefined },
+])("reads a stored $kind notice as $text and says whether it stands first", ({ kind, summary, text, first }) => {
+  const { state } = inboxProjection([row(kind, summary === undefined ? {} : { title: "Run failed", summary })], now);
+  assert(state.state === "ready");
+  assert.deepEqual(state.items.map(item => [item.event, item.first]), [[{ kind, text }, first]]);
+});
+it("keeps the same failure of one person in a live run and a dry run as two items", () => {
+  const live = "00000000-0000-4000-8000-000000000551", dry = "00000000-0000-4000-8000-000000000552";
+  const failed = (notificationId: string, run: string) => row("run-failed", { notificationId, title: "Run failed", summary: "UCPath could not be reached.",
+    link: { kind: "failure", runId: run, failureId } });
+  const rows = [failed("00000000-0000-4000-8000-0000000000e1", live), failed("00000000-0000-4000-8000-0000000000e2", dry)];
+  const modesOf = (second: "live" | "dry-run") => {
+    const { state } = inboxProjection(rows, now, { modes: new Map<string, "live" | "dry-run">([[live, "live"], [dry, second]]) });
+    assert(state.state === "ready");
+    return state.items.map(item => [item.mode, item.count]);
+  };
+  assert.deepEqual(modesOf("dry-run"), [["live", undefined], ["dry-run", undefined]]);
+  assert.deepEqual(modesOf("live"), [["live", 2]]);
+});
 it("keeps failures of different unavailable workflows apart even when their labels and text match", () => {
   const other = "00000000-0000-4000-8000-000000000555";
   const failed = (n: string, run: string) => row("run-failed", { notificationId: n, title: "Run failed", summary: "UCPath could not be reached.",
@@ -86,7 +110,7 @@ it("marks an item read through every unread row it stands for, across runs", asy
   await act(async () => { h.listeners[0](publication(rows[1])); await new Promise(resolve => setTimeout(resolve, 0)); });
   assert(h.value.state.state === "ready");
   assert.deepEqual(h.value.state.items.map(item => [item.id, item.count, item.read]), [[newer, 2, false]]);
-  await act(async () => { assert(await h.value.control(newer, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   assert.deepEqual(h.commands.map(command => "notificationId" in command.target ? command.target.notificationId : ""), [newer, repeating, older]);
   assert(h.value.state.state === "ready");
   assert.deepEqual(h.value.state.items.map(item => [item.id, item.read]), [[newer, true]]);
@@ -101,7 +125,7 @@ it("keeps a folded item unread while any repeat is unread, and marking it read c
   assert.equal(folded.needsYou, 1);
   const h = await harness(); h.setRows(repeats);
   await act(async () => { h.listeners[0](publication(repeats[1])); await new Promise(resolve => setTimeout(resolve, 0)); });
-  await act(async () => { assert(await h.value.control(newer, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   assert.deepEqual(h.commands.map(command => "notificationId" in command.target ? command.target.notificationId : ""), [newer, older]);
 });
 it("withholds raw subject-mismatch summaries when source evidence is unavailable", () => {
@@ -123,17 +147,18 @@ it("withholds raw subject-mismatch summaries when source evidence is unavailable
     if (state === "unavailable") assert.equal(notificationPolicy(wire), undefined);
   }
 });
-it("confirms read, unread, snooze and unsnooze only through matching shared readback", async () => {
+it("confirms a read only through matching shared readback", async () => {
   const h = await harness();
-  for (const action of ["read", "unread", "snooze", "unsnooze"] as const) { await act(async () => { assert(await h.value.control(id, action)); }); }
-  assert.deepEqual(h.commands.map(command => command.type), ["notification-read", "notification-unread", "notification-snooze", "notification-unsnooze"]);
-  for (const command of h.commands) { assert.equal(command.requestedBy, "local-operator"); assert.equal("payload" in command, false); }
+  assert.deepEqual(await openItem(h.value), ["opened"]);
+  assert.deepEqual(h.commands.map(command => [command.type, command.requestedBy, "payload" in command]), [["notification-read", "local-operator", false]]);
+  assert.equal(firstItem(h.value).read, true);
 });
-it("retains uncertain command identity without automatic or repeated control retry", async () => {
+it("retains uncertain command identity without automatic or repeated read retry", async () => {
   const h = await harness(); h.lose();
-  await act(async () => { assert.equal(await h.value.control(id, "read"), false); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   const original = h.binding.executor.retainedAttempts()[0]; assert.equal(original.outcome?.kind, "uncertain");
-  await act(async () => { assert.equal(await h.value.control(id, "read"), false); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
+  assert.equal(firstItem(h.value).read, false);
   assert.equal(h.commands.length, 1); assert.equal(h.binding.executor.retainedAttempts()[0].request.commandId, original.request.commandId);
 });
 it("marks a deleted run on its own item, opens nothing and leaves it unread", async () => {
@@ -198,7 +223,8 @@ it("refuses foreign actor and wrong revision in shared notification readback", a
 it("keeps mock mode disconnected from inbox reads, writes and publications", async () => {
   const h = await harness(false);
   assert.equal(h.requests.length, 0); assert.equal(h.listeners.length, 0);
-  assert.equal(await h.value.control(id, "read"), false); assert.equal(h.requests.length, 0);
+  assert.deepEqual(await openItem(h.value), ["ignored"]);
+  assert.equal(h.requests.length, 0);
 });
 
 it("read-all binds the complete inbox in one command without counting a stream replay gap as unread", async () => {
@@ -247,7 +273,6 @@ it("shows a first status that could not be read with the day's rows, controls of
   assert.match(h.value.notice, /could not load/);
   let opened = false;
   await act(async () => {
-    assert.equal(await h.value.control(id, "read"), false);
     await h.value.readAll();
     h.value.open(firstItem(h.value), { navigate: () => { opened = true; }, opened: () => {}, refused: () => {}, current: () => true, ignored: () => {} });
     await tick();
@@ -257,8 +282,9 @@ it("shows a first status that could not be read with the day's rows, controls of
   await h.status({ state: "available", value: { state: "ready", pending: 0 } });
 
   assert.doesNotMatch(h.value.notice, /could not load/);
-  await act(async () => { assert(await h.value.control(id, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   assert.deepEqual(h.commands.map(command => command.type), ["notification-read"]);
+  assert.equal(firstItem(h.value).read, true);
 });
 
 it("keeps the rows display-only when a status update cannot be read, then takes the retried status", async () => {
@@ -267,23 +293,26 @@ it("keeps the rows display-only when a status update cannot be read, then takes 
   await h.status({ state: "unavailable", error: ERROR });
   assert.deepEqual(h.value.state, loaded);
   assert.match(h.value.notice, /could not load/);
-  await act(async () => { assert.equal(await h.value.control(id, "read"), false); });
+  assert.deepEqual(await openItem(h.value), ["ignored"]);
   assert.equal(h.commands.length, 0);
 
   await h.status({ state: "available", value: { state: "failed", code: "NOTIFICATION_OBSERVATION_FAILED", pending: 1 } });
 
   assert.doesNotMatch(h.value.notice, /could not load/);
   assert.equal(h.value.notice, "Some notifications may be missing.");
-  await act(async () => { assert(await h.value.control(id, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
   assert.equal(h.commands.length, 1);
+  assert.equal(firstItem(h.value).read, true);
 });
 
 it("shows the rows as pending with controls off until the stream delivers the status", async () => {
   const h = await harness(true, false, false);
   assert.equal(h.value.state.state, "ready");
   assert.match(h.value.notice, /Refreshing notifications/u);
-  await act(async () => { assert.equal(await h.value.control(id, "read"), false); });
+  assert.deepEqual(await openItem(h.value), ["ignored"]);
+  assert.deepEqual(h.commands, []);
   await h.status({ state: "available", value: { state: "ready", pending: 0 } });
   assert.equal(h.value.notice, "");
-  await act(async () => { assert(await h.value.control(id, "read")); });
+  assert.deepEqual(await openItem(h.value), ["opened"]);
+  assert.equal(firstItem(h.value).read, true);
 });

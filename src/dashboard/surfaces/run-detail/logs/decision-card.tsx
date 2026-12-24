@@ -51,7 +51,7 @@ export function DecisionCard({ title, context, state, confirm = {}, answered, pr
   return <Panel variant="card" className="gap-3 p-4">
     <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
       <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", state === "failed" && "text-ui-danger")}>{title}</h4>{state === "held" && <Badge tone="warning">Held</Badge>}</div>
+        <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", state === "failed" && "text-ui-danger", state === "interrupted" && "text-ui-warning")}>{title}</h4>{state === "held" && <Badge tone="warning">Held</Badge>}</div>
         {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
       </div>
       {children}

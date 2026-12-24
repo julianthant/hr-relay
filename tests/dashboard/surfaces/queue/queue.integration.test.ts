@@ -580,7 +580,7 @@ describe("queue and run panel loading and status", () => {
     const panel = document.createElement("div");
     panel.innerHTML = renderToStaticMarkup(createElement(RunStateChips, { row: dry }));
     assert.match(panel.textContent ?? "", /Dry run/);
-    const mark = panel.querySelector("span[title^='Dry run']");
+    const mark = panel.querySelector("span[data-hover-label^='Dry run']");
     assert.ok(mark);
     assert.ok(mark.querySelector("svg") === null);
     const real = QueueSurfaceWireSchema.parse({ ...single(), dryRun: false });

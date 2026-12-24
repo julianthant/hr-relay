@@ -69,7 +69,7 @@ it.each([
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client,
       children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
-    assert.ok(host.textContent?.includes("Couldn't start Relay."));
+    assert.ok(host.textContent?.includes("Could not start Relay"));
     assert.equal(host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent, line);
     assert.ok(host.textContent?.includes("Reload"));
   } finally {
@@ -123,7 +123,7 @@ it("announces an enabled local recovery notice without a destination on Enter", 
           row.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
           row.click();
         });
-        assert.equal(status.textContent, "Couldn't open this notification");
+        assert.equal(status.textContent, "Could not open this notification");
         assert.equal(status.closest('[inert], [aria-hidden="true"]') === null, true);
         assert.equal(document.activeElement === row, true);
         assert.equal(row.closest("li")?.dataset.unread, "true");

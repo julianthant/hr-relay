@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import type { NotificationControl, NotificationItem, NotificationsState } from "./notifications-view-model.js";
+import type { NotificationItem, NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -20,11 +20,10 @@ export type NotificationRailModel = Readonly<{
   unread: number | undefined;
   openError: NotificationOpenError | undefined;
   changeOpen: (next: boolean) => void;
-  onControl: (id: string, control: NotificationControl) => Promise<boolean>;
   canAct: (id: string) => boolean;
   canClear: (id: string) => boolean;
   onReadAll: () => void;
-  onClear: (id: string) => void;
+  onClear: (...ids: readonly string[]) => void;
   onClearAll: (show: "all" | "unread") => void;
   onOpenItem: (item: NotificationItem) => void;
 }>;
@@ -71,7 +70,7 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
       refused: message => {
         if (!current()) return;
         ignored();
-        const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
+        const title = item.kind === "run" ? "Could not open this run" : "Could not open this notification";
         setFailure({ ...intent, revision: ++refusalRevision.current, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
       },
     });
@@ -104,11 +103,10 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   return {
     state: served.state, unread: unreadCount(served.state),
     ...intent,
-    onControl: (id, action) => served.control(id, action),
     canAct: id => served.canAct(id),
     canClear: id => served.canClear(id),
     onReadAll: () => { void served.readAll(); },
-    onClear: id => { void served.clear(id); },
+    onClear: (...ids) => { void served.clear(...ids); },
     onClearAll: show => { void served.clearAll(show); },
   };
 }
