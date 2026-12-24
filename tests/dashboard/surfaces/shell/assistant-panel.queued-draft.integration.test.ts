@@ -77,7 +77,7 @@ it.each(['while the send is pending', 'after the send is refused'])('keeps a que
   await panel.show([STORED_REPLY]);
   if (order === 'while the send is pending') await refuse();
   assert.equal(panel.text(), 'Check again');
-  assert.deepEqual(panel.toast.mock.calls, [[{ tone: 'warning', title: 'Message not sent', description: 'Synthetic refusal' }]]);
+  assert.deepEqual(panel.toast.mock.calls, [[{ tone: 'warning', title: 'Synthetic refusal' }]]);
 });
 
 it('clears a setup command when its local reply arrives beside a served queue', async () => {

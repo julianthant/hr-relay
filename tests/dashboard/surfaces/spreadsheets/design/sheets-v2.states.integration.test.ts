@@ -555,6 +555,7 @@ it('shows a failure notice with one Retry button when the list cannot be read', 
 });
 
 it('titles a failed sync as a sync', async () => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code: 'WORKBOOK_STORAGE_FAILED', message: 'No' }));
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));

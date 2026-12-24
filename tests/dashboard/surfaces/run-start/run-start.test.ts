@@ -286,13 +286,14 @@ describe("browser presentation is an immutable Run Options choice", () => {
   });
 });
 
-describe("a terminal refusal closes and invalidates the plan", () => {
+describe("a terminal refusal keeps the dialog and invalidates the plan", () => {
   afterEach(cleanup);
-  it("closes with the typed draft intact and no terminal panel", async () => {
+  it("stays open with the typed draft intact and no terminal panel", async () => {
     const dialog = await reachResult();
-    assert.equal(closed.at(-1), false);
-    assert.equal(dialog.stage(), "Input");
+    assert.deepEqual(closed, []);
     assert.equal(planIsDrawn(), false);
+    await dialog.press("Back");
+    assert.equal(dialog.stage(), "Input");
     assert.equal(dialog.typedInput().value, TYPED);
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(dialog.text().includes("The start plan moved under this form"), false);

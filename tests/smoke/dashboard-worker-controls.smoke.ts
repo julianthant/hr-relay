@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { DashboardDayWireSchema, WorkerCardWireSchema } from "../../src/models/dashboard/projection.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
-import { ERROR_CATALOG } from "../../src/models/failures/error-catalog.js";
 import { workerPoolMember, WorkerSlotRecordSchema } from "../../src/models/run/worker-slot.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";

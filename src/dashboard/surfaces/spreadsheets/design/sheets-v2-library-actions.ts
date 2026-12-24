@@ -23,6 +23,24 @@ function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: 
   return false;
 }
 
+type DialogDeps = Readonly<{ adapter: Adapter; toasts: SheetToasts; canChange: () => boolean; setOpenId: SheetNavigation['setOpenId'];
+  submit: (id: string, edit: Edit, after?: { done?: string; name?: string; after?: () => void }) => Promise<string | undefined> }>;
+
+function dialogActions({ id, name: shown }: Sheet, { adapter, toasts, canChange, setOpenId, submit }: DialogDeps) {
+  return {
+    rename: (name: string) => submit(id, { kind: 'rename', name }),
+    clone: async (name: string) => {
+      if (!canChange()) return changesUnavailable.message;
+      const result = await adapter.cloneLibrary(id, { name });
+      if (result.state !== 'confirmed') return result.message;
+      toasts.added(`Cloned ${shown}`, { name: shown });
+      return undefined;
+    },
+    link: (url: string) => submit(id, { kind: 'link', url }, { done: `Linked ${shown}`, name: shown }),
+    remove: () => submit(id, { kind: 'remove' }, { after: () => setOpenId(current => current === id ? null : current) }),
+  };
+}
+
 type LibraryNavigation = SheetNavigation & { pending: readonly string[] };
 
 export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: LibraryNavigation, sheetToasts: SheetToasts) {
@@ -62,19 +80,8 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     else setDialog({ kind: action, id });
   };
   const target = sheets.find(sheet => sheet.id === dialog?.id);
-  const dialogActions = (target: Sheet) => ({
-    rename: (name: string) => submit(target.id, { kind: 'rename', name }),
-    clone: async (name: string) => {
-      if (!canChange()) return changesUnavailable.message;
-      const result = await adapter.cloneLibrary(target.id, { name });
-      if (result.state !== 'confirmed') return result.message;
-      toasts.added(`Cloned ${target.name}`, { name: target.name });
-      return undefined;
-    },
-    link: (url: string) => submit(target.id, { kind: 'link', url }, { done: `Linked ${target.name}`, name: target.name }),
-    remove: () => submit(target.id, { kind: 'remove' }, { after: () => setOpenId(current => current === target.id ? null : current) }),
-  });
   const unconfirmed = sheets.filter(sheet => unclearIds.has(sheet.id) && pending.includes(sheet.id));
   return { menu, unconfirmed, recheck: (id: string) => void recheck(id), tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
-    dialog: !readOnly && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(current => current === dialog ? undefined : current) } };
+    dialog: !readOnly && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target, { adapter, toasts, canChange, setOpenId, submit }),
+      onClose: () => setDialog(current => current === dialog ? undefined : current) } };
 }

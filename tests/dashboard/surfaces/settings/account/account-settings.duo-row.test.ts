@@ -117,11 +117,11 @@ describe("Settings > Account Security group", () => {
     assert.deepEqual(calls, ["setup"]);
   });
 
-  it("shows a refusal as a failure with the backend's text and leaves the row as it was", async () => {
+  it("shows a refusal as a failure with the backend's reason and leaves the row as it was", async () => {
     await mount({ onDuoSetup: async () => "Duo setup is still open for this profile. Finish or cancel it." });
     await act(async () => { button("Set up again")?.click(); });
-    assert.match(text(), /Could not open Duo setup/u);
     assert.match(text(), /Duo setup is still open for this profile/u);
+    assert.doesNotMatch(text(), /Finish or cancel it/u);
     assert.ok(button("Set up again"));
   });
 

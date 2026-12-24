@@ -103,7 +103,13 @@ function clearMappingReload(
   setOffer(undefined);
 }
 
-export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, { added, failed }: SheetToasts) {
+function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { added, failed }: SheetToasts, key: string) {
+  if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key });
+  else if (result.state === 'confirmed') added('Column save confirmed', { key });
+  else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
+}
+
+export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {
   const [unprovenId, setUnprovenId] = useState<string>();
   if (unprovenId !== undefined && unprovenId !== openId) setUnprovenId(undefined);
   const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
@@ -123,13 +129,9 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
     setOffer(undefined);
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
+      if (result.state === 'reloaded') setUnprovenId(openId);
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
-      else if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key: receipt });
-      else if (result.state === 'confirmed') added('Column save confirmed', { key: receipt });
-      else if (result.state === 'reloaded') {
-        setUnprovenId(openId);
-        added(`Opened library version ${result.version}`, { key: receipt });
-      }
+      else reportReload(result, toasts, receipt);
     });
   };
   const discard = active && {
@@ -150,7 +152,7 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         setOffer(undefined);
         if (!discarded) return;
         setUnprovenId(openId ?? undefined);
-        added('Opened saved columns', { key: receipt });
+        toasts.added('Opened saved columns', { key: receipt });
       });
     },
   };

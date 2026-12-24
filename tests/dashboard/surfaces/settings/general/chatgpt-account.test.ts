@@ -315,7 +315,7 @@ describe("Assistant connection row", () => {
     assert.doesNotMatch(mounted.textContent ?? "", /restart/u);
     await pick(choice);
     assert.deepEqual(sent, [choice]);
-    assert.match(document.body.textContent ?? "", /Saved Connection/u);
+    assert.match(document.body.textContent ?? "", ends ? /Connection saved until Relay restarts/u : /Saved Connection/u);
     assert.equal(document.body.textContent?.includes("until Relay restarts"), ends);
   });
 

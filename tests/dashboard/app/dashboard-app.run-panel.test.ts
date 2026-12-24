@@ -190,7 +190,7 @@ function assertGateAnswer(envelope: DashboardCommandRequest, run: QueueRun, oneC
 }
 
 function assertSampleRefusalToast(host: HTMLElement, bell: Element | null, previousCount: string | null | undefined): void {
-  const message = 'Sample run: nothing runs.';
+  const message = 'Sample run: nothing runs';
   assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
   assert.ok(!host.querySelector('.dashboard-log-column')?.textContent?.includes(message), 'Logs does not retain the sample refusal');
   assert.ok(bell);

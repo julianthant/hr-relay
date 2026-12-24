@@ -42,7 +42,8 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     attempt.current = undefined;
     setAskingId(undefined);
   }, []);
-  useLayoutEffect(() => resetBack, [adapter, openId, resetBack]);
+  if (askingId !== undefined && askingId !== openId) setAskingId(undefined);
+  useLayoutEffect(() => () => { attempt.current = undefined; }, [adapter, openId]);
   const leave = (discard: boolean) => {
     const id = openId;
     if (!id) return;
@@ -59,7 +60,7 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     });
   };
   return { back: () => leave(false), resetBack,
-    discardOnBack: { open: askingId !== undefined && askingId === openId, close: () => setAskingId(undefined), confirm: () => leave(true) } };
+    discardOnBack: { open: askingId !== undefined, close: () => setAskingId(undefined), confirm: () => leave(true) } };
 }
 
 const notAdded = ({ failed }: SheetToasts, reason: string) => failed(toastSentence(reason, "Could not add the spreadsheet"));

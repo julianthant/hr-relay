@@ -216,8 +216,10 @@ const deleteKeys = async () => {
 };
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
-  wiring.pending = ['keys'];
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+  wiring.adapter.changeLibrary = vi.fn(async () => {
+    wiring.pending = ['keys'];
+    return { state: 'uncertain', message: 'Library change not confirmed.' };
+  });
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();
   await deleteKeys();
@@ -265,8 +267,8 @@ it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while 
   catalogState(state);
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Could not save the change/u);
-  assert.match(document.body.textContent ?? '', UNAVAILABLE);
+  assert.match(document.body.textContent ?? '', /Changes are unavailable/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
   await click(byText('[role="menuitem"]', 'SharePoint linkSync manually'));
@@ -317,7 +319,7 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
   await type(document.body.querySelector('input[aria-label="Find or create a tag"]'), 'HR');
   await click(byText('[role="menuitem"]', 'Create “HR”'));
   assert.match(document.body.textContent ?? '', /Could not save the tags/u);
-  assert.match(document.body.textContent ?? '', UNAVAILABLE);
+  assert.doesNotMatch(document.body.textContent ?? '', UNAVAILABLE);
   assert.doesNotMatch(host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '', /HR/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
 });

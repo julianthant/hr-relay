@@ -397,7 +397,7 @@ it("offers workbook export when a result filter hides a populated date", async (
     await act(async () => items[2]?.click());
     assert.equal(exportDailyRecords.mock.lastCall?.[0].scope, 'workbook');
     assert.equal(exportDailyRecords.mock.lastCall?.[0].selection.selectionDigest, RECORD_DIGEST);
-    assert.match(host.textContent ?? '', /No retained daily records match this selection./u);
+    assert.match(host.textContent ?? '', /Could not download records/u);
   } finally {
     await act(async () => root.unmount());
     host.remove();

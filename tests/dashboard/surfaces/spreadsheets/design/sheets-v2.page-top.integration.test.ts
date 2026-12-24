@@ -269,6 +269,6 @@ it('keeps an unconfirmed library change on the page until a read settles it', as
   assert.ok(row(), 'a failed read keeps the row');
   status.mockImplementation(async () => ({ state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }));
   await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
-  await vi.waitFor(() => assert.equal(row(), undefined));
+  await vi.waitFor(() => assert.equal(row() === undefined, true));
   assert.deepEqual(toasts(), ['The change was not saved']);
 });

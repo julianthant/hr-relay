@@ -157,6 +157,10 @@ function setupOpener(onSetup: AccountPage["onDuoSetup"], toast: ReturnType<typeo
   };
 }
 
+function UnclearDuoChange({ shown }: { shown: boolean }) {
+  return shown ? <FailureNotice form="row" sentence="Duo change not confirmed; leave this profile as is" /> : null;
+}
+
 function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
   const { list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
@@ -181,7 +185,7 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
   const openSetup = setupOpener(onSetup, toast, present);
   const failedRead = state?.state === "failed";
   return <>
-    {unclear && <FailureNotice form="row" sentence="Duo change not confirmed; leave this profile as is" />}
+    <UnclearDuoChange shown={unclear} />
     <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
       failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}

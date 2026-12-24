@@ -120,7 +120,8 @@ it('shows a toast when the command is refused', async () => {
   wiring.changeLibrary = vi.fn(async () => ({ state: 'refused', message: 'The library changed.' }));
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Could not save the change/u);
+  assert.match(document.body.textContent ?? '', /The library changed/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
 });
 
 const row = () => host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '';
