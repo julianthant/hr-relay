@@ -150,12 +150,12 @@ test("keeps the custom dates on their own line between the filters and the table
   await fields.getByRole("spinbutton").nth(3).click();
   await page.keyboard.type("12012026");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order" })).toBeVisible();
   await expect(fields.getByRole("spinbutton").nth(4)).toHaveText("01");
   await fields.getByRole("spinbutton").nth(0).click();
   await page.keyboard.type("12012026");
   await page.keyboard.press("Enter");
-  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order." })).toHaveCount(0);
+  await expect(page.getByRole("status").filter({ hasText: "Select up to 31 consecutive days in order" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
 });
 

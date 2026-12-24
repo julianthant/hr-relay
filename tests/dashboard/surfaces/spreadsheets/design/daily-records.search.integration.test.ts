@@ -1,10 +1,42 @@
 // @vitest-environment jsdom
+import readXlsxFile from "read-excel-file/node";
+import { act } from "react";
 import { expect, it, vi } from "vitest";
+import { chooseRecordDates } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 
 const text = (host: HTMLElement) => host.textContent ?? "";
 const names = (host: HTMLElement) => [...host.querySelectorAll("tbody th")].map(cell => cell.textContent);
+const TYPED = "maria JOSE";
+const FOUND = "O'Example, José María";
+const FOUND_DAYS = {
+  day: ["2026-08-03"],
+  range: ["2026-08-03", "2026-08-01"],
+  workbook: ["2026-08-03", "2026-08-01", "2026-07-10"],
+};
 const all = `${RECORDS_ON_FILE} records · ${RECORDS_ON_FILE} people`;
+
+const pressButton = (host: HTMLElement, label: string) => act(async () => {
+  [...host.querySelectorAll("button")].find(button => button.textContent?.trim() === label)?.click();
+});
+
+async function chooseFiling(host: HTMLElement) {
+  await act(async () => host.querySelector<HTMLElement>('[aria-label="All workflows Workflow"]')?.click());
+  await act(async () => document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Made-up filing"]')?.click());
+}
+
+async function chooseExport(host: HTMLElement, item: number) {
+  await vi.waitFor(() => expect(host.querySelector("button.ds-menu-trigger[disabled]")).toBeNull());
+  await pressButton(host, "Export");
+  await act(async () => document.querySelectorAll<HTMLElement>('[role="menu"] [role="menuitem"]')[item]?.click());
+}
+
+async function exportedRows(file: Blob, format: "xlsx" | "csv") {
+  const bytes = Buffer.from(await file.arrayBuffer());
+  if (format === "xlsx") return (await readXlsxFile(bytes)).flatMap(({ data }) => data.slice(1).map(row => [row[0], row[1], row[4]]));
+  const lines = bytes.toString("utf8").trimEnd().split("\r\n").slice(1);
+  return lines.map(line => /^([^,]+),([^,]+),[^,]+,\d+,"([^"]+)",/u.exec(line)?.slice(1));
+}
 
 it("lists the records of all workflows newest first, in the order the server sends them", () =>
   withSearchableRecords(async ({ host }) => {
@@ -71,4 +103,76 @@ it("says No records found, clears with Escape and brings the search back from me
     await open();
     expect(host.querySelector<HTMLInputElement>('input[aria-label="Search records"]')?.value).toBe("maria");
     await vi.waitFor(() => expect(names(host)).toEqual(["O'Example, José María"]));
+  }));
+
+it.each(Object.entries(FOUND_DAYS))("exports only the found records of the %s as Excel and CSV", (scope, days) =>
+  withSearchableRecords(async ({ host, exchanges, type, view, downloads }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    if (scope === "range") await chooseRecordDates(host, "Last 7 days");
+    await chooseFiling(host);
+    await type(TYPED);
+    await vi.waitFor(() => expect(names(host)).toEqual((scope === "range" ? FOUND_DAYS.range : FOUND_DAYS.day).map(() => FOUND)));
+    for (const [index, format] of (["xlsx", "csv"] as const).entries()) {
+      await chooseExport(host, index + (scope === "workbook" ? 2 : 0));
+      await vi.waitFor(() => expect(downloads).toHaveLength(index + 1));
+      expect(await exportedRows(downloads[index], format)).toEqual(days.map(day => [day, "Made-up filing", FOUND]));
+      const { url, method, body } = exchanges.at(-1) ?? {};
+      expect([method, url]).toEqual(["POST", "http://localhost/api/v1/records/daily/export"]);
+      expect(JSON.parse(body ?? "{}")).toMatchObject({ scope, format, selection: { search: TYPED, workflow: "made-up-filing" } });
+    }
+    for (const { url } of exchanges) expect(url).not.toMatch(/maria|search=/iu);
+    expect(JSON.stringify(view())).not.toMatch(/maria|search/iu);
+  }));
+
+it("names the typed text in no message, notification or log line when an export is refused", () =>
+  withSearchableRecords(async ({ host, type, arrive, downloads }) => {
+    const lines = (["log", "info", "warn", "error", "debug"] as const).map(level => vi.spyOn(console, level));
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await type(TYPED);
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+    arrive();
+    await chooseExport(host, 0);
+    await vi.waitFor(() => expect(text(host)).toContain("Records changed"));
+    expect(downloads).toHaveLength(0);
+    expect(document.body.textContent).not.toContain(TYPED);
+    for (const line of lines) {
+      expect(line.mock.calls.flat().map(String).join("\n")).not.toContain(TYPED);
+      line.mockRestore();
+    }
+    await pressButton(host, "Refresh");
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+    await chooseExport(host, 0);
+    await vi.waitFor(() => expect(downloads).toHaveLength(1));
+  }));
+
+it("starts every new search at page 1, also when the same words return", () =>
+  withSearchableRecords(async ({ host, exchanges, type }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await type("person");
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 102"));
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(text(host)).toContain("101–102 of 102"));
+    await type("person 7");
+    await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+    await type("person");
+    await vi.waitFor(() => expect(text(host)).toContain("1–100 of 102"));
+    const last: unknown = JSON.parse(exchanges.at(-1)?.body ?? "{}");
+    expect(last).toMatchObject({ search: "person" });
+    expect(last).not.toHaveProperty("offset");
+    expect(last).not.toHaveProperty("selectionDigest");
+  }));
+
+it("shows page 1 when a search is cleared after page 2 and a record arrived meanwhile", () =>
+  withSearchableRecords(async ({ host, type, arrive }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await pressButton(host, "Next");
+    await vi.waitFor(() => expect(text(host)).toContain(`101–${RECORDS_ON_FILE} of ${RECORDS_ON_FILE}`));
+    await type("maria");
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+    arrive();
+    await type("");
+    await vi.waitFor(() => expect(text(host)).toContain(`1–100 of ${RECORDS_ON_FILE + 1}`));
+    expect(names(host)[0]).toBe("Example, Person 950");
+    expect(text(host)).not.toContain("Records changed");
   }));

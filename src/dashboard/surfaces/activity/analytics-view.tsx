@@ -16,7 +16,7 @@ import {
 
 const PRESET_DAYS = [7, 30, 90] as const;
 const presetRanges = (today: string) => PRESET_DAYS.map(days => ({ label: `Last ${days} days`, from: shiftDate(today, 1 - days), to: today }));
-const periodProblem = (dates: ActivityDateRange, today: string) => customDatesProblem(dates, today) ?? (dates.from > dates.to ? "Start is after End." : undefined);
+const periodProblem = (dates: ActivityDateRange, today: string) => customDatesProblem(dates, today) ?? (dates.from > dates.to ? "Start is after End" : undefined);
 const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; status: DsStatus; color: string }[] = [
   { key: "done", label: "Done", status: "verifiedDone", color: "var(--ds-status-verified-done-mark)" },
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },

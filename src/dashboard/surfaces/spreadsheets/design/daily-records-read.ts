@@ -41,11 +41,11 @@ function saveDownload(result: SelectionDownload) {
   }
 }
 
-async function downloadRecords(owner: RecordsOwner, value: DailyRecordsWire, choice: ExportChoice, signal: AbortSignal) {
-  const { month, selectionDigest, selection } = value;
+async function downloadRecords(owner: RecordsOwner, shown: { value: DailyRecordsWire; search: DailyRecordsQuery["search"] }, choice: ExportChoice, signal: AbortSignal) {
+  const { value: { month, selectionDigest, selection }, search } = shown;
   if (!selection.workflow) return;
   const result = await owner.client.exportDailyRecords({
-    ...choice, selection: { ...selection, workflow: selection.workflow, month, selectionDigest },
+    ...choice, selection: { ...selection, workflow: selection.workflow, month, search, selectionDigest },
   }, signal);
   if (!signal.aborted) saveDownload(result);
 }
@@ -96,7 +96,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
       if (!request.signal.aborted && notify) publish({ ...snapshot, exporting: false, exportFailure: failure });
     };
     publish({ ...snapshot, exporting: true, exportFailure: undefined });
-    void downloadRecords(owner, value, choice, request.signal)
+    void downloadRecords(owner, { value, search: query?.search }, choice, request.signal)
       .then(() => settle(), (error: unknown) => settle(recordsFailure(error)));
   };
   return {
@@ -115,7 +115,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
 }
 
 export function failureText({ kind }: Exclude<RecordsFailure, { kind: "unreadable" }>, exporting: boolean): { sentence: string; action?: string } {
-  if (kind === "future") return { sentence: "Choose dates through today (Pacific)." };
+  if (kind === "future") return { sentence: "Choose dates through today (Pacific)" };
   if (kind === "empty") return { sentence: DAILY_RECORDS_EXPORT_EMPTY };
   if (kind === "stale") return { sentence: "Records changed", action: "Refresh" };
   return exporting ? { sentence: "Could not download records" } : { sentence: "Could not load records", action: "Retry" };

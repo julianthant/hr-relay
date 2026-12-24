@@ -873,8 +873,8 @@ Records is a read-only page of its own in Settings, under Spreadsheets. `app/das
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
 31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
 keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
-holds the custom Start and End fields at the left and the counts, or a failed export, at the right, so neither moves
-the table. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
+holds the custom Start and End fields at the left and the counts at the right, so neither moves
+the table. Refresh for changed records and Open Logs for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
@@ -882,20 +882,21 @@ a row for its evidence, copy the run ID or open Logs at the served run partition
 The URL retains the page, workflow, month, dates and result for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
-"Choose dates through today (Pacific)." without Retry. Today reads the later of the
+"Choose dates through today (Pacific)" without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
 that the server is on another day, Records selects that day once and reads it, and prefers the
 server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
 that names no day falls back to the last known server day, otherwise the day before the refused one.
 Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
-old rows until the answer and starts empty when Records opens from Settings or Search. A pending download disables paging.
+old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
+search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, and offers Open Logs in place of Retry.
+when available, and offers Open Logs in place of Retry. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
-Workbook exports include all retained dates for the selected workflow and result, even from an
+Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. OCR Records remains in run review.
 

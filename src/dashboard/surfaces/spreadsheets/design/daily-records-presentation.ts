@@ -40,8 +40,8 @@ function datesLine({ day, ...finished }: FinishedDates, { query, snapshot }: Dai
   if (finished.from === query.from && finished.to === query.to) return undefined;
   const problem = recordDatesProblem(finished, day);
   const shown = snapshot.failure ? undefined : snapshot.value?.selection;
-  if (problem && shown) return `${problem} Showing ${datesLabel(shown.from, shown.to)}.`;
-  return snapshot.failure?.kind === "future" && problem?.endsWith("is after today.") ? undefined : problem;
+  if (problem && shown) return `${problem}. Showing ${datesLabel(shown.from, shown.to)}.`;
+  return snapshot.failure?.kind === "future" && problem?.endsWith("is after today") ? undefined : problem;
 }
 export function useRecordDates(model: DailyRecordsViewModel) {
   const { query: { from, to }, today, metadata, change, showToday } = model;

@@ -279,6 +279,12 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
   const downloads = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   const clock = createServedClock('2026-12-22T07:30:00Z');
   const button = (label: string) => [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
+  const served = { ...client, dailyRecords, exportDailyRecords };
+  const openPage = () => act(async () => root.render(createElement(DashboardClientProvider, { client: served,
+    children: createElement(ServedClockContext.Provider, { value: clock },
+      createElement(DashboardAccessContext.Provider, { value: "installed" },
+        createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun })))),
+  })));
   async function verifyPageState() {
     if (state === "paged") {
       assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 1);
@@ -316,6 +322,13 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       assert.ok(button('Retry') === undefined);
       assert.ok(button('Refresh') === undefined);
       assert.equal(dailyRecords.mock.calls.length, reads);
+      dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
+      await act(async () => root.render(null));
+      await openPage();
+      assert.equal(dailyRecords.mock.calls.length, reads + 1);
+      await vi.waitFor(() => assert.match(host.textContent ?? '', /101 records · 2 people/u));
+      assert.ok(host.querySelector('[role="alert"]') === null);
+      assert.equal(host.querySelectorAll('tbody button[aria-expanded]').length, 100);
     }
   }
 
@@ -333,12 +346,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
 
   setupRecordsDom();
   try {
-    const served = { ...client, dailyRecords, exportDailyRecords };
-    await act(async () => root.render(createElement(DashboardClientProvider, { client: served,
-      children: createElement(ServedClockContext.Provider, { value: clock },
-        createElement(DashboardAccessContext.Provider, { value: "installed" },
-          createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun })))),
-    })));
+    await openPage();
     assert.equal(dailyRecords.mock.calls[0]?.[0].from, "2026-12-21");
     const paging = state === "paged" || state === "stale-page";
     const chooseWorkflow = ["unreadable", "no-match"].includes(state) || state.includes("export") || paging;
@@ -352,6 +360,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       else await act(async () => (await exportItems(host))[0]?.click());
     }
     await vi.waitFor(() => assert.match(host.textContent ?? '', message));
+    const counted = ["paged", "export-error"].includes(state);
+    assert.equal(/101 records · 2 people/u.test(host.querySelector('[data-records-line]')?.textContent ?? ''), counted);
     assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', /Synthetic person|001234/u);
     assert.equal(downloads.mock.calls.length, 0);
     assert.equal(host.querySelector('[aria-label="Loading records"]') === null, state !== "loading");
@@ -375,7 +385,7 @@ it("offers workbook export when a result filter hides a populated date", async (
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, query.outcome ? "no-match" : "records"));
   const exportDailyRecords = vi.fn(async (_request: DailyRecordsExportRequest) => {
     throw new DashboardClientError({
-      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection.",
+      kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: "No retained daily records match this selection",
     });
   });
   setupRecordsDom();
@@ -397,7 +407,7 @@ it("offers workbook export when a result filter hides a populated date", async (
     await act(async () => items[2]?.click());
     assert.equal(exportDailyRecords.mock.lastCall?.[0].scope, 'workbook');
     assert.equal(exportDailyRecords.mock.lastCall?.[0].selection.selectionDigest, RECORD_DIGEST);
-    assert.match(host.textContent ?? '', /No retained daily records match this selection./u);
+    assert.match(host.textContent ?? '', /No retained daily records match this selection/u);
   } finally {
     await act(async () => root.unmount());
     host.remove();

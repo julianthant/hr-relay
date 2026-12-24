@@ -191,7 +191,7 @@ const RECORDS = {
   light: recordsScene("light", '[aria-label="Daily record worksheet"]'),
   empty: recordsScene("empty", 'text="No records yet"'),
   "no-match": recordsScene("no-match", 'text="No records match these filters"', then(chooseWorkbook, chooseFailed)),
-  "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)."', async page => {
+  "future-date": recordsScene("future-date", 'text="Choose dates through today (Pacific)"', async page => {
     await page.getByRole("button", { name: / Dates$/u }).click();
     await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
     await page.getByRole("button", { name: /^Choose end date/u }).click();

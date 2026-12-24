@@ -29,7 +29,7 @@ export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
   "upload-verify": "Uploaded and verified",
 } satisfies Record<z.infer<typeof WriteCompletionKindSchema>, string>);
 
-export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection.";
+export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection";
 export const DAILY_RECORDS_FUTURE = "Daily records are available through today.";
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
@@ -38,7 +38,7 @@ const DailyRecordsSearchSchema = z.string().trim().min(1).max(DAILY_RECORDS_SEAR
 const DailyRecordJobSchema = z.strictObject({ kind: z.enum(["position-number", "employment-record-number"]), number: z.string().regex(/^\d{1,16}$/u) });
 const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
-const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order.";
+const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order";
 const orderedDailyRecordsRange = ({ from, to }: { from: string; to: string }) =>
   from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000;
 

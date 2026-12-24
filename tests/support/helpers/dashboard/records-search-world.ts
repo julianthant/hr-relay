@@ -21,8 +21,9 @@ import { summaryFixture } from "../backend/served-database-surfaces-fixtures.js"
 import { stubRecordsDom } from "./records-server-day.js";
 
 type Exchange = { url: string; method: string; body: string | undefined };
+type StoredRecord = { number: number; at: string; worker: string; workerName: string; workflow?: (typeof WORKFLOWS)[number] };
 type SearchWorld = {
-  host: HTMLElement; exchanges: Exchange[]; view: () => ViewRoute;
+  host: HTMLElement; downloads: Blob[]; arrive: () => void; exchanges: Exchange[]; view: () => ViewRoute;
   type: (text: string) => Promise<void>; press: (key: string) => Promise<void>; leave: () => Promise<void>; open: () => Promise<void>;
   hold: () => () => Promise<void>;
 };
@@ -31,17 +32,31 @@ const LABELS = { "made-up-filing": "Made-up filing", "made-up-transfer": "Made-u
 const WORKFLOWS = Object.keys(LABELS).map(workflow => WorkflowIdSchema.parse(workflow));
 const stored = z.strictObject({ worker: z.string(), workerName: z.string() });
 export const RECORDS_ON_FILE = 103;
+const madeUpId = (index: number) => String(10_000_001 + index);
+const JOSE = { worker: madeUpId(0), workerName: "O'Example, José María" };
+const OTHER = { worker: madeUpId(1), workerName: "Example, Person 1" };
+const EARLIER_RECORDS: readonly StoredRecord[] = [
+  { number: 5900, at: "2026-07-10T18:00:00.000Z", ...JOSE },
+  { number: 5901, at: "2026-07-10T18:00:01.000Z", ...OTHER },
+  { number: 5902, at: "2026-08-01T18:00:00.000Z", ...JOSE },
+  { number: 5903, at: "2026-08-01T18:00:01.000Z", ...OTHER },
+];
+
+function storeRecord({ db, run }: Awaited<ReturnType<typeof summaryFixture>>, { number, at, workflow = WORKFLOWS[0], ...value }: StoredRecord) {
+  const runId = id(number);
+  db.authority.runs.enqueue(RunRecordSchema.parse({ ...run,
+    envelope: { ...run.envelope, workflow, runId, itemId: runId, enqueuedAt: at, traceId: `pl-110000-${number}` },
+    input: { ...run.input, raw: value, parsed: { ...run.input.parsed, value } },
+    lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
+}
 
 async function storedPeople() {
   const fixture = await summaryFixture();
+  for (const record of EARLIER_RECORDS) storeRecord(fixture, record);
   for (let index = 0; index < RECORDS_ON_FILE; index += 1) {
     const at = new Date(Date.parse("2026-08-03T18:00:00.000Z") + index * 1_000).toISOString();
-    const runId = id(5000 + index);
-    const value = { worker: String(10_000_001 + index), workerName: index === 0 ? "O'Example, José María" : `Example, Person ${index}` };
-    fixture.db.authority.runs.enqueue(RunRecordSchema.parse({ ...fixture.run,
-      envelope: { ...fixture.run.envelope, workflow: WORKFLOWS[index % WORKFLOWS.length], runId, itemId: runId, enqueuedAt: at, traceId: `pl-110000-${5000 + index}` },
-      input: { ...fixture.run.input, raw: value, parsed: { ...fixture.run.input.parsed, value } },
-      lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
+    const person = index === 0 ? JOSE : { worker: madeUpId(index), workerName: `Example, Person ${index}` };
+    storeRecord(fixture, { number: 5000 + index, at, workflow: WORKFLOWS[index % WORKFLOWS.length], ...person });
   }
   return fixture;
 }
@@ -100,6 +115,16 @@ function searchControls(host: HTMLElement) {
   };
 }
 
+function catchDownloads() {
+  const downloads: Blob[] = [];
+  vi.stubGlobal("URL", Object.assign(class extends URL {}, {
+    createObjectURL: (file: Blob) => `blob:download-${downloads.push(file)}`,
+    revokeObjectURL: () => undefined,
+  }));
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+  return { downloads, restore: () => click.mockRestore() };
+}
+
 export async function withSearchableRecords(run: (world: SearchWorld) => Promise<void>) {
   const fixture = await storedPeople();
   const { exchanges, fetchImpl, hold } = heldTransport(recordsApp(fixture));
@@ -115,13 +140,16 @@ export async function withSearchableRecords(run: (world: SearchWorld) => Promise
         draw(true);
       } } }, createElement(ToastProvider, null, createElement(TooltipProvider, null, shown ? createElement(DailyRecords) : null))))) }));
   stubRecordsDom();
+  const { downloads, restore } = catchDownloads();
+  const arrive = () => storeRecord(fixture, { number: 5950, at: "2026-08-03T19:00:00.000Z", worker: madeUpId(949), workerName: "Example, Person 950" });
   try {
     await act(async () => draw(true));
-    await run({ host, exchanges, hold, view: () => view, ...searchControls(host),
+    await run({ host, downloads, arrive, exchanges, hold, view: () => view, ...searchControls(host),
       leave: () => act(async () => draw(false)), open: () => act(async () => draw(true)) });
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    restore();
     vi.unstubAllGlobals();
     await fixture.dispose();
   }

@@ -170,8 +170,7 @@ function RecordsFrame({ selection, children }: { selection: RecordsSelection; ch
 }
 
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
-  const { selection, workflows } = value;
-  const { rows } = value;
+  const { selection, workflows, rows } = value;
   if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
   const names = evidenceNames(rows);
@@ -217,10 +216,11 @@ function RecordsFailure({ failure, ...props }: FailureProps & { failure: Records
 function RecordsStatus({ model, failureProps }: { model: DailyRecordsViewModel; failureProps: FailureProps }) {
   const { snapshot, query, valid, searching } = model;
   const { value, exportFailure, failure, loading } = snapshot;
-  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order." : "Choose both dates."} />;
-  if (exportFailure) return <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
+  if (!valid) return <FailureNotice sentence={query.from && query.to ? "Select up to 31 consecutive days in order" : "Choose both dates"} />;
+  const exportProblem = exportFailure && <RecordsFailure failure={exportFailure} {...failureProps} exporting />;
+  if (exportFailure?.kind === "stale" || exportFailure?.kind === "unreadable") return exportProblem;
   if (failure) return null;
-  if (value) return value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />;
+  if (value) return <>{value.rows.length > 0 && <RecordsSummary value={value} previous={isStale(snapshot) && !searching} />}{exportProblem}</>;
   return loading && <LoadingRegion label="Loading record count"><SkeletonText className="w-40 text-body" /></LoadingRegion>;
 }
 
