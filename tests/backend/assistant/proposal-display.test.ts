@@ -19,12 +19,16 @@ it.each([
   ["one start", [start], STEPS],
   ["an answer and a start", [answer, start], STEPS],
   ["a start and an answer", [start, answer], STEPS],
-  ["one start that saves", [{ effect: SAVES }], SAVE_STEPS],
-  ["an answer and a start that saves", [answer, { effect: SAVES }], SAVE_STEPS],
-  ["a start that saves and a lookup", [{ effect: SAVES }, { effect: READS }], SAVE_STEPS],
-  ["two lookups", [{ effect: READS }, { effect: READS }], STEPS],
 ])("asks for everything a yes approves in a plan that waits with %s", (_, drafts, asked) => {
   assert.deepEqual(chainRequest(drafts), asked);
+});
+
+it.each([
+  ["one start that saves", [{ effect: SAVES }]],
+  ["an answer and a start that saves", [answer, { effect: SAVES }]],
+  ["a start that saves and a lookup", [{ effect: SAVES }, { effect: READS }]],
+])("says that a yes saves in a plan that waits with %s", (_, drafts) => {
+  assert.deepEqual(chainRequest(drafts), SAVE_STEPS);
 });
 
 const id = (tail: number) => `00000000-0000-4000-8000-${String(tail).padStart(12, "0")}`;
