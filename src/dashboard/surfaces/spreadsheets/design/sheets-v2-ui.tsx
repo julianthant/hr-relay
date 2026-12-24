@@ -34,7 +34,10 @@ export function SheetToolbar({ query, onQuery, onCopy, tracks, children }: Sheet
 }
 
 export const Grey = ({ children, className = '' }: { children: ReactNode; className?: string }) => <span className={`${dsText.body} text-ui-muted ${className}`}>{children}</span>;
-const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <Grey className="block px-2 py-1">Not mapped: {labels.join(', ')}</Grey>;
+const UnmappedFields = ({ labels }: { labels: readonly string[] }) => labels.length > 0 && <>
+  <h4 className="ds-menu-label m-0">Not mapped</h4>
+  <ul className={`m-0 list-none px-2 pb-1 ${dsText.body} leading-6`}>{labels.map(label => <li key={label}>{label}</li>)}</ul>
+</>;
 const WORKFLOW_ICONS: Readonly<Record<string, LucideIcon>> = { 'Person Lookup': Search, Separations: LogOut, Onboarding: UserPlus, 'Emergency Contact': Users };
 export const WorkflowIcon = ({ name }: { name: string }) => { const Icon = WORKFLOW_ICONS[name]; return Icon ? <Icon aria-hidden className={`${dsIcon.md} shrink-0`} /> : null; };
 export const Tag = ({ children, onRemove, workflow }: { children: string; onRemove?: () => void; workflow?: boolean }) => {
@@ -179,10 +182,11 @@ export function WorksheetPicker({ items, current, onSelect, total }: WorksheetCo
 }
 
 export function ReadOnlyColumns({ fields, existing, mapping, picker }: { fields: readonly Field[]; existing: readonly Field[]; mapping: Mapping; picker: ReactNode }) {
+  const matched = matchedCount(fields, mapping);
   return <aside aria-label="Columns" className="contents">
     {picker}
     <Popover>
-      <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matchedCount(fields, mapping)} of {fields.length}</span></Picker></PopoverTrigger></h3>
+      <h3 className="m-0"><PopoverTrigger asChild><Picker>Columns <span className="tabular-nums text-ui-muted">{matched > 0 || fields.length === 0 ? `${matched} of ${fields.length}` : 'Not mapped'}</span></Picker></PopoverTrigger></h3>
       <PopoverContent title="Columns" hideTitle hideClose align="end" sideOffset={4} width="lg" className={MENU}>
         {[...fields, ...existing].filter(item => mapping[item.key]).map(item => <div key={item.key} className="ds-menu-item">
           <span className="shrink-0">{item.label}</span><Grey className="ml-auto min-w-0 truncate">{mapping[item.key]}</Grey></div>)}
