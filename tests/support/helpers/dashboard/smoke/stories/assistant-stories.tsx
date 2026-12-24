@@ -64,7 +64,7 @@ const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "und
 const REPLY = {
   answer: after("A short answer", {}, 'text="10101010"'),
   "answer-long": after("A long answer", reply("answer-long"), 'text=/works full time as a Residence Hall Coordinator/'),
-  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start, or tell me what to change."'),
+  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start this lookup, or tell me what to change."'),
   "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3 lookups, or tell/'),
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
@@ -118,13 +118,9 @@ const APPROVAL = {
 
 const AUDIT_FIXES = "#532";
 const BREAK_SETS = {
-
-  COMPOSER: ["no-dead-disabled-control", "primary-button-accent"],
-  MODEL_COMPOSER: ["named-and-focusable", "primary-button-accent"],
-
-  COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
-
-  COMPOSER_FOCUS_SKELETON: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent", "skeleton-only-while-fetching"],
+  COMPOSER: ["no-dead-disabled-control"],
+  COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control"],
+  COMPOSER_FOCUS_ACCENT: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
 } as const;
 
 const KNOWN_BREAKS = {
@@ -137,15 +133,15 @@ const KNOWN_BREAKS = {
   "account/signing-in": BREAK_SETS.COMPOSER,
   "plan/limit-reached": BREAK_SETS.COMPOSER,
   "account/connected": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/ready": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/spreadsheet": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/unsupported": BREAK_SETS.COMPOSER_FOCUS,
-  "approval/off": ["named-and-focusable", "primary-button-accent"],
-  "approval/on": ["named-and-focusable", "primary-button-accent"],
+  "attachment/ready": BREAK_SETS.COMPOSER_FOCUS_ACCENT,
+  "attachment/spreadsheet": BREAK_SETS.COMPOSER_FOCUS_ACCENT,
+  "attachment/unsupported": BREAK_SETS.COMPOSER_FOCUS_ACCENT,
+  "approval/off": ["named-and-focusable"],
+  "approval/on": ["named-and-focusable"],
   "history/failed": BREAK_SETS.COMPOSER_FOCUS,
   "history/notice": BREAK_SETS.COMPOSER_FOCUS,
   "history/ready": BREAK_SETS.COMPOSER_FOCUS,
-  "menu/model": BREAK_SETS.MODEL_COMPOSER,
+  "menu/model": ["named-and-focusable"],
   "plan/enabled": BREAK_SETS.COMPOSER_FOCUS,
   "refusal/plan-off": BREAK_SETS.COMPOSER_FOCUS,
   "refusal/rate-limited": BREAK_SETS.COMPOSER_FOCUS,
@@ -154,14 +150,14 @@ const KNOWN_BREAKS = {
   "reply/proposal": BREAK_SETS.COMPOSER_FOCUS,
   "reply/proposal-many": BREAK_SETS.COMPOSER_FOCUS,
   "reply/answered-yes": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/spreadsheet-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/settings-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/undo-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/full-access-dry-run": ["named-and-focusable", "primary-button-accent"],
-  "turn/failed": BREAK_SETS.COMPOSER_FOCUS,
+  "reply/spreadsheet-edit": ["named-and-focusable"],
+  "reply/settings-edit": ["named-and-focusable"],
+  "reply/undo-edit": ["named-and-focusable"],
+  "reply/full-access-dry-run": ["named-and-focusable"],
+  "turn/failed": BREAK_SETS.COMPOSER_FOCUS_ACCENT,
   "turn/idle": BREAK_SETS.COMPOSER_FOCUS,
-  "turn/waiting": BREAK_SETS.COMPOSER,
-  "history/loading": BREAK_SETS.COMPOSER_FOCUS_SKELETON,
+  "turn/waiting": ["no-dead-disabled-control", "primary-button-accent"],
+  "history/loading": [...BREAK_SETS.COMPOSER_FOCUS, "skeleton-only-while-fetching"],
 } as const;
 
 export const ASSISTANT_STORIES = withKnownBreaks(
