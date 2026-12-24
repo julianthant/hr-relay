@@ -1,12 +1,8 @@
 import { jobRowFromCells } from "../ucpath-job-rows.js";
-
-import {
-type IdentityGateDetail
-} from "../../../../src/dashboard/surfaces/run-detail/identity/identity-ceremony.js";
+import type { IdentityGateDetailWire } from "../../../../src/models/dashboard/run-detail.js";
 import type { CommandAction } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { identityReviewWire } from "./identity-review-wire.js";
 import type { ActionDescriptorWire } from "../../../../src/models/dashboard/actions.js";
-
 import {
   type IdentityEvidencePacket,
   buildIdentityEvidencePacket,
@@ -34,14 +30,11 @@ function jobRows() {
 }
 
 function identityPackets(NOW: string, CHECKED: string) {
-  function packetOf(input: {
-    readonly documentName: string;
-    readonly searchResolvesEid: string;
-  }): IdentityEvidencePacket {
+  return (documentName: string): IdentityEvidencePacket => {
     const rows = jobRows();
     return buildIdentityEvidencePacket({
       documentNumber: "4510",
-      documentName: input.documentName,
+      documentName,
       documentEidText: CHECKED,
       emplIdSource: "document-eid",
       documentEidConflicts: false,
@@ -57,45 +50,36 @@ function identityPackets(NOW: string, CHECKED: string) {
       nameSelection: {
         status: "resolved",
         selected: {
-          emplId: input.searchResolvesEid as never,
-          name: input.searchResolvesEid === CHECKED ? "Exampleperson, Identity Middle" : "Exampleperson, Identity",
+          emplId: CHECKED as never,
+          name: "Exampleperson, Identity Middle",
           department: "Housing Dining Hospitality",
           jobTitle: "STDT 3",
           employeeStatus: "active",
-          hrStatus: 'Active', startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
+          hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "",
           hdh: true,
         },
-        candidateEids: [input.searchResolvesEid as never],
+        candidateEids: [CHECKED as never],
       },
       plan: noSeparationWritePlan("this fixture composes no separation write plan"),
     });
-  }
-  return packetOf;
+  };
 }
 
-export function createIdentityCeremonyFixtures(
-  NOW: string,
-  CHECKED: string,
-  NAME_SEARCH: string,
-  runId: (n: number) => string,
-) {
+export function createIdentityCeremonyFixtures(NOW: string, CHECKED: string, runId: (n: number) => string) {
   const packetOf = identityPackets(NOW, CHECKED);
-  const ONE_CLICK = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: CHECKED });
+  const ONE_CLICK = packetOf("Exampleperson, Identity Middle");
+  const NAME_MISMATCH = packetOf("Okonkwo, Adaeze");
 
-  const CHOOSE = packetOf({ documentName: "Exampleperson, Identity Middle", searchResolvesEid: NAME_SEARCH });
-
-  const NAME_MISMATCH = packetOf({ documentName: "Okonkwo, Adaeze", searchResolvesEid: NAME_SEARCH });
-
-  function gateDetail(packet: IdentityEvidencePacket, overrides: Record<string, unknown> = {}): IdentityGateDetail {
+  function gateDetail(packet: IdentityEvidencePacket, overrides: Record<string, unknown> = {}): IdentityGateDetailWire {
     const { actions, ...rest } = overrides;
     return identityReviewWire(packet, {
       runId: runId(1),
       label: "Identity Approval",
       parkedAt: NOW,
       expectedVersion: 3,
-      actions: (actions as ActionDescriptorWire[] | undefined) ?? [identityApprovalAction("Approve the chosen person")],
+      actions: (actions as ActionDescriptorWire[] | undefined) ?? [identityApprovalAction("Approve this person")],
       overrides: rest,
     });
   }
-  return { jobRows, packetOf, ONE_CLICK, CHOOSE, NAME_MISMATCH, gateDetail };
+  return { ONE_CLICK, NAME_MISMATCH, gateDetail };
 }

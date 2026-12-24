@@ -846,7 +846,6 @@
   "tests/dashboard/surfaces/queue/queue.integration.test.ts": 2,
   "tests/dashboard/surfaces/queue/queue.outcome.test.ts": 0.2,
   "tests/dashboard/surfaces/queue/queue.test.ts": 0.5,
-  "tests/dashboard/surfaces/run-detail/identity/identity-ceremony.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/identity/rename-draft.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/identity/run-identity-model.test.ts": 0,
   "tests/dashboard/surfaces/run-detail/identity/run-identity.test.ts": 0.3,

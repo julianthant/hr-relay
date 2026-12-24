@@ -6,7 +6,7 @@ import { afterEach, describe, it } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogDecisionBlock } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision.js";
 import type { LogDecision } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
-import { COMPARISONS, HIRE_REVIEW, HIRE_REVIEW_CONTEXT, LONG_PICK, RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
+import { COMPARISONS, HIRE_REVIEW, HIRE_REVIEW_CONTEXT, RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -38,7 +38,7 @@ describe("the Request and UCPath table", () => {
 });
 
 describe("the line above the buttons of a pick", () => {
-  it.each([["pick-person", LONG_PICK], ["pick-row", RUN_DECISIONS["pick-row"]], ["workbook-row", RUN_DECISIONS["workbook-row"]]] as const)(
+  it.each([["pick-row", RUN_DECISIONS["pick-row"]], ["workbook-row", RUN_DECISIONS["workbook-row"]]] as const)(
     "is absent for %s, whose form keeps the question as its name", async (_type, decision) => {
       const host = await draw(decision);
       const form = host.querySelector("form");

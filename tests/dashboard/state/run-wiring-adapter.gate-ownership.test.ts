@@ -173,7 +173,7 @@ describe("served Logs wiring", () => {
     assert.equal(current?.command, undefined); assert.equal(current?.replay, undefined);
   });
   for (const authority of ["current", "new-revision", "new-gate", "foreign-actor", "foreign-authority"] as const) it(`projects keyed pending-to-refused recovery only for ${authority} gate authority`, async () => {
-    const { fixtures, gate, selected, open, bind, mount } = prepareGate("CHOOSE");
+    const { fixtures, gate, selected, open, bind, mount } = prepareGate("NAME_MISMATCH");
     let currentGate = gate, currentDetail = open, release: (() => void) | undefined;
     const sent: DashboardCommandRequest[] = [], outcomes: CommandOutcome[] = []; let refreshed = 0;
     const { binding, serve, scope, panel: gatePanel } = bind({
@@ -188,12 +188,11 @@ describe("served Logs wiring", () => {
     });
     const panel = (next: LogSelection, currentBinding = binding) => gatePanel(next, currentBinding, next.row.runId);
     const approve = () => { const control = [...document.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === gate.decision!.options[0].label); assert.ok(control); return control; };
-    async function choose(index: number) {
-      const radio = document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[index]; assert.ok(radio); await act(async () => radio.click());
+    async function answer() {
       assert.equal(approve().disabled, false); await act(async () => approve().click());
     }
     await serve(RUN);
-    const root = await mount(panel(selected)); await choose(0); assert.equal(sent.length, 1);
+    const root = await mount(panel(selected)); await answer(); assert.equal(sent.length, 1);
     await serve(OTHER); await act(async () => root.render(panel(selection(OTHER))));
     await serve(RUN); await act(async () => root.render(panel(selected)));
     assert.match(document.body.textContent ?? "", /Pending/); assert.equal(approve().disabled, true);
@@ -201,7 +200,7 @@ describe("served Logs wiring", () => {
     const next = { ...selected, row: { ...selected.row, ...(authority === "new-revision" ? { rowRevision: RowRevisionSchema.parse(4) } : {}) } };
     function replaceGateAuthority() {
       if (authority === "new-revision") {
-        currentGate = fixtures.gateDetail(fixtures.CHOOSE, { expectedVersion: 4, actions: gate.actions.map(action => ({ ...action, expectedVersion: 4 })) });
+        currentGate = fixtures.gateDetail(fixtures.NAME_MISMATCH, { expectedVersion: 4, actions: gate.actions.map(action => ({ ...action, expectedVersion: 4 })) });
         currentDetail = { ...open, rowRevision: RowRevisionSchema.parse(4) };
       }
       if (authority === "new-gate") {
@@ -220,12 +219,12 @@ describe("served Logs wiring", () => {
     assert.doesNotMatch(document.body.textContent ?? "", /Pending/);
     if (authority !== "current") { assert.doesNotMatch(document.body.textContent ?? "", /That was refused/); return; }
     assert.match(document.body.textContent ?? "", /That was refused/);
-    await act(async () => document.querySelectorAll<HTMLButtonElement>('[role="radio"]')[0]?.click()); assert.equal(approve().disabled, false);
+    assert.equal(approve().disabled, false);
     await act(async () => root.render(panel(next, binding))); assert.equal(sent.length, 1);
-    await choose(1); assert.equal(sent.length, 2); assert.notEqual(sent[1].commandId, sent[0].commandId);
+    await answer(); assert.equal(sent.length, 2); assert.notEqual(sent[1].commandId, sent[0].commandId);
     function checkCorrectedEnvelopes() {
-      for (const [index, envelope] of sent.entries()) { assert.equal(envelope.family, "gate"); if (envelope.family === "gate") assert.deepEqual(envelope.payload,
-        { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[index].ref }); }
+      for (const envelope of sent) { assert.equal(envelope.family, "gate"); if (envelope.family === "gate") assert.deepEqual(envelope.payload,
+        { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref }); }
     }
     checkCorrectedEnvelopes();
     assert.match(document.body.textContent ?? "", /Pending/); assert.doesNotMatch(document.body.textContent ?? "", /That was refused/); assert.equal(approve().disabled, true);

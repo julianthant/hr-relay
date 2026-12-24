@@ -33,8 +33,7 @@ export const runStartCatalog: {
   },
   origins: {
     declaredWorkbookReference: [
-      // A pick's typeId names the workflow's declared reference or check, never a library value.
-      ...['recovery', 'correction'].map(owner => ({ surface: 'wire/run-detail-section', path: `payload.value.${owner}.request.workbookReferences[].typeId`, origin: 'repository-authored' as const })),
+      { surface: 'wire/run-detail-section', path: 'payload.value.recovery.request.workbookReferences[].typeId', origin: 'repository-authored' },
     ],
     plannedOutput: [
       ...PLANNED_OUTPUT_ORIGINS.flatMap(path => ['wire/planned-run-output', 'wire/start-plan'].map(surface => ({ surface,
@@ -46,20 +45,6 @@ export const runStartCatalog: {
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.request.workbookReferences[].selectedRow.rowId', origin: 'captured-hr-value' },
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.prefill', origin: 'captured-hr-value' },
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.correction.placeholder', origin: 'repository-authored' },
-      ...['gateId', 'inputField'].flatMap(field => [
-        { surface: 'wire/run-detail-section', path: `payload.value.recovery.request.rerunSource.gateCorrection.${field}`, origin: 'repository-authored' as const },
-        { surface: 'wire/start-plan', path: `rerun.source.gateCorrection.${field}`, origin: 'repository-authored' as const },
-        { surface: 'wire/rerun-warning', path: `rerun.source.gateCorrection.${field}`, origin: 'repository-authored' as const },
-      ]),
-      ...['confirm.body', 'confirm.confirmLabel', 'confirm.title', 'inputField', 'label', 'pattern', 'placeholder',
-        'request.rerunSource.copiedFrom[].targetStepKey', 'request.rerunSource.failureCorrection.failureId', 'request.rerunSource.failureCorrection.inputField',
-        'request.rerunSource.gateCorrection.gateId', 'request.rerunSource.gateCorrection.inputField', 'request.rerunSource.selectedStepKeys[]', 'request.selectedStepKeys[]',
-        'request.stepOmissions[].labels', 'request.stepOmissions[].workflow',
-      ].map(path => ({ surface: 'wire/run-detail-section', path: `payload.value.correction.${path}`, origin: 'repository-authored' as const })),
-      { surface: 'wire/run-detail-section', path: 'payload.value.correction.request.requestedInstance', origin: 'operator-authored' },
-      ...['stepOmissions[].facts', 'submissions[]', 'workbookReferences[].libraryId', 'workbookReferences[].sheetId',
-        'workbookReferences[].selectedRow.sheetId', 'workbookReferences[].selectedRow.rowId',
-      ].map(path => ({ surface: 'wire/run-detail-section', path: `payload.value.correction.request.${path}`, origin: 'captured-hr-value' as const })),
     ],
     rerunAndPlan: [
       { surface: "wire/rerun-values", path: "snapshot.steps[].key", origin: "repository-authored" },

@@ -99,7 +99,6 @@ export const separationsWorkflow = defineWorkflow({
     nodeId: ACTION_NODE, code: "document-not-in-action-list", inputField: "documentNumber",
     label: "Document number", actionLabel: "Enter document number", pattern: z.toJSONSchema(KualiDocumentNumberSchema).pattern
   }],
-  gateCorrections: [{ gateId: GATE_NODE, inputField: "operatorEmployeeId", label: "Employee ID", placeholder: "8 digits", pattern: EID_PATTERN.source }],
   protectedInputs: [{ inputPath: "timekeeperName", name: "timekeeperName" }],
   inputSubject: "document",
   surface: { shape: "single" },
