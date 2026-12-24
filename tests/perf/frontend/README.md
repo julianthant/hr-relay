@@ -12,7 +12,9 @@ npm exec vite -- preview --config tests/perf/frontend/vite.config.ts
 ```
 
 Open `http://127.0.0.1:54820/?kind=queue&count=1240` or
-`http://127.0.0.1:54820/?kind=logs&count=20000`. Add `&steps=3` to put the log entries in three steps. Counts are bounded to 1–20,000. Queue selection
+`http://127.0.0.1:54820/?kind=logs&count=20000`. Add `&steps=3` to put the log entries in three steps,
+`&first=3` for a first step of three entries, `&screenshots=900` for a screenshot every 900 entries of a step and
+`&open=step-1` to open at a step. Counts are bounded to 1–20,000. Queue selection
 and log search, copy, exact-step jump and latest-action navigation exercise their production components.
 `document.body.dataset.ready` records render-through-two-animation-frame time. The fixture's
 `disposeFixture` function unmounts the root for heap cleanup measurements.

@@ -29,16 +29,21 @@ const rows = Array.from({ length: count }, (_, index) => ({ ...base, runId: RunI
 const surfaces = rows.map(row => ({ ...row, itemId: ItemIdSchema.parse(row.runId), title: `Synthetic record ${row.runId.slice(-6)}` }));
 const parts = Number(params.get('steps') ?? count);
 if (!Number.isInteger(parts) || parts < 1 || parts > count) throw new Error('PERFORMANCE_FIXTURE_STEPS_INVALID');
+const firstLength = Number(params.get('first') ?? 0);
+const screenshotEvery = Number(params.get('screenshots') ?? 0);
+const screenshot = (entry: number) => ({ src: "data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='800' height='600'/>", alt: 'Synthetic form', time: `entry ${entry}`, width: 800, height: 600 });
+const lengthOf = (index: number) => index === 0 && firstLength > 0 ? firstLength : Math.ceil((count - index) / parts);
 const steps: readonly LogStep[] = Array.from({ length: parts }, (_, index) => ({ id: `step-${index}`, time: '10:00 AM', title: `Synthetic step ${index}`,
-  entries: Array.from({ length: Math.ceil((count - index) / parts) }, (_entry, entry) => (
-    { kind: 'note', id: `entry-${index}-${entry}`, time: '10:00 AM', message: `Synthetic action ${index * 10_000 + entry}` })) }));
+  entries: Array.from({ length: lengthOf(index) }, (_entry, entry) => screenshotEvery > 0 && entry % screenshotEvery === 5
+    ? { kind: 'click', id: `entry-${index}-${entry}`, time: '10:00 AM', label: 'Synthetic click', screenshots: [screenshot(index * 10_000 + entry)] }
+    : { kind: 'note', id: `entry-${index}-${entry}`, time: '10:00 AM', message: `Synthetic action ${index * 10_000 + entry}` }) }));
 
 function Fixture() {
   const [selected, setSelected] = useState<string>();
   return <main className="h-screen p-4"><div className="flex h-full min-h-0 flex-col" style={{ width: kind === 'queue' ? 420 : 900 }}>
     {kind === 'queue' ? <QueuePanel surfaces={surfaces} panel={{ panelLabel: "Performance fixture" }}
         state={{ selectedRunId: selected, nowIso: now, openWells }} handlers={{ onSelect: setSelected }} workflowLabelOf={label} />
-      : <LogFeed steps={steps} navigation={jump => <button onClick={() => jump(`step-${parts - 1}`)}>Jump to final step</button>} />}
+      : <LogFeed steps={steps} initialStepId={params.get('open') ?? undefined} navigation={jump => <button onClick={() => jump(`step-${parts - 1}`)}>Jump to final step</button>} />}
     <button onClick={noop}>End fixture</button>
   </div></main>;
 }

@@ -25,6 +25,10 @@ function entryOf(step: number, index: number): LogEntry {
 }
 const longLog = (perStep: number): readonly LogStep[] => [0, 1, 2].map(step => ({ id: `step-${step}`, time, title: `Part ${step} marker`,
   entries: Array.from({ length: perStep }, (_, index) => entryOf(step, index)) }));
+const notes = (step: number, count: number): LogEntry[] => Array.from({ length: count }, (_, index) => ({ kind: "note", id: `${step}-${index}`, time, message: `Entry ${step} ${index}` }));
+const logWithScreenshots = (at: readonly number[], count: number): readonly LogStep[] => [{ id: "step-0", time, title: "Submit each person",
+  entries: notes(0, count).map((note, index) => at.includes(index) ? { kind: "click", id: note.id, time, label: "Save",
+    screenshots: [{ src: `/shot/${index}`, alt: "Form", time: String(index), width: 10, height: 10, kind: "form" }] } : note) }];
 
 const region = () => {
   const found = document.querySelector<HTMLElement>('[role="region"][aria-label="Run logs"]');
@@ -33,6 +37,7 @@ const region = () => {
 };
 const cells = () => [...region().querySelectorAll<HTMLElement>("[data-log-block]")];
 const heightOf = (cell: HTMLElement) => cell.firstChild === null ? Number.parseFloat(cell.style.height) : cell.childElementCount * LINE;
+const drawnBlocks = () => cells().filter(cell => cell.firstChild !== null).length;
 const drawnEntries = () => cells().reduce((count, cell) => count + cell.childElementCount, 0);
 const inView = (cell: Element) => {
   const box = cell.getBoundingClientRect();
@@ -51,6 +56,17 @@ const scrollTo = (top: number) => act(async () => {
   region().scrollTop = top;
   region().dispatchEvent(new Event("scroll", { bubbles: true }));
 });
+const CONTROLS = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]';
+async function tab(delta: 1 | -1): Promise<string> {
+  const controls = [...document.querySelectorAll<HTMLElement>(CONTROLS)];
+  const next = controls[controls.findIndex(control => control === document.activeElement) + delta];
+  await act(async () => next.focus());
+  if (next.closest("[data-log-block]")) {
+    if (!inView(next)) await scrollTo(Math.max(0, region().scrollTop + next.getBoundingClientRect().top - VIEW / 2));
+    assert.ok(next === document.activeElement && inView(next), "the focus is not in view");
+  }
+  return next.getAttribute("aria-label")?.replace("Enlarge screenshot captured at ", "") ?? next.textContent ?? "";
+}
 const frames = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
 
 beforeEach(() => {
@@ -208,4 +224,48 @@ it("copies the whole log, drawn or not", async () => {
     longLog(400).flatMap(step => step.entries.flatMap(entry => entry.kind === "note" ? [entry.id] : [])));
   assert.equal(text.match(/Save marker/gu)?.length, 240);
   assert.equal(tools?.copyState, "copied");
+});
+
+it("reaches every screenshot of a long log with Tab and Shift+Tab, in order, and then leaves the log", async () => {
+  const at = [5, 700, 703, 1_400, 3_990];
+  await mount(createElement("div", null, feed(logWithScreenshots(at, 4_000)), createElement("button", null, "After the log")));
+  await scrollTo(100_000);
+  await act(async () => region().focus());
+  const walk = async (delta: 1 | -1) => {
+    const reached: string[] = [];
+    for (let stop = 0; stop <= at.length; stop++) {
+      reached.push(await tab(delta));
+      assert.ok(drawnBlocks() <= 8, `${drawnBlocks()} blocks drawn at ${reached.join()}`);
+    }
+    return reached;
+  };
+  assert.deepEqual(await walk(1), [...at.map(String), "After the log"]);
+  assert.deepEqual(await walk(-1), [...at.map(String).reverse(), "Run logs"]);
+});
+
+it("keeps the screenshot after a clicked line within reach of Tab when the line scrolls away", async () => {
+  await mount(feed(logWithScreenshots([5, 700, 1_400, 3_990], 4_000)));
+  await scrollTo(20_000);
+  const line = cells().find(inView)?.querySelector("p");
+  assert.ok(line);
+  await act(async () => { line.dispatchEvent(new Event("pointerup", { bubbles: true })); });
+  await scrollTo(150_000);
+  const shown = [...region().querySelectorAll(".log-capture-open")].map(button => button.getAttribute("aria-label")?.replace(/\D+/u, ""));
+  assert.deepEqual(shown, ["5", "700", "3990"]);
+  assert.ok(drawnBlocks() <= 8, `${drawnBlocks()} blocks drawn`);
+});
+
+it.each([
+  ["near the top", 3],
+  ["behind 400 entries", 400],
+])("opens at a linked step %s and stays there when the blocks above it are drawn", async (_place, before) => {
+  const titles = ["Sign in", "Look up", "Fill in"];
+  const steps = [before, 2, 600].map((count, index): LogStep => ({ id: `step-${index}`, time, title: titles[index], entries: notes(index, count) }));
+  await mount(feed(steps, "step-1"));
+  const top = () => region().querySelector('[data-log-block="1-0"]')?.getBoundingClientRect().top;
+  assert.equal(top(), 0);
+  await scrollTo(region().scrollTop);
+  await frames();
+  assert.equal(top(), 0);
+  assert.ok(region().scrollTop > 0);
 });
