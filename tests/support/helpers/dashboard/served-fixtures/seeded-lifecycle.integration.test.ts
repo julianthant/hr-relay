@@ -94,6 +94,7 @@ describe("seeded drive helpers", () => {
     const runId = server.drive.finishRunningStep();
 
     expect(runId).toBe(server.runIds.runningRun);
+    expect((await rowOf(server, runId)).pipeline).not.toEqual(before.pipeline);
     expect(before.pipeline.map(step => step.state)).toEqual(["active", "pending", "pending", "pending"]);
     expect((await rowOf(server, runId)).pipeline.map(step => step.state)).toEqual(["done", "pending", "pending", "pending"]);
     await expect.poll(() => stream.envelopes.slice(3).map(({ type }) => type)).toEqual(["change"]);

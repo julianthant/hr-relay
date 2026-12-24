@@ -52,6 +52,27 @@ async function selectAndReach(row: Element) {
   return { resting, atOnce, delays, later: reached() };
 }
 
+async function reachButtonsByKeyboard(page: Page, row: Locator, resting: Awaited<ReturnType<typeof boxes>>) {
+  await row.locator("[data-queue-open]").focus();
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
+  await page.keyboard.press("Tab");
+  await expect(row.locator("[data-demo-row-link]")).toBeFocused();
+  expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
+  await page.keyboard.press("Tab");
+  await expect(row.getByRole("button", { name: "Pause" })).toBeFocused();
+  await page.keyboard.press("Tab");
+  const cancel = row.getByRole("button", { name: "Cancel run" });
+  await expect(cancel).toBeFocused();
+  expect(await boxes(page)).toEqual(resting);
+  await cancel.blur();
+  await expect.poll(() => shownButtons(page)).toEqual([]);
+  await cancel.focus();
+  await expect(cancel, "a closing dialog can give the focus back").toBeFocused();
+  expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`row buttons take the place of the time and move nothing at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
@@ -90,24 +111,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
 
     await page.mouse.move(0, 0);
     await expect.poll(() => shownButtons(page)).toEqual([]);
-    await row(RUNNING).locator("[data-queue-open]").focus();
-    await page.keyboard.press("Shift+Tab");
-    await page.keyboard.press("Tab");
-    expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
-    await page.keyboard.press("Tab");
-    await expect(row(RUNNING).locator("[data-demo-row-link]")).toBeFocused();
-    expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
-    await page.keyboard.press("Tab");
-    await expect(row(RUNNING).getByRole("button", { name: "Pause" })).toBeFocused();
-    await page.keyboard.press("Tab");
-    const cancel = row(RUNNING).getByRole("button", { name: "Cancel run" });
-    await expect(cancel).toBeFocused();
-    expect(await boxes(page)).toEqual(resting);
-    await cancel.blur();
-    await expect.poll(() => shownButtons(page)).toEqual([]);
-    await cancel.focus();
-    await expect(cancel, "a closing dialog can give the focus back").toBeFocused();
-    expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
+    await reachButtonsByKeyboard(page, row(RUNNING), resting);
   });
 }
 
