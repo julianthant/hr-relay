@@ -10,8 +10,7 @@ import { AssistantAuthorizationError } from "./authorization.js";
 import { AssistantToolRefusal, referenceSchema, type AssistantProposalDraft, type AssistantToolContext } from "./plugins/plugin.js";
 import type { AssistantReferenceTable } from "./references.js";
 import { assistantFailurePart } from "./replies.js";
-import { assistantProposalParts } from "./typed-proposals.js";
-import { chainRequest } from "./proposal-display.js";
+import { assistantProposalParts, chainRequest } from "./typed-proposals.js";
 import { plain, refused, notes, proposalId, stoppedForFiles, type Drafts, type Step, type ChainState } from "./chain-state.js";
 
 const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), morePeople: z.boolean() });

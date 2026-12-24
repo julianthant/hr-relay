@@ -167,16 +167,22 @@ function editShows({ draft, turn }: AssistantState, value: string): boolean {
   return offersRetry(draft) !== offersRetry(value) || assistantSetupCommand(draft) !== assistantSetupCommand(value);
 }
 
+function editDraft(ctx: ControllerContext, action: Extract<AssistantAction, { type: 'edit' }>): void {
+  const next = assistantReducer(ctx.state, action);
+  if (editShows(ctx.state, action.value)) publish(ctx, next);
+  else retainEdit(ctx, next);
+}
+
 export function controllerAction(ctx: ControllerContext, action: AssistantAction, timer: ProgressTimer): void {
   const { type } = action;
   if (ctx.retired || type === 'settle' || type === 'fail' || type === 'uncertain') return;
+  if (action.type === 'edit') {
+    editDraft(ctx, action);
+    return;
+  }
   if (type === 'new-chat') ctx.conversationId = crypto.randomUUID();
   if (type === 'new-chat' || type === 'cancel') abortTurn(ctx);
   const previous = ctx.state;
-  if (action.type === 'edit' && !editShows(previous, action.value)) {
-    retainEdit(ctx, assistantReducer(previous, action));
-    return;
-  }
   publish(ctx, assistantReducer(previous, action.type === 'send'
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
     : action));

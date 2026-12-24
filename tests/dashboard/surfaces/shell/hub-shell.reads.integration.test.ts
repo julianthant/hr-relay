@@ -41,10 +41,13 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   const revision = list.chats.find(chat => chat.id === CHAT)?.revision ?? assert.fail();
   await server.client.assistantHistoryWrite({ operation: "select", conversationId: CHAT, expectedRevision: revision });
   let paths: string[] = [];
+  const opened = Promise.withResolvers<void>();
+  if (!openAtOnce) opened.resolve();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/api/v1/assistant/", "");
     if ((init?.method ?? "GET") !== "GET" || path.startsWith("/")) return app.request(url, init);
     paths.push(path);
+    await opened.promise;
     if (path === "history") return Response.json(await server.client.assistantHistory());
     const id = path.split("/")[1];
     if (id === undefined) return app.request(url, init);
@@ -55,6 +58,7 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   const children = createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(HubShell, { settingsOpen: false, commands })));
   await act(async () => root.render(createElement(DashboardClientProvider, { client, children })));
   if (openAtOnce) await act(async () => assistantOpen.set(true));
+  opened.resolve();
   await settle();
   const reads = () => {
     const read = paths.filter(path => path === "history" || path.startsWith("conversations/")).sort();

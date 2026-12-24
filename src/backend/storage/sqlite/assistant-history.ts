@@ -207,8 +207,8 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     if (recording.kind !== "accepted-turn" || prior.kind !== "turn" || prior.role !== "operator" || prior.delivery === "settled") return refuse("ASSISTANT_CONVERSATION_STALE");
     if (prior.conversationId !== input.conversationId || recording.acceptedTurn.profileId !== profileId || recording.acceptedTurn.epoch !== ports.epoch()
       || canonicalJsonStringify(prior.payload.parts) !== canonicalJsonStringify([{ kind: "text", runs: [{ kind: "plain", text: input.text }] }])
-      || recording.acceptedTurn.attachmentsLeftOut !== input.attachmentsLeftOut
-      || prior.subjectRef !== input.subjectRef || canonicalJsonStringify((fileNames(prior.conversationId).get(prior.id) ?? []).map(file => file.id)) !== canonicalJsonStringify(input.attachments)) refuse("ASSISTANT_CONVERSATION_STALE");
+      || recording.acceptedTurn.attachmentsLeftOut !== input.attachmentsLeftOut || prior.subjectRef !== input.subjectRef
+      || canonicalJsonStringify((fileNames(prior.conversationId).get(prior.id) ?? []).map(file => file.id)) !== canonicalJsonStringify(input.attachments)) refuse("ASSISTANT_CONVERSATION_STALE");
     validateMembership(prior, record);
     return { state: "repeat", ordinal: prior.ordinal, revision: record.revision, delivery: prior.delivery,
       conversationCreatedAt: record.createdAt, acceptedTurn: recording.acceptedTurn, usage: recording.usage };

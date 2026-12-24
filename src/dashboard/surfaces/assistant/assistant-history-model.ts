@@ -5,15 +5,16 @@ import { ASSISTANT_FAILURES, AssistantModelPreferenceViewSchema, type AssistantM
 import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { AssistantQueries, RowStore } from '../../client/index.js';
 import { historyApi, LIST_READ } from './assistant-history-api.js';
-import { createHistoryStore, reload, type HistoryClient } from './assistant-history-store.js';
+import { createHistoryStore, reload, type HistoryClient, type HistoryStore } from './assistant-history-store.js';
 import { convertOldHistory } from './assistant-history-convert.js';
 import { createChat, historyChats } from './assistant-history-chats.js';
 
 const OLD_KEY = 'relay-assistant-history:';
 
-export async function createAssistantHistory(client: HistoryClient, storage: Pick<Storage, 'getItem' | 'removeItem'>, profileId: string, signal: AbortSignal, changes?: AssistantChanges) {
-  const key = OLD_KEY + z.uuid().parse(profileId);
-  const store = createHistoryStore(client, profileId, signal);
+type OldStorage = Pick<Storage, 'getItem' | 'removeItem'>;
+
+async function openHistory(store: HistoryStore, storage: OldStorage, changes?: AssistantChanges) {
+  const { profileId, signal } = store, key = OLD_KEY + z.uuid().parse(profileId);
   const raw = storage.getItem(key);
   if (raw !== null) await convertOldHistory(store, raw, () => {
     signal.throwIfAborted();
@@ -28,6 +29,8 @@ export async function createAssistantHistory(client: HistoryClient, storage: Pic
   }
   return { ...historyApi(store), chats: historyChats(store) };
 }
+export const createAssistantHistory = (client: HistoryClient, storage: OldStorage, profileId: string, signal: AbortSignal) =>
+  openHistory(createHistoryStore(client, profileId, signal), storage);
 export type AssistantHistory = Awaited<ReturnType<typeof createAssistantHistory>>;
 
 type HistoryResource =
@@ -47,7 +50,7 @@ async function loadHistory(client: AssistantQueries, signal: AbortSignal, { reas
     assistantConversation: client.assistantConversation.bind(client),
     assistantHistoryWrite: client.assistantHistoryWrite.bind(client),
   };
-  const store = reason === undefined ? await createAssistantHistory(served, sessionStorage, view.profileId, signal, changes) : await readOnlyHistory(served, view.profileId, signal, reason);
+  const store = reason === undefined ? await openHistory(createHistoryStore(served, view.profileId, signal), sessionStorage, changes) : await readOnlyHistory(served, view.profileId, signal, reason);
   return { store, preference: view.preference };
 }
 
