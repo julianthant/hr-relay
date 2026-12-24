@@ -390,8 +390,8 @@ it("offers Rerun for a blocked row only when it is interrupted and can run on it
   assert.ok(!keysFor("blocked", { interrupted: true, isChild: true }).includes("rerun"));
 });
 
-it("withholds every retry, Rerun and Delete from an ended run whose save is unresolved", () => {
+it("offers Rerun and withholds every retry and Delete from an ended run whose save is unresolved", () => {
   const retries = { unresolvedWrite: true, batchMemberRetryAvailable: true };
-  assert.deepEqual(keysFor("failed", retries), ["rename"]);
+  assert.deepEqual(keysFor("failed", retries), ["rerun", "rename"]);
   assert.deepEqual(keysFor("failed", { ...retries, isChild: true, aggregateMemberRetryAvailable: true }), ["rename"]);
 });

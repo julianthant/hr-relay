@@ -101,7 +101,7 @@ export function lifecycleRefusal(request: CommandRequest, refusal: RunRecordRefu
     case "source-deleted": case "tombstoned": return reject(request, "target-deleted", "run was deleted");
     case "policy-refused": return reject(request, "policy-refused", "run policy refuses this operation");
     case "shared-checkpoint": return reject(request, "policy-refused", "This run owns a checkpoint still referenced by retained evidence.");
-    case "unresolved-write": return reject(request, "policy-refused", "This run has an unresolved external write.");
+    case "unresolved-write": return reject(request, "RUN_DELETE_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_DELETE_SAVE_UNRESOLVED.text);
     case "runtime-stale": return reject(request, "schema-mismatch", "runtime configuration changed");
     case "workflow-unregistered": return reject(request, "target-not-found", "workflow is not registered");
     case "illegal-transition": return reject(request, "invalid-state", refusal.message);

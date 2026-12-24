@@ -494,8 +494,9 @@ private directory. Test child commands use `testProcessImport()` instead of tsx.
 loads cached JavaScript while retaining source URLs, direct-execution checks, IPC and scratch
 checkout resolution. Each module is keyed by its TypeScript/TSX loader and source bytes; changed
 or test-created sources are compiled on first use. A new run rebuilds the cache with the current
-compiler and configuration. Product launch commands and the explicit tsx serialization test keep
-tsx.
+compiler and configuration. Worker threads and child processes started by `workerExecArgv` use the
+loader file their parent runs on, so a dashboard in a test child does not compile its modules again.
+Product launch commands and the explicit tsx serialization test keep tsx.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,

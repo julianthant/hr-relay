@@ -38,7 +38,16 @@ function retryControl(options: RetryOptions, seed?: MemberStageSeed) {
   return { failuresRemaining: seed?.failuresRemaining ?? options.failures ?? 1, unknownAfterSave: false, failAfterSave: seed?.failAfterSave ?? options.secondMemberAlreadyPresent === true, failAccounting: false, changeApprovedSnapshot: false, snapshotReads: seed?.snapshotReads ?? 0, changeApprovedRecord: false, recordReads: seed?.recordReads ?? 0 };
 }
 
-type Control = ReturnType<typeof retryControl> & { earlierWriteIntentId?: string };
+type Control = ReturnType<typeof retryControl> & { earlierWriteIntentId?: string; earlierRunDeleted?: boolean };
+
+function stopForEarlierRun(control: Control) {
+  if (control.earlierRunDeleted === true) {
+    throw new TaskError(UcpathReadEmergencyContacts.id, "EARLIER_RUN_DELETED", "The earlier run was deleted.");
+  }
+  if (control.earlierWriteIntentId !== undefined) {
+    throw new TaskError(UcpathReadEmergencyContacts.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId: control.earlierWriteIntentId });
+  }
+}
 
 function contactDriver(options: RetryOptions, control: Control,
   persistence: Map<string, ReturnType<typeof createDeterministicContactPersistence>>,
@@ -67,9 +76,7 @@ function contactDriver(options: RetryOptions, control: Control,
       return SearchPersonOrgOutputSchema.parse({ results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
     },
     async readEmergencyContacts(input) {
-      if (control.earlierWriteIntentId !== undefined) {
-        throw new TaskError(UcpathReadEmergencyContacts.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId: control.earlierWriteIntentId });
-      }
+      stopForEarlierRun(control);
       return forSubject(input).readEmergencyContacts(input);
     },
     async stageEmergencyContact(input, plan) {
