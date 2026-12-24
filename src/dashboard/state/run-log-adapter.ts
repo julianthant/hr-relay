@@ -2,7 +2,7 @@ import type { ParkedWriteDetailWire, RunDetailSectionResponse, RunDetailWire } f
 import type { RunPanel } from "../../models/dashboard/subscription.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import type { DashboardClient } from "../client/index.js";
-import { appendLogPage, logRowsOf, type NotePage } from "../surfaces/run-detail/logs-model.js";
+import { addLogPage, joinLogPages, logRowsOf, type NotePage } from "../surfaces/run-detail/logs-model.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { createKeptResults } from "./async-resource.js";
 import { RunLogIdentityError, validateRunLogSnapshot, type RunLogSection, type RunLogSnapshot } from "./run-log-identity.js";
@@ -48,18 +48,18 @@ function sameRun(row: RowIdentity, detail: RunDetailWire): boolean {
 }
 
 async function readRemainingLogs(client: RunReads, runId: RowIdentity["runId"], first: NotePage, signal: AbortSignal): Promise<NotePage> {
-  let logs = first;
+  const pages = [first];
   const cursors = new Set<string>();
-  while (logs.nextCursor.state === "present") {
+  for (let logs = first; logs.nextCursor.state === "present"; logs = pages[pages.length - 1]) {
     signal.throwIfAborted();
     const cursor = logs.nextCursor.value;
     if (cursors.has(cursor)) throw new RunLogIdentityError("RUN_LOG_CURSOR_REPEATED");
     cursors.add(cursor);
     const next = await client.runSection(runId, "logs", { cursor, signal });
     if (next.section !== "logs") throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");
-    logs = appendLogPage(logs, cursor, next.payload);
+    addLogPage(pages, cursor, next.payload);
   }
-  return logs;
+  return joinLogPages(pages);
 }
 
 export async function readRunLogs(client: RunReads, selection: LogSelection, signal: AbortSignal): Promise<RunLogSnapshot> {

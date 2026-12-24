@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { describe, it } from "vitest";
-import { appendLogPage, logRowsOf } from "../../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { describe, it, vi } from "vitest";
+import { addLogPage, joinLogPages, logRowsOf, type NotePage } from "../../../../src/dashboard/surfaces/run-detail/logs-model.js";
 import { LogRowWireSchema, NotePageSchema } from "../../../../src/models/dashboard/run-detail.js";
 
 const RUN = "e1b8ae3e-0000-4000-8000-000000000001";
@@ -60,6 +60,12 @@ function note(sequence: number) {
 function page(rows: readonly ReturnType<typeof observed>[], cursor: { state: "present"; value: string } | { state: "absent"; reason: "end-of-page" }) {
   const notes = rows.flatMap((row) => row.kind === "note" ? [row.note] : []);
   return NotePageSchema.parse({ runId: RUN, rows, notes, nextCursor: cursor });
+}
+
+function appendLogPage(first: NotePage, cursor: string, ...next: readonly NotePage[]): NotePage {
+  const pages = [first];
+  next.forEach((added, index) => addLogPage(pages, index === 0 ? cursor : `lc:${"a".repeat(64)}:${String(index + 2)}`, added));
+  return joinLogPages(pages);
 }
 
 describe("observed log presentation fold", () => {
@@ -167,5 +173,17 @@ describe("observed log presentation fold", () => {
       () => appendLogPage(first, staleCursor, next),
       new RegExp(`cursor ${staleCursor}.*current run ${RUN} owns ${ownedCursor}`),
     );
+  });
+
+  it("sorts each row once while the pages of a long log are read", () => {
+    const cursorAt = (sequence: number) => `lc:${"a".repeat(64)}:${String(sequence)}`;
+    const pages = Array.from({ length: 40 }, (_, index) => page([observed(index + 1)], index === 39
+      ? { state: "absent", reason: "end-of-page" } : { state: "present", value: cursorAt(index + 2) }));
+    const sorted = vi.spyOn(Array.prototype, "toSorted");
+    const joined = appendLogPage(pages[0], cursorAt(2), ...pages.slice(1));
+    const rows = sorted.mock.contexts.reduce<number>((count, list) => count + (Array.isArray(list) ? list.length : 0), 0);
+    sorted.mockRestore();
+    assert.deepEqual(joined.rows?.map(row => row.sequence), Array.from({ length: 40 }, (_, index) => index + 1));
+    assert.equal(rows, 40);
   });
 });
