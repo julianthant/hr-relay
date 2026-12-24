@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, it, vi } from "vitest";
 import { IconButton, Tooltip, TooltipProvider } from "../../../../src/dashboard/ds/primitives/primitives-core.js";
+import { focusOpened } from "../../../../src/dashboard/lib/opened-focus.js";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -91,6 +92,19 @@ describe("the hover label", () => {
     await wait(480);
     assert.equal(label(), undefined);
     await wait(40);
+    assert.equal(label(), "Settings");
+  });
+
+  it("stays away while opening a surface puts the focus on a control, so the first Escape closes the surface", async () => {
+    await draw();
+    await act(async () => focusOpened(button("Settings")));
+    assert.equal(document.activeElement, button("Settings"));
+    assert.equal(label(), undefined);
+    const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    await act(async () => { button("Settings").dispatchEvent(escape); });
+    assert.equal(escape.defaultPrevented, false);
+    await act(async () => button("Settings").blur());
+    await act(async () => button("Settings").focus());
     assert.equal(label(), "Settings");
   });
 
