@@ -35,12 +35,15 @@ test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
   }), { message: "first contentful paint in ms" }).toBeLessThan(3_000);
 });
 
-test("the page icon stays cached when the address changes", async ({ dashboard, page }) => {
+test("an address change never asks for the page icon again", async ({ dashboard, page }) => {
+  const icons: string[] = [];
+  page.on("request", request => { if (request.url().startsWith("http") && request.url().includes("favicon")) icons.push(request.url()); });
   await dashboard.open();
-  const icon = await page.locator('link[rel="icon"]').evaluate(link => (link as HTMLLinkElement).href);
-  const response = await page.request.get(icon);
-  expect(response.headers()["content-type"]).toBe("image/svg+xml");
-  expect(response.headers()["cache-control"]).toContain("immutable");
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /^data:image\/svg\+xml/u);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search Relay" }).pressSequentially("person");
+  await expect(page).toHaveURL(/person/u);
+  expect(icons, "requests for the page icon").toEqual([]);
 });
 
 test("idle style writes stay within budget", async ({ dashboard, page }) => {

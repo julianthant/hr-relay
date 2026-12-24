@@ -13,6 +13,7 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 @media (min-width: 1200px) {
   .records-frame.records-workflows { --records-workflow: 212px; }
   .records-frame.records-workflows.records-days { --records-time: 136px; }
+  .records-frame td.records-workflow { overflow: hidden; padding-right: 0; text-overflow: ellipsis; white-space: nowrap; }
 }
 .records-frame > .ds-table { min-width: calc(36px + 168px + var(--records-workflow) + var(--records-result) + var(--records-time)); }
 .ds-table-scroll.records-frame .ds-table-held:not(.ds-table-mark) { width: auto; min-width: 0; }
