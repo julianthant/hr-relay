@@ -19,6 +19,7 @@
 .workspace-rail { position: absolute; inset: 0 auto 0 0; z-index: var(--ds-layer-rail); width: var(--shell-rail-width); display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--ui-stroke); background: var(--ds-surface-1); color: var(--ui-primary); pointer-events: none; }
 
 .workspace-rail-header { display: flex; height: 64px; flex-shrink: 0; align-items: center; justify-content: space-between; gap: 8px; padding: 0 calc(16px - (28px - 16px) / 2) 0 16px; background: var(--ds-surface-1); pointer-events: auto; }
+.rail-search { display: flex; }
 .workspace-rail-header button { width: 28px; height: 28px; min-width: 28px; border-radius: 8px; }
 .workspace-rail { --rail-hover-fill: color-mix(in srgb, var(--ds-fg) 8.5%, var(--ds-surface-1)); }
 .workspace-rail-header button:not([aria-pressed="true"]):hover, .workspace-rail-header button:not([aria-pressed="true"]):focus-visible { background: var(--rail-hover-fill); color: var(--ui-primary); }
@@ -101,6 +102,8 @@
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
+[data-queue-fact] { animation: queue-fact-fits linear both !important; animation-timeline: view() !important; animation-range: entry 0% entry 100% !important; }
+@keyframes queue-fact-fits { 0%, 50% { visibility: hidden; } 100% { visibility: visible; } }
 .queue-row-end { display: inline-flex; flex-shrink: 0; min-width: 52px; justify-content: flex-end; }
 .queue-row-buttons { position: absolute; top: 50%; right: 0; display: flex; align-items: center; gap: 2px; transform: translateY(-50%); opacity: var(--queue-buttons, 0); pointer-events: var(--queue-press, none); }
 :is(.queue-row-lines, .queue-member):has(.queue-row-buttons > span > button:nth-child(3)) .queue-row-end { min-width: 80px; }

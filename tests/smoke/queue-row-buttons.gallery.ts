@@ -95,6 +95,9 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await page.keyboard.press("Tab");
     expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
     await page.keyboard.press("Tab");
+    await expect(row(RUNNING).locator("[data-demo-row-link]")).toBeFocused();
+    expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
+    await page.keyboard.press("Tab");
     await expect(row(RUNNING).getByRole("button", { name: "Pause" })).toBeFocused();
     await page.keyboard.press("Tab");
     const cancel = row(RUNNING).getByRole("button", { name: "Cancel run" });
