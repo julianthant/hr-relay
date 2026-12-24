@@ -36,16 +36,16 @@ it.each(["queued", "running", "awaiting-approval", "blocked", "failed", "interru
 });
 
 it.each([
-  { fact: ["EID", "10234567"], text: "EID 10234567", hover: null },
-  { fact: ["Employee ID", "10234567"], text: "EID 10234567", hover: "Employee ID" },
-  { fact: ["Start date", "09/01/2026"], text: "Starts 09/01/2026", hover: "Start date" },
-  { fact: ["Separation date", "09/01/2026"], text: "Separation 09/01/2026", hover: "Separation date" },
-  { fact: ["People", "12"], text: "People 12", hover: null },
-  { fact: ["Department", "Housing"], text: "Department: Housing", hover: "Department" },
+  { fact: ["EID", "10234567"], text: "EID 10234567", hover: "EID: 10234567" },
+  { fact: ["Employee ID", "10234567"], text: "EID 10234567", hover: "Employee ID: 10234567" },
+  { fact: ["Start date", "09/01/2026"], text: "Starts 09/01/2026", hover: "Start date: 09/01/2026" },
+  { fact: ["Separation date", "09/01/2026"], text: "Separation 09/01/2026", hover: "Separation date: 09/01/2026" },
+  { fact: ["People", "12"], text: "People 12", hover: "People: 12" },
+  { fact: ["Department", "Housing"], text: "Department: Housing", hover: "Department: Housing" },
 ] as const)("reads $text", async ({ fact, text, hover }) => {
   await draw([run(1, "Ann", "done", served(fact))]);
   assert.equal(line()?.textContent, text);
-  assert.equal(line()?.querySelector("[data-queue-fact]")?.getAttribute("data-hover-label"), hover);
+  assert.equal(line()?.getAttribute("data-hover-label"), hover);
 });
 
 it("hides the label of a fact that is understood alone from the eye only", async () => {
@@ -56,6 +56,7 @@ it("hides the label of a fact that is understood alone from the eye only", async
 it("shows three facts at most and no line without facts", async () => {
   await draw([run(1, "Ann", "done", served(["EID", "10234567"], ["HR status", "Active"], ["Department", "Housing"], ["Job", "Cook"]))]);
   assert.deepEqual(values(), ["10234567", "Active", "Housing"]);
+  assert.equal(line()?.getAttribute("data-hover-label"), "EID: 10234567 · HR status: Active · Department: Housing");
   await draw([run(1, "Ann", "done")]);
   assert.equal(line(), null);
 });

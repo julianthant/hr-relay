@@ -8,7 +8,7 @@ import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
-import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
+import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
 import { allMembersKey, groupPhase, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
@@ -16,10 +16,10 @@ import {
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { QueueButtons } from "./queue-row-actions.js";
-import { linkedRunPresentation, rowFacts } from "./queue-row-model.js";
+import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, actionsOf, onAction }: {
+function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selectedRunId, selected, links = [], onSelect, onSelectRun, actionsOf, onAction }: {
   line: QueueMemberLine;
   run?: QueueSurfaceWire;
   factColumn: boolean;
@@ -27,6 +27,7 @@ function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selected
   workflowLabel: string;
   selectedRunId?: string;
   selected: boolean;
+  links?: readonly RunLink[];
   onSelect?: () => void;
   onSelectRun: (runId: string) => void;
   actionsOf: QueueActionsOf;
@@ -50,6 +51,7 @@ function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selected
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
           <span className="block truncate">{view.title}</span>
         </Tooltip></CutTitleButton>
+        <RunLinks links={links} />
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
           surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
       </div>
@@ -104,14 +106,9 @@ function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel
   const item = line.item;
   const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
-  return <>
-    <MemberLine line={line} run={visible} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
-      onSelect={() => handlers.onSelect(String(visible.runId))}
-      onSelectRun={handlers.onSelect} actionsOf={actionsOf} onAction={handlers.onAction} />
-    {visible.linkedRuns.length > 0 && <tr><td colSpan={3}><div className="flex flex-wrap gap-x-3 gap-y-1 pl-9 pr-[var(--ds-space-cozy)] pb-[var(--ds-space-tight)]">
-      {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-    </div></td></tr>}
-  </>;
+  return <MemberLine line={line} run={visible} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
+    onSelect={() => handlers.onSelect(String(visible.runId))}
+    onSelectRun={handlers.onSelect} actionsOf={actionsOf} onAction={handlers.onAction} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
 
 function MemberRows({ ordered, ...rows }: RowsProps & Readonly<{ ordered: readonly QueueMemberLine[] }>) {

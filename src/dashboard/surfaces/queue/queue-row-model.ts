@@ -1,6 +1,5 @@
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
-import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
-import { dsStatusOf, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, statusText, type ProposedStatus, type QueueBusinessOutcome, type QueueStatus } from "../shared/status/status-model.js";
 import { testInstanceHazardTitle, testInstanceSystems } from "../shared/status/test-instance-hazard.js";
 import { plural } from "../shared/status/format.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queuePauseLabel, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
@@ -28,12 +27,14 @@ export function queueWarningTitle(surface: QueueSurfaceWire): string | undefined
   return dsStatusOf(surface.status) === "failed" && surface.liveMessage.state === "present" ? surface.liveMessage.value : surface.warnings.first;
 }
 
-export function linkedRunPresentation(link: LinkedRunWire) {
-  return {
-    link,
-    status: dsStatusOf(link.status),
-    title: isTerminalQueueStatus(link.status) ? undefined : `Waiting on ${link.label}`,
-  };
+export type RunLink = Readonly<{ key: string; name: string; onOpen: () => void }>;
+
+export function openRunName(what: string, status: QueueSurfaceWire["status"]): string {
+  return `Open ${what}, ${statusText(dsStatusOf(status)).toLowerCase()}`;
+}
+
+export function linkedRunLinks(runs: readonly LinkedRunWire[], onOpen: ((link: LinkedRunWire) => void) | undefined): readonly RunLink[] {
+  return runs.map(link => ({ key: link.runId, name: openRunName(`${link.label} run`, link.status), onOpen: () => onOpen?.(link) }));
 }
 
 function warningChip(surface: QueueSurfaceWire, status: ProposedStatus, batch: QueueBatch | undefined) {
@@ -161,6 +162,5 @@ export function rowPresentation(surface: QueueSurfaceWire, {
     tag: rowTag(surface, batch),
     line: texts.map(text => text.card).filter(card => card !== "").join(" · "),
     full: texts.map(text => text.full).join(" · "),
-    linkedRuns: batch === undefined ? surface.linkedRuns.map(linkedRunPresentation) : [],
   };
 }

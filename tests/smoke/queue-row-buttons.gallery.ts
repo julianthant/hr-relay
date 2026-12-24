@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, saveStateFrame, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
@@ -10,6 +10,11 @@ const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
     .flatMap(group => [...group.querySelectorAll("button")].map(button => button.getAttribute("aria-label"))));
 const rowOf = (page: Page, title: string) =>
   page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-demo-row-title]", { hasText: title }) });
+
+const shownFacts = (row: Locator) => row.locator("[data-queue-facts]").evaluate(line => {
+  const { bottom } = line.getBoundingClientRect();
+  return [...line.children].filter(fact => fact.getBoundingClientRect().top < bottom).map(fact => fact.textContent);
+});
 
 const markColumns = (page: Page) => page.locator("[data-queue-members] table")
   .evaluateAll(tables => tables.map(table => new Set([...table.querySelectorAll("[data-queue-member-word]")].map(word => word.getBoundingClientRect().x)).size));
@@ -58,6 +63,9 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     expect(await boxes(page)).toEqual(resting);
     const [name, buttons] = await Promise.all([row(RUNNING).locator("[data-demo-row-title]").boundingBox(), row(RUNNING).locator("[data-queue-row-actions]").boundingBox()]);
     expect((name?.x ?? 0) + (name?.width ?? 0), "a long name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
+    const icon = await row(RUNNING).locator("[data-demo-row-link]").boundingBox();
+    expect((icon?.x ?? 0) + (icon?.width ?? 0), "the link beside the name ends before the buttons").toBeLessThanOrEqual(buttons?.x ?? 0);
+    expect(await shownFacts(row(RUNNING)), "a fact that does not fit whole is left out").toEqual(["EID 10234722", " · HR status: Leave with pay"]);
     await saveStateFrame(page, STORY, viewport.width);
 
     await row("Gray Novak").hover();

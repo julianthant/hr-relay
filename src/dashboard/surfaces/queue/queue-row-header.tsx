@@ -4,13 +4,14 @@ import { formatTime } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { runTiming } from "../shared/status/format.js";
-import { BareButton, Tooltip } from "../../ds/ui.js";
-import { dsFocus, dsText } from "../../ds/theme/tokens.js";
+import { Tooltip } from "../../ds/ui.js";
+import { dsText } from "../../ds/theme/tokens.js";
 import { RenameableTitle } from "../shared/rename/renameable-title.js";
+import { RunLinks, TitleIconButton } from "./queue-chips.js";
 import { QueueMark } from "./queue-mark.js";
 import { QueueRowActions } from "./queue-row-actions.js";
-import { queueRowTitleTooltip } from "./queue-model.js";
-import { factLead, type RowFact, type RowTag } from "./queue-row-model.js";
+import { queueRowTitle, queueRowTitleTooltip } from "./queue-model.js";
+import { factLead, linkedRunLinks, openRunName, type RowFact, type RowTag, type RunLink } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
@@ -37,36 +38,55 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
   </RenameableTitle></Tooltip>;
 }
 
+function soloLink({ surface, state, handlers, workflowLabelOf }: QueueRowProps, solo: NonNullable<RowDerived["solo"]>): RunLink {
+  const person = solo.kind === "run" ? solo.item : undefined;
+  const shown = person?.attempts.some(attempt => String(attempt.runId) === state.selectedRunId) === true;
+  const child = shown ? undefined : person?.representative;
+  const { runId, status } = child ?? surface;
+  const what = child === undefined ? queueRowTitle(surface) : `${workflowLabelOf(child.workflowId)} run`;
+  return { key: `person:${runId}`, name: openRunName(what, status), onOpen: () => handlers.onSelect(runId) };
+}
+
+function rowLinks(row: QueueRowProps, solo: RowDerived["solo"]): readonly RunLink[] {
+  const { surface: { linkedRuns, parent }, batch, handlers } = row;
+  if (batch !== undefined) return [];
+  return [
+    ...linkedRunLinks(linkedRuns, handlers.onOpenLinked),
+    ...(solo === undefined ? [] : [soloLink(row, solo)]),
+    ...(parent === null ? [] : [{ key: `parent:${parent.runId}`, name: openRunName(`parent run ${parent.title}`, parent.status), onOpen: () => handlers.onOpenParent?.(parent) }]),
+  ];
+}
+
 function GroupChevron({ group, title, onToggle }: { group: NonNullable<RowDerived["group"]>; title: string; onToggle?: (key: string) => void }) {
   const open = group.fold !== "folded";
-  return <BareButton type="button" data-queue-chevron aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} people in ${title}`} disabled={onToggle === undefined}
-    className={cn(dsFocus, "relative -my-0.5 -ml-1 inline-flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]")}
+  return <TitleIconButton data-queue-chevron aria-expanded={open} aria-label={`${open ? "Hide" : "Show"} people in ${title}`} disabled={onToggle === undefined}
     onClick={event => {
       event.stopPropagation();
       onToggle?.(group.key);
-    }}><ChevronRight aria-hidden strokeWidth={1.75} className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-90")} /></BareButton>;
+    }}><ChevronRight aria-hidden strokeWidth={1.75} className={cn("size-3.5 transition-transform motion-reduce:transition-none", open && "rotate-90")} /></TitleIconButton>;
 }
 
 const COPIED = /\d{5}/u;
 
-function Fact({ fact, index, last }: { fact: RowFact; index: number; last: boolean }) {
+function Fact({ fact, index }: { fact: RowFact; index: number }) {
   const copied = COPIED.test(fact.value);
   const lead = factLead(fact);
-  return <Tooltip content={lead === fact.label ? undefined : fact.label}><span data-queue-fact className={cn("truncate", last ? "min-w-[3ch]" : "max-w-[60%] shrink-0")}
-    onClick={copied ? event => event.stopPropagation() : undefined}>
+  return <span data-queue-fact className="max-w-full truncate" onClick={copied ? event => event.stopPropagation() : undefined}>
     <span className="select-none whitespace-pre text-[color:var(--ds-fg-muted)]">
       {index > 0 && <span aria-hidden> · </span>}
       {lead === undefined ? <span className="sr-only">{fact.label}: </span> : `${lead} `}
     </span>
     <span data-queue-fact-value className={cn("select-text", copied && "cursor-text")}>{fact.value}</span>
-  </span></Tooltip>;
+  </span>;
 }
 
 export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   if (facts.length === 0) return null;
-  return <div data-queue-facts className={cn(dsText.meta, "flex min-w-0 overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]")}>
-    {facts.map((fact, index) => <Fact key={fact.label} fact={fact} index={index} last={index === facts.length - 1} />)}
-  </div>;
+  return <Tooltip content={facts.map(({ label, value }) => `${label}: ${value}`).join(" · ")} variant="wrap">
+    <div data-queue-facts className={cn(dsText.meta, "flex h-[1lh] min-w-0 flex-wrap overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]")}>
+      {facts.map((fact, index) => <Fact key={fact.label} fact={fact} index={index} />)}
+    </div>
+  </Tooltip>;
 }
 
 function StartTime({ row: { surface, batch, state: { nowIso } } }: { row: QueueRowProps }) {
@@ -83,6 +103,7 @@ export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowD
   return <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
     <QueueMark status={badge.status} paused={badge.paused} label={badge.label} />
     <RowTitle row={row} derived={derived} />
+    <RunLinks links={rowLinks(row, derived.solo)} />
     {derived.group !== undefined && <GroupChevron group={derived.group} title={derived.title} onToggle={row.handlers.onToggleWell} />}
     {tag !== undefined && <QueueTag tag={tag} />}
     <div className="queue-row-end ml-auto"><StartTime row={row} /></div>

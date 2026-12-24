@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
-import { rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
+import { linkedRunLinks, rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, STATE_TEXT } from '../../../../src/dashboard/surfaces/queue/queue-row-text.js';
 import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
@@ -111,18 +111,12 @@ it('renders the projected tag and line on the row', () => {
   assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('data-hover-label'), 'Person Lookup · 2 warnings: Check the record');
 });
 
-it('names the delegated run each linked panel kind waits on', () => {
+it('names the linked run each panel kind opens', () => {
   const kinds = ['run', 'review', 'group', 'member'];
-  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: kinds.map((panelKind, index) => ({
-    runId: `00000000-0000-4000-8000-00000000142${index}`, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) }));
-  assert.deepEqual(view.linkedRuns.map(link => link.title),
-    kinds.map(kind => `Waiting on ${kind}`));
-});
-
-it('says Waiting on only while the linked run is unfinished', () => {
-  const view = rowPresentation(surfaceWith({ status: 'running', linkedRuns: [{
-    runId: '00000000-0000-4000-8000-000000001430', partitionDay: '2026-08-03', workflowId: base.workflowId, label: 'OCR', panelKind: 'review', status: 'done' }] }));
-  assert.deepEqual(view.linkedRuns.map(link => link.title), [undefined]);
+  const { linkedRuns } = surfaceWith({ status: 'running', linkedRuns: kinds.map((panelKind, index) => ({
+    runId: `00000000-0000-4000-8000-00000000142${index}`, partitionDay: '2026-08-03', workflowId: base.workflowId, label: panelKind, panelKind, status: 'running' })) });
+  const names = linkedRunLinks(linkedRuns, undefined).map(link => link.name);
+  assert.deepEqual(names, kinds.map(kind => `Open ${kind} run, running`));
 });
 
 it('keeps every text of a card to one short line without a full stop, and the whole text on hover', () => {

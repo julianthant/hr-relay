@@ -134,7 +134,7 @@ it("opens the group's own run from the row of its only person, and that person's
     workflowLabelOf: () => "I-9 Lookup", handlers: { onSelect: id => { opened.push(id); } },
   }));
   await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
-  await act(async () => host.querySelector<HTMLButtonElement>('[data-queue-links] button[data-hover-label="Open I-9 Lookup"]')?.click());
+  await act(async () => host.querySelector<HTMLButtonElement>('[data-demo-row-link][aria-label="Open I-9 Lookup run, done"]')?.click());
   assert.deepEqual(opened, [uuid(10), uuid(11)]);
 });
 
@@ -167,7 +167,7 @@ it("counts the people of a batch and keeps the count apart from what went wrong"
 it.each([
   ["a pause that can be resumed", { state: "paused", expectedVersion: 1, command: "resume" }, "Pause recorded. Resume to continue.", "Paused"],
   ["a pause that waits for retries", { state: "paused", expectedVersion: 1 }, "Retried members are still running. Resume when they finish.",
-    "Paused · Retried members are still running. Resume when they finish."],
+    "Paused · Retried people still run"],
   ["a pause that is not recorded yet", { state: "pause-pending", expectedVersion: 1, command: "resume" }, "Restarts this step on Resume", "Pausing · Restarts this step on Resume"],
 ] as const)("says no more than needed on %s", async (_name, pauseControl, message, line) => {
   await render([run(1, "Ann", "running", { pauseControl, liveMessage: { state: "present", value: message } })]);
@@ -183,7 +183,10 @@ it("shows the outcome handed to a run and opens its linked run without selecting
     handlers: { onSelect: id => { opened.push(`select ${id}`); }, onOpenLinked: link => { opened.push(`link ${link.runId}`); } },
   }));
   assert.match(host.querySelector("[data-queue-line]")?.textContent ?? "", /Not found/u);
-  await act(async () => host.querySelector<HTMLButtonElement>("[data-demo-row-link]")?.click());
+  const icon = host.querySelector<HTMLButtonElement>("[data-demo-row-title] + [data-demo-row-link]");
+  assert.equal(icon?.getAttribute("aria-label"), "Open Review run, review");
+  assert.equal(icon?.textContent, "");
+  await act(async () => icon?.click());
   assert.deepEqual(opened, [`link ${uuid(90)}`]);
 });
 
@@ -193,7 +196,6 @@ const footers = () => host.querySelectorAll("[data-queue-text]").length;
 it.each([
   ["its result", { facts: { state: "present", value: [{ label: "EID", value: "10234567" }] } }, /EID 10234567/u],
   ["who started it", { startedBy: { kind: "assistant", readOnly: true } }, /Started by the assistant/u],
-  ["its parent run", { parent: parentRun(90, "August", "running", "Review") }, /Review · running/u],
 ] as const)("shows %s on the card, and selecting the run changes no line of it", async (_name, extra, text) => {
   const surfaces = [run(1, "Ann", "queued", extra), run(2, "Ben", "running")];
   await render(surfaces);
