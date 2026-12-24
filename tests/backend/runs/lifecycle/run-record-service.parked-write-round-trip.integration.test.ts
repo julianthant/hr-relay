@@ -250,7 +250,7 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
     const deletion = harness.kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator",
       source: "run-detail", family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
-    assert.ok(deletion.state === "rejected" && deletion.code === "policy-refused");
+    assert.ok(deletion.state === "rejected" && deletion.code === "RUN_DELETE_SAVE_UNRESOLVED");
     assert.ok(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID));
 
     const next = randomUUID();

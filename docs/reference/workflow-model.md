@@ -670,8 +670,9 @@ that exact run, including a parent; it does not implicitly cascade to children. 
 and pauses the complete current nonterminal membership, including children. UNKNOWN parks remain
 write-recovery authority and are never made resumable by these commands.
 
-Dashboard Rerun accepts done, failed, interrupted and cancelled sources without uncertain writes;
-discarded and superseded sources never rerun. It creates a new source-bound run under the current
+Dashboard Rerun accepts done, failed, interrupted and cancelled sources. An active submission blocks Rerun.
+A parked save on a failed, interrupted or cancelled source allows a fresh Start plan.
+Discarded and superseded sources never rerun. An ordinary Rerun creates a new source-bound run under the current
 descriptor, without inherited checkpoints or an implicit continuation. Start names the source's own
 committed receipts, and a selected step that would file again needs the repeat acknowledgment.
 Compatible older source values remain available for operator selection.
@@ -726,8 +727,8 @@ an eligible completion with no new probe, prepare, submit, intent, transaction c
 confirmation publication. A correction that changes a completed task or transaction's mapped input
 refuses reuse. A settlement the run made itself is not compared unless the transaction reaches a
 child run, directly or through a conditional dependency: the run's input is fixed, so a later read is
-an observation, and the sequencer's key and proof checks decide the replay. UNKNOWN, attempting and parked writes refuse Rerun; saved results
-never authorize another submit.
+an observation, and the sequencer's key and proof checks decide the replay. The [write check](write-safety.md) blocks external changes while a save on the same workflow and item
+or linked through the Rerun source chain remains unresolved. Saved results never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
 before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.
@@ -753,8 +754,8 @@ members never substitute for an unprovable original scope.
 Dashboard Rerun consumes a source-bound Start plan. An interrupted source carries authenticated
 continuation for completed work the operator leaves unselected. The planner requires the source
 contract and runtime fingerprint, preserves its input, dry-run mode and omissions, and refuses
-attempting or parked writes. Selecting a completed write requires repeat consent. Normal Rerun
-starts fresh. Native Retry retains its existing lifecycle rules.
+continuation over attempting or parked writes. An interrupted source with a parked save starts fresh.
+Selecting a completed write requires repeat consent. Normal Rerun starts fresh. Native Retry retains its existing lifecycle rules.
 
 Historical `run/recover-run` commands and `recover` lifecycle journals still authenticate retained
 attempts. A continued run may use a new configuration snapshot with the same fingerprint. Parent recovery replaces only failed

@@ -171,7 +171,7 @@ function failureFacts({ run, read, deps }: QueueRowInput) {
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true };
+  return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED" };
 }
 
 function prepareRow(input: QueueRowInput) {
@@ -321,6 +321,10 @@ function endedWithUnresolvedWrite({ run, deps }: Pick<QueueRowInput, "run" | "de
     && deps.authority.writeUnresolved?.(run.envelope.runId) === true;
 }
 
+function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+  return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
+}
+
 function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -334,6 +338,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
+    writeInFlight: hasWriteInFlight({ run, deps }),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,
