@@ -313,7 +313,7 @@ it.each(['field', 'search', 'outside'] as const)('keeps focus in the operator’
   assert.ok(preview?.classList.contains('ds-focus'));
   assert.equal(preview?.tabIndex, 0);
   assert.equal(field.isConnected, false);
-  assert.equal(button('Reload saved columns') === undefined, true);
+  assert.equal(button('Reload columns') === undefined, true);
   assert.equal(document.activeElement === (location === 'field' ? preview : focused), true);
 });
 
@@ -336,7 +336,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   await click([...options].find(option => option.textContent?.trim() === 'None'));
   await vi.waitFor(() => assert.equal(open.mock.calls.length, 2));
   assert.equal(save.mock.calls.length, 1);
-  assertElementIdentity(button('Reload saved columns'), undefined);
+  assertElementIdentity(button('Reload columns'), undefined);
 
   const picker = host.querySelector<HTMLButtonElement>('button[aria-label="Legal name column, Name"]');
   const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
@@ -358,7 +358,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   }
 
   await act(async () => { readback.reject(new Error('Synthetic readback failure')); });
-  const reload = button('Reload saved columns');
+  const reload = button('Reload columns');
   assert.ok(reload && !reload.disabled);
   assert.equal(picker.isConnected, false);
   assert.equal(popup.isConnected, false);
@@ -366,7 +366,7 @@ async function failMappingReadback(moveFocusToSearch: boolean) {
   assert.equal(save.mock.calls.length, 1);
 }
 
-it('focuses Reload saved columns when a keyboard mapping menu disappears after readback fails', async () => {
+it('focuses Reload columns when a keyboard mapping menu disappears after readback fails', async () => {
   await failMappingReadback(false);
 });
 
@@ -469,15 +469,20 @@ it('keeps the tag filter after opening a matching row and returning', async () =
   assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
 });
 
-it.each([
-  ['fails', () => Promise.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }))],
-  ['is still pending', () => new Promise<never>(() => {})],
-] as const)('requests one file picker from installed Import while the catalog read %s', async (state, workbookCatalog) => {
+it.each(['is still pending', 'is retried after a failure'] as const)('requests one file picker from installed Import while the catalog read %s', async state => {
   const { client } = sheetsStoryServer();
+  const workbookCatalog = vi.fn(() => client.workbookCatalog());
+  if (state === 'is still pending') workbookCatalog.mockReturnValue(new Promise<never>(() => {}));
+  else workbookCatalog.mockRejectedValueOnce(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await render({ ...client, workbookCatalog });
-    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+    if (state !== 'is still pending') {
+      await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+      assert.equal(button('Import') === undefined, true);
+      await click(button('Retry'));
+      await vi.waitFor(() => assert.ok(host.querySelector('li[data-sheet]')));
+    }
     await click(button('Import'));
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);

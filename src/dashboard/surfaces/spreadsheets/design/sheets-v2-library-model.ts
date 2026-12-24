@@ -152,8 +152,8 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
 export interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
 function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshing, catalogError }: Pick<Wiring, 'catalogReadFailed' | 'catalogLoading' | 'catalogRefreshing' | 'catalogError'>) {
-  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options.' };
-  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping.', catalogReadFailed };
+  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options' };
+  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping', catalogReadFailed };
   return undefined;
 }
 

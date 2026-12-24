@@ -48,7 +48,7 @@ const click = (element: Element | null | undefined) => { assert.ok(element); ret
 const byText = (selector: string, text: string) => [...document.body.querySelectorAll(selector)].find(node => node.textContent?.trim() === text);
 const openMenu = (sheet: string) => click(host.querySelector(`button[aria-label="Actions for ${sheet}"]`));
 const items = () => [...document.body.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim());
-const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link. Sharing and viewer links won’t work. Sync now updates only Relay’s copy.';
+const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link';
 
 function assertSharePointDescription(title: string) {
   const dialog = document.body.querySelector('[role="dialog"]');
@@ -550,15 +550,16 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Draft rename');
   await click(byText('button', 'Cancel'));
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
+  assert.equal(byText('button', 'Import') === undefined, true);
+  catalog.mockImplementation(() => client.workbookCatalog());
+  await click(byText('button', 'Retry'));
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await click(byText('button', 'Import'));
     await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
-  catalog.mockImplementation(() => client.workbookCatalog());
-  await click(byText('button', 'Retry'));
-  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   assert.equal(search()?.value, 'Department');
   assert.equal(actions.length, 1);
 });

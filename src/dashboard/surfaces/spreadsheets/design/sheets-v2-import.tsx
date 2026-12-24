@@ -70,7 +70,7 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
       : <SheetDetailGridSkeleton name={draft.name} />}
     <ConfirmDialog open={asking} onOpenChange={setAsking} title="Discard this import?"
-      description="Your changes to its name, tags and columns will be lost. The file you picked is unchanged."
+      description="Your changes will be lost"
       confirmLabel="Discard import" destructive onConfirm={onDiscard}
       onCloseAutoFocus={event => {
         event.preventDefault();

@@ -79,17 +79,17 @@ it.each([
     assert.ok(button('Copy'));
     open.mockRejectedValueOnce(unavailable).mockRejectedValueOnce(unavailable);
     await act(async () => pending.reject(new Error('Synthetic save reply lost')));
-    await vi.waitFor(() => assert.ok(button('Reload saved columns')));
-    await click(button('Reload saved columns'));
-    assert.ok(button('Reload saved columns'));
+    await vi.waitFor(() => assert.ok(button('Reload columns')));
+    await click(button('Reload columns'));
+    assert.ok(button('Reload columns'));
     assert.equal(picked.getAttribute('data-selected'), 'true');
 
     const reload = Promise.withResolvers<Opened>();
     open.mockReturnValueOnce(reload.promise);
-    await click(button('Reload saved columns'));
+    await click(button('Reload columns'));
     await act(async () => { preview.focus(); });
     await act(async () => reload.resolve(replacementRead(original, reorder)));
-    await vi.waitFor(() => assert.equal(button('Reload saved columns') === undefined, true, 'Reload action disappears'));
+    await vi.waitFor(() => assert.equal(button('Reload columns') === undefined, true, 'Reload action disappears'));
     assert.equal(viewport() === preview, true, 'Reload preserves the worksheet viewport');
     assert.equal(preview.scrollTop, 56);
     assert.equal(document.activeElement === preview, true, 'Reload preserves worksheet viewport focus');
@@ -163,7 +163,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     assert.equal(legalName() === null, true, 'The in-flight edit clears Legal name');
     assert.ok(employeeNotes());
     await act(async () => finish.resolve());
-    const reload = () => view.button('Reload saved columns');
+    const reload = () => view.button('Reload columns');
     await vi.waitFor(() => assert.ok(reload()));
     assert.equal(open.mock.calls.length, 3);
     const committed = await client.workbookOpen('plain');
@@ -172,7 +172,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     assert.deepEqual(save.mock.calls, [['plain', original.version, committed.workbook]]);
     open.mockResolvedValueOnce({ ...committed, workbook: original.workbook });
     await click(reload());
-    assert.ok(view.button('Discard edits and open saved version'), 'A divergent successor offers explicit discard');
+    assert.ok(view.button('Open it'), 'A divergent successor offers explicit discard');
     const heldPanel = panel();
     assert.ok(heldPanel);
     const heldMappings = [...heldPanel.querySelectorAll(':scope > div')]
@@ -187,7 +187,7 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     await click(reload());
     await vi.waitFor(() => assert.ok(employeeNotes(), 'The confirmed Employee ID mapping is editable again'));
     assert.equal(reload() === undefined, true, 'Reload action disappears after confirming the first save');
-    assert.match(pageText(), /There are unsaved column changes/u);
+    assert.match(pageText(), /Unsaved column changes/u);
     assert.match(pageText(), /Later column changes are still unsaved/u);
     assert.doesNotMatch(pageText(), /(?:^|[^a-z])Column save confirmed/u);
     assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]') === null, true, 'Legal name remains cleared after recovery');
@@ -216,12 +216,12 @@ it('keeps later mapping edits until the operator discards them and opens a newer
   await withOnboarding(served, async ({ host, button, row }) => {
     const field = (label: string) => host.querySelector(`button[aria-label="${label}"]`);
     const panel = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
-    const reload = () => button('Reload saved columns');
-    const discardLabel = 'Discard edits and open saved version';
-    const discard = () => button(discardLabel);
+    const reload = () => button('Reload columns');
+    const discardLabel = 'Discard';
+    const discard = () => button('Open it');
     const dialog = () => [...document.body.querySelectorAll('[role="dialog"][aria-labelledby]')].find(surface => {
       const title = document.getElementById(surface.getAttribute('aria-labelledby') ?? '');
-      return title !== null && surface.contains(title) && title.textContent?.trim() === 'Discard unsaved column edits?';
+      return title !== null && surface.contains(title) && title.textContent?.trim() === 'Discard column changes?';
     });
     await vi.waitFor(() => assert.ok(field('Legal name column, Name')));
     await click(field('Legal name column, Name'));
@@ -390,7 +390,7 @@ it('holds a queued worksheet copy across duplicate activation, Back, reopen and 
     const calls = [[initial.libraryId, initial.version, initial.workbook.sheets[0].id]];
     assert.deepEqual(copy.mock.calls, calls);
     await act(async () => response.resolve());
-    const reload = () => view.button('Reload saved columns');
+    const reload = () => view.button('Reload columns');
     await vi.waitFor(() => assert.ok(reload()));
     assert.equal(button() === undefined, true, 'Copy while the previous copy is held');
     const back = view.button('Spreadsheets');

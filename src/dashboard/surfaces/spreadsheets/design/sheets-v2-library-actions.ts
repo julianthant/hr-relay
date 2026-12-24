@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from '../../../../models/failures/error-catalog.js';
 import { useState } from 'react';
 import { changesUnavailable, writeLibrary, writeTags } from './sheets-v2-writes.js';
 import type { LibraryChangeResult } from '../../../state/spreadsheet-wiring-adapter.js';
@@ -28,7 +29,10 @@ type DialogDeps = Readonly<{ adapter: Adapter; toasts: SheetToasts; canChange: (
 
 function dialogActions({ id, name: shown }: Sheet, { adapter, toasts, canChange, setOpenId, submit }: DialogDeps) {
   return {
-    rename: (name: string) => submit(id, { kind: 'rename', name }),
+    rename: async (name: string) => {
+      const refusal = await submit(id, { kind: 'rename', name });
+      return refusal === ERROR_CATALOG.WORKBOOK_VERSION_CONFLICT.text ? 'Changed elsewhere, reopen it to rename' : refusal;
+    },
     clone: async (name: string) => {
       if (!canChange()) return changesUnavailable.message;
       const result = await adapter.cloneLibrary(id, { name });

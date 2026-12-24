@@ -28,7 +28,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Settings | `surfaces/settings/settings.tsx` | Typed editor, protected authority, readiness, storage, and local preferences |
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
-| Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records and exports through `client/queries/daily-records-queries.ts` |
+| Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
 | Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
@@ -889,8 +889,10 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
-31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
-groups rows by workflow and opaque person key, and leaves every row without a verified person on its own. The selection reports distinct identified people and
+31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
+keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
+holds the custom Start and End fields at the left and the counts at the right, so neither moves
+the table. Refresh for changed records and Open Logs for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
@@ -898,41 +900,43 @@ a row for its evidence, copy the run ID or open Logs at the served run partition
 The URL retains the page, workflow, month, dates and result for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
 from today again. The server decides whether a date is in the future, and a refused date shows
-"Choose dates through today (Pacific)." without Retry. Today reads the later of the
+"Choose dates through today (Pacific)" without Retry. Today reads the later of the
 dashboard clock's Pacific day and the last day the server reported. When the answer or refusal shows
 that the server is on another day, Records selects that day once and reads it, and prefers the
 server's day until the clock's day changes. A refused default day is corrected the same way. A refusal
 that names no day falls back to the last known server day, otherwise the day before the refused one.
 Typed and linked dates are never changed.
-Paging and download authority stay in memory. A pending download disables paging.
+Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
+old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
+search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
+when available, and offers Open Logs in place of Retry. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
-Workbook exports include all retained dates for the selected workflow and result, even from an
+Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. OCR Records remains in run review.
 
-A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
+A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
 When column edits did not save, Back asks before it discards them.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
-With write access, Reload saved columns checks whether Relay can confirm the earlier save or
+With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
 even when the operation queue is empty. A newer revision can release a draft with no later edits.
 When a read confirms the earlier write, later edits stay visible with an unsaved notice.
 When the same workbook has advanced beyond the revision used by the earlier save and the read
-does not confirm that save, Relay keeps the later edits visible and offers **Discard edits and open
-saved version**. Confirming reads the workbook again and opens it only if the offered revision and
+does not confirm that save, Relay keeps the later edits visible, says "Newer version available" and
+offers **Open it**. Confirming with **Discard** reads the workbook again and opens it only if the offered revision and
 content still match. If the revision changed or the latest read is inconclusive, Relay retains the
 draft and offers Reload again. Canceling keeps the draft and its save held.
 If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
 Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
-that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
+that disappears hands focus to Reload columns if enabled, or to the worksheet cells.
 The handoff preserves scroll and leaves focus alone after the operator moves to another control
 or selects cells with the pointer.
 
@@ -957,7 +961,7 @@ and opened workbooks use a current compatibility read to offer the fields served
 When compatibility refreshes, fails or disagrees with the list, an opened workbook retains the last
 verified field labels and shows their worksheet mappings. Existing field triggers stay focusable with
 their choices disabled until compatibility is current. An initial load has no fields to show. Eligible
-Set up column mapping and Use for all worksheets actions stay available during compatibility refresh.
+Set up columns and Use for all worksheets actions stay available during compatibility refresh.
 If the library list read fails, the grid preview and worksheet picker stay available, and the Columns
 panel shows a reload notice and holds mapping changes until a new list read starts.
 
@@ -1026,7 +1030,7 @@ cloning, download and SharePoint Sync. Action receipts and exact readback drive 
 A refused column save keeps the draft available for explicit discard. An unconfirmed column save
 keeps its pending intent and blocks conflicting changes to that workbook while the operator
 browses the library. A reply from a superseded authority leaves the save
-unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
+unconfirmed. When editing is available again, **Reload columns** reads the same workbook
 without resending the save or settling or canceling queued operations. Reload confirms the save
 only if the expected next version matches the pending content exactly. A newer version prevents
 the earlier save from applying at its original version, even if the new content cannot confirm it.

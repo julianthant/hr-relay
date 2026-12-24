@@ -60,30 +60,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
   },
   {
-    "path": "tests/backend/runs/queries/daily-records.integration.test.ts",
-    "title": "serves Pacific day worksheets from native retained rows and invalidates the selection after deletion",
-    "line": "expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: \"2026-08-03\" }));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
-  },
-  {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "returns from Logs to the same Records filters with a fresh first page",
-    "line": "expect(view()?.spreadsheetsView).toBe(\"records\");",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "keeps default Records dates after opening from %s and visiting Logs",
-    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"references\"));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
-    "path": "tests/dashboard/app/dashboard-app.records-navigation.test.ts",
-    "title": "keeps default Records dates after opening from %s and visiting Logs",
-    "line": "await vi.waitFor(() => expect(view()?.spreadsheetsView).toBe(\"records\"));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8015335279"
-  },
-  {
     "path": "tests/dashboard/surfaces/run-detail/review/review.test.ts",
     "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
     "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
