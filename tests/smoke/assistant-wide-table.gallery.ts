@@ -20,6 +20,19 @@ test("a wide answer table fades at the right until the keyboard reaches its end"
   await expect.poll(() => fade(table)).toBe("0");
 });
 
+test("the values under a wide approval table stay above its fade", async ({ mount, page }) => {
+  await mount("assistant-reply-parts/proposal/wide");
+  const table = page.locator(".reply-table"), saves = table.locator("[data-saves] .reply-fact-value");
+  await expect(saves).toHaveText("Yes");
+  await expect.poll(() => fade(table)).toBe("1");
+  const layers = await saves.evaluate(value => {
+    const holder = value.closest(".reply-table") ?? value, fadeStyle = getComputedStyle(holder, "::after");
+    const inside = holder.getBoundingClientRect().right + 8 - value.getBoundingClientRect().right < Number.parseFloat(fadeStyle.width);
+    return { inside, above: Number(getComputedStyle(value).zIndex) > Number(fadeStyle.zIndex) };
+  });
+  expect(layers).toEqual({ inside: true, above: true });
+});
+
 test("an answer table that fits has no fade", async ({ mount, page }) => {
   await mount("assistant-reply-parts/model/table");
   await expect(page.locator(".reply-table")).toBeVisible();
