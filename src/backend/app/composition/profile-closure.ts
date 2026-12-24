@@ -1,5 +1,6 @@
 import { profileBrowserClosure } from "../../runtime/browser/profile-browser-closure.js";
 import { createBrowserRoots } from "../../storage/browser-roots.js";
+import { closeArtifactWrites } from "../../storage/artifacts/content-addressed-artifact-writer.js";
 import { enumerateProfileCredentialMembership, probeRetainedBrowsersClosed } from "../../storage/maintenance/profile-inventory.js";
 import { assertLogoutResourcesClosed, assertShutdownResourcesClosed, retainedBrowserProfiles } from "../../storage/maintenance/profile-custody.js";
 import { initialSettingsFileRecord } from "../../../models/config/settings.js";
@@ -30,6 +31,7 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();
+    if (purpose === "shutdown") await closeArtifactWrites(input.admission);
     const custody = input.database.custody.readProfileResourceCustody();
     await prepare(input.admission, custody, purpose);
     input.admission.assertProfileRuntime();

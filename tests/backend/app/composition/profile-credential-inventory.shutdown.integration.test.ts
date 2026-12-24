@@ -40,8 +40,12 @@ it("shutdown waits for evidence publication to remove its temporary hard link an
     assert.equal(lstatSync(path).nlink, 1);
     const refusal = await shutdown;
     if (refusal) throw refusal.error;
+    const lateWriter = createContentAddressedArtifactWriter({ admission: f.admission });
+    await assert.rejects(lateWriter.put(bytes, { mediaType: "text/plain" }), /artifact-writer-closed/u);
     linkSync(path, join(f.admission.artifactRoot, "second-link"));
-    await assert.rejects(inventory.prepareShutdown(), /profile-inventory-path-unsafe/u);
+    await assert.rejects(inventory.prepareShutdown(), (error: unknown) =>
+      error instanceof Error && error.message === "profile-inventory-path-unsafe"
+      && error.cause instanceof Error && error.cause.message === "profile-inventory-link-count");
   } finally {
     spy.mockRestore();
     await context.account.close();

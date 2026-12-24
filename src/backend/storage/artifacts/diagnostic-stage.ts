@@ -84,7 +84,7 @@ export function assertDiagnosticStage(admission: RuntimeAdmission, captured: Ret
 }
 
 export async function stageDiagnostic(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
-  { source, metadataInput, retention }: { source: Uint8Array; metadataInput: ArtifactPutMetadata; retention: "ordinary" | "pinned" }): Promise<StagedDiagnosticArtifact> {
+  { source, metadataInput, retention, finish }: { source: Uint8Array; metadataInput: ArtifactPutMetadata; retention: "ordinary" | "pinned"; finish: () => void }): Promise<StagedDiagnosticArtifact> {
   admission.assertWritable();
   const metadata = ArtifactPutMetadataSchema.parse(metadataInput);
   const retainedClass = z.enum(["ordinary", "pinned"]).parse(retention);
@@ -98,7 +98,7 @@ export async function stageDiagnostic(admission: RuntimeAdmission, options: Cont
   const tempPath = join(root, `${digest}.${process.pid}.${randomUUID()}.tmp`);
   await prepareStage(admission, options, { root, path, tempPath, stored });
   const captured = inspectDiagnosticStage(admission, path);
-  return stagedArtifact(admission, options, { root, path, digest, captured, metadata, ref });
+  return stagedArtifact(admission, options, { root, path, digest, captured, metadata, ref, finish });
 }
 
 async function prepareStage(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
@@ -139,7 +139,7 @@ async function prepareStage(admission: RuntimeAdmission, options: ContentAddress
 }
 
 function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
-  { root, path, digest, captured, metadata, ref }: { root: string; path: string; digest: string;
+  { root, path, digest, captured, metadata, ref, finish }: { root: string; path: string; digest: string; finish: () => void;
     captured: ReturnType<typeof inspectDiagnosticStage>; metadata: ArtifactPutMetadata; ref: ArtifactRef }): StagedDiagnosticArtifact {
   let published = false;
   let disposed = false;
@@ -172,6 +172,7 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
       unlinkSync(path);
       syncArtifactDirectory(root);
       disposed = true;
+      finish();
     },
   });
 }
