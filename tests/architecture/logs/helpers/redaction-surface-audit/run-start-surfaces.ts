@@ -45,6 +45,8 @@ export const runStartCatalog: {
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.request.workbookReferences[].selectedRow.rowId', origin: 'captured-hr-value' },
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.prefill', origin: 'captured-hr-value' },
       { surface: 'wire/run-detail-section', path: 'payload.value.recovery.correction.placeholder', origin: 'repository-authored' },
+      ...['gateId', 'inputField'].flatMap(field => ['wire/start-plan', 'wire/rerun-warning'].map(surface => ({ surface,
+        path: `rerun.source.gateCorrection.${field}`, origin: 'repository-authored' as const }))),
     ],
     rerunAndPlan: [
       { surface: "wire/rerun-values", path: "snapshot.steps[].key", origin: "repository-authored" },
