@@ -56,7 +56,10 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     forget();
     change(patch);
   };
-  return { query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, page, retry, showToday: () => showToday(store.read), download: store.download, readOnly };
+  return {
+    query, searchField, shownSearch, searching, today, valid, snapshot: presentation, metadata, change: edit, page, retry,
+    showToday: () => showToday(store.read), download: store.download, readOnly,
+  };
 }
 
 export type DailyRecordsViewModel = ReturnType<typeof useDailyRecords>;

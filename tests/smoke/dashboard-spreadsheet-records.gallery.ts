@@ -56,6 +56,23 @@ test("opens a row as one surface over the full table without moving a column", a
   expect(Math.max(...paint.map(({ right }) => right))).toBeCloseTo(frame.x + frame.width, 0);
 });
 
+test("keeps every column in place from loading to the rows and to a search", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => {
+    const { x, width } = cell.getBoundingClientRect();
+    return { x, width };
+  }));
+  await mount("spreadsheets/records/loading");
+  await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
+  const loading = await columns();
+  expect(loading).toHaveLength(5);
+  await openRecords(page, mount, "people");
+  expect(await columns()).toEqual(loading);
+  await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
+  await expect(page.getByText("3 records · 2 people")).toBeVisible();
+  expect(await columns()).toEqual(loading);
+});
+
 test("opens the next page at its first rows with the focus on the pager", async ({ mount, page }) => {
   await openRecords(page, mount, "loaded");
   const next = page.getByRole("button", { name: "Next", exact: true });
@@ -114,7 +131,7 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   expect(label.y + label.height).toBeLessThanOrEqual(table.y);
 });
 
-test("moves the filters and Export below the dates on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
+test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
   await page.setViewportSize({ width: 760, height: 768 });
   await openRecords(page, mount, "loaded");
   await page.getByRole("button", { name: / Dates$/u }).click();
@@ -123,11 +140,12 @@ test("moves the filters and Export below the dates on a narrow window and keeps 
   const workflow = await page.getByRole("button", { name: / Workflow$/u }).boundingBox();
   const dates = await page.getByRole("button", { name: "Custom date Dates" }).boundingBox();
   const custom = await fields.boundingBox();
+  const table = await page.locator(".records-frame").boundingBox();
   const exported = await page.getByRole("button", { name: "Export", exact: true }).boundingBox();
-  if (!workflow || !dates || !custom || !exported) throw new Error("the Records toolbar is missing a control");
-  expect(Math.round(custom.y)).toBe(Math.round(dates.y));
-  expect(custom.x).toBeGreaterThan(dates.x + dates.width);
-  expect(workflow.y).toBeGreaterThanOrEqual(dates.y + dates.height);
+  if (!workflow || !dates || !custom || !exported || !table) throw new Error("the Records toolbar is missing a control");
+  expect(Math.round(custom.x)).toBe(Math.round(dates.x));
+  expect(custom.y).toBeGreaterThanOrEqual(workflow.y + workflow.height);
+  expect(custom.y + custom.height).toBeLessThanOrEqual(table.y);
   expect(Math.round(exported.y)).toBe(Math.round(workflow.y));
   await fields.getByRole("spinbutton").nth(3).click();
   await page.keyboard.type("12012026");

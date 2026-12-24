@@ -861,8 +861,10 @@ Origin-wide browser preferences are never read or adopted.
 Spreadsheets lists the served library and workflow outputs. The list supports search, tag filters and pinning. An opened workbook shows one row with the search and the worksheet picker above the grid, and a Columns panel beside it. A read-only workbook, including one with formulas or formatting Relay cannot edit, has Columns in that row instead of the panel. For formulas or formatting, the region around the grid describes the reason to screen readers. Mapping edits use revision-bound saves, and eligible worksheets with matching headers can copy a mapping. The view retains the workbook header while serving the opening, loaded or failed grid.
 Records is a read-only page of its own in Settings, under Spreadsheets. `app/dashboard-takeovers.tsx` loads it from
 `surfaces/spreadsheets/design/daily-records.tsx`. Choose a workflow and one day or range of up to
-31 Pacific days through today. The workflow choice includes declared workflows in every month. Each page
-keeps the rows of one workflow and opaque person key together, and names the person on every row. The selection reports distinct identified people and
+31 Pacific days through today. The workflow choice includes declared workflows in every month. The page
+keeps the server's order, newest first over all workflows, and names the person on every row. One line under the toolbar
+holds the custom Start and End fields at the left and the counts, or a failed export, at the right, so neither moves
+the table. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
 a row for its evidence, copy the run ID or open Logs at the served run partition.
@@ -881,7 +883,7 @@ old rows until the answer and starts empty when Records opens from Settings or S
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, directs the operator to Logs and offers Retry or Refresh after an export.
+when available, and offers Open Logs in place of Retry.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow and result, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current

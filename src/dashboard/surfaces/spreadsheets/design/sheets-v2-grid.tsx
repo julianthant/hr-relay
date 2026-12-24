@@ -213,7 +213,9 @@ function ColumnsPanel({ fields, dataset, bindings: { mapping, used }, onMap, fie
   const existing = additionalMappedFields(fields, Object.keys(mapping));
   const showControls = !notice || notice.keepFields, showFieldPickers = onMap && showControls;
   return <aside aria-label="Columns" tabIndex={panelTabIndex(showFieldPickers)} className={`max-h-[min(70vh,640px)] overflow-y-auto sv2-card border border-ui-stroke p-2 ${dsFocus}`}>
-    <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1"><h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{saving ? 'Saving' : `${matched} of ${fields.length}`}</Grey></div>
+    <div className="flex items-baseline justify-between px-1.5 pb-2 pt-1">
+      <h3 tabIndex={-1} className="m-0 ds-text-ui font-medium">Columns</h3><Grey className="tabular-nums">{saving ? 'Saving' : `${matched} of ${fields.length}`}</Grey>
+    </div>
     {notice && <PanelNotice {...notice} />}
     {[...fields, ...existing].map((item, index) => showFieldPickers
       ? <FieldRow key={item.key} field={item} dataset={dataset} value={mapping[item.key]} used={used}

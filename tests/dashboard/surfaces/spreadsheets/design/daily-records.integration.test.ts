@@ -61,12 +61,13 @@ it('keeps counts out of a failed first read', async () => {
   }
 });
 
-it('orders the toolbar by date, filters and Export before the table rows', () =>
+it('orders the dates menu, the filters and Export, then the custom dates, before the table rows', () =>
   withServerDay('2026-12-21', '2026-12-21', async ({ host }) => {
     await chooseRecordDates(host, 'Custom date');
-    const named = [' Dates', 'Choose start date', 'Choose end date', ' Workflow', ' Result'].map(name => host.querySelector(`button[aria-label*="${name}"]`));
+    const [dates, workflow, result, start, end] = [' Dates', ' Workflow', ' Result', 'Choose start date', 'Choose end date']
+      .map(name => host.querySelector(`button[aria-label*="${name}"]`));
     const exports = [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === 'Export');
-    const placed = [...named, exports, host.querySelector('[aria-label="Daily record worksheet"]')];
+    const placed = [dates, workflow, result, exports, start, end, host.querySelector('[aria-label="Daily record worksheet"]')];
     placed.slice(1).forEach((element, index) => {
       const before = placed[index];
       assert.ok(before && element);
@@ -146,6 +147,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
     await click(button('4 not fully identified'));
     assert.equal([...host.querySelectorAll('tbody th')].filter(cell => cell.textContent === 'Synthetic person').length, 96);
+    assert.deepEqual([...host.querySelectorAll('tbody th')].slice(0, 3).map(cell => cell.textContent), ['Synthetic person', 'Identified, name unavailable', 'Synthetic person']);
     assert.deepEqual([...host.querySelectorAll('thead th')].map(cell => cell.textContent), ['Evidence', 'Person', 'Workflow', 'Result', 'Time']);
     assert.match(host.textContent ?? '', /DoneAttempt 3/u);
     const names = [...host.querySelectorAll('tbody button[aria-expanded]')].map(control => control.getAttribute('aria-label'));
@@ -273,6 +275,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state === "unreadable-export") throw RECORDS_UNREADABLE;
     throw new Error("Synthetic person and job details must stay out of alerts");
   });
+  const onOpenRun = vi.fn();
   const downloads = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
   const clock = createServedClock('2026-12-22T07:30:00Z');
   const button = (label: string) => [...host.querySelectorAll('button')].find(element => element.textContent?.trim() === label);
@@ -308,6 +311,8 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
+      await act(async () => button('Open Logs')?.click());
+      assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);
       assert.ok(button('Retry') === undefined);
       assert.ok(button('Refresh') === undefined);
       assert.equal(dailyRecords.mock.calls.length, reads);
@@ -332,7 +337,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     await act(async () => root.render(createElement(DashboardClientProvider, { client: served,
       children: createElement(ServedClockContext.Provider, { value: clock },
         createElement(DashboardAccessContext.Provider, { value: "installed" },
-          createElement(TooltipProvider, null, createElement(DailyRecords)))),
+          createElement(TooltipProvider, null, createElement(DailyRecords, { onOpenRun })))),
     })));
     assert.equal(dailyRecords.mock.calls[0]?.[0].from, "2026-12-21");
     const paging = state === "paged" || state === "stale-page";
@@ -412,7 +417,7 @@ it("uses the unavailable label for a row whose workflow is missing from the serv
       children: createElement(ServedClockContext.Provider, { value: clock }, createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
     const firstRow = host.querySelector("tbody button[aria-expanded]")?.closest("tr");
-    assert.equal(firstRow?.querySelectorAll("td")[2]?.textContent, UNAVAILABLE_WORKFLOW_LABEL);
+    assert.equal(firstRow?.querySelectorAll("td")[1]?.textContent, UNAVAILABLE_WORKFLOW_LABEL);
   } finally {
     await act(async () => root.unmount());
     host.remove();

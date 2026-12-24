@@ -6,6 +6,14 @@ const text = (host: HTMLElement) => host.textContent ?? "";
 const names = (host: HTMLElement) => [...host.querySelectorAll("tbody th")].map(cell => cell.textContent);
 const all = `${RECORDS_ON_FILE} records · ${RECORDS_ON_FILE} people`;
 
+it("lists the records of all workflows newest first, in the order the server sends them", () =>
+  withSearchableRecords(async ({ host }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    expect(names(host)).toEqual(Array.from({ length: 100 }, (_, index) => `Example, Person ${RECORDS_ON_FILE - 1 - index}`));
+    const workflows = [...host.querySelectorAll("tbody tr")].map(row => row.querySelectorAll("td")[1]?.textContent);
+    expect(workflows.slice(0, 4)).toEqual(["Made-up filing", "Made-up transfer", "Made-up filing", "Made-up transfer"]);
+  }));
+
 it("finds a person beyond the loaded page by name or employee ID and keeps the typed text out of every address", () =>
   withSearchableRecords(async ({ host, exchanges, type, view }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));

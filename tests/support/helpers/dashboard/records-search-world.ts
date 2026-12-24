@@ -27,7 +27,8 @@ type SearchWorld = {
   hold: () => () => Promise<void>;
 };
 
-const WORKFLOW = WorkflowIdSchema.parse("made-up-filing");
+const LABELS = { "made-up-filing": "Made-up filing", "made-up-transfer": "Made-up transfer" };
+const WORKFLOWS = Object.keys(LABELS).map(workflow => WorkflowIdSchema.parse(workflow));
 const stored = z.strictObject({ worker: z.string(), workerName: z.string() });
 export const RECORDS_ON_FILE = 103;
 
@@ -38,7 +39,7 @@ async function storedPeople() {
     const runId = id(5000 + index);
     const value = { worker: String(10_000_001 + index), workerName: index === 0 ? "O'Example, José María" : `Example, Person ${index}` };
     fixture.db.authority.runs.enqueue(RunRecordSchema.parse({ ...fixture.run,
-      envelope: { ...fixture.run.envelope, workflow: WORKFLOW, runId, itemId: runId, enqueuedAt: at, traceId: `pl-110000-${5000 + index}` },
+      envelope: { ...fixture.run.envelope, workflow: WORKFLOWS[index % WORKFLOWS.length], runId, itemId: runId, enqueuedAt: at, traceId: `pl-110000-${5000 + index}` },
       input: { ...fixture.run.input, raw: value, parsed: { ...fixture.run.input.parsed, value } },
       lifecycle: { state: "queued" }, version: 1, claimGeneration: 0, createdAt: at, updatedAt: at }));
   }
@@ -47,12 +48,12 @@ async function storedPeople() {
 
 function recordsApp({ db }: Awaited<ReturnType<typeof storedPeople>>): DashboardApp {
   const app: DashboardApp = new Hono();
-  const records = createWorkflowRecords([{ definition: { id: WORKFLOW }, records: { subject: run => {
+  const records = createWorkflowRecords(WORKFLOWS.map(workflow => ({ definition: { id: workflow }, records: { subject: run => {
     const { worker, workerName } = stored.parse(run.input.parsed.value);
     return { eid: worker, name: workerName };
-  } } }]);
+  } } })));
   registerDailyRecordsRoute(app, createDailyRecordsReader({ database: db, records, sourceIdentity: "synthetic-profile",
-    clock: { now: () => new Date("2026-08-03T20:00:00.000Z") }, personKey: "f".repeat(64), labels: {} }));
+    clock: { now: () => new Date("2026-08-03T20:00:00.000Z") }, personKey: "f".repeat(64), labels: LABELS }));
   return app;
 }
 
