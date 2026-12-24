@@ -1,8 +1,6 @@
 import { Search } from 'lucide-react';
-import { useViewState } from '../../../app/navigation/view-route-model.js';
-import { DailyRecords } from './daily-records.js';
-import { useRef, type ComponentProps, type ReactNode } from 'react';
-import { ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput, SegmentedChoice } from '../../../ds/ui.js';
+import type { ComponentProps, ReactNode } from 'react';
+import { ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
@@ -45,16 +43,6 @@ function tableHeading(title: string, tableCount: number): string {
   return tableCount > 1 ? 'Other spreadsheets' : 'All spreadsheets';
 }
 
-function SpreadsheetsTop({ records, shown, views, action }: {
-  records: boolean; shown: 'library' | 'draft' | 'sheet'; views: ReactNode; action: ReactNode;
-}) {
-  if (!records && shown !== 'library') return null;
-  return <PageTop>
-    <PageHeading title="Spreadsheets" actions={records ? undefined : action} />
-    {views}
-  </PageTop>;
-}
-
 type SheetFilter = ReturnType<typeof useSheetFilter>;
 
 function SheetLibrary({ status, filter, actions }: {
@@ -79,7 +67,7 @@ function libraryAction({ loading, error, empty, importMenu }: ComponentProps<typ
   return empty && !loading && !error ? undefined : importMenu;
 }
 
-function References({ onOpenRun, records, views }: { records: boolean; views: ReactNode; onOpenRun?: (runId: string, partitionDay: string) => void }) {
+export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
@@ -111,10 +99,9 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
   const status = { error: catalogError, loading: catalogLoading, empty: sheets.length === 0, retry: () => void adapter.refreshCatalog(), importMenu };
-  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1} data-view-return={shown === 'sheet'}
-    aria-label={records ? undefined : "Spreadsheets"} className="hub-sheets-library settings-compact-page min-w-0">
-    <SpreadsheetsTop records={records} shown={shown} views={views} action={libraryAction(status)} />
-    <div hidden={records} inert={records}>
+  return <section ref={focus.section} onFocus={focus.track} onPointerDownCapture={focus.pointer} tabIndex={-1}
+    aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
+    {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" actions={libraryAction(status)} /></PageTop>}
     <ImportFile {...importFile} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
@@ -138,22 +125,5 @@ function References({ onOpenRun, records, views }: { records: boolean; views: Re
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
-    </div>
   </section>;
-}
-
-export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
-  const [view, setView] = useViewState("spreadsheetsView", "references");
-  const [, setRecordsDates] = useViewState("dailyRecords", undefined, "replace");
-  const root = useRef<HTMLDivElement>(null);
-  const views = <SegmentedChoice label="Spreadsheets view" hideLabel value={view} onChange={value => {
-      if (value === "records") setRecordsDates(undefined);
-      else root.current?.querySelector<HTMLElement>('[data-view-return="true"]')?.focus();
-      setView(value);
-    }}
-      options={[{ value: "references", label: "References" }, { value: "records", label: "Records" }]} />;
-  return <div ref={root} className="min-w-0">
-    <References onOpenRun={onOpenRun} records={view === "records"} views={views} />
-    {view === "records" && <DailyRecords onOpenRun={onOpenRun} />}
-  </div>;
 }

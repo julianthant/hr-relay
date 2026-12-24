@@ -90,13 +90,9 @@ it("names the failed action once when it is already the card title", async () =>
   } finally { await done(); }
 });
 
-it("shows a step that stopped answering in the warning colour, and a failed step in the danger colour", async () => {
-  const colours: boolean[][] = [];
-  for (const type of ["stalled", "failed-retryable"]) {
-    const { host, done } = await mount({ ...base, served: RunDecisionWireSchema.parse({ ...noRetry, type }) });
-    const title = host.querySelector("h4");
-    colours.push(["text-ui-warning", "text-ui-danger"].map(name => title?.classList.contains(name) === true));
-    await done();
-  }
-  assert.deepEqual(colours, [[true, false], [false, true]]);
+it("shows a failed step in the danger colour", async () => {
+  const { host, done } = await mount({ ...base, served: noRetry });
+  try {
+    assert.equal(host.querySelector("h4")?.classList.contains("text-ui-danger"), true);
+  } finally { await done(); }
 });

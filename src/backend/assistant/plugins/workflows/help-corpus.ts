@@ -85,6 +85,10 @@ export const helpTopics: readonly Topic[] = [
   { title: "Spreadsheets library", source: "Settings → Spreadsheets",
     terms: "spreadsheet spreadsheets workbook worksheet mapping library import download",
     detail: "Open Settings → Spreadsheets (or choose Spreadsheets in Search) to browse, search, filter and import workbooks, view sheets and edit column mappings." },
+  { title: "Records", source: "Settings → Records",
+    terms: "records daily people results export excel csv dates",
+    detail: "Open Settings → Records (or choose Records in Search) to view who each workflow handled on a day or a range of up to 31 days, filter by workflow " +
+      "and result, open Logs and export. Assistant is hidden when Records is opened from Settings or Search." },
   { title: "Explorer", source: "Settings → Explorer",
     terms: "explorer workflow definition review spec options field sources",
     detail: "Open Settings → Explorer (or choose Explorer in Search) and pick a workflow to browse its run options, workflow steps, decisions and field sources. " +

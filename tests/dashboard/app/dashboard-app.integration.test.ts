@@ -403,7 +403,7 @@ try {
   assert_m1.equal(document.querySelector('[aria-label="Archive"]') === null, true);
   assert_m1.equal(document.querySelector('a[href="?settings=archive"]') === null, true);
   assert_m1.deepEqual([...document.querySelectorAll('nav[aria-label="Settings sections"] a')].map(link => link.getAttribute("href")),
-    ["general", "account", "spreadsheets", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
+    ["general", "account", "spreadsheets", "records", "explorer", "activity", "keyboard"].map(id => `?settings=${id}`));
   assert_m1.equal(document.querySelector('nav[aria-label="Settings sections"] a[href="?settings=subscription"]') === null, true);
   await click(button("Close settings"));
   assert_m1.equal(parseRoute_m1(location.search).archive, undefined);
@@ -509,8 +509,8 @@ it_m1("passes the app client to a served Explorer read", async () => {
       workflowExplorer: async () => { calls++; return { ...explorer, workflows: explorer.workflows.map(workflow => workflow.id === "person-lookup" ? { ...workflow, version: parseWorkflows(FIXTURE_BOOTSTRAP_m1.workflows).find(entry => entry.id === workflow.id)!.start.version } : workflow) }; },
     }, workflows => servedWorkflowComposition(servedFixtureSources(workflows)));
     assert_m1.equal(calls, 1);
-    assert_m1.ok(document.body.textContent?.includes("Search UCPath by employee ID or name and read the matching person records."), document.body.textContent ?? "");
-    assert_m1.ok(document.body.textContent?.includes("If a run meets anything not listed here, it stops and shows a failure card."));
+    assert_m1.ok(document.querySelector('button[aria-label="About Search for person"]'), document.body.textContent ?? "");
+    assert_m1.equal(document.body.textContent?.includes("If a run meets anything not listed here"), false);
     assert_m1.equal(document.body.textContent?.includes("Separation filed and Kuali document verified"), false);
   } finally { await _afterEachFixture0(); }
 });

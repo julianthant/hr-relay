@@ -4,7 +4,6 @@ import { LONG_RECORD_NAME, UNBROKEN_RECORD_NAME } from "../support/fixtures/dash
 
 async function openRecords(page: Page, mount: (story: string) => Promise<unknown>, story: string) {
   await mount(`spreadsheets/records/${story}`);
-  await page.getByRole("radio", { name: "References" }).press("ArrowRight");
   await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
 }
 
@@ -80,7 +79,27 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-test("puts Start and End under the dropdowns on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
+test("keeps the filters, Export and the table in place when Custom date opens", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecords(page, mount, "loaded");
+  const exported = page.getByRole("button", { name: "Export", exact: true });
+  const frame = page.locator(".records-frame");
+  const before = [await exported.boundingBox(), await frame.boundingBox()];
+  await page.getByRole("button", { name: / Dates$/u }).click();
+  await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
+  const start = page.getByRole("group", { name: "Custom dates" }).getByText("Start", { exact: true });
+  await expect(start).toBeVisible();
+  expect([await exported.boundingBox(), await frame.boundingBox()]).toEqual(before);
+  const [button, table] = before;
+  const label = await start.boundingBox();
+  if (!button || !table || !label) throw new Error("the Records page is missing a control");
+  const overhang = await frame.evaluate(element => -Number.parseFloat(getComputedStyle(element).marginRight));
+  expect(overhang).toBe(8);
+  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width - overhang));
+  expect(label.y + label.height).toBeLessThanOrEqual(button.y);
+});
+
+test("moves the filters and Export below the dates on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
   await page.setViewportSize({ width: 760, height: 768 });
   await openRecords(page, mount, "loaded");
   await page.getByRole("button", { name: / Dates$/u }).click();
@@ -91,8 +110,9 @@ test("puts Start and End under the dropdowns on a narrow window and keeps a type
   const custom = await fields.boundingBox();
   const exported = await page.getByRole("button", { name: "Export", exact: true }).boundingBox();
   if (!workflow || !dates || !custom || !exported) throw new Error("the Records toolbar is missing a control");
-  expect(custom.y).toBeGreaterThanOrEqual(dates.y + dates.height);
-  expect(Math.round(custom.x)).toBe(Math.round(workflow.x));
+  expect(Math.round(custom.y)).toBe(Math.round(dates.y));
+  expect(custom.x).toBeGreaterThan(dates.x + dates.width);
+  expect(workflow.y).toBeGreaterThanOrEqual(dates.y + dates.height);
   expect(Math.round(exported.y)).toBe(Math.round(workflow.y));
   await fields.getByRole("spinbutton").nth(3).click();
   await page.keyboard.type("12012026");

@@ -93,7 +93,7 @@ it.each([
       assert.equal(population.mock.calls.length, 2);
       return;
     }
-    const period = host.querySelector<HTMLElement>('[aria-label="Previous period"]');
+    const period = host.querySelector<HTMLElement>('button[aria-label$=" Dates"]');
     assert.ok(period);
     if (outcome === "moved focus") outside.focus();
     if (outcome === "temporary toolbar" || outcome === "surviving toolbar") {
@@ -103,7 +103,7 @@ it.each([
     await act(async () => reply.resolve(selected));
     assert.equal(retry.isConnected, false);
     if (outcome === "surviving toolbar") {
-      assert.equal(host.querySelector('[aria-label="Previous period"]') === period, true);
+      assert.equal(host.querySelector('button[aria-label$=" Dates"]') === period, true);
       assert.equal(document.activeElement === period, true);
       assert.ok(host.querySelector('[aria-label="Runs"]'));
       return;
