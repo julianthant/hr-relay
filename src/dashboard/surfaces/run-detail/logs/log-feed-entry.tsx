@@ -113,7 +113,7 @@ function stepBlock(step: LogStep, block: number, near: boolean, feed: StepFeed) 
   </div>;
 }
 
-export const FeedStep = memo(function FeedStep({ step, feed, className, note, after, from, to, held }: {
+export const FeedStep = memo(function FeedStep({ step, feed, className, note, after, from, to, kept }: {
   step: LogStep;
   feed: StepFeed;
   className: string;
@@ -121,12 +121,13 @@ export const FeedStep = memo(function FeedStep({ step, feed, className, note, af
   after?: ReactNode;
   from: number;
   to: number;
-  held: number;
+  kept: string;
 }) {
+  const others = kept.split(",");
   return <StepFrame leading={<>{step.time}{note}</>} title={step.title} system={step.system}
     titleId={`${feed.id}-${step.id}`} headerHidden={step.header === false} titleRef={node => track(feed.headings, step.id, node)}
     className={className} after={after}>
     {Array.from({ length: Math.ceil(step.entries.length / BLOCK_ENTRIES) }, (_, block) =>
-      stepBlock(step, block, block >= from && block < to || block === held, feed))}
+      stepBlock(step, block, block >= from && block < to || others.includes(String(block)), feed))}
   </StepFrame>;
 });

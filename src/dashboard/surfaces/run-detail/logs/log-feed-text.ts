@@ -13,8 +13,18 @@ export const onlyScreenshots = (decision: LogDecision): boolean => decision.titl
 export const alwaysDrawn = (entries: readonly LogEntry[]): boolean => entries.some(entry => entry.kind === "decision"
   ? !onlyScreenshots(entry.decision) : entry.kind === "note" && (entry.captureFailure !== undefined || entry.announce === true));
 
+const screenshotsOf = (entry: LogEntry) => entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
+
+const opensScreenshot = (entry: LogEntry): boolean => Boolean(screenshotsOf(entry)?.length) && (entry.kind !== "decision" || onlyScreenshots(entry.decision));
+
+export function screenshotBlocks(steps: readonly LogStep[]): readonly number[] {
+  const opens = steps.flatMap(({ entries }) => Array.from({ length: Math.ceil(entries.length / BLOCK_ENTRIES) }, (_, block) =>
+    entries.slice(block * BLOCK_ENTRIES, (block + 1) * BLOCK_ENTRIES).some(opensScreenshot)));
+  return opens.flatMap((holds, block) => holds ? [block] : []);
+}
+
 function entryHeight(entry: LogEntry): number {
-  const screenshots = entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
+  const screenshots = screenshotsOf(entry);
   const lines = entry.kind === "fields" ? entry.fields.length + [entry.title, entry.result].filter(line => line !== undefined).length : 1;
   return lines * LINE_HEIGHT + Math.ceil((screenshots?.length ?? 0) / 2) * CAPTURE_ROW_HEIGHT;
 }

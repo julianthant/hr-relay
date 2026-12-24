@@ -1,41 +1,54 @@
 import type { KeyboardEvent } from "react";
 
-export type Near = readonly [from: number, to: number, held: number];
-export const EVERY_BLOCK: Near = [0, Infinity, -1];
-export const NO_BLOCK: Near = [0, 0, -1];
+export type Near = readonly [from: number, to: number, ...kept: number[]];
+export const EVERY_BLOCK: Near = [0, Infinity];
+export const NO_BLOCK: Near = [0, 0];
 const NEAR_VIEW = 600;
 
 export const blockCells = (root: Element): HTMLElement[] => [...root.querySelectorAll<HTMLElement>("[data-log-block]")];
 
-function firstCell(cells: readonly HTMLElement[], reached: (box: DOMRect) => boolean): number {
+function firstCell(cells: readonly HTMLElement[], reached: (cell: HTMLElement) => boolean): number {
   let low = 0, high = cells.length;
   while (low < high) {
     const middle = (low + high) >> 1;
-    if (reached(cells[middle].getBoundingClientRect())) high = middle;
+    if (reached(cells[middle])) high = middle;
     else low = middle + 1;
   }
   return low;
 }
 
-export function blocksInReach(root: HTMLElement): Near {
-  const cells = blockCells(root), view = root.getBoundingClientRect();
-  const focused = root.ownerDocument.activeElement?.closest("[data-log-block]");
-  return [firstCell(cells, box => box.bottom >= view.top - NEAR_VIEW), firstCell(cells, box => box.top > view.bottom + NEAR_VIEW),
-    cells.findIndex(cell => cell === focused)];
+export function tabStart(root: HTMLElement | null, target: EventTarget): Element | undefined {
+  return target instanceof Element && root?.contains(target) ? target.closest("[data-log-block]") ?? target : undefined;
 }
 
-export function keepHeights(root: HTMLElement, heights: Map<string, number>, [from, to, held]: Near): void {
+function blocksAroundTab(cells: readonly HTMLElement[], stops: readonly number[], start: Element | undefined): number[] {
+  const last = stops[stops.length - 1] ?? -1;
+  if (!start?.isConnected) return [-1, -1, -1, last];
+  const from = firstCell(cells, cell => (start.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_PRECEDING) === 0);
+  const after = firstCell(cells, cell => (start.compareDocumentPosition(cell) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+  return [from < after ? from : -1, stops.findLast(stop => stop < from) ?? -1, stops.find(stop => stop >= after) ?? -1, last];
+}
+
+export function blocksInReach(root: HTMLElement, stops: readonly number[], start: Element | undefined): Near {
+  const cells = blockCells(root), view = root.getBoundingClientRect();
+  return [firstCell(cells, cell => cell.getBoundingClientRect().bottom >= view.top - NEAR_VIEW),
+    firstCell(cells, cell => cell.getBoundingClientRect().top > view.bottom + NEAR_VIEW), ...blocksAroundTab(cells, stops, start)];
+}
+
+export function keepHeights(root: HTMLElement, heights: Map<string, number>, [from, to, ...kept]: Near): void {
   blockCells(root).forEach((cell, index) => {
-    if (cell.firstChild && (index < from || index >= to) && index !== held) heights.set(cell.dataset.logBlock ?? "", cell.getBoundingClientRect().height);
+    if (cell.firstChild && (index < from || index >= to) && !kept.includes(index)) heights.set(cell.dataset.logBlock ?? "", cell.getBoundingClientRect().height);
   });
 }
 
 export function holdPlace(root: HTMLElement): () => void {
-  const cells = blockCells(root), top = root.getBoundingClientRect().top;
-  const cell = cells[firstCell(cells, box => box.bottom > top)];
-  const before = cell?.getBoundingClientRect().top;
+  const cells = blockCells(root), view = root.getBoundingClientRect(), focused = root.ownerDocument.activeElement;
+  const box = focused !== root && root.contains(focused) ? focused?.getBoundingClientRect() : undefined;
+  const place = box && box.bottom > view.top && box.top < view.bottom ? focused
+    : cells[firstCell(cells, cell => cell.getBoundingClientRect().bottom > view.top)];
+  const before = place?.getBoundingClientRect().top ?? 0;
   return () => {
-    const moved = cell === undefined ? 0 : cell.getBoundingClientRect().top - before;
+    const moved = place?.isConnected ? place.getBoundingClientRect().top - before : 0;
     if (moved) root.scrollTop += moved;
   };
 }

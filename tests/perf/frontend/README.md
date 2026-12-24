@@ -28,7 +28,7 @@ scrolling. Heap samples follow Chromium garbage collection; repeated post-unmoun
 Queue renders all list lines up to 100, counting both rows and band headers. Above 100, it mounts
 only lines in and near the viewport. Logs mounts every
 entry up to 200. Above 200 entries it keeps every step and mounts only the entries in and near the
-viewport, also while searching. Above 200 steps it mounts only the steps in and near the viewport
+viewport and those with the next, the previous and the last screenshot for Tab, also while searching. Above 200 steps it mounts only the steps in and near the viewport
 until a search starts. Headers, controls,
 and content outside the windowed lists stay mounted.
 

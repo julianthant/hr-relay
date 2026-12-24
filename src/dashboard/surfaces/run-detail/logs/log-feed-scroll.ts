@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
-import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, type LogEdge, type Near } from "./log-feed-window.js";
+import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, tabStart, type LogEdge, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
 const AT_END_SLACK = 48;
@@ -38,11 +38,11 @@ function settleJump(place: ScrollRefs[5], root: HTMLElement | null, heading: HTM
   const section = heading.closest("section"), headed = heading.closest(".sr-only") === null;
   if (!section) throw new Error("log-timeline-section-missing");
   if (!root) throw new Error("log-timeline-viewport-missing");
+  (target.querySelector<HTMLElement>("form[aria-label][tabindex=\"-1\"]") ?? target).focus({ preventScroll: true });
   place(() => {
     if (headed || target === heading) placeViewport(root, section);
     if (target.getBoundingClientRect().top > root.getBoundingClientRect().bottom || !headed && target !== heading) placeViewport(root, target);
   });
-  (target.querySelector<HTMLElement>("form[aria-label][tabindex=\"-1\"]") ?? target).focus({ preventScroll: true });
 }
 
 function startJump([scroller, list, headings, entryTargets, jumpFrame, place]: ScrollRefs, order: readonly LogStep[], stepId: string, entryId: string | undefined): void {
@@ -59,7 +59,7 @@ function startJump([scroller, list, headings, entryTargets, jumpFrame, place]: S
       land(frames - 1);
       return;
     }
-    settleJump(place, root, heading, target);
+    flushSync(() => settleJump(place, root, heading, target));
     jumpFrame.current = undefined;
   }); };
   land(JUMP_FRAMES);
@@ -101,16 +101,17 @@ function useInitialStepScroll([scroller, list, headings, , , place]: ScrollRefs,
   return { heightChanged, skip };
 }
 
-function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogReach, measureEnd: () => void) {
+function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogReach, stops: readonly number[], measureEnd: () => void) {
   const [near, setNear] = useState(reach === "every" ? EVERY_BLOCK : NO_BLOCK);
   const [heights] = useState(() => new Map<string, number>());
   const shown = useRef<Near>(near);
   const held = useRef<(() => void) | undefined>(undefined);
+  const start = useRef<Element | undefined>(undefined);
   const look = (hold?: () => void) => {
     const root = scroller.current;
     if (!root) return;
-    const next = reach === "near" ? blocksInReach(root) : reach === "every" ? EVERY_BLOCK : NO_BLOCK;
-    if (next.every((value, index) => value === shown.current[index])) return;
+    const next = reach === "near" ? blocksInReach(root, stops, start.current) : reach === "every" ? EVERY_BLOCK : NO_BLOCK;
+    if (!(hold && held.current) && next.every((value, index) => value === shown.current[index])) return;
     keepHeights(root, heights, next);
     held.current = hold ?? holdPlace(root);
     shown.current = next;
@@ -123,8 +124,12 @@ function useNearBlocks(scroller: RefObject<HTMLDivElement | null>, reach: LogRea
     look(hold);
     measureEnd();
   });
-  const lookAgain = useCallback(() => setNear(([from, to, focused]) => [from, to, focused]), []);
-  return { near, heights, look, lookAgain };
+  const lookAgain = useCallback(() => setNear(([from, to, ...kept]) => [from, to, ...kept]), []);
+  const onFocus = ({ target }: FocusEvent) => {
+    start.current = tabStart(scroller.current, target) ?? start.current;
+    look();
+  };
+  return { near, heights, look, lookAgain, onFocus };
 }
 
 function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: () => void) {
@@ -144,7 +149,7 @@ function useScrollerNode(scroller: RefObject<HTMLDivElement | null>, resized: ()
   return { viewport, attachScroller };
 }
 
-export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initialStepId: string | undefined | null) {
+export function useLogScroll(visual: readonly LogStep[], reach: LogReach, stops: readonly number[], initialStepId: string | undefined | null) {
   const scroller = useRef<HTMLDivElement | null>(null);
   const [atEnd, setAtEnd] = useState(true);
   const list = useRef<VirtuosoHandle>(null);
@@ -152,7 +157,7 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initia
   const entryTargets = useRef(new Map<string, HTMLDivElement>());
   const jumpFrame = useRef<number | undefined>(undefined);
   const measureEnd = () => { const node = scroller.current; if (node) setAtEnd(node.scrollHeight - node.scrollTop - node.clientHeight <= AT_END_SLACK); };
-  const { near, heights, look, lookAgain } = useNearBlocks(scroller, reach, measureEnd);
+  const { near, heights, look, lookAgain, onFocus } = useNearBlocks(scroller, reach, stops, measureEnd);
   const place = (put: () => void) => {
     put();
     look(put);
@@ -189,6 +194,6 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initia
     measureEnd();
   };
   const onKeyDown = reach === "every" ? undefined : (event: KeyboardEvent<HTMLElement>) => goToEdgeOnKey(event, goTo);
-  return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, listHeightChanged,
+  return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, onFocus, listHeightChanged,
     skipOpening: opening.skip, reveal, goLatest: () => goTo("end"), jump };
 }

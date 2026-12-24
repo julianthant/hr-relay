@@ -243,18 +243,6 @@ it("reaches every screenshot of a long log with Tab and Shift+Tab, in order, and
   assert.deepEqual(await walk(-1), [...at.map(String).reverse(), "Run logs"]);
 });
 
-it("keeps the screenshot after a clicked line within reach of Tab when the line scrolls away", async () => {
-  await mount(feed(logWithScreenshots([5, 700, 1_400, 3_990], 4_000)));
-  await scrollTo(20_000);
-  const line = cells().find(inView)?.querySelector("p");
-  assert.ok(line);
-  await act(async () => { line.dispatchEvent(new Event("pointerup", { bubbles: true })); });
-  await scrollTo(150_000);
-  const shown = [...region().querySelectorAll(".log-capture-open")].map(button => button.getAttribute("aria-label")?.replace(/\D+/u, ""));
-  assert.deepEqual(shown, ["5", "700", "3990"]);
-  assert.ok(drawnBlocks() <= 8, `${drawnBlocks()} blocks drawn`);
-});
-
 it.each([
   ["near the top", 3],
   ["behind 400 entries", 400],

@@ -5,7 +5,7 @@ import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
-import { BLOCK_ENTRIES } from "./log-feed-text.js";
+import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
 import { FeedStep, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
 import { useLogScroll } from "./log-feed-scroll.js";
@@ -54,9 +54,9 @@ type FeedContext = readonly [
 
 function feedStep(index: number, step: LogStep, [feed, starts, near, search, timeNote, afterStep]: FeedContext) {
   const start = starts[index], blocks = starts[index + 1] - start;
-  const [from, to, held] = (near ?? EVERY_BLOCK).map(block => Math.max(-1, Math.min(block - start, blocks)));
+  const [from, to, ...kept] = (near ?? EVERY_BLOCK).map(block => Math.max(-1, Math.min(block - start, blocks)));
   const dimmed = search.dimming && !search.stepIds.has(step.id);
-  return <FeedStep key={step.id} step={step} feed={feed} from={from} to={to} held={held} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
+  return <FeedStep key={step.id} step={step} feed={feed} from={from} to={to} kept={kept.filter(block => block >= 0 && block < blocks).join()} note={timeNote?.(step.id)} after={afterStep?.(step.id)}
     className={cn(index < starts.length - 2 && "border-b", near === undefined && index > 0 && "first:pt-5", dimmed && "opacity-45")} />;
 }
 
@@ -102,13 +102,14 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [query, setQuery] = useState("");
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const [{ drafts, kept }] = useState<FeedMemory>(() => ({ drafts: new Map(), kept: { entries: new Map(), steps: new Map() } }));
-  const { visual, opening, starts, long } = useMemo(() => {
+  const { visual, opening, starts, stops, long } = useMemo(() => {
     const visual = keepUnchanged(visualLogSteps(steps), kept);
-    return { visual, opening: openingStep(visual), starts: blockStarts(visual), long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
+    return { visual, opening: openingStep(visual), starts: blockStarts(visual), stops: screenshotBlocks(visual),
+      long: visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
   }, [steps, kept]);
   const needle = query.trim();
   const windowed = visual.length > LOG_WINDOW_FROM && !needle;
-  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", openingReady ? initialStepId ?? opening : null);
+  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops, openingReady ? initialStepId ?? opening : null);
   const search = useLogSearch(needle, visual, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
@@ -131,7 +132,8 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
-    <div className={cn("@container min-w-0 flex-1 px-4 pb-16 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
+    <div className={cn("@container min-w-0 flex-1 px-4 pb-16 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
+      onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
       {windowed
         ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
           initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
