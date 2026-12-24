@@ -55,7 +55,7 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
   assert.deepEqual(actions, ["spreadsheets", "records", "explorer", "analytics"]);
 });
 
-const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done" });
+const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done", status: "verifiedDone" as const });
 async function openWithMore(more: () => void) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -74,6 +74,18 @@ it("asks for the next page of runs when the list is scrolled near its end", asyn
   size(700);
   await act(async () => { list.dispatchEvent(new Event("scroll")); });
   assert.equal(more.mock.calls.length, 1);
+});
+
+it("says how many runs matched and opens all of them", async () => {
+  await openWithMore(vi.fn());
+  const mark = document.querySelector('[data-run-mark="verifiedDone"]');
+  assert.ok(mark?.classList.contains("lucide-circle-check-big") || mark?.classList.contains("lucide-circle-check"), "a finished run has the Queue's mark");
+  const all = [...document.querySelectorAll<HTMLElement>("[cmdk-item]")].find(row => row.textContent === "Show all 40 runs");
+  assert.ok(all);
+  await act(async () => all.click());
+  assert.equal(document.querySelector('.search-palette-chips [aria-pressed="true"]')?.textContent, "Runs");
+  assert.doesNotMatch(document.querySelector("[cmdk-list]")?.textContent ?? "", /Show all/u);
+  assert.equal(document.activeElement?.getAttribute("aria-label"), "Search Relay");
 });
 
 it("asks for the next page itself when the Runs list does not overflow", async () => {

@@ -33,7 +33,7 @@ const SEARCH_TODAY = QUEUE_STORY_DAY;
 const served = buildWorkspaceSearchData({ today: SEARCH_TODAY, day: QUEUE_STORY_DAY, rows: ROWS, workflowLabel: () => "Person Lookup" });
 
 export const SEARCH_STORY_DATA = Object.freeze({
-  results: Object.freeze<NavbarData>({ ...served, sheets: SHEETS }),
+  results: Object.freeze<NavbarData>({ ...served, totalMatches: 23, sheets: SHEETS }),
   loading: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], loading: true }),
   unavailable: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], unavailable: "Search is unavailable. Try again shortly." }),
   "sheets-unavailable": Object.freeze<NavbarData>({ ...served, sheetsUnavailable: "Spreadsheets are unavailable." }),

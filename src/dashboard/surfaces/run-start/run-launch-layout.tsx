@@ -31,6 +31,6 @@ export function RunOptionsLayout({ flags, locked = false, priority, onPriorityCh
   return <RunList title="Options">
     {flags}
     <RunSwitchRow label="Priority" checked={priority === "interactive"} locked={locked} onChange={value => onPriorityChange(value ? "interactive" : "bulk")} />
-    <RunListRow title="Browser" description="Hidden runs in the background."><RunChoice locked={locked} label="Browser mode" value={browserMode} onChange={onBrowserModeChange} options={[{ value: "headed", label: "Visible" }, { value: "headless", label: "Hidden" }]} /></RunListRow>
+    <RunListRow title="Browser"><RunChoice locked={locked} label="Browser mode" value={browserMode} onChange={onBrowserModeChange} options={[{ value: "headed", label: "Visible" }, { value: "headless", label: "Hidden" }]} /></RunListRow>
   </RunList>;
 }

@@ -25,7 +25,7 @@ export function WorkflowPdfInput({ files, busy, onChoose, onRemove, onClear }: {
     onDragOver={event => event.preventDefault()}
     onDrop={event => { event.preventDefault(); const dropped = Array.from(event.dataTransfer.files); if (!busy && dropped.length) onChoose(dropped); }}>
     <input ref={input} hidden name="documents" type="file" multiple accept="application/pdf,.pdf" disabled={busy} onChange={event => { const selected = Array.from(event.currentTarget.files ?? []); if (selected.length) onChoose(selected); event.currentTarget.value = ""; }} />
-    <SpreadsheetSection title="PDF documents" description="One run for all files." picker={picker}>
+    <SpreadsheetSection title="PDF documents" picker={picker}>
       <p role="status" className={busy ? "m-0 py-3 text-caption text-ui-muted" : "sr-only"}>{status}</p>
       {files.length === 0 && !busy && <p className="m-0 py-3 text-caption text-ui-muted">Drop PDFs here</p>}
       {shown.map((file, index) => <RunListRow key={`${index}:${file.name}`} title={file.name} lead={<FileText aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />}>

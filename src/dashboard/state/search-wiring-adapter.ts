@@ -10,7 +10,7 @@ import type { DashboardClient } from "../client/index.js";
 import type { NavbarData, NavbarSearchResult } from "../surfaces/shell/search/navbar-view-model.js";
 import type { PaletteSheet } from "../surfaces/shell/search/search-palette-model.js";
 import type { WorkbookLibraryEntry } from "../../models/dashboard/workbook-library.js";
-import { queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
+import { queueStatusMark, queueStatusWord } from "../surfaces/shell/search/search-run-status.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { sheetOf } from "../surfaces/spreadsheets/design/sheets-v2-model.js";
 import { formatMonthDay } from "../lib/date-format.js";
@@ -59,7 +59,7 @@ const SEARCH_STATE_TO_QUEUE: Readonly<Record<CrossDateSearchPage["results"][numb
 };
 
 export function searchResults(snapshot: Pick<SearchSnapshot, "results">, openable?: ReadonlySet<string>): readonly NavbarSearchResult[] {
-  return snapshot.results.map(row => ({ id: row.runId,
+  return snapshot.results.map(row => ({ id: row.runId, status: queueDisplayOf(SEARCH_STATE_TO_QUEUE[row.state]),
     ...(openable !== undefined && row.registration.state === "registered" && !openable.has(row.workflowId) ? { unopenable: true } : {}),
     subject: row.displayTitle ?? (row.metadata.subject.state === "available" ? row.metadata.subject.value : searchMessage("SEARCH_SUBJECT_UNAVAILABLE")),
     workflow: row.registration.state === "registered" ? row.registration.label : UNAVAILABLE_WORKFLOW_LABEL,
@@ -74,7 +74,7 @@ export function withQueueRows(results: readonly NavbarSearchResult[], queue: Rea
   return results.map(result => {
     const row = queue.get(result.id);
     if (row === undefined) return result;
-    return { ...result, state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
+    return { ...result, ...queueStatusMark(row), state: queueStatusWord(row), ...(result.subject === missing ? { subject: row.title } : {}) };
   });
 }
 
