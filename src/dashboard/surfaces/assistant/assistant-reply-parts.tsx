@@ -54,12 +54,14 @@ function AnswerTable({ table: { title, note, names, rows }, whole = false, onOpe
   const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS);
   return <div className="reply-list">
     {title !== undefined && <p className="reply-text"><span id={id} className="reply-heading">{title}</span>{note && ` ${note}`}</p>}
-    <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
-      <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
-        <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
-          <th key={column} scope="col" className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
-        <tbody className="ds-table-body">{shown.map((cells, row) => <AnswerRow key={row} cells={cells} onOpen={onOpen} />)}</tbody>
-      </table>
+    <div className="reply-table">
+      <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
+        <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
+          <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
+            <th key={column} scope="col" className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
+          <tbody className="ds-table-body">{shown.map((cells, row) => <AnswerRow key={row} cells={cells} onOpen={onOpen} />)}</tbody>
+        </table>
+      </div>
     </div>
     {shown.length < rows.length && <button type="button" className="reply-more" onClick={() => setAll(true)}>Show all {rows.length}</button>}
   </div>;

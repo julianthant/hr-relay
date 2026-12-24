@@ -1,7 +1,7 @@
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
 import type { ReactNode } from "react";
 import { Check, KeyRound } from "lucide-react";
-import { Button, Panel, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { methodFailed } from "./onboarding-profile-state.js";
@@ -11,7 +11,7 @@ import { AppLockup } from "./app-lockup.js";
 import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
 import "./onboarding-setup.css";
 
-const methods = [["key", "Security key", "Use a security key or passkey with Duo."]] as const;
+const methods = [["key", "Security key"]] as const;
 const statusLabels = { idle: "Not started", pending: "Waiting for Duo", complete: "Added", unknown: "Not confirmed", unavailable: "Unavailable" } as const;
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
@@ -31,9 +31,9 @@ function browserNoticeText(browser: SetupBrowser | undefined, stillPreparing: bo
 }
 
 function instructionText(failedMethod: boolean, added: boolean, listening: boolean): string {
-  if (failedMethod) return "In Duo, open Manage devices and remove any device you do not recognize, then add this one again.";
-  if (added) return "Your security key is added. Go back to Relay to finish.";
-  return listening ? "In Duo, add the matching device. Relay moves on once it sees it." : "In Duo, approve with your current method, then choose Other options and Manage devices.";
+  if (failedMethod) return "In Duo under Manage devices, remove any device you do not recognize, then add this one again.";
+  if (added) return "Go back to Relay to finish.";
+  return listening ? "In Duo, add the matching device." : "Approve in Duo, then choose Other options and Manage devices.";
 }
 
 function statusText(setup: Setup, statusReadFailed: boolean, stillWaiting: boolean): string | undefined {
@@ -52,23 +52,19 @@ function methodState(setup: Setup, draft: Draft, method: Method): keyof typeof s
   return draft?.methods[method].state ?? (setup.methods[method] ? "complete" : setup.listening && setup.method === method ? "pending" : "idle");
 }
 
-type MethodRowProps = Readonly<{ method: Method; label: string; help: string; setup: Setup; draft: Draft; selectionDisabled: boolean; actions: ReactNode }>;
+type MethodRowProps = Readonly<{ method: Method; label: string; setup: Setup; draft: Draft; selectionDisabled: boolean; actions: ReactNode }>;
 
-function MethodRow({ method, label, help, setup, draft, selectionDisabled, actions }: MethodRowProps) {
+function MethodRow({ method, label, setup, draft, selectionDisabled, actions }: MethodRowProps) {
   const state = methodState(setup, draft, method);
   const complete = state === "complete";
   const selected = setup.method === method && !complete;
-  return <li><Panel variant="card" selected={selected} tone={methodFailed(state) ? "danger" : "default"}>
+  return <li>
     <button type="button" className="method-head" aria-pressed={selected} disabled={selectionDisabled || complete} onClick={() => { setup.cancel(); setup.setMethod(method); }}>
-      <KeyRound className="icon" aria-hidden /><MethodName label={label} help={help} />
+      <KeyRound className="icon" aria-hidden /><strong className="method-name">{label}</strong>
       <span className="method-status" data-state={state}>{complete && <Check className="icon" aria-hidden />}{statusLabels[state]}</span>
     </button>
     {selected && actions}
-  </Panel></li>;
-}
-
-function MethodName({ label, help }: { label: string; help: string }) {
-  return <span className="method-name"><strong>{label}</strong><span>{help}</span></span>;
+  </li>;
 }
 
 type ActionsProps = Readonly<{
@@ -192,7 +188,7 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>
       <p>{instructionText(failedMethod, added, setup.listening)}</p></header>
-      <ul className="method-list">{methods.map(([method, label, help]) => <MethodRow key={method} method={method} label={label} help={help} setup={setup} draft={draft}
+      <ul className="method-list">{methods.map(([method, label]) => <MethodRow key={method} method={method} label={label} setup={setup} draft={draft}
         selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
       <SetupNotices statusReadFailed={statusReadFailed} status={status} browserNotice={browserNotice} canReopen={canReopen} reopenFailure={reopen.reopenFailure} actionFailure={setup.failure} />

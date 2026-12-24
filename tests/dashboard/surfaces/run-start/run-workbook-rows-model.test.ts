@@ -171,7 +171,7 @@ describe("selected physical row preview", () => {
     const surface = structuredClone(rowSurface);
     surface.workbookRows = { typeId: logicalId, inputField: "lookupEmail" };
     surface.parser.rules[0].emit = "lookupEmail";
-    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" }).problem).toContain("preserve the saved row key exactly");
+    expect(previewWorkbookRows(surface, [choices[0]], { mode: "new-hire" }).problem).toContain("Check the lookup key in the spreadsheet for extra spaces or characters.");
     delete surface.typedInput;
     expect(previewWorkbookRows(surface, [choices[0]]).submissions).toEqual([{ lookupEmail: "duplicate@example.test" }]);
   });

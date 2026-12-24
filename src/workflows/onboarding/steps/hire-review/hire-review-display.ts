@@ -129,7 +129,7 @@ export const HIRE_REVIEW_STEP = Object.freeze({ ...defineWorkflowStep({ key: "hi
     ],
     branchLabels: [],
     picks: [{ nodeId: "hire-review", title: "UCPath matches", columns: ["Name", "UCPath check", "Employee ID"],
-      rows: [{ cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warning: true }],
+      rows: [{ cells: ["Morrow, Bea", "Name needs your confirmation", "10000001"], warningCell: 1 }],
       question: { title: "Use an existing person", context: "Pick and confirm an eligible UCPath match in Logs. An unconfirmed match asks for an additional confirmation; a person under another name cannot be picked." },
       when: [{ "hire-approval": ["existing-person"] }],
     }],
