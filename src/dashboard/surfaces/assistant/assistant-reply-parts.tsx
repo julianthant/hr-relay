@@ -1,4 +1,4 @@
-import { Fragment, useId, useState, type MouseEvent } from "react";
+import { Fragment, memo, useId, useState, type MouseEvent } from "react";
 import { Ban, Check, ChevronRight, CircleAlert, Copy } from "lucide-react";
 import type { AssistantDataTarget, AssistantInline, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
@@ -6,6 +6,7 @@ import { systemClock } from "../../../rules/time/clock.js";
 import { Tooltip } from "../../ds/ui.js";
 import { AssistantReply, AssistantText, SentMessage } from "../shell/assistant-thread.js";
 import { approvalView, type ApprovalBlock } from "./assistant-approval-model.js";
+import { startedRunIds } from "./assistant-chat-reads-model.js";
 import type { AssistantMessage } from "./assistant-model.js";
 import { originLabel, type AssistantOrigin } from "./assistant-origin-model.js";
 import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SaidPart } from "./assistant-reply-parts-model.js";
@@ -118,14 +119,23 @@ function OriginNote({ label }: { label: string | undefined }) {
   return label === undefined ? null : <span className="hub-caption block" data-assistant-origin="">{label}</span>;
 }
 
-function Reply({ message, context: { sessions, currentOrigin, onOpen } }: { message: AssistantMessage; context: ReplyContext }) {
+type ReplyProps = ReplyContext & { message: AssistantMessage };
+
+const sameReply = (shown: ReplyProps, next: ReplyProps) => shown.message === next.message && shown.currentOrigin === next.currentOrigin && shown.onOpen === next.onOpen
+  && startedRunIds(next.message).every(runId => shown.sessions.get(runId) === next.sessions.get(runId));
+
+const Reply = memo(function Reply({ message, sessions, currentOrigin, onOpen }: ReplyProps) {
   const origin = <OriginNote label={originLabel(message.origin, currentOrigin)} />;
   if (message.code !== undefined) return message.code === "ASSISTANT_CANCELLED"
     ? <AssistantReply>{origin}<p role="status" className="reply-text reply-marked"><Ban aria-hidden />{message.text}</p></AssistantReply> : null;
   if (message.parts === undefined) return <>{origin}<AssistantText text={message.text} /></>;
   if (message.parts.length === 0) return null;
   return <>{origin}<AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={onOpen} /></>;
-}
+}, sameReply);
+
+const Asked = memo(function Asked({ asked, currentOrigin }: { asked: AssistantMessage; currentOrigin: AssistantOrigin }) {
+  return <SentMessage files={asked.attachments}><OriginNote label={originLabel(asked.origin, currentOrigin)} />{asked.text}</SentMessage>;
+});
 
 const COPY_WORDS = { idle: "Copy", copied: "Copied", failed: "Could not copy" } as const;
 
@@ -153,8 +163,8 @@ export function AssistantTranscript({ messages, active, ...context }: ReplyConte
   return <>
     {turns.map(({ key, asked, startedAt, replies }) => <Fragment key={key}>
       {startedAt && <time className="hub-turn-time" dateTime={startedAt}>{turnTime(startedAt)}</time>}
-      {asked && <SentMessage files={asked.attachments}><OriginNote label={originLabel(asked.origin, context.currentOrigin)} />{asked.text}</SentMessage>}
-      {replies.map(message => <Reply key={message.id} message={message} context={context} />)}
+      {asked && <Asked asked={asked} currentOrigin={context.currentOrigin} />}
+      {replies.map(message => <Reply key={message.id} message={message} {...context} />)}
     </Fragment>)}
     {copied !== undefined && <CopyReply key={messages.at(-1)?.id} text={copied} />}
   </>;

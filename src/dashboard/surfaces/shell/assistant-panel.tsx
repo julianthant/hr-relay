@@ -2,7 +2,7 @@ import { assistantHistoryState, assistantSetupCommand } from "../assistant/assis
 import { AssistantTranscript } from "../assistant/assistant-reply-parts.js";
 import { ASSISTANT_UNSAVED_REPLY } from "../assistant/assistant-transcript-model.js";
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, type ReactNode, type RefObject } from 'react';
 import { ArrowDown, History, Plus, X } from "lucide-react";
 import { AssistantReply, ChatNotice, FileTile, QueueCard } from "./assistant-thread.js";
 import { chatNotice, showsAccountNotice, type OpenSettings } from "./assistant-notices-model.js";
@@ -133,7 +133,9 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   };
   const queueEdit = useQueueEdit(conversation.id, queued, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
-  const onOpen: OpenTarget = target => onOpenTarget?.(target);
+  const openTarget = useRef(onOpenTarget);
+  openTarget.current = onOpenTarget;
+  const onOpen = useCallback<OpenTarget>(target => openTarget.current?.(target), []);
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;

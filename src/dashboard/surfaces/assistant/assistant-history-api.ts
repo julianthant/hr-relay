@@ -75,6 +75,8 @@ async function local(store: HistoryStore, id: string, text: string): Promise<voi
   } catch { flagUnsaved(store); }
 }
 
+export const LIST_READ = 'list';
+
 export function historyApi(store: HistoryStore) {
   const { conversations, listeners, profileId } = store;
   return {
@@ -85,6 +87,11 @@ export function historyApi(store: HistoryStore) {
     },
     has: (id: string) => conversations.has(id),
     onWatch: store.watch.onWatch,
+    takeFresh: (id: string = LIST_READ) => {
+      const read = store.fresh.get(id);
+      store.fresh.delete(id);
+      return read;
+    },
     poll: async (): Promise<true> => {
       try {
         await inTurn(store, () => followList(store));

@@ -1,11 +1,13 @@
 import { ASSISTANT_CHANGED_CHATS_MAX, type AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { RowStore } from '../../client/index.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
+import type { FreshRead } from './assistant-history-store.js';
 import type { ProgressTimer } from './assistant-respond-model.js';
 
 const MISSING_RUN_READS = 3;
 
 type ReadPorts = Readonly<{
+  takeFresh?: () => FreshRead | undefined;
   read: (signal: AbortSignal) => Promise<unknown>;
   timer: ProgressTimer;
 }>;
@@ -22,7 +24,7 @@ function chatVersion(changes: AssistantChanges | undefined, chatId: string): str
   return `${serverId}:${String(listed ?? (chats.length < ASSISTANT_CHANGED_CHATS_MAX ? 0 : change))}`;
 }
 
-function startedRunIds({ parts, proposal }: AssistantMessage): string[] {
+export function startedRunIds({ parts, proposal }: AssistantMessage): string[] {
   const approved = proposal?.state === 'answered' ? proposal.started?.runs : undefined;
   return [...parts ?? [], ...approved ?? []].flatMap(part => part.kind === 'session' ? [part.runId] : []);
 }
@@ -106,6 +108,8 @@ function createServedReads(ports: ServedReads) {
   const memory: Memory = { version: undefined, behind: false };
   const { runs, version } = ports;
   return (open: boolean, rows: RowStore | undefined): () => void => {
+    const fresh = ports.takeFresh?.();
+    if (fresh !== undefined) memory.version = version(fresh.changes);
     const { follow, readNow, close } = createReader(ports, memory, runs);
     const rowsChanged = () => {
       const next = version(rows?.assistantChanges());
@@ -120,7 +124,7 @@ function createServedReads(ports: ServedReads) {
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];
     document.addEventListener('visibilitychange', visibilityChanged);
-    if (open) memory.behind = true;
+    if (open && fresh === undefined) memory.behind = true;
     rowsChanged();
     if (memory.behind || runs.follows()) readNow();
     return () => {

@@ -61,9 +61,28 @@ export function createControllerContext(client: AssistantQueries, binding: Bindi
   };
 }
 
+function keepEqual<Item>(held: readonly Item[] | undefined, next: readonly Item[], idOf: (item: Item) => string): readonly Item[] {
+  if (held === undefined || held === next) return next;
+  const before = new Map(held.map(item => [idOf(item), item]));
+  return next.map(item => {
+    const prior = before.get(idOf(item));
+    return prior !== undefined && (prior === item || JSON.stringify(prior) === JSON.stringify(item)) ? prior : item;
+  });
+}
+
+function keepShown(shown: AssistantState, next: AssistantState): AssistantState {
+  const messages = keepEqual(shown.messages, next.messages, message => message.id);
+  return next.sessions === undefined ? { ...next, messages } : { ...next, messages, sessions: keepEqual(shown.sessions, next.sessions, session => session.runId) };
+}
+
+export function retainEdit(ctx: ControllerContext, next: AssistantState): void {
+  ctx.state = next;
+  ctx.history?.retain(next);
+}
+
 export function publish(ctx: ControllerContext, next: AssistantState): void {
   if (ctx.retired) return;
-  ctx.state = next;
+  ctx.state = next === ctx.state ? next : keepShown(ctx.state, next);
   ctx.history?.retain(next);
   for (const listener of ctx.listeners) listener();
 }

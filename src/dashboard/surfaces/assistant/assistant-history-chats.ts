@@ -1,4 +1,5 @@
 import type { AssistantHistoryView } from '../../../models/dashboard/assistant.js';
+import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
@@ -12,10 +13,11 @@ function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number],
   return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
-export async function createChat(store: HistoryStore): Promise<string> {
+export async function createChat(store: HistoryStore, changes?: AssistantChanges): Promise<string> {
   const id = crypto.randomUUID();
   await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
   await reload(store);
+  store.fresh.set(id, { changes });
   return id;
 }
 

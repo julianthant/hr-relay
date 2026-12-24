@@ -62,7 +62,7 @@ function useControllerLifecycle(controller: Controller, controllers: Map<string,
 }
 
 function useListReads(history: AssistantHistory | undefined, toast: Binding["toast"], open: boolean, rows: RowStore | undefined): void {
-  const start = useMemo(() => history && createListReads({ read: history.poll, timer: chatTimer }), [history]);
+  const start = useMemo(() => history && createListReads({ read: history.poll, timer: chatTimer, takeFresh: () => history.takeFresh() }), [history]);
   useEffect(() => {
     const stopWatch = toast && history?.onWatch(events => { for (const event of events) toast(watchToast(event)); });
     const stopReads = start?.(open, rows);
@@ -73,11 +73,11 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
   }, [history, toast, start, open, rows]);
 }
 
-function useChatReads(controller: Controller, chatId: string, served: Readonly<{ reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
-  const { reads, open, rows } = served;
-  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer,
+function useChatReads(controller: Controller, chatId: string, served: Readonly<{ history: AssistantHistory | undefined; reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
+  const { history, reads, open, rows } = served;
+  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
     read: signal => readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal),
-  }), [controller, chatId]);
+  }), [controller, chatId, history]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
 
@@ -125,7 +125,7 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
-  useChatReads(controller, chatId, { reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
+  useChatReads(controller, chatId, { history: liveHistory, reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
     open: opensChat(options), rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);
