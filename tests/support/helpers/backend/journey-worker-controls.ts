@@ -1,0 +1,39 @@
+import { existsSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { DuoSetupRefusal } from "../../../../src/backend/storage/configuration/duo-signing.js";
+import type { WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
+
+const POLL_MS = 25;
+const searchReleased = (controls: string) => join(controls, "release");
+const duoPush = (controls: string) => join(controls, "duo-push");
+const duoMissing = (controls: string) => join(controls, "duo-not-set-up");
+
+async function pushApproved(controls: string, signal: AbortSignal) {
+  while (existsSync(duoPush(controls))) {
+    signal.throwIfAborted();
+    await new Promise(resolve => setTimeout(resolve, POLL_MS));
+  }
+}
+
+export function journeyWorkerControls(controls: string) {
+  return {
+    holdSearch() { rmSync(searchReleased(controls)); },
+    releaseSearch() { writeFileSync(searchReleased(controls), ""); },
+    askForDuo() { writeFileSync(duoPush(controls), ""); },
+    approveDuo() { rmSync(duoPush(controls)); },
+    removeDuoSetup() { writeFileSync(duoMissing(controls), ""); },
+  };
+}
+
+export function journeySessionFactory(controls: string, factory: WorkerBrowserSessionFactory): WorkerBrowserSessionFactory {
+  if (existsSync(duoMissing(controls))) throw new DuoSetupRefusal("DUO_READY_CREDENTIAL_REQUIRED");
+  return { ...factory,
+    async open(input) {
+      const resource = await factory.open(input);
+      return { ...resource, authentication: { ...resource.authentication,
+        async authenticate(...request) {
+          if (existsSync(duoPush(controls))) await input.duoCeremony.withCeremony(() => pushApproved(controls, input.signal));
+          return resource.authentication.authenticate(...request);
+        } } };
+    } };
+}

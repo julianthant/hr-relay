@@ -14,6 +14,7 @@ import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
 import { onboardingJourneySessions } from "../helpers/onboarding-journey-sessions.js";
@@ -69,7 +70,7 @@ try {
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      sessionFactory: sessions.factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
+      createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;
   } finally { database.close(); profile.release(); machine.release(); }
 } catch (error) {
