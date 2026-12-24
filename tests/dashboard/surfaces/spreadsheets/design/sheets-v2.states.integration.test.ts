@@ -571,11 +571,6 @@ it('offers Import inside an empty library', async () => {
   assert.ok([...host.querySelectorAll('button')].some(button => button.textContent?.trim() === 'Import' && button.closest('header') === null));
 });
 
-it('hides the search box in an empty library', async () => {
-  wiring.catalog = []; await render();
-  assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
-});
-
 it('returns to a nearby row when the opened spreadsheet leaves the library', async () => {
   wiring.catalog = [make('roster', 'Roster.xlsx', { pinned: true }), make('keys', 'Keys.xlsx')];
   await render();

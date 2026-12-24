@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { it } from 'vitest';
 import { ERROR_CATALOG } from '../../../../../src/models/failures/error-catalog.js';
-import { refusalSentence, syncFailureSentence } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-model.js';
+import { refusalSentence, syncFailureSentence } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-sentences.js';
 
 it.each([
   [undefined, 'Could not sync Roster, try again'],

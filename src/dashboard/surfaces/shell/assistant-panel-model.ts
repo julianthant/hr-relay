@@ -5,13 +5,12 @@ import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
-import { catalogedError } from '../../../models/failures/cataloged-error.js';
-import { FileNotSent, fileProblem, filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
+import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
 import {
   attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
   type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
-import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
+import { failureSentence, reportSend, sendNotices, type SendProgress } from './assistant-send-report.js';
 import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 
 export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
@@ -40,12 +39,7 @@ function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string
   return undefined;
 }
 
-const NOT_SENT = 'Message not sent';
-const NOT_SENT_CLOSED = 'Message not sent, open the chat to retry';
-const SOLVED_BY_SEND: ReadonlySet<string | undefined> = new Set(['ASSISTANT_CONVERSATION_STALE', 'ASSISTANT_ATTACHMENT_UNAVAILABLE']);
-
 export type UnsentFile = FileProblem & { readonly id: string };
-type SendProgress = { requested: boolean; dispatched: boolean };
 type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
   isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
 
@@ -87,8 +81,6 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   return next(upload);
 }
 
-const failureSentence = (cause: unknown) => cause instanceof Error ? cause.message : 'The assistant action failed. Try again.';
-
 async function runStop(stop: () => Promise<void>, generation: { readonly current: number }, report: (sentence: string) => void): Promise<void> {
   const identity = generation.current;
   try { await stop(); }
@@ -118,26 +110,6 @@ function usePanelWork(conversationPort: AssistantConversationPort) {
   return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
 }
 
-type SendResult = Readonly<{ failure: unknown; progress: SendProgress; shown: boolean; current: boolean }>;
-type SendReport = Readonly<{ notSent: (reason?: string) => void; notSentClosed: () => void; setError: (sentence: string) => void; setUnsentFile: (file: UnsentFile) => void }>;
-
-function unsentReason(failure: unknown): string | undefined {
-  const code = catalogedError(failure)?.code;
-  if (code === 'ASSISTANT_MODEL_UNAVAILABLE') return 'Pick another model to send this message';
-  return SOLVED_BY_SEND.has(code) ? undefined : failureSentence(failure);
-}
-
-function reportSend({ failure, progress, shown, current }: SendResult, { notSent, notSentClosed, setError, setUnsentFile }: SendReport): void {
-  if (failure instanceof AssistantTurnDeliveryUnknown) {
-    if (shown) setError(failureSentence(failure));
-  } else if (!current) {
-    if (!progress.requested || catalogedError(failure) !== undefined) notSentClosed();
-  } else if (failure instanceof FileNotSent) {
-    setUnsentFile({ id: failure.fileId, ...fileProblem(failure) });
-    notSent();
-  } else if (failure !== undefined) notSent(unsentReason(failure));
-}
-
 type OpenTarget = (target: AssistantDataTarget) => void;
 
 function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
@@ -154,11 +126,7 @@ export function useAssistantPanel({ conversationPort, ports, served, onOpenTarge
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
   const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
-  const notSentClosed = () => { served.toast?.({ tone: 'warning', title: NOT_SENT_CLOSED }); };
-  const notSent = (reason?: string) => {
-    served.toast?.({ tone: 'warning', title: NOT_SENT });
-    if (reason !== undefined) setError(reason);
-  };
+  const { notSent, notSentClosed } = sendNotices(served.toast, setError);
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
     if (refusal !== undefined) notSent(refusal);

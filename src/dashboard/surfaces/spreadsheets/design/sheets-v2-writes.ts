@@ -14,7 +14,25 @@ type Held = { importId: string; document: EditableWorkbook; tags: readonly strin
 type ShownTags = ReadonlyMap<string, readonly string[]>;
 type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Map<string, Promise<unknown>>; tags: ShownTags; unclear: ReadonlySet<string>; listeners: Set<() => void> };
 const sessions = new WeakMap<Adapter, Writes>();
-const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
+function writesOf(adapter: Adapter): Writes {
+  const known = sessions.get(adapter);
+  if (known) return known;
+  const writes: Writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), unclear: new Set(), listeners: new Set() };
+  sessions.set(adapter, writes);
+  return writes;
+}
+
+function useWrites<Value>(adapter: Adapter, select: (writes: Writes) => Value): Value {
+  const writes = writesOf(adapter);
+  const read = () => select(writes);
+  const subscribe = (listener: () => void) => {
+    writes.listeners.add(listener);
+    return () => {
+      writes.listeners.delete(listener);
+    };
+  };
+  return useSyncExternalStore(subscribe, read, read);
+}
 
 export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string };
 
@@ -168,14 +186,6 @@ export function showUnclear(adapter: Adapter, id: string, unclear: boolean): voi
   for (const listener of writes.listeners) listener();
 }
 
-export function useUnclear(adapter: Adapter): ReadonlySet<string> {
-  const writes = writesOf(adapter);
-  const read = () => writes.unclear;
-  return useSyncExternalStore(listener => { writes.listeners.add(listener); return () => { writes.listeners.delete(listener); }; }, read, read);
-}
+export const useUnclear = (adapter: Adapter): ReadonlySet<string> => useWrites(adapter, writes => writes.unclear);
 
-export function useShownTags(adapter: Adapter): ShownTags {
-  const writes = writesOf(adapter);
-  const read = () => writes.tags;
-  return useSyncExternalStore(listener => { writes.listeners.add(listener); return () => { writes.listeners.delete(listener); }; }, read, read);
-}
+export const useShownTags = (adapter: Adapter): ShownTags => useWrites(adapter, writes => writes.tags);

@@ -3,7 +3,8 @@ import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, i
 import { toastSentence, useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
-import { fieldsOf, refusalSentence, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
+import { refusalSentence } from './sheets-v2-sentences.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
 import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';

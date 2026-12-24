@@ -98,6 +98,12 @@ it('keeps a file chosen while an empty library was still loading', async () => {
   await pickFile(input);
 });
 
+it('hides the search box in an empty library', async () => {
+  await renderLibrary(sheetsStoryServer({ seed: 'none' }).client, 'installed');
+  await vi.waitFor(() => assert.match(host.textContent ?? '', /No spreadsheets yet/u));
+  assert.equal(host.querySelector('input[aria-label="Search spreadsheets"]') === null, true);
+});
+
 it.each(['Discard', 'Spreadsheets'])('asks before %s drops an edited import draft', async exit => {
   await openLibrary();
   await pickFile();
