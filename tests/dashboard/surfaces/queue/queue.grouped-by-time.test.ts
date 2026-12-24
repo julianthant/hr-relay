@@ -51,6 +51,13 @@ it("names the day of an earlier day's hour, so a day never shows the same headin
   assert.deepEqual(drawn().filter(text => text?.startsWith("#")), [heading("14:00", 1), `# ${earlier} 1`]);
 });
 
+it("names the day of every hour when no shown run began today", async () => {
+  const rows = [run(1, "Early", "done", { startedAt: "2026-08-02T14:10:00.000Z" }), run(2, "Late", "done", { startedAt: "2026-08-02T16:10:00.000Z" })];
+  await render(rows, { listing: { sort: "newest", order: "newest", group: "time" } });
+  const named = (clock: string) => `# ${formatDayTime(`2026-08-02T${clock}:00.000Z`, undefined, new Date(NOW)).replace(":00", "")} 1`;
+  assert.deepEqual(drawn(), [named("16:00"), "Late", named("14:00"), "Early"]);
+});
+
 it("steps through the runs in the order the hours draw them", () => {
   assert.deepEqual(visibleQueueKeys(RUNS, "attention", NOW, { order: "oldest", group: "time" }), [5, 1, 2, 3, 4].map(uuid));
 });

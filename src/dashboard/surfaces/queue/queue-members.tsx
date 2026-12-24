@@ -31,7 +31,7 @@ function MemberLine({ line, run, groupWaits, workflowLabel, selectedRunId, selec
   actionsOf: QueueActionsOf;
   onAction: QueueHandlers["onAction"];
 }) {
-  const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
+  const view = queueMemberPresentation(line, selectedRunId, workflowLabel, run);
   const word = memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;

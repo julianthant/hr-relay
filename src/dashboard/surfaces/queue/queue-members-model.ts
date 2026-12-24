@@ -149,12 +149,18 @@ function recordStatusPresentation({ status, warning }: MemberStatus) {
   return { icon: PROPOSED_STATUS[warning].icon, iconClass: cn(dsIcon.sm, "shrink-0 text-ui-warning"), tone: "text-ui-warning" };
 }
 
-function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string) {
+function recordPause({ member }: Extract<QueueMemberLine, { kind: "record" }>, shown: MemberStatus, run: QueueSurfaceWire | undefined) {
+  const ownStatus = shown.status === member.status && shown.label === member.statusLabel;
+  return run === undefined || !ownStatus ? undefined : queuePauseLabel(run);
+}
+
+function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string, run: QueueSurfaceWire | undefined) {
   const { title } = line.member;
   const shown = queueMemberStatus(line.member);
-  return { key: line.key, title, status: shown.status, ...recordStatusPresentation(shown),
-    statusLabel: shown.label, statusAccessibleLabel: shown.label, paused: false, detail: undefined, warning: undefined,
-    accessibleName: accessibleName(title, workflowLabel, shown.label), native: undefined };
+  const pause = recordPause(line, shown, run), paused = pause === "Paused", label = pause ?? shown.label;
+  return { key: line.key, title, status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
+    statusLabel: label, statusAccessibleLabel: label, paused, detail: undefined, warning: undefined,
+    accessibleName: accessibleName(title, workflowLabel, label), native: undefined };
 }
 
 function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
@@ -169,8 +175,8 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
     native: { surface, item } };
 }
 
-export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "") {
-  return line.kind === "record" ? recordPresentation(line, workflowLabel) : runPresentation(line, selectedRunId, workflowLabel);
+export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: string, workflowLabel = "", run?: QueueSurfaceWire) {
+  return line.kind === "record" ? recordPresentation(line, workflowLabel, run) : runPresentation(line, selectedRunId, workflowLabel);
 }
 
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number } {

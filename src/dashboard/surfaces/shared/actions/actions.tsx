@@ -140,6 +140,20 @@ export interface PendingCommand {
   triggerElement?: HTMLElement | null | undefined;
 }
 
+const GROUP_SCOPE = "Cancels the group";
+
+function confirmDescription({ action, subject }: PendingCommand): string | undefined {
+  const body = action.confirm?.body;
+  if (action.command === "cancel") {
+    const named = `Cancels ${subject}`;
+    if (body?.startsWith(GROUP_SCOPE) === true) return `${named}${body.slice(GROUP_SCOPE.length)}`;
+    const scope = action.key === "cancel-tree" ? `${named} and its people.` : `${named}.`;
+    return body === undefined ? scope : `${scope} ${body}`;
+  }
+  if (body !== undefined || action.command !== "delete") return body;
+  return action.label === "Delete group" ? `Removes ${subject}, its people and their logs from the queue.` : `Removes ${subject} and its logs from the queue.`;
+}
+
 export function ConfirmCommandDialog({
   pending,
   onCancel,
@@ -155,16 +169,13 @@ export function ConfirmCommandDialog({
   if (pending === null || confirm === undefined) return null;
   const destructive = confirm.tone === "destructive";
   const isDelete = pending.action.command === "delete";
-  const group = pending.action.label === "Delete group";
   return (
     <ConfirmDialog
       open
       onOpenChange={(open) => !open && onCancel()}
       destructive={destructive}
       title={`${confirm.title.replace(/\?+$/, "")}?`}
-      description={confirm.body ?? (isDelete
-        ? (group ? `Removes ${pending.subject}, its people and their logs from the queue.` : `Removes ${pending.subject} and its logs from the queue.`)
-        : undefined)}
+      description={confirmDescription(pending)}
       confirmLabel={isDelete ? pending.action.label : confirm.confirmLabel}
       onConfirm={() => onConfirm(pending)}
       onCloseAutoFocus={event => restoreFocus(event, pending.triggerElement)}

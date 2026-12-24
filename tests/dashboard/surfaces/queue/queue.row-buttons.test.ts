@@ -68,20 +68,43 @@ it("presses a person's own button without opening the person or folding the grou
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
 });
 
-it("gives a person of a document batch the buttons of their own run, and none before that run exists", async () => {
+const LINK = { partitionDay: "2026-08-03", panelKind: "member", section: "logs", workflowId: "sections-fixture", label: "Contacts", status: "running" };
+
+function documentBatch(annExtra: Record<string, unknown>, annRecord: Record<string, unknown> = {}) {
   const [parent, ann] = group(10, "Contact form", "running", [["Ann", "running"]]);
   assert.ok(parent && ann);
   const person = (page: number, title: string, runId: string) => ({ kind: "record", record: { runId: uuid(10), recordId: `${"a".repeat(64)}#emergency-contact#${String(page)}` },
-    title, status: "running", statusLabel: "Saving", childRunIds: runId === uuid(10) ? [] : [runId],
-    target: { partitionDay: "2026-08-03", panelKind: "member", section: "logs", runId, workflowId: "sections-fixture", label: "Contacts", status: "running" } });
+    title, status: "running", statusLabel: "Saving", childRunIds: runId === uuid(10) ? [] : [runId], target: { ...LINK, runId } });
   const batch = QueueSurfaceWireSchema.parse({ ...parent, actions: [CANCEL],
-    recordMembers: { runIds: [uuid(11)], members: [person(1, "Ann", uuid(11)), person(2, "Ben", uuid(10))] } });
-  await draw([batch, run(11, "Ann", "running", { parent: ann.parent, actions: [PAUSE, CANCEL] })], [queueItemKey(batch)]);
+    recordMembers: { runIds: [uuid(11)], members: [{ ...person(1, "Ann", uuid(11)), ...annRecord }, person(2, "Ben", uuid(10))] } });
+  return { batch, surfaces: [batch, run(11, "Ann", "running", { parent: ann.parent, ...annExtra })] };
+}
+
+it("gives a person of a document batch the buttons of their own run, and none before that run exists", async () => {
+  const { batch, surfaces } = documentBatch({ actions: [PAUSE, CANCEL] });
+  await draw(surfaces, [queueItemKey(batch)]);
   const buttons = (page: number) => [...host.querySelectorAll<HTMLButtonElement>(`tr[data-queue-record-id$="#${String(page)}"] [data-queue-row-actions] button`)];
   assert.deepEqual(buttons(1).map(button => button.getAttribute("aria-label")), ["Pause", "Cancel run"]);
   assert.equal(buttons(2).length, 0);
   await act(async () => buttons(1)[1]?.click());
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
+});
+
+const FILING = { state: "filing", saveLabel: "Saved", current: { ...LINK, runId: uuid(12), attempt: 1, version: 1 } };
+
+it.each([
+  ["a paused run", "paused", {}, "Paused", true],
+  ["a run that is about to pause", "pause-pending", {}, "Pausing", false],
+  ["a paused run whose filing is under way", "paused", { filing: FILING }, "Running", false],
+] as const)("states %s of a person of a document batch", async (_name, state, record, word, still) => {
+  const { batch, surfaces } = documentBatch({ actions: [RESUME, CANCEL], pauseControl: { state, expectedVersion: 1 } }, record);
+  await draw(surfaces, [queueItemKey(batch)]);
+  const line = host.querySelector('tr[data-queue-record-id$="#1"]');
+  const shown = line?.querySelector("[data-queue-member-word]");
+  assert.equal(shown?.textContent, word);
+  assert.equal(shown?.querySelector("svg.lucide-pause") !== null, still);
+  assert.equal(shown?.querySelector("svg.animate-spin") !== null, !still);
+  assert.match(line?.querySelector("button[aria-pressed]")?.getAttribute("aria-label") ?? "", new RegExp(`${word.toLowerCase()}$`, "u"));
 });
 
 it("retries every failed person once when Retry is clicked again before the answer", async () => {

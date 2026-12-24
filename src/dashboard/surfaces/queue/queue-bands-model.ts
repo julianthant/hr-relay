@@ -87,8 +87,8 @@ export function hourGroups<Row extends QueueSortRow>(
   rows: readonly Row[], order: QueueOrder, nowIso: string, needsYou: (row: Row) => boolean,
 ): readonly DisplayGroup<Row>[] {
   const hours = Map.groupBy(sortQueueBand(rows.filter(row => !needsYou(row)), order, nowIso), row => new Date(row.startedAt).setMinutes(0, 0, 0));
-  const latest = Math.max(...hours.keys());
-  const label = (hour: Date) => formatDay(hour) === formatDay(new Date(latest)) ? formatTime(hour) : formatDayTime(hour, undefined, new Date(nowIso));
+  const now = new Date(nowIso);
+  const label = (hour: Date) => formatDay(hour) === formatDay(now) ? formatTime(hour) : formatDayTime(hour, undefined, now);
   return [
     { key: "attention", label: BAND_LABEL.attention, rows: sortQueueBand(rows.filter(needsYou), order, nowIso) },
     ...[...hours].map(([hour, started]) => ({ key: `hour:${hour}` as const, label: label(new Date(hour)).replace(":00", ""), rows: started })),

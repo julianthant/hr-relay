@@ -18,7 +18,7 @@ const recordTaps = (page: Page) => page.evaluate(() => {
   }, true);
 });
 
-const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title-head], [data-queue-line], [data-queue-members] tr")
+const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title-head], [data-queue-line], [data-queue-members] tr, [data-queue-member-word]")
   .evaluateAll(parts => parts.map(part => {
     const box = part.getBoundingClientRect();
     return [box.x, box.y, box.width, box.height];
@@ -88,5 +88,25 @@ test.describe("on a touch screen", () => {
     expect(await shownButtons(page)).toEqual([]);
     await mount("queue/row/assistant-started-live");
     await expect.poll(() => shownButtons(page)).toEqual(["Cancel run"]);
+  });
+
+  test("a second tap within 300 ms after the buttons appear presses none of them", async ({ mount, page }) => {
+    await mount(STORY);
+    await expect(rowOf(page, RUNNING)).toBeVisible();
+    const seen = await rowOf(page, RUNNING).evaluate(async row => {
+      const buttons = row.querySelector("[data-queue-row-actions]");
+      const button = buttons?.querySelector("button");
+      if (!buttons || !button) throw new Error("the running row has no buttons");
+      const box = button.getBoundingClientRect();
+      const reached = () => document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === button;
+      const resting = reached();
+      row.closest(".queue-row")?.setAttribute("data-selected", "");
+      const atOnce = { shown: getComputedStyle(buttons).opacity, reached: reached() };
+      const waits = buttons.getAnimations();
+      const delays = waits.map(wait => wait.effect?.getTiming().delay);
+      await Promise.all(waits.map(wait => wait.finished));
+      return { resting, atOnce, delays, later: reached() };
+    });
+    expect(seen).toEqual({ resting: false, atOnce: { shown: "1", reached: false }, delays: [300], later: true });
   });
 });
