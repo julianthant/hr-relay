@@ -48,7 +48,7 @@ const click = (element: Element | null | undefined) => { assert.ok(element); ret
 const byText = (selector: string, text: string) => [...document.body.querySelectorAll(selector)].find(node => node.textContent?.trim() === text);
 const openMenu = (sheet: string) => click(host.querySelector(`button[aria-label="Actions for ${sheet}"]`));
 const items = () => [...document.body.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim());
-const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link. Sharing and viewer links won’t work. Sync now updates only Relay’s copy.';
+const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link';
 
 function assertSharePointDescription(title: string) {
   const dialog = document.body.querySelector('[role="dialog"]');

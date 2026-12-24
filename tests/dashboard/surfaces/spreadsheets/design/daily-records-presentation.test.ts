@@ -55,7 +55,7 @@ it("marks every evidence time as Pacific", () => {
 });
 
 it("offers a refresh for changed records and no action for a future day", () => {
-  expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed. Refresh the selection.", action: "Refresh selection" });
+  expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed", action: "Refresh" });
   expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)." });
 });
 

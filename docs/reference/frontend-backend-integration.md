@@ -461,7 +461,7 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
-For an unconfirmed write, Reload saved columns
+For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected
 version prevents the earlier save from applying there. Exact confirmation of an earlier write

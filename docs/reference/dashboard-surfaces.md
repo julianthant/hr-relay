@@ -881,18 +881,18 @@ old rows until the answer and starts empty when Records opens from Settings or S
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
 export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, directs the operator to Logs and offers Retry or Refresh selection after an export.
+when available, directs the operator to Logs and offers Retry or Refresh after an export.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow and result, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
 selection digest before saving. OCR Records remains in run review.
 
-A saved worksheet without column bindings keeps its preview and picker. Set up column mapping is
+A saved worksheet without column bindings keeps its preview and picker. Set up columns is
 available with write access. Field pickers return after readback confirms the saved setup.
 If a mapping save or copy remains unconfirmed, Back and the Spreadsheets breadcrumb return to the
 library and restore focus to the workbook row. Other workbooks remain readable. Reopening the
 pending workbook in the same dashboard session restores its draft and read-only mapping preview.
-With write access, Reload saved columns checks whether Relay can confirm the earlier save or
+With write access, Reload columns checks whether Relay can confirm the earlier save or
 safely reopen the saved version. After a lost reply, the original revision keeps the draft held
 even when the operation queue is empty. A newer revision can release a draft with no later edits.
 When a read confirms the earlier write, later edits stay visible with an unsaved notice.
@@ -904,7 +904,7 @@ draft and offers Reload again. Canceling keeps the draft and its save held.
 If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.
 Use for all worksheets stays unavailable while the write is held. Reload only reads the library.
 When a save becomes unconfirmed or access becomes read-only, a keyboard-focused field picker
-that disappears hands focus to Reload saved columns if enabled, or to the worksheet cells.
+that disappears hands focus to Reload columns if enabled, or to the worksheet cells.
 The handoff preserves scroll and leaves focus alone after the operator moves to another control
 or selects cells with the pointer.
 
@@ -929,7 +929,7 @@ and opened workbooks use a current compatibility read to offer the fields served
 When compatibility refreshes, fails or disagrees with the list, an opened workbook retains the last
 verified field labels and shows their worksheet mappings. Existing field triggers stay focusable with
 their choices disabled until compatibility is current. An initial load has no fields to show. Eligible
-Set up column mapping and Use for all worksheets actions stay available during compatibility refresh.
+Set up columns and Use for all worksheets actions stay available during compatibility refresh.
 If the library list read fails, the grid preview and worksheet picker stay available, and the Columns
 panel shows a reload notice and holds mapping changes until a new list read starts.
 
@@ -996,7 +996,7 @@ cloning, download and SharePoint Sync. Action receipts and exact readback drive 
 A refused column save keeps the draft available for explicit discard. An unconfirmed column save
 keeps its pending intent and blocks conflicting changes to that workbook while the operator
 browses the library. A reply from a superseded authority leaves the save
-unconfirmed. When editing is available again, **Reload saved columns** reads the same workbook
+unconfirmed. When editing is available again, **Reload columns** reads the same workbook
 without resending the save or settling or canceling queued operations. Reload confirms the save
 only if the expected next version matches the pending content exactly. A newer version prevents
 the earlier save from applying at its original version, even if the new content cannot confirm it.

@@ -17,7 +17,7 @@ import { PinButton, SheetChips, SheetMenu, V2Button, type MenuAction } from './s
 
 type SheetDetailProps = {
   sheet: Sheet; onBack: () => void; onMenu?: (action: MenuAction) => void; children: ReactNode;
-  focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean;
+  focusRef: (element: HTMLElement | null) => void; mappingReadOnly: boolean; notice?: ReactNode;
 };
 
 type MappingFocus = { trigger: Element; active: Element };
@@ -60,10 +60,10 @@ export class SheetDetail extends Component<SheetDetailProps, object> {
   }
 
   override render() {
-    const { sheet, onBack, onMenu, children } = this.props;
+    const { sheet, onBack, onMenu, children, notice } = this.props;
     return <div ref={this.bindDetail} role="group" aria-label={sheet.name} data-sheet={sheet.id} className="min-w-0">
       <LibraryLink onClick={onBack} />
-      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
+      <PageHeading className="mb-[var(--ds-space-page-heading-content)]" title={sheet.name} description={notice ?? <span className="flex min-h-6 min-w-0 items-center gap-1.5 whitespace-nowrap">
         {(sheet.workflow || sheet.tags.length > 0) && <><SheetChips sheet={sheet} /><span aria-hidden>·</span></>}
         {sheet.sharePoint && onMenu
           ? <a href={sheet.sharePoint} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:underline">SharePoint<ExternalLink aria-hidden className={dsIcon.sm} /></a>
@@ -100,7 +100,7 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
     };
     const competing = new Map(diagnostics.ambiguities
       .filter(({ column }) => (worksheet.columnBindings?.[column]?.fieldId ?? null) === null)
-      .map(({ column }) => [column, 'Competing field match'] as const));
+      .map(({ column }) => [column, 'Several matches'] as const));
     return { original, competing };
   }, [worksheet]);
   const mapping = mappingOf(worksheet, fields);
@@ -108,9 +108,9 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const needsRepair = canMap && repair?.missing.has(worksheet.id);
   const catalogReadFailed = mappingUnavailable?.catalogReadFailed;
   const notice = previewOnly ? { readOnly: true, reason: uneditableReason(document) } : needsRepair && !catalogReadFailed
-    ? { reason: 'Column mapping has not been set up for this worksheet.', repair: () => repair?.onRepair(worksheet.id) }
+    ? { repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
-  return <MappingGrid saved={draft !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
+  return <MappingGrid saved={draft !== undefined} saving={draft?.saving !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
     onMap={canMap ? patch => onMap(worksheet.id, patch) : undefined}
     copy={readOnly || catalogReadFailed ? undefined : copyControl(document, worksheet.id, onCopy, draft)}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,

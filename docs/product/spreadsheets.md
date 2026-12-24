@@ -43,7 +43,7 @@ run in Logs or to copy the run ID. The evidence of a Separations record names th
 number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
 Records from Settings or Search starts from today again. An
 unreadable-run alert gives the short run ID and the workflow label when available. Open the run's Logs to investigate, then choose Retry or
-Refresh selection after a failed export. If Records changes while you page or export, refresh the
+Refresh after a failed export. If Records changes while you page or export, refresh the
 selection before trying again.
 
 Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the

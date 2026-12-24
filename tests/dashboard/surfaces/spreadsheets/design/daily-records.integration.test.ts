@@ -207,7 +207,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
-    assert.match(host.textContent ?? '', /Previous result/u);
+    assert.match(host.textContent ?? '', /Records changed/u);
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));
@@ -294,7 +294,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("stale")) {
       assert.deepEqual(scrolled.mock.calls.map(([label]) => label), state === "stale-page" ? ['Daily records'] : []);
       assert.equal(await exportDisabled(host, 0), true);
-      await act(async () => button('Refresh selection')?.click());
+      await act(async () => button('Refresh')?.click());
       assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
       assert.equal(await exportDisabled(host, 0), false);
       const query = dailyRecords.mock.lastCall?.[0];
@@ -309,7 +309,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
       const retry = host.querySelector<HTMLButtonElement>('[role="alert"] button');
-      assert.equal(retry?.textContent?.trim(), state === "unreadable-export" ? 'Refresh selection' : 'Retry');
+      assert.equal(retry?.textContent?.trim(), state === "unreadable-export" ? 'Refresh' : 'Retry');
       assert.ok(button('Open Logs') === undefined);
       if (state !== "unreadable-export") dailyRecords.mockImplementation(query => Promise.resolve(dailyRecordsFixture(query)));
       await act(async () => retry?.click());

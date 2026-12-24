@@ -6,12 +6,12 @@ import { V2Button } from './sheets-v2-ui.js';
 
 export type DialogKind = 'rename' | 'link' | 'clone' | 'delete';
 
-const SHAREPOINT_DESCRIPTION = 'Use a direct .xlsx or .csv link. Sharing and viewer links won’t work. Sync now updates only Relay’s copy.';
+const SHAREPOINT_DESCRIPTION = 'Use a direct .xlsx or .csv link';
 
-export function SpreadsheetDialog({ title, description, sharePoint, onClose, footer, children }: {
-  title: string; description?: string; sharePoint?: boolean; onClose: () => void; footer: ReactNode; children?: ReactNode;
+export function SpreadsheetDialog({ title, sharePoint, onClose, footer, children }: {
+  title: string; sharePoint?: boolean; onClose: () => void; footer: ReactNode; children?: ReactNode;
 }) {
-  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title} description={sharePoint ? SHAREPOINT_DESCRIPTION : description}>
+  return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title} description={sharePoint ? SHAREPOINT_DESCRIPTION : undefined}>
     {children && <DialogBody>{children}</DialogBody>}
     <DialogFooter>{footer}</DialogFooter>
   </DialogContent></Dialog>;
@@ -57,14 +57,13 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
   };
   if (kind === 'delete') return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet"
     destructive onConfirm={send(actions.remove)}
-    description={<>Runs that read it keep their results. SharePoint files are unchanged.<Refusal text={refusal} /></>} />;
+    description={<>Runs keep their results<Refusal text={refusal} /></>} />;
   const value = text.trim();
   const run = { rename: () => actions.rename(value), clone: () => actions.clone(value), link: () => actions.link(value) }[kind];
   const ready = kind === 'link' ? /^https:\/\//u.test(value) : value !== '';
   const link = kind === 'link';
-  const description = kind === 'clone' ? `A copy of ${sheet.name} as it is now.` : undefined;
   const footer = <><Cancel onClose={onClose} /><V2Button look="primary" disabled={!ready || busy} onClick={send(run)}>{COPY[kind].submit}</V2Button></>;
-  return <SpreadsheetDialog title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} description={description} sharePoint={link} onClose={onClose} footer={footer}>
+  return <SpreadsheetDialog title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} sharePoint={link} onClose={onClose} footer={footer}>
     <Field label={COPY[kind].label}>
       <Input aria-label={COPY[kind].label} placeholder={link ? 'https://…sharepoint.com/…' : undefined} value={text}
         onChange={event => {
