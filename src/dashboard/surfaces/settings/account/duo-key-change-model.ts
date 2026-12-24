@@ -3,7 +3,7 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import { readBack } from "../../../app/commands/command-readback.js";
 import type { DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
-import type { useToasts } from "../../../ds/primitives/toast-model.js";
+import { toastSentence, type useToasts } from "../../../ds/primitives/toast-model.js";
 
 export interface DuoKeysPort {
   read(signal?: AbortSignal): Promise<DuoKeysSnapshot>;
@@ -18,6 +18,7 @@ type KeyChangeDeps = Readonly<{
   currentOwner: RefObject<DuoKeysPort | undefined>;
   setList: (list: KeyList) => void;
   refresh: () => void;
+  setUnclear: (unclear: boolean) => void;
   toast: ReturnType<typeof useToasts>["toast"];
 }>;
 
@@ -26,20 +27,21 @@ export function withPending(keys: readonly SecurityKey[], pending: readonly Pend
     : shown.map(key => key.id === change.keyId ? { ...key, name: change.name } : key), keys);
 }
 
-function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string, description?: string): void {
-  deps.toast({ key: `duo-key-${keyId}`, tone: "danger", title, ...(description === undefined ? {} : { description }) });
+function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string): void {
+  deps.toast({ key: `duo-key-${keyId}`, tone: "danger", title });
 }
 
 function settleKeyResult(change: PendingKey, revision: number, result: DuoKeyChangeResult, deps: KeyChangeDeps): number {
   const { owner, kind, keyId } = change;
   const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
   if (result.state === "name-in-use") {
-    keyChangeFailed(deps, keyId, notDone, "Another security key already uses this name.");
+    keyChangeFailed(deps, keyId, "Another security key already uses this name");
     return revision;
   }
   if (result.state === "refused") {
     if (result.code === "DUO_CREDENTIAL_CONFLICT") deps.refresh();
-    keyChangeFailed(deps, keyId, notDone, operatorFailureSentence(result.code));
+    if (result.code === "DUO_CREDENTIAL_UNCERTAIN") deps.setUnclear(true);
+    else keyChangeFailed(deps, keyId, toastSentence(operatorFailureSentence(result.code), notDone));
     return revision;
   }
   deps.setList({ owner, state: "ready", snapshot: result.snapshot });
@@ -65,6 +67,7 @@ async function confirmKeyChange(change: PendingKey, revision: number, deps: KeyC
 export async function sendKeyChange(change: PendingKey, revision: number, deps: KeyChangeDeps): Promise<number> {
   const { owner, kind, keyId, name } = change;
   if (deps.currentOwner.current !== owner) return revision;
+  deps.setUnclear(false);
   const target = { commandId: globalThis.crypto.randomUUID(), keyId, expectedRevision: revision };
   try {
     const result = await owner.change(kind === "rename" ? { ...target, kind, name } : { ...target, kind });
@@ -78,6 +81,7 @@ export async function sendKeyChange(change: PendingKey, revision: number, deps: 
 export function useDuoKeyList(port: DuoKeysPort | undefined) {
   const [list, setList] = useState<KeyList>();
   const [readAttempt, retry] = useState(0);
+  const [unclear, setUnclear] = useState(false);
   const currentOwner = useRef<DuoKeysPort | undefined>(undefined);
   useEffect(() => {
     if (port === undefined) return;
@@ -97,5 +101,5 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
     setList(undefined);
     retry(value => value + 1);
   };
-  return { list, setList, currentOwner, refresh };
+  return { list, setList, currentOwner, refresh, unclear, setUnclear };
 }

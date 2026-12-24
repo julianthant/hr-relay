@@ -1,12 +1,12 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
-import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
 import type { SettingsExitGuard } from "../../../app/navigation/navigation-model.js";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
-import { useToasts } from "../../../ds/primitives/toast-model.js";
+import { toastSentence, useToasts } from "../../../ds/primitives/toast-model.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { ProfileDetailsChangeRequestSchema, ProfileDetailsChangeResultSchema } from "../../../../models/profiles/public-profile.js";
 import { formatInstantDate } from "../../../lib/date-format.js";
@@ -153,12 +153,12 @@ function setupOpener(onSetup: AccountPage["onDuoSetup"], toast: ReturnType<typeo
   if (onSetup === undefined) return undefined;
   return () => {
     if (!present()) return;
-    void onSetup(present).then(failure => { if (present() && failure !== undefined) toast({ tone: "danger", title: "Duo setup not opened", description: failure }); });
+    void onSetup(present).then(failure => { if (present() && failure !== undefined) toast({ tone: "danger", title: toastSentence(failure, "Could not open Duo setup") }); });
   };
 }
 
 function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
-  const { list, setList, currentOwner, refresh } = useDuoKeyList(port);
+  const { list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   const row = useRef<HTMLDivElement>(null);
@@ -175,12 +175,13 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
   const change = (next: PendingKey, shownRevision: number): void => {
     const before = saving.length > 0 ? queued.current : Promise.resolve(shownRevision);
     setPending(current => [...current, next]);
-    queued.current = before.then(revision => present() ? sendKeyChange(next, revision, { currentOwner, setList, refresh, toast }) : revision)
+    queued.current = before.then(revision => present() ? sendKeyChange(next, revision, { currentOwner, setList, refresh, setUnclear, toast }) : revision)
       .finally(() => setPending(current => current.filter(item => item !== next)));
   };
   const openSetup = setupOpener(onSetup, toast, present);
   const failedRead = state?.state === "failed";
   return <>
+    {unclear && <FailureNotice form="row" sentence="Duo change not confirmed; leave this profile as is" />}
     <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
       failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
