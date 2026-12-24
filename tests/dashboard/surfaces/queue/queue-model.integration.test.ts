@@ -363,7 +363,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(sent.length, 6);
     await render([...rows, retry], handlers, retry.runId);
     assert_m1.ok(document.querySelector(`tr[data-demo-row-id="${retry.runId}"]`));
-    assert_m1.equal(line(retry.runId), null);
+    assert_m1.equal(line(retry.runId) === null, true);
     await render(rows.map(row => ({ ...row, actions: [] })), handlers, rows[1].runId);
     assert_m1.equal(document.querySelectorAll("[data-queue-row-actions] button").length, 0);
   });

@@ -21,7 +21,7 @@ export function QueueButtons({ name, surface, actions, onAction, children }: {
   </span>;
 }
 
-type Retries = readonly (() => Promise<void | boolean> | void)[];
+type Retries = readonly (() => Promise<void>)[];
 
 function RetryFailed({ retries }: { retries: Retries }) {
   const reason = useDashboardReadOnlyReason();
@@ -40,7 +40,7 @@ export function QueueRowActions({ row, derived }: { row: QueueRowProps; derived:
   if (batch !== undefined) return null;
   const retryFailed: Retries = surface.surfaceKind !== "operation" ? [] : derived.members.flatMap(member => derived.actionsOf(member)
     .filter(action => action.kind === "command" && action.key === "retry-member")
-    .map(action => () => onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision })));
+    .map(action => async () => { await onAction?.(action, { runId: member.runId, expectedVersion: member.rowRevision }); }));
   return <QueueButtons name={derived.title} surface={surface} actions={derived.actions} onAction={onAction}>
     {itemGroup !== undefined && itemGroup.attempts.length > 1 && <QueueAttemptSelector title={derived.title} surface={surface} item={itemGroup}
       selectedRunId={String(surface.runId)} onSelect={handlers.onSelect} />}

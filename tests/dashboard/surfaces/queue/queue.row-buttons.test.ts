@@ -79,7 +79,7 @@ it("gives a person of a document batch the buttons of their own run, and none be
   await draw([batch, run(11, "Ann", "running", { parent: ann.parent, actions: [PAUSE, CANCEL] })], [queueItemKey(batch)]);
   const buttons = (page: number) => [...host.querySelectorAll<HTMLButtonElement>(`tr[data-queue-record-id$="#${String(page)}"] [data-queue-row-actions] button`)];
   assert.deepEqual(buttons(1).map(button => button.getAttribute("aria-label")), ["Pause", "Cancel run"]);
-  assert.deepEqual(buttons(2), []);
+  assert.equal(buttons(2).length, 0);
   await act(async () => buttons(1)[1]?.click());
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
 });

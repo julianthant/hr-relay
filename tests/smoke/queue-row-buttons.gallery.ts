@@ -11,6 +11,13 @@ const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
 const rowOf = (page: Page, title: string) =>
   page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-queue-title-head]", { hasText: title }) });
 
+const recordTaps = (page: Page) => page.evaluate(() => {
+  document.addEventListener("click", event => {
+    const button = event.target instanceof Element ? event.target.closest("button") : null;
+    document.body.dataset.tapped = button?.getAttribute("aria-label") ?? "row";
+  }, true);
+});
+
 const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title-head], [data-queue-line], [data-queue-members] tr")
   .evaluateAll(parts => parts.map(part => {
     const box = part.getBoundingClientRect();
@@ -73,12 +80,7 @@ test.describe("on a touch screen", () => {
   test("the first tap reaches the row, and only the selected row shows its buttons", async ({ mount, page }) => {
     await mount(STORY);
     await expect(rowOf(page, RUNNING)).toBeVisible();
-    await page.evaluate(() => {
-      document.addEventListener("click", event => {
-        const button = event.target instanceof Element ? event.target.closest("button") : null;
-        document.body.dataset.tapped = button?.getAttribute("aria-label") ?? "row";
-      }, true);
-    });
+    await recordTaps(page);
     const time = await rowOf(page, RUNNING).locator("[data-queue-time]").boundingBox();
     expect(time).not.toBeNull();
     await page.touchscreen.tap((time?.x ?? 0) + (time?.width ?? 0) / 2, (time?.y ?? 0) + (time?.height ?? 0) / 2);
