@@ -32,8 +32,8 @@ describe("the Request and UCPath table", () => {
     const rows = [...table.querySelectorAll("tbody tr")];
     assert.deepEqual(rows.map(row => row.querySelector('th[scope="row"]')?.textContent), ["Name", "Employee ID", "Department", "Preferred name"]);
     assert.deepEqual(rows.map(row => row.querySelectorAll("svg").length), [1, 0, 1, 1]);
-    assert.deepEqual(rows.map(row => row.querySelector(".sr-only")?.textContent), [" (differs)", undefined, " (differs)", " (differs)"]);
-    assert.equal(rows[3].querySelector('[data-label="Request"]')?.textContent, "");
+    assert.deepEqual(rows.map(row => row.querySelector('[data-label="UCPath"] .sr-only')?.textContent), [" (differs)", undefined, " (differs)", " (differs)"]);
+    assert.equal(rows[3].querySelector('[data-label="Request"]')?.textContent, "—No value");
   });
 });
 

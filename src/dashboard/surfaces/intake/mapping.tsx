@@ -12,7 +12,7 @@ import {
   LockedValue,
   MetaLine,
   Select,
-  Table,
+  Table, TableScroll,
   TBody,
   TD,
   TH,
@@ -67,8 +67,8 @@ export function MappingGrid({
   const locked = pickerLock !== undefined;
 
   return (
-    <div className="overflow-x-auto">
-      <Table label={`Column mapping for ${sourceLabel(session)}`}>
+    <TableScroll>
+      <Table label={`Column mapping for ${sourceLabel(session)}`} on="page">
         <THead>
           <TR>
             <TH>Field</TH>
@@ -111,7 +111,7 @@ export function MappingGrid({
           })}
         </TBody>
       </Table>
-    </div>
+    </TableScroll>
   );
 }
 
