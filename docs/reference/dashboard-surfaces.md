@@ -1222,7 +1222,7 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. It stores the values a proposal shows, such as Saves, Browser and Screenshots, with the proposal. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 Before each approved saving step Relay checks the same chat’s queue in the transaction that records the
 step start. It checks again immediately before claiming each row, including rows outside a plan.

@@ -4,12 +4,12 @@ import { act, createElement } from "react";
 import type { Root } from "react-dom/client";
 import { afterAll, afterEach, it } from "vitest";
 import { builtinEnvironments } from "vitest/runtime";
-import { assistantProposalParts } from "../../../../src/backend/assistant/typed-proposals.js";
+import { assistantProposalParts, proposalStep } from "../../../../src/backend/assistant/typed-proposals.js";
 import { AssistantReplyParts } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { ReplyProposal } from "../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
 import type { SessionPart } from "../../../../src/dashboard/surfaces/assistant/assistant-table-model.js";
 import { AssistantProposalOperationSchema, AssistantReplyPartsSchema, AssistantSessionViewSchema,
-  type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView } from "../../../../src/models/dashboard/assistant.js";
+  type AssistantDataTarget, type AssistantInline, type AssistantReplyPart, type AssistantSessionView, type AssistantProposalFact } from "../../../../src/models/dashboard/assistant.js";
 
 const environment = await builtinEnvironments.jsdom.setup(globalThis, {});
 const { createRoot } = await import("react-dom/client");
@@ -54,33 +54,54 @@ it("draws every inline kind in one message with its bullets", async () => {
 });
 
 const OPTIONS = { browserMode: "headless", captureBrowserScreenshots: true, priority: "interactive" } as const;
-const separation = ({ label = "Start Separations", dryRun, effect }: { label?: string; dryRun: boolean; effect: string }) => {
+const SAVES = { label: "Saves", value: "Yes", line: "Runs for real and saves.", saves: true as const };
+const STOPS = { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." };
+const READS = { label: "Saves", value: "Nothing", line: "Reads data and saves nothing." };
+const VALUES = [["Browser", "Hidden"], ["Screenshots", "On"]];
+type Card = { label?: string; dryRun: boolean; effect: AssistantProposalFact };
+const separation = ({ label = "Start Separations", dryRun, effect }: Card) => {
   const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "separations", submission: { documentNumber: "4510" }, reviewed: "a".repeat(64) });
-  return assistantProposalParts({ label, dryRun, options: OPTIONS, effect, rows: [{ title: "Sample Dana", display: { kind: "document", documentNumber: "4510" }, operation }] });
+  const draft = { label, dryRun, options: OPTIONS, effect, rows: [{ title: "Sample Dana", display: { kind: "document" as const, documentNumber: "4510" }, operation }] };
+  return { parts: assistantProposalParts(draft), steps: [{ ...proposalStep(draft), at: 0 }] };
 };
 
 it.each([
-  { name: "a real run", card: { dryRun: false, effect: "Runs for real and saves." },
-    title: "Start Separations for 1 request with the browser hidden and screenshots on?", rest: "Saves. Reply yes to file it." },
-  { name: "a dry run", card: { dryRun: true, effect: "Stops before the commit: Clear Pending Terminations." },
-    title: "Start a dry run of Separations for 1 request with the browser hidden and screenshots on?", rest: "Saves nothing. Reply yes to start." },
-  { name: "a lookup", card: { label: "Start Person Lookup", dryRun: false, effect: "Reads data and saves nothing." },
-    title: "Start Person Lookup for 1 request with the browser hidden and screenshots on?", rest: "Saves nothing. Reply yes to start." },
-])("asks for $name above one table, with nothing after it and no button", async ({ card, title, rest }) => {
-  const { host } = await draw(separation(card), { proposal: { from: 0, state: "open" } });
+  { name: "a real run", card: { dryRun: false, effect: SAVES }, title: "Start Separations for 1 request?", ask: "Reply yes to start and save.", saves: "Yes", strong: ["SavesYes"] },
+  { name: "a dry run", card: { dryRun: true, effect: STOPS }, title: "Start a dry run of Separations for 1 request?", ask: "Reply yes to start.", saves: "Nothing", strong: [] },
+  { name: "a lookup", card: { label: "Start Person Lookup", dryRun: false, effect: READS }, title: "Start Person Lookup for 1 request?", ask: "Reply yes to start.", saves: "Nothing", strong: [] },
+])("asks for $name above one table that ends with its values, with nothing after it and no button", async ({ card, title, ask, saves, strong }) => {
+  const { parts, steps } = separation(card), { host } = await draw(parts, { proposal: { from: 0, state: "open", plan: { steps, ask } } });
   assert.deepEqual(texts(host, ".reply-heading"), [title]);
-  assert.deepEqual(texts(host, "p"), [`${title} ${rest}`]);
-  assert.deepEqual(grid(host), [["Request", "Document"], ["Sample Dana", "4510"]]);
-  assert.equal(host.textContent, `${title} ${rest}RequestDocumentSample Dana4510`);
+  assert.deepEqual(texts(host, "p"), [`${title} ${ask}`]);
+  assert.deepEqual(grid(host), [["Request", "Document"], ["Sample Dana", "4510"], ["Saves", saves], ...VALUES]);
+  assert.deepEqual(texts(host, "[data-saves]"), strong);
+  assert.equal(host.textContent, `${title} ${ask}RequestDocumentSample Dana4510Saves${saves}BrowserHiddenScreenshotsOn`);
+  assert.equal(host.querySelectorAll("table").length, 1);
   assert.equal(host.querySelectorAll("button, a, svg, [data-mark]").length, 0);
+});
+
+it.each([
+  { state: "open", marked: 0 },
+  { state: "superseded", marked: 1 },
+] as const)("shows a visible browser, the filing and the roster of an $state proposal, and names each value by its own row", async ({ state, marked }) => {
+  const operation = AssistantProposalOperationSchema.parse({ kind: "workflow-start", workflowId: "emergency-contact", submission: {}, reviewed: "a".repeat(64) });
+  const draft = { label: "Start Emergency Contact", dryRun: false, options: { ...OPTIONS, browserMode: "headed" as const }, effect: SAVES,
+    pdfReview: { filesToOnbase: true, roster: ["New hires.xlsx"] }, rows: [{ title: "scan.pdf", display: { kind: "file" as const, fileName: "scan.pdf", formType: "emergency-contact" as const }, operation }] };
+  const plan = { steps: [{ ...proposalStep(draft), at: 0 }], ...(state === "open" ? { ask: "Reply yes to start and save." } : {}) };
+  const { host } = await draw(assistantProposalParts(draft), { proposal: { from: 0, state, plan } });
+  assert.deepEqual(grid(host), [["File"], ["scan.pdf"], ["Saves", "Yes"], ["Browser", "Visible"], ["Screenshots", "On"], ["OnBase filing", "On"], ["Roster", "New hires.xlsx"]]);
+  assert.equal(host.querySelectorAll(".reply-marked").length, marked);
+  const names = [...host.querySelectorAll(".reply-fact > td")].map(cell => document.getElementById(cell.getAttribute("headers") ?? "")?.textContent);
+  assert.deepEqual(names, ["Saves", "Browser", "Screenshots", "OnBase filing", "Roster"]);
 });
 
 it("turns the approved table into links to the started runs, with no second table and no live state", async () => {
   const proposal: ReplyProposal = { from: 0, state: "answered", answer: { messageId: ID, at: AT }, started: { runs: [SESSION as SessionPart], whole: true } };
   const sessions = new Map([[ID, { ...VIEW, workflow: "Separations", label: "Sample Dana" }]]);
-  const { host, opened } = await draw(separation({ dryRun: false, effect: "Runs for real and saves." }), { proposal, sessions });
+  const { parts, steps } = separation({ dryRun: false, effect: SAVES });
+  const { host, opened } = await draw(parts, { proposal: { ...proposal, plan: { steps } }, sessions });
   assert.deepEqual(texts(host, ".reply-heading"), ["Started Separations"]);
-  assert.deepEqual(grid(host), [["Request", "Document"], ["Sample Dana", "4510"]]);
+  assert.deepEqual(grid(host), [["Request", "Document"], ["Sample Dana", "4510"], ["Saves", "Yes"], ...VALUES]);
   assert.equal(host.querySelectorAll("table").length, 1);
   assert.equal(host.querySelectorAll("button, [role=status], [data-mark]").length, 0);
   const link = host.querySelector<HTMLAnchorElement>("tbody a") ?? assert.fail();
@@ -118,15 +139,17 @@ it("shows the first eight rows of an answer and opens the rest in place", async 
 });
 
 it.each([
-  { state: "open", rows: 12, buttons: [] },
-  { state: "superseded", rows: 8, buttons: ["Show all 12"] },
+  { state: "open", rows: 13, buttons: [] },
+  { state: "superseded", rows: 10, buttons: ["Show all 12"] },
 ] as const)("shows every row a yes would approve, and the short form once the proposal is $state", async ({ state, rows, buttons }) => {
   const items = Array.from({ length: 12 }, (_, index) => ({ title: `Sample, Avery ${String.fromCharCode(65 + index)}`, eid: String(10101010 + index) }));
   const { host } = await draw(AssistantReplyPartsSchema.parse([{ kind: "text", runs: [{ kind: "bold", text: "Start Emergency Contact" }] },
     { kind: "bullets", items: items.map(({ title, eid }) => [{ kind: "value", value: title }, { kind: "plain", text: " · EID " }, { kind: "value", value: eid }]) },
     { kind: "text", runs: [{ kind: "plain", text: "Runs for real and saves." }] },
-    { kind: "text", runs: [{ kind: "plain", text: "Reply yes to save all 12, or tell me which to skip or change." }] }]), { proposal: { from: 0, state } });
+    { kind: "text", runs: [{ kind: "plain", text: "Reply yes to save all 12, or tell me which to skip or change." }] }]), {
+    proposal: { from: 0, state, plan: { steps: [{ at: 0, label: "Start Emergency Contact", dryRun: false, facts: [SAVES] }] } } });
   assert.equal(host.querySelectorAll("tbody tr").length, rows);
+  assert.deepEqual(grid(host).at(-1), ["Saves", "Yes"]);
   assert.deepEqual(texts(host, "button"), buttons);
 });
 
@@ -166,8 +189,9 @@ it("marks nothing as waiting that the server did not mark, even a whole proposal
 });
 
 it("keeps the model's words and a started run before the approval", async () => {
-  const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], { proposal: { from: 2, state: "open" } });
-  assert.deepEqual(texts(view.host, ".hub-message"), ["Two people match.", "Started Person LookupPersonOrtega, Lin", "Start Person Lookup? Saves nothing. Reply yes to start."]);
+  const view = await draw([line("Two people match."), SESSION, ...PROPOSAL], {
+    proposal: { from: 2, state: "open", plan: { steps: [{ at: 2, label: "Start Person Lookup", dryRun: false, facts: [READS] }], ask: "Reply yes to start." } } });
+  assert.deepEqual(texts(view.host, ".hub-message"), ["Two people match.", "Started Person LookupPersonOrtega, Lin", "Start Person Lookup? Reply yes to start.SavesNothing"]);
 });
 
 it.each([

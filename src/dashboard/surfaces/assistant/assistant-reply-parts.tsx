@@ -1,6 +1,6 @@
 import { Fragment, memo, useId, useState, type MouseEvent } from "react";
 import { Ban, Check, ChevronRight, CircleAlert, Copy } from "lucide-react";
-import type { AssistantDataTarget, AssistantInline, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
+import type { AssistantDataTarget, AssistantInline, AssistantProposalFact, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { Tooltip } from "../../ds/ui.js";
@@ -9,7 +9,7 @@ import { approvalView, type ApprovalBlock } from "./assistant-approval-model.js"
 import { startedRunIds } from "./assistant-chat-reads-model.js";
 import type { AssistantMessage } from "./assistant-model.js";
 import { originLabel, type AssistantOrigin } from "./assistant-origin-model.js";
-import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SaidPart } from "./assistant-reply-parts-model.js";
+import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SplitProposal } from "./assistant-reply-parts-model.js";
 import { replyFacts, replyTable, startedTables, type ReplyFact, type ReplyTable, type Sessions } from "./assistant-table-model.js";
 import { lastAnswer, turnTime, turnViews } from "./assistant-turns-model.js";
 import "./assistant-reply-parts.css";
@@ -39,31 +39,55 @@ function Facts({ facts, onOpen }: { facts: readonly ReplyFact[]; onOpen: OnOpen 
 
 const FIRST_ROWS = 8;
 
-function AnswerRow({ cells: [first, ...others], onOpen }: { cells: ReplyTable["rows"][number]; onOpen: OnOpen }) {
+type ServedFacts = readonly AssistantProposalFact[];
+const NO_FACTS: ServedFacts = [];
+
+function FactRows({ facts, columns, below }: { facts: ServedFacts; columns: number; below: boolean }) {
+  const id = useId();
+  return <>{facts.map(({ label, value, saves }, row) => <tr key={label} className="ds-table-row reply-fact" data-first={(below && row === 0) || undefined} data-saves={saves}>
+    <th scope="row" id={`${id}${String(row)}`} className="ds-table-cell ds-table-held">{label}</th>
+    <td headers={`${id}${String(row)}`} className="ds-table-cell" data-align="right" colSpan={Math.max(1, columns - 1)}><span className="reply-fact-value">{value}</span></td>
+  </tr>)}</>;
+}
+
+function FactTable({ facts }: { facts: ServedFacts }) {
+  return <div className="reply-list"><table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
+    <tbody className="ds-table-body"><FactRows facts={facts} columns={2} below={false} /></tbody>
+  </table></div>;
+}
+
+function AnswerRow({ cells: [first, ...others], wide, onOpen }: { cells: ReplyTable["rows"][number]; wide: number | undefined; onOpen: OnOpen }) {
   const target = first.find(run => run.kind === "link")?.target;
   const open = target && ((event: MouseEvent) => { if (!event.defaultPrevented) onOpen(target); });
   const arrow = target && <ChevronRight aria-hidden className="reply-open" />;
   return <tr className="ds-table-row" data-interactive={target && ""} onClick={open}>
-    <th scope="row" className="ds-table-cell ds-table-held"><Runs runs={first} onOpen={onOpen} />{others.length === 0 && arrow}</th>
+    <th scope="row" colSpan={wide} className="ds-table-cell ds-table-held"><Runs runs={first} onOpen={onOpen} />{others.length === 0 && arrow}</th>
     {others.map((value, column) => <td key={column} className="ds-table-cell"><Runs runs={value} onOpen={onOpen} />{column === others.length - 1 && arrow}</td>)}
   </tr>;
 }
 
-function AnswerTable({ table: { title, note, names, rows }, whole = false, onOpen }: { table: ReplyTable; whole?: boolean; onOpen: OnOpen }) {
+type AnswerTableProps = { table: ReplyTable; facts?: ServedFacts; whole?: boolean; onOpen: OnOpen };
+
+function AnswerTable({ table: { title, note, names, rows }, facts = NO_FACTS, whole = false, onOpen }: AnswerTableProps) {
   const id = useId(), [all, setAll] = useState(false);
-  const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS);
+  const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS), valued = facts.length > 0, wide = valued && names.length === 1 ? 2 : undefined;
+  const more = shown.length < rows.length && <button type="button" className="reply-more" onClick={() => setAll(true)}>Show all {rows.length}</button>;
   return <div className="reply-list">
     {title !== undefined && <p className="reply-text"><span id={id} className="reply-heading">{title}</span>{note && ` ${note}`}</p>}
     <div className="reply-table">
       <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
         <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
           <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
-            <th key={column} scope="col" className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
-          <tbody className="ds-table-body">{shown.map((cells, row) => <AnswerRow key={row} cells={cells} onOpen={onOpen} />)}</tbody>
+            <th key={column} scope="col" colSpan={wide} className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
+          <tbody className="ds-table-body">
+            {shown.map((cells, row) => <AnswerRow key={row} cells={cells} wide={wide} onOpen={onOpen} />)}
+            {valued && more && <tr className="ds-table-row"><td className="ds-table-cell reply-more-cell" colSpan={Math.max(2, names.length)}>{more}</td></tr>}
+            <FactRows facts={facts} columns={names.length} below />
+          </tbody>
         </table>
       </div>
     </div>
-    {shown.length < rows.length && <button type="button" className="reply-more" onClick={() => setAll(true)}>Show all {rows.length}</button>}
+    {!valued && more}
   </div>;
 }
 
@@ -77,7 +101,8 @@ function Bullets({ part, whole, onOpen }: { part: Bullets; whole: boolean; onOpe
 }
 
 function Said({ part, whole = false, onOpen }: { part: ApprovalBlock; whole?: boolean; onOpen: OnOpen }) {
-  if (part.kind === "table") return <AnswerTable table={part.table} whole={whole} onOpen={onOpen} />;
+  if (part.kind === "table") return <AnswerTable table={part.table} facts={part.facts} whole={whole} onOpen={onOpen} />;
+  if (part.kind === "facts") return <FactTable facts={part.facts} />;
   if (part.kind === "bullets") return <Bullets part={part} whole={whole} onOpen={onOpen} />;
   if (isRefusal(part)) return <p className="reply-text reply-marked" data-mark="refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
   return <p className={isHeading(part) ? "reply-text reply-heading" : "reply-text"}><Runs runs={part.runs} onOpen={onOpen} /></p>;
@@ -89,10 +114,10 @@ function SaidParts({ parts, whole = false, onOpen }: { parts: readonly ApprovalB
 
 const repliedYes = (at: string) => `You replied yes · ${formatTime(at)}`;
 
-function Approval({ said, request, proposal, sessions, onOpen }: {
-  said: readonly SaidPart[]; request: SaidPart | undefined; proposal: ReplyProposal; sessions: Sessions | undefined; onOpen: OnOpen;
+function Approval({ split, proposal, sessions, onOpen }: {
+  split: SplitProposal; proposal: ReplyProposal; sessions: Sessions | undefined; onOpen: OnOpen;
 }) {
-  const { blocks, linked } = approvalView(said, request, proposal, sessions), Icon = proposal.state === "answered" ? Check : Ban;
+  const { blocks, linked } = approvalView(split, proposal, sessions), Icon = proposal.state === "answered" ? Check : Ban;
   return <AssistantReply>
     <SaidParts parts={blocks} whole={proposal.state === "open"} onOpen={onOpen} />
     {proposal.state !== "open" && !linked && <div className="reply-marked" data-mark={proposal.state}><Icon aria-hidden />
@@ -103,7 +128,7 @@ function Approval({ said, request, proposal, sessions, onOpen }: {
 export function AssistantReplyParts({ parts, proposal, sessions, onOpen }: {
   parts: readonly AssistantReplyPart[]; proposal?: ReplyProposal | undefined; sessions?: Sessions; onOpen: OnOpen;
 }) {
-  const { before, said, request } = splitProposal(parts, proposal);
+  const split = splitProposal(parts, proposal), { before, said, request } = split;
   return <>{replyBlocks(before).map((block, index) => {
     switch (block.kind) {
       case "said": return <AssistantReply key={index}><SaidParts parts={block.parts} onOpen={onOpen} /></AssistantReply>;
@@ -112,7 +137,7 @@ export function AssistantReplyParts({ parts, proposal, sessions, onOpen }: {
         ? <p key={index} className="reply-answered"><Check aria-hidden />{repliedYes(block.at)}</p> : null;
       default: return block satisfies never;
     }
-  })}{proposal && (request !== undefined || said.length > 0) && <Approval said={said} request={request} proposal={proposal} sessions={sessions} onOpen={onOpen} />}</>;
+  })}{proposal && (request !== undefined || said.length > 0) && <Approval split={split} proposal={proposal} sessions={sessions} onOpen={onOpen} />}</>;
 }
 
 type ReplyContext = Readonly<{ sessions: Sessions; currentOrigin: AssistantOrigin; onOpen: OnOpen }>;
