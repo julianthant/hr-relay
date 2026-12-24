@@ -9,6 +9,7 @@ import { verifySelectionDownload, type SelectionDownload } from "./selection-dow
 import type { DashboardTransport } from "../transport.js";
 
 const PATH = "/api/v1/records/daily";
+const SEARCH_PATH = `${PATH}/search`;
 export interface DailyRecordsQueries {
   dailyRecords(query: DailyRecordsQuery, signal?: AbortSignal): Promise<DailyRecordsWire>;
   exportDailyRecords(request: DailyRecordsExportRequest, signal?: AbortSignal): Promise<SelectionDownload>;
@@ -19,7 +20,7 @@ export function sameDailyRecordsSelection(first: DailyRecordsWire["selection"], 
 }
 
 function matches(query: DailyRecordsQuery, result: DailyRecordsWire): boolean {
-  const { month, offset = 0, selectionDigest, ...selection } = query;
+  const { month, offset = 0, selectionDigest, search: _search, ...selection } = query;
   const end = offset + result.rows.length;
   const { records, distinctPeople, identified, unidentified, restricted, olderFormat, notVerified } = result.totals;
   return result.month === month && result.offset === offset
@@ -41,13 +42,19 @@ export function createDailyRecordsQueries(transport: DashboardTransport): DailyR
   return Object.freeze({
     async dailyRecords(input: DailyRecordsQuery, signal?: AbortSignal) {
       const query = DailyRecordsQuerySchema.parse(input);
+      const answered = (body: unknown) => {
+        const result = parseOrThrow(DailyRecordsWireSchema, PATH, body);
+        if (!matches(query, result)) throw protocolError("daily-records-selection-mismatch");
+        return result;
+      };
+      if (query.search !== undefined) {
+        return answered(await transport.requestJson(SEARCH_PATH, { method: "POST", body: JSON.stringify(query), signal }, { retry: true }));
+      }
       const parameters = new URLSearchParams();
       for (const [key, value] of Object.entries(query)) {
         if (value !== undefined) parameters.set(key, String(value));
       }
-      const result = parseOrThrow(DailyRecordsWireSchema, PATH, await transport.requestJson(`${PATH}?${parameters}`, { signal }, { retry: true }));
-      if (!matches(query, result)) throw protocolError("daily-records-selection-mismatch");
-      return result;
+      return answered(await transport.requestJson(`${PATH}?${parameters}`, { signal }, { retry: true }));
     },
     async exportDailyRecords(input: DailyRecordsExportRequest, signal?: AbortSignal) {
       const request = DailyRecordsExportRequestSchema.parse(input);

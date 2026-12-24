@@ -98,10 +98,29 @@ it("passes one typed selection to the profile reader and refuses caller-selected
   expect(result.headers.get("cache-control")).toBe("no-store");
   expect(await result.json()).toEqual(response);
   expect(read).toHaveBeenCalledWith({ month: "2026-08", ...response.selection, offset: 0 }, expect.any(AbortSignal));
-  for (const suffix of ["&offset=1", "&profile=other"]) {
+  for (const suffix of ["&offset=1", "&profile=other", "&search=synthetic"]) {
     expect((await app.request(path + suffix)).status).toBe(400);
   }
   expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("takes a search only from a same-origin JSON body and keeps a refused text out of the answer", async () => {
+  const app: DashboardApp = new Hono();
+  const read = vi.fn(() => Promise.resolve("{}"));
+  registerDailyRecordsRoute(app, { read });
+  const query = { month: "2026-08", from: "2026-08-03", to: "2026-08-03", search: "synthetic person" };
+  const send = (body: unknown, origin = "http://localhost") => app.request("/api/v1/records/daily/search", { method: "POST",
+    headers: { host: "localhost", origin, "content-type": "application/json" }, body: JSON.stringify(body) });
+  expect((await send(query, "https://example.test")).status).toBe(403);
+  for (const refused of [{ ...query, profile: "other" }, { ...query, search: "synthetic ".repeat(30) }, { ...query, search: "synthetic ".repeat(500) }]) {
+    const answer = await send(refused);
+    expect(answer.status).toBe(400);
+    expect(await answer.text()).not.toContain("synthetic");
+  }
+  expect(read).not.toHaveBeenCalled();
+  const answer = await send(query);
+  expect(answer.headers.get("cache-control")).toBe("no-store");
+  expect(read).toHaveBeenCalledWith(query, expect.any(AbortSignal));
 });
 
 it("admits only same-origin JSON exports of a digest-bound workflow", async () => {

@@ -91,7 +91,7 @@ function readDeadline(accountStatus: boolean, accountCompletion: boolean): numbe
 
 function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
   const method = init?.method?.toUpperCase() ?? "GET";
-  if (method !== "GET") return undefined;
+  if (method !== "GET" && !(retry && method === "POST")) return undefined;
   const route = path.split("?")[0] ?? "";
   const accountStatus = route === "/api/v1/settings/chatgpt-account";
   const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);

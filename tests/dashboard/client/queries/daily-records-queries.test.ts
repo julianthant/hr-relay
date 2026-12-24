@@ -31,6 +31,16 @@ describe("daily records client", () => {
     expect(new Headers(options?.headers).has("x-relay-tab")).toBe(true);
   });
 
+  it("sends a search in the body and leaves it out of the address", async () => {
+    const fetchImpl = vi.fn(async (_url: string, _init?: RequestInit) => Response.json(dailyRecordsFixture(query)));
+    const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl });
+    await client.dailyRecords({ ...query, search: "synthetic" });
+    const [url, options] = fetchImpl.mock.calls[0] ?? [];
+    expect(url).toBe("http://fixture.test/api/v1/records/daily/search");
+    expect(options?.method).toBe("POST");
+    expect(options?.body).toBe(JSON.stringify({ ...query, search: "synthetic" }));
+  });
+
   it.each(["scope", "digest", "offset", "month", "rows", "totals", "people", "extra"] as const)("rejects a mismatched %s response", async kind => {
     const wire = dailyRecordsFixture(query);
     const wrong = {

@@ -26,18 +26,34 @@ function brokenWords(cell: Element, name: string) {
   return [...name.matchAll(/\S+/gu)].filter(word => lines(word) > 1).map(([word]) => word);
 }
 
-test("keeps the column names and the person's name in view inside 96 records", async ({ mount, page }) => {
+test("keeps the column names in view and names the person on every one of 96 records", async ({ mount, page }) => {
   await openRecords(page, mount, "loaded");
-  const names = page.locator(".records-person");
-  await expect(names).toHaveText(["Synthetic person", "Identified, name unavailable", "Not identified, older evidence", "Identity not verified", "Identity restricted"]);
-  await expect(names.last()).toHaveCSS("border-bottom-width", "0px");
-  await expect(page.getByRole("row", { name: /Synthetic person, Position 001234/u })).toHaveCount(96);
+  await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
-  const person = await place(page, ".records-person > span");
   expect(head.top).toBe(0);
-  expect(person.top).toBeGreaterThanOrEqual(head.bottom);
-  expect(person.top - head.bottom).toBeLessThanOrEqual(12);
+});
+
+test("opens a row as one surface over the full table without moving a column", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openRecords(page, mount, "people");
+  const frame = await page.locator(".records-frame").boundingBox();
+  const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().x));
+  const before = await columns();
+  await page.getByRole("button", { name: /^Show evidence for Sample Avery Lin/u }).first().click();
+  await expect(page.getByText("Employment record 0", { exact: true })).toBeVisible();
+  expect(await columns()).toEqual(before);
+  const cells = page.locator("tr[data-open] > *, tr[data-open] + tr > *");
+  const paint = await cells.evaluateAll(all => all.map(cell => {
+    const { backgroundColor, borderRadius } = getComputedStyle(cell);
+    const { left, right } = cell.getBoundingClientRect();
+    return { backgroundColor, borderRadius, left, right };
+  }));
+  expect(new Set(paint.map(({ backgroundColor }) => backgroundColor)).size).toBe(1);
+  expect(new Set(paint.map(({ borderRadius }) => borderRadius))).toEqual(new Set(["0px"]));
+  if (!frame) throw new Error("the Records page has no table");
+  expect(Math.min(...paint.map(({ left }) => left))).toBeCloseTo(frame.x, 0);
+  expect(Math.max(...paint.map(({ right }) => right))).toBeCloseTo(frame.x + frame.width, 0);
 });
 
 test("opens the next page at its first rows with the focus on the pager", async ({ mount, page }) => {
@@ -69,7 +85,7 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Last 7 days", exact: true }).click();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("columnheader", { name: "Day" })).toBeVisible();
+  await expect(page.locator(".records-frame tbody td").filter({ hasText: /^Dec \d+, / }).first()).toBeVisible();
   await expect(frame).toHaveRole("region");
   await expect(frame).toHaveAccessibleName("Record rows");
   await page.getByRole("button", { name: "Export", exact: true }).focus();
@@ -93,9 +109,7 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   const [button, table] = before;
   const label = await start.boundingBox();
   if (!button || !table || !label) throw new Error("the Records page is missing a control");
-  const overhang = await frame.evaluate(element => -Number.parseFloat(getComputedStyle(element).marginRight));
-  expect(overhang).toBe(8);
-  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width - overhang));
+  expect(Math.round(button.x + button.width)).toBe(Math.round(table.x + table.width));
   expect(label.y + label.height).toBeLessThanOrEqual(button.y);
 });
 

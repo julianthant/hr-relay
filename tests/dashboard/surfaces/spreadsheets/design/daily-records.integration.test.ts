@@ -145,11 +145,12 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     const exceptions = document.querySelector('[role="dialog"]')?.textContent ?? '';
     for (const label of ['Unidentified', 'Identity restricted', 'Not identified, older evidence', 'Identity not verified']) assert.ok(exceptions.includes(label));
     await click(button('4 not fully identified'));
-    assert.match(host.textContent ?? '', /Position 001234/u);
+    assert.equal([...host.querySelectorAll('tbody th')].filter(cell => cell.textContent === 'Synthetic person').length, 96);
+    assert.deepEqual([...host.querySelectorAll('thead th')].map(cell => cell.textContent), ['Evidence', 'Person', 'Workflow', 'Result', 'Time']);
     assert.match(host.textContent ?? '', /DoneAttempt 3/u);
     const names = [...host.querySelectorAll('tbody button[aria-expanded]')].map(control => control.getAttribute('aria-label'));
     assert.equal(new Set(names).size, 100);
-    assert.match(host.textContent ?? '', /Employment record 02/u);
+    assert.doesNotMatch(host.textContent ?? '', /Employment record|Position \d/u);
     assert.match(host.textContent ?? '', /Not identified, older evidence/u);
     assert.match(host.textContent ?? '', /Identity not verified/u);
     const evidence = host.querySelector('tbody button[aria-expanded]');
