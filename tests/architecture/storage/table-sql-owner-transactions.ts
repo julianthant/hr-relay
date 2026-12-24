@@ -40,13 +40,13 @@ export const TRANSACTION_EXCEPTIONS: TransactionExceptions = {
     "reconcileHistory: BEGIN IMMEDIATE": "Places native rows and the archive cursor in one log commit.",
     "purgeDeletedRuns: BEGIN": "Pins the authority tombstones before each sidecar purge.",
     "purgeDeletedRuns: BEGIN IMMEDIATE": "Purges a group of deleted runs from one sidecar atomically.",
+    "writeBatch: BEGIN IMMEDIATE": "Commits a log mutation batch under the authority writer reservation when pruning.",
   },
   [`${SQLITE}profile-local-databases.ts`]: {
     "liveBindingScript/readBinding: BEGIN": "Pins profile identity reads in the detached read-only observer.",
     "withReadSnapshot: BEGIN": "Pins a sidecar reader's cursor and log rows to one snapshot.",
     "openSidecar: BEGIN IMMEDIATE": "Creates the log schema and owner record together.",
     "apply: BEGIN": "Reads the committed state batch from one authority version.",
-    "writeBatch: BEGIN IMMEDIATE": "Applies a log mutation batch and advances its cursor atomically.",
   },
   [`${SQLITE}readonly-authority-snapshot.ts`]: {
     "withReadonlyAuthoritySnapshot: BEGIN": "Pins the isolated copy's rows and metadata while the reader runs.",

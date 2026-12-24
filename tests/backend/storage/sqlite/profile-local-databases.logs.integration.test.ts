@@ -3,7 +3,7 @@ import { chmodSync, mkdirSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { createDebugEventWriter } from "../../../../src/backend/logs/debug-events.js";
 import { LogMutationSchema, type LogMutation } from "../../../../src/backend/storage/events/log-mutations.js";
 import { startLogWriter } from "../../../../src/backend/storage/events/log-writer.js";
@@ -12,7 +12,7 @@ import { historyArchivePath, writeHistoryArchive } from "../../../../src/backend
 import { adoptPredecessorLogs } from "../../../../src/backend/storage/sqlite/log-database-maintenance.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
-import { openDashboardLogReader, openLogDatabases, openTimelineLogReader } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
+import { dashboard, openDashboardLogReader, openLogDatabases, openTimelineLogReader, timeline } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { assertPredecessorLogParity, timelineEventColumns } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema, type TimelineAppend, type TimelineRepository } from "../../../../src/models/events/timeline.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
@@ -311,6 +311,49 @@ it("does not revive expired evidence when the writer starts again", async () => 
   } finally { await dispose(); }
 });
 
+it("holds the authority writer reservation across each sidecar prune commit and releases it afterward", async () => {
+  const { database, clock, path, stateRoot, dispose } = await openAuthorityHarness();
+  try {
+    using peer = new DatabaseSync(path, { timeout: 0 });
+    using cleanup = new DisposableStack();
+    const logs = openLogDatabases(path, stateRoot);
+    cleanup.defer(logs.close);
+    const pending: LogMutation[] = [];
+    database.bindLogPublisher(mutation => { pending.push(mutation); });
+    const writer = createDebugEventWriter({ repository: database.authority.timelineEvents, clock, build: "test" });
+    for (const pinned of [true, false]) {
+      assert.equal(writer.emit({ category: "worker", phase: "failed", correlationId: randomUUID(), pinned }).state, "queued");
+    }
+    logs.apply(pending);
+    using debug = new DatabaseSync(join(stateRoot, "dashboard.db"), { readOnly: true });
+    const rows = () => debug.prepare("SELECT id,pinned,payload_json FROM debug_events ORDER BY cursor").all();
+    const beforePrune = rows();
+    assert.deepEqual(beforePrune.map(row => row.pinned), [1, 0]);
+    const { value: exec } = Object.getOwnPropertyDescriptors(DatabaseSync.prototype).exec;
+    assert.ok(exec);
+    const commits: number[] = [];
+    const assertLocked = () => assert.throws(() => peer.exec("BEGIN IMMEDIATE"), /database is locked/u);
+    const spy = vi.spyOn(DatabaseSync.prototype, "exec").mockImplementation(function (this: DatabaseSync, sql: string) {
+      if (sql !== "COMMIT") return exec.call(this, sql);
+      const applicationId = this.prepare("PRAGMA application_id").get()?.application_id;
+      if (applicationId !== timeline.applicationId && applicationId !== dashboard.applicationId) return exec.call(this, sql);
+      assertLocked();
+      exec.call(this, sql);
+      assertLocked();
+      commits.push(applicationId);
+    });
+    try {
+      const before = database.getMeta();
+      logs.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]);
+      assert.deepEqual(commits, [timeline.applicationId, dashboard.applicationId]);
+      assert.deepEqual(rows(), [beforePrune[0]]);
+      peer.exec("BEGIN IMMEDIATE");
+      peer.exec("ROLLBACK");
+      assert.deepEqual(database.getMeta(), before);
+    } finally { spy.mockRestore(); }
+  } finally { await dispose(); }
+});
+
 it("refuses unfiltered diagnostics for a deleted run while its sidecar purge is pending", async () => {
   const { database, clock, path, profile, stateRoot, dispose } = await openAuthorityHarness();
   const { admission } = profile;
@@ -382,6 +425,10 @@ it("purges a deleted run's log rows at restart when the writer never received it
       family: "run", type: "delete", target: { runId, expectedVersion: terminal.run.version } });
     database.authority.runs.delete({ runId, origin: "queue", commandId: UUID_7, cascadeRunIds: [runId], now });
     assert.deepEqual(pending.splice(0), [{ kind: "purge-runs", runIds: [runId] }]);
+    assert.deepEqual(rows(), [1, 1, 1]);
+    const beforeReconcile = openLogDatabases(path, stateRoot);
+    try { beforeReconcile.apply([{ kind: "prune", timelineBefore: "2099-01-01", debugBefore: "2099-01-01" }]); }
+    finally { beforeReconcile.close(); }
     assert.deepEqual(rows(), [1, 1, 1]);
     const restarted = openLogDatabases(path, stateRoot);
     try { restarted.reconcile(); } finally { restarted.close(); }
