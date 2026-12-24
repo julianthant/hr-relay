@@ -40,7 +40,7 @@ export { StatusPill, StatusDot } from "./primitives/primitives-status.js";
 export type { DsStatus, DsStatusSpec } from "./primitives/status-model.js";
 export type { DsStatusPillSize } from "./primitives/primitives-status.js";
 
-export { ActionBar, ActionBarRow, SectionLabel, DsBodyScope, PageHeading, PageTop, TableList, TableToolbar, FormGroup, BodySection, ResultRow, PageHeader } from "./primitives/primitives-layout.js";
+export { ActionBar, ActionBarRow, SectionLabel, DsBodyScope, PageHeading, PageTop, FormGroup, BodySection, ResultRow, PageHeader } from "./primitives/primitives-layout.js";
 export { Disclosure, TakeoverFrame, Well, FloatingSurface } from "./primitives/primitives-surface.js";
 export { Banner } from "./primitives/primitives-banner.js";
 export { MetaLine, ChipRow, BulletList, EmptyState, CompareGrid, CompareCard } from "./primitives/primitives-list.js";
@@ -80,6 +80,7 @@ export type { DsToast } from "./primitives/toast-model.js";
 
 export { Table, THead, TBody, TR, TH, TD } from "./primitives/primitives-data.js";
 export type { DsSortDirection } from "./primitives/primitives-data.js";
+export { TableDiffers, TableMark, TableScroll, TableSkeleton, TableStatus } from "./primitives/primitives-table-parts.js";
 export { ProgressBar } from "./primitives/primitives-progress.js";
 export { TimelineSteps } from "./primitives/primitives-timeline.js";
 export type { DsStep, DsStepState } from "./primitives/primitives-timeline.js";

@@ -145,7 +145,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.ok(button('Open Logs') === undefined);
     await click(button('Retry'));
     assert.ok(document.activeElement === host.querySelector('[aria-label="Daily records"]'));
-    await vi.waitFor(() => assert.ok(host.querySelector('tbody tr')));
+    await vi.waitFor(() => assert.ok(host.querySelector('tbody button[aria-expanded]')));
   }
 
   async function verifyEvidence() {

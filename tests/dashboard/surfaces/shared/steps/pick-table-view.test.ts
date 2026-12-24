@@ -20,12 +20,13 @@ it("picks a plain row, shows the warning cell, and reports typed text", async ()
     typed: { id: "typed", label: "Enter ID", value: "" }, chosen: "b", onChoose: id => chosen.push(id), onText: value => typed.push(value) }));
   const radios = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   assert.deepEqual(radios.map(radio => radio.getAttribute("aria-checked")), ["false", "true", "false"]);
-  assert.ok(host.querySelector("td.text-ui-warning")?.textContent === "On leave");
+  assert.ok(host.querySelector('td[data-tone="attention"]')?.textContent === "On leave");
   await act(async () => radios[0].click());
   assert.deepEqual(chosen, ["a"]);
   const group = host.querySelector<HTMLElement>('[role="radiogroup"]');
   assert.equal(group?.tabIndex, 0, "the keyboard can scroll the table sideways");
-  assert.equal(group?.querySelectorAll("tbody td.sticky").length, 5, "each choice and name stays in view");
+  assert.equal(group?.querySelectorAll("tbody td.ds-table-held").length, 3, "each choice stays in view");
+  assert.deepEqual([...group?.querySelectorAll('tbody th[scope="row"].ds-table-held') ?? []].map(cell => cell.textContent), ["Alex", "Blake"], "each name stays in view and names its row");
   assert.equal(host.querySelector("h4")?.textContent, "Search results");
 });
 
