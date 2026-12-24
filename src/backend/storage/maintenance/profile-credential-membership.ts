@@ -17,10 +17,16 @@ import { registryMembership, type ProfileBrowserClosure } from "./profile-browse
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
+function unsafePath(reason: "symlink" | "type" | "link-count" | "owner" | "mode"): never {
+  throw new Error("profile-inventory-path-unsafe", { cause: new Error(`profile-inventory-${reason}`) });
+}
+
 export function inventoryFileIdentity(path: string) {
   const info = fileStatus(path);
-  if (info.isSymbolicLink() || (!info.isFile() && !info.isDirectory()) || info.isFile() && privateFileNumber(info.nlink) !== 1
-    || privatePathRejects(path, info, "group-write")) throw new Error("profile-inventory-path-unsafe");
+  if (info.isSymbolicLink()) unsafePath("symlink");
+  if (!info.isFile() && !info.isDirectory()) unsafePath("type");
+  if (info.isFile() && privateFileNumber(info.nlink) !== 1) unsafePath("link-count");
+  if (privatePathRejects(path, info, "group-write")) unsafePath(privatePathRejects(path, info, "owner") ? "owner" : "mode");
   return { path, directory: info.isDirectory(), ...fileIdentityObservation({ device: info.dev, inode: info.ino }), size: privateFileNumber(info.size),
     mode: privateFileNumber(info.mode), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
 }
