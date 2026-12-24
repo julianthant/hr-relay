@@ -30,7 +30,7 @@ export const i9CheckStartWorkflow = defineWorkflow({
   },
   enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["i9-check-start/pdfs"], details: [
-    { queueOrder: 1, key: "people", label: "People", source: { nodeId: "read-rows", fieldPath: "personCount" }, display: "text" },
+    { queue: { order: 1 }, key: "people", label: "People", source: { nodeId: "read-rows", fieldPath: "personCount" }, display: "text" },
     { key: "reference", label: "Reference spreadsheet", source: { nodeId: "read-rows", fieldPath: "reference.snapshot.type.name" }, display: "text" },
   ],
   nodePurposes: [...i9CheckStartDocumentsDefinition.nodePurposes, ...i9CheckStartRosterReferenceDefinition.nodePurposes, ...i9CheckStartRetentionDefinition.nodePurposes],

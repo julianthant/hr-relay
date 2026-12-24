@@ -4,8 +4,6 @@ import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuati
 import { commitGeneratedCheckpoint, generatedUpdateId, pendingGeneratedUpdateIds } from "../../logs/generated-artifact-projection.js";
 import { CURRENT_DIAGNOSTIC_SAFETY_VERSION } from "../../../models/trust/failure.js";
 import type { AnyTask } from "../../../workflow-kit/task.js";
-import { EidSchema } from "../../../rules/identity/ids.js";
-import { referenceFieldsAt } from "../../../workflow-kit/reference-check.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import type { SessionNeed } from "../../../models/sessions/session.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
@@ -76,7 +74,7 @@ export type Attempt = { node: TaskRuntimeNode; scope: RuntimeScope; task: AnyTas
   declaredProjections: ReturnType<ReturnType<typeof projectionTools>["projectionsFor"]>;
   refreshedMember: boolean; refreshedRetained: boolean; need: SessionNeed | undefined; attempts: number; backoffMs: number };
 async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
-  const { deps, runId, instant, taskStepPending, finishTaskStep } = env.context;
+  const { deps, runId, instant, taskStepPending, finishTaskStep, finishWithRecord } = env.context;
   const { node, declaredProjections } = attempt;
   const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
   const projector = deps.artifactProjector;
@@ -105,24 +103,12 @@ async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckp
 
   commitGeneratedCheckpoint({withTransaction, checkpoint:record, updates:outboxRows,
     ...(deps.publishCheckpoint === undefined ? {} : { publish: deps.publishCheckpoint })});
-  await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => finishTaskStep("done"));
+  await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => finishWithRecord(record, () => finishTaskStep("done")));
   if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
 }
 
-function confirmedQueueEid({ descriptor, initial }: TaskEnvironment["context"], record: RunCheckpointRecord) {
-  if (record.assertion !== undefined || initial.input.parsed.protectedBindings.some(binding => binding.inputPath !== "timekeeperName")) return undefined;
-  if (initial.envelope.stepOmissions?.some(entry => entry.step === "searching" || entry.step === "cross-verify")) return undefined;
-  const detail = descriptor.details.find(field => field.queueOrder !== undefined && field.display === "eid");
-  if (detail === undefined) return undefined;
-  const source = "nodeId" in detail.source && detail.source.nodeId === record.nodeId ? detail.source
-    : detail.queueEidFrom?.find(candidate => candidate.nodeId === record.nodeId);
-  if (source === undefined) return undefined;
-  const [field] = referenceFieldsAt({ eid: source.fieldPath }, record.output.value);
-  return field === undefined ? undefined : EidSchema.parse(field.value);
-}
-
 async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
-  const { deps, pauseAtBoundary, finishTaskStep } = env.context;
+  const { deps, pauseAtBoundary, finishTaskStep, finishWithRecord } = env.context;
   const { accounting, assertAccounting, outputs, checkpointRecords } = env.state;
   const { memberRetry } = env.preparedPlan;
   const { node, declaredProjections, refreshedMember, refreshedRetained } = attempt;
@@ -141,7 +127,7 @@ async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunChe
       }
       repositories.runCheckpoints.insert(record);
       deps.publishCheckpoint?.(repositories, record);
-      finishTaskStep("done", "after-commit", confirmedQueueEid(env.context, record));
+      finishWithRecord(record, () => finishTaskStep("done"));
     });
   } else {
     await project(env, attempt, record);

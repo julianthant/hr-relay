@@ -20,8 +20,8 @@ export const oathSignatureWorkflow = defineWorkflow({
   presentation: { title: input => input.emplId, subtitle: () => "Oath Signature date" },
   surfaces: { inputRun: { placeholder: "Separate Employee IDs with semicolons", parser: OATH_SIGNATURE_INPUT_PARSER, typedInput: OATH_SIGNATURE_TYPED_INPUT } },
   details: [
-    { key: "employee-id", label: "EID", source: { nodeId: "signature-profile", fieldPath: "profile.emplId" }, display: "eid", queueOrder: 1 },
-    { key: "result", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text", queueOrder: 2 },
+    { key: "employee-id", label: "EID", source: { nodeId: "signature-profile", fieldPath: "profile.emplId" }, display: "eid", queue: { order: 1 } },
+    { key: "result", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text" },
   ],
   scenarios: ["oath-signature/reference-check", "oath-signature/crm", "oath-signature/saved", "oath-signature/existing", "oath-signature/conflict", "oath-signature/dry-run", "oath-signature/unknown"],
   nodePurposes: [

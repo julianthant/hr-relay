@@ -30,7 +30,10 @@ async function runWithLostSubmit(lost: LostSubmit) {
   await relay.show(runId);
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
-  assert.deepEqual((await relay.queueRow(runId)).facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] });
+  const { facts } = await relay.queueRow(runId);
+  assert.ok(facts.state === "present");
+  assert.deepEqual(facts.value.map(fact => fact.label), ["EID", "Separation date"]);
+  assert.equal(facts.value[0]?.value, COMPOSITION_EID);
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
 }
 

@@ -1,3 +1,4 @@
+import { createQueueFactRecorder } from "./queue-facts.js";
 import { deliverSettlementDiagnostic, flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { RunClaimTokenSchema } from "../../../models/run/worker.js";
 import { WorkerControlRefusal } from "../../../models/run/worker-control.js";
@@ -70,13 +71,12 @@ function taskSteps(base: ReturnType<typeof claimControl>, recordSteps: RunExecut
     if (taskStepPending()) throw new Error("run-task-step-already-started");
     activeTaskStep = step;
   };
-  const finishTaskStep: RunExecutionContext["finishTaskStep"] = (outcome, delivery = "after-commit", queueEid) => {
+  const finishTaskStep = (outcome: Parameters<RunExecutionContext["finishTaskStep"]>[0], delivery: "after-commit" | "before-run-end" = "after-commit"): void => {
     const active = activeTaskStep;
     if (active === undefined) return;
     const { fact: started, deliver } = active;
     const at = instant();
-    recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null,
-      ...(queueEid === undefined ? {} : { queueEid }) });
+    recordSteps({ kind: "step-finished", attempt: started.attempt, execution: started.execution, at, outcome, notRunReason: null });
     deps.authority.afterAuthorityCommit(() => { activeTaskStep = undefined; });
     if (deliver === undefined) return;
     const emitStepEnd = () => deliverSettlementDiagnostic(() => deliver(outcome, at), deps.log);
@@ -152,7 +152,10 @@ function diagnostics(base: ReturnType<typeof claimControl>) {
 export function executionBase(deps: RunExecutorDependencies, input: ClaimedRunInput) {
   const base = claimControl(admit(deps, input));
   const { runId, claim } = base;
-  const recordSteps: RunExecutionContext["recordSteps"] = (...facts) => {
+  const { withQueueFacts, bindQueueRecords, finishWithRecord } = createQueueFactRecorder({ descriptor: base.descriptor, initial: base.initial,
+    nodes: base.nodes, afterCommit: publish => deps.authority.afterAuthorityCommit(publish) });
+  const recordSteps: RunExecutionContext["recordSteps"] = (...steps) => {
+    const facts = steps.map(withQueueFacts);
     const repository = deps.authority.authority.runStateFacts;
     try {
       if (facts.length < 2) {
@@ -165,7 +168,7 @@ export function executionBase(deps: RunExecutorDependencies, input: ClaimedRunIn
       });
     } catch (error) { throw ownerLostRefusal(error); }
   };
-  return { ...base, recordSteps, ...taskSteps(base, recordSteps), ...diagnostics(base) };
+  return { ...base, bindQueueRecords, finishWithRecord, recordSteps, ...taskSteps(base, recordSteps), ...diagnostics(base) };
 }
 
 class RunOriginalClaimLostError extends RunAbandonedError {

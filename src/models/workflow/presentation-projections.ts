@@ -18,10 +18,23 @@ export const DetailProjectionSpecRuntimeSchema = z.strictObject({
     z.strictObject({ kind: z.literal("input-title") }),
   ]),
   display: DetailDisplayKindSchema,
-  queueOrder: z.number().int().min(1).max(3).optional(),
-  queueEidFrom: z.array(z.strictObject({ nodeId: NodeIdSchema, fieldPath: ContractFieldPathSchema })).min(1).readonly().optional(),
+  queue: z.strictObject({
+    order: z.number().int().min(1).max(3),
+    from: z.array(z.strictObject({ nodeId: NodeIdSchema, fieldPath: ContractFieldPathSchema })).min(1).readonly().optional(),
+    words: z.record(z.string().min(1), z.string().min(1)).optional(),
+    groupable: z.literal(true).optional(),
+  }).optional(),
   when: DetailConditionSchema.optional(),
 });
+
+type QueueSource = Readonly<{ nodeId: string; fieldPath: string }>;
+export function queueSourcesOf({ source, queue }: Readonly<{
+  source: QueueSource | Readonly<{ kind: "result" | "input-title" }>;
+  queue?: Readonly<{ from?: readonly QueueSource[] }>;
+}>): readonly QueueSource[] {
+  if (queue === undefined) return [];
+  return [...("nodeId" in source ? [source] : []), ...(queue.from ?? [])];
+}
 
 export const SubjectProjectionSpecRuntimeSchema = z.strictObject({
   nodeId: NodeIdSchema,

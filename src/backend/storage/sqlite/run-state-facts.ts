@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import type { PredecessorRunRecord } from "../../../models/run/record.js";
-import { ActorIdSchema, EidSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
+import { ActorIdSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import {
   SpanOutcomeWireSchema,
@@ -21,12 +21,14 @@ const AdmittedRunSchema = z.strictObject({
 const ClaimedRunSchema = z.strictObject({
   kind: z.literal("claimed"), workerId: WorkerIdSchema, attempt: PositiveIntSchema, at: IsoInstantSchema,
 });
+export const StoredQueueFactSchema = z.strictObject({ key: z.string().min(1), value: z.string().trim().min(1).max(200) });
+export type StoredQueueFact = z.infer<typeof StoredQueueFactSchema>;
 export const RunStateFactSchema = z.discriminatedUnion("kind", [
   AdmittedRunSchema,
   ClaimedRunSchema,
   z.strictObject({ kind: z.literal("step-started"), ...StepIdentity, name: z.string().min(1) }),
   z.strictObject({ kind: z.literal("step-finished"), ...StepIdentity, outcome: SpanOutcomeWireSchema,
-    notRunReason: TerminalNotRunReasonSchema.nullable(), queueEid: EidSchema.optional() }),
+    notRunReason: TerminalNotRunReasonSchema.nullable(), queueFacts: z.array(StoredQueueFactSchema).max(3).optional() }),
 ]);
 export type RunStateFact = z.infer<typeof RunStateFactSchema>;
 export type RunAdmissionFact = z.infer<typeof AdmittedRunSchema>;

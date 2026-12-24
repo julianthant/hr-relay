@@ -19,7 +19,7 @@ export const onbaseWorkflow = defineWorkflow({
   actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, role: defineWorkflowRole({ kind: "composition" }),
   identity: { matchKey: input => `onbase:${sha256Hex(JSON.stringify([input.ucpathId, input.document.sha256, input.sourcePage]))}` },
   presentation: { title: input => input.ucpathId, subtitle: input => `Emergency Contact · page ${input.sourcePage}` },
-  details: [{ queueOrder: 1, key: "document-id", label: "OnBase document", source: { kind: "result", fieldPath: "savedDocument.documentId" }, display: "text" }],
+  details: [{ key: "document-id", label: "OnBase document", source: { kind: "result", fieldPath: "savedDocument.documentId" }, display: "text" }],
   scenarios: ["onbase/one-page", "onbase/prepare", "onbase/keyset-miss", "onbase/identity-mismatch", "onbase/committed", "onbase/unknown", "onbase/dry-run"],
   nodePurposes: [
     { nodeId: "source-page", purpose: "Read and verify the content-addressed PDF, extract exactly the selected page and bind its bytes to this session." },

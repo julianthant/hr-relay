@@ -9,6 +9,7 @@ import {
   ResultTitleProjectionSchema,
   ResultSubtitleProjectionSchema,
 } from "../models/workflow/presentation.js";
+import { queueSourcesOf } from "../models/workflow/presentation-projections.js";
 import { contractSchemaLeaves, assertSchemaOffersPath, assertSchemaOwnsPath } from "../models/validation/contract-boundary.js";
 import { assertUnique, isPreviewBoundary, nodeByIdOrThrow, outputSchemaOf } from "./workflow-projections.js";
 import type { WorkflowDryRunSupport } from "./workflow.js";
@@ -86,23 +87,27 @@ function assertConditions<I extends z.ZodType>(graph: Graph, spec: Declaration<I
   }
 }
 
+function assertQueueFact<I extends z.ZodType>(graph: Graph, detail: Declaration<I>["details"][number]): void {
+  const { queue, display, when, key } = detail;
+  if (queue === undefined) return;
+  const { id } = graph;
+  if (queueSourcesOf(detail).length === 0) throw new Error(`${id}: Queue fact "${key}" names no step that proves it`);
+  if (when !== undefined || display === "badge" || display === "person-name") throw new Error(`${id}: Queue fact "${key}" must be a plain value`);
+  if (queue.groupable === true && (display === "eid" || display === "date")) throw new Error(`${id}: Queue fact "${key}" cannot group people`);
+  for (const source of queue.from ?? []) assertNodeFieldPath(graph, [source.nodeId, source.fieldPath], `Queue fact "${key}"`, "offers");
+}
+
 function assertDetails<I extends z.ZodType>(graph: Graph, spec: Declaration<I>): void {
   const { id } = graph;
   for (const detail of spec.details) {
     DetailProjectionSpecRuntimeSchema.parse(detail);
-    if (detail.queueOrder !== undefined && (detail.display === "badge" || "kind" in detail.source && detail.source.kind === "input-title")) {
-      throw new Error(`${id}: Queue facts require an output field`);
-    }
-    for (const source of detail.queueEidFrom ?? []) {
-      if (detail.queueOrder === undefined || detail.display !== "eid") throw new Error(`${id}: Queue step IDs require an EID detail`);
-      assertNodeFieldPath(graph, [source.nodeId, source.fieldPath], `Queue EID "${detail.key}"`, "offers");
-    }
+    assertQueueFact(graph, detail);
     if ("nodeId" in detail.source) assertNodeFieldPath(graph, [detail.source.nodeId, detail.source.fieldPath], `detail "${detail.key}"`);
     else if (detail.source.kind === "result") assertSchemaOwnsPath(spec.flow.result.schema, detail.source.fieldPath, `${id}: detail "${detail.key}" result`);
     if (detail.when !== undefined) assertSchemaOwnsPath(detail.when.source.kind === "input" ? spec.canonicalInput : spec.flow.result.schema,
       detail.when.source.fieldPath, `${id}: detail "${detail.key}" condition`);
   }
-  assertUnique(id, "Queue fact positions", spec.details.flatMap(detail => detail.queueOrder === undefined ? [] : [String(detail.queueOrder)]));
+  assertUnique(id, "Queue fact positions", spec.details.flatMap(({ queue }) => queue === undefined ? [] : [String(queue.order)]));
   assertUnique(id, "detail keys", spec.details.map((detail) => detail.key));
 }
 

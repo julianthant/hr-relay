@@ -1,3 +1,4 @@
+import { recordQueueFacts } from "../../../support/helpers/backend/queue-facts.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
@@ -36,6 +37,7 @@ async function scenario(options: Parameters<typeof seedPersonLookupPresentation>
 
 it.each(["active", "not-found"] as const)("uses the same declared Person Lookup title as Queue for %s", async state => {
   const f = await scenario({ state, protectedInput: true });
+  recordQueueFacts(f.w, f.run.envelope.runId, [{ key: "department", value: FICTIONAL_PERSON.department }]);
   const display = f.context();
   assert.ok(display.state === "available");
   const row = f.row();
@@ -45,10 +47,8 @@ it.each(["active", "not-found"] as const)("uses the same declared Person Lookup 
   const projected = notificationWireOf(f.record, f.w.clock.nowMs(), { context: display });
   assert.ok(projected && "context" in projected);
   assert.deepEqual(projected.context, display);
-  if (state === "active") {
-    assert.ok(row.facts.state === "present" && row.facts.value.some(fact => fact.value === FICTIONAL_PERSON.department));
-    assert.equal(JSON.stringify(projected).includes(FICTIONAL_PERSON.department), false);
-  }
+  assert.ok(row.facts.state === "present" && row.facts.value.some(fact => fact.value === FICTIONAL_PERSON.department));
+  assert.equal(JSON.stringify(projected).includes(FICTIONAL_PERSON.department), false);
 });
 
 it("keeps canonical input-title behavior when a receipt is absent or unverified without reading a subject checkpoint", async () => {

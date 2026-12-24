@@ -40,12 +40,14 @@ export const i9CheckWorkflow = defineWorkflow({
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["i9-check/person", "i9-check/reference-check"],
   details: [
-    { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "row.ucpathEmplId" }, display: "eid", queueOrder: 1,
-      queueEidFrom: [{ nodeId: "match-outcome", fieldPath: "identity.eid" }, { nodeId: "retention-row", fieldPath: "identity.eid" }] },
+    { key: "employee-id", label: "EID", source: { kind: "result", fieldPath: "row.ucpathEmplId" }, display: "eid", queue: { order: 1,
+      from: [{ nodeId: "retention-row", fieldPath: "identity.eid" }, { nodeId: "match-outcome", fieldPath: "identity.eid" }] } },
     { key: "outcome", label: "UCPath", source: { kind: "result", fieldPath: "row.foundInUcpath" }, display: "text" },
-    { queueOrder: 2, key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text" },
+    { key: "action", label: "Retention action", source: { kind: "result", fieldPath: "row.action" }, display: "text",
+      queue: { order: 2, from: [{ nodeId: "retention-row", fieldPath: "row.action" }], groupable: true } },
     { key: "pps", label: "PPS ID", source: { kind: "result", fieldPath: "row.ppsEid" }, display: "text" },
-    { queueOrder: 3, key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "text" },
+    { key: "separation", label: "Separation date", source: { kind: "result", fieldPath: "row.separationDate" }, display: "date",
+      queue: { order: 3, from: [{ nodeId: "retention-row", fieldPath: "row.separationDate" }] } },
   ],
   nodePurposes: I9_CHECK_NODE_PURPOSES,
   steps: author => {

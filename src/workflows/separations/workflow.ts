@@ -123,8 +123,8 @@ export const separationsWorkflow = defineWorkflow({
     { key: "unclassified-pay-codes", label: "Unclassified pay codes", tone: "warning", tag: true },
   ],
   details: [
-    { key: "employee-id", label: "EID", source: { nodeId: JOB_SUMMARY_NODE, fieldPath: "emplId" }, display: "eid", queueOrder: 1 },
-    { key: "separation-date", label: "Separation date", source: { kind: "result", fieldPath: "dates.separationDate" }, display: "date", queueOrder: 2 },
+    { key: "employee-id", label: "EID", source: { nodeId: JOB_SUMMARY_NODE, fieldPath: "emplId" }, display: "eid", queue: { order: 1 } },
+    { key: "separation-date", label: "Separation date", source: { nodeId: DATES_NODE, fieldPath: "separationDate" }, display: "date", queue: { order: 2 } },
     {
       key: "ucpath-name",
       label: "UCPath shows",
@@ -169,7 +169,7 @@ export const separationsWorkflow = defineWorkflow({
     },
     {
       key: "approval-status",
-      queueOrder: 3,
+      queue: { order: 3, groupable: true },
       label: "Transaction status",
       source: { nodeId: RECEIPT_NODE, fieldPath: "approvalStatus" },
       display: "text",

@@ -37,7 +37,7 @@ describe("a run that has not finished", () => {
     const { facts } = await relay.queueRow(runId);
     assert.ok(facts.state === "present");
     assert.deepEqual(facts.value[0], { label: "EID", value: EXECUTOR_EID });
-    assert.ok(facts.value.some(fact => fact.label === "HR status"));
+    assert.deepEqual(facts.value[1], { label: "HR status", value: "Active", groupable: true });
     assert.equal(relay.stored.runs().length, 1, "Resume continues the same run");
     assert.deepEqual(relay.stored.failures(), []);
     assert.equal(relay.stored.writeIntents(), 0);

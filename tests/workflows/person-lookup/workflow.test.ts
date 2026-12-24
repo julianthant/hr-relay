@@ -255,16 +255,21 @@ describe("workflow definition public equivalence characterization", () => {
           "fieldPath": "activeStatus.details.eid"
         },
         "display": "eid",
-        "queueOrder": 1,
-        "queueEidFrom": [
-          { "nodeId": "searching", "fieldPath": "selection.selected.emplId" },
-          { "nodeId": "search-identity", "fieldPath": "selected.emplId" },
-          { "nodeId": "crm-identity", "fieldPath": "crmIdentity.emplId" },
-          { "nodeId": "active-status", "fieldPath": "details.eid" }
-        ]
+        "queue": {
+          "order": 1,
+          "from": [
+            { "nodeId": "active-status", "fieldPath": "details.eid" },
+            { "nodeId": "crm-identity", "fieldPath": "crmIdentity.emplId" },
+            { "nodeId": "search-identity", "fieldPath": "selected.emplId" },
+            { "nodeId": "searching", "fieldPath": "selection.selected.emplId" }
+          ]
+        }
       },
-      { key: "hr-status", label: "HR status", source: { kind: "result", fieldPath: "activeStatus.details.hrStatus" }, display: "text", queueOrder: 2 },
-      { key: "department", label: "Department", source: { kind: "result", fieldPath: "activeStatus.details.department" }, display: "text", queueOrder: 3 }
+      { key: "hr-status", label: "HR status", source: { kind: "result", fieldPath: "activeStatus.details.hrStatus" }, display: "text",
+        queue: { order: 2, from: [{ nodeId: "active-status", fieldPath: "details.hrStatus" }], groupable: true,
+          words: { Active: "Active", Inactive: "Inactive", "On Leave": "On leave", "On leave": "On leave", "Leave of Absence": "On leave" } } },
+      { key: "department", label: "Department", source: { kind: "result", fieldPath: "activeStatus.details.department" }, display: "text",
+        queue: { order: 3, from: [{ nodeId: "active-status", fieldPath: "details.department" }], groupable: true } }
     ],
     "timelineDeclared": true,
     ...personLookupWorkflowPresentation

@@ -6,7 +6,7 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 import type { SubjectCheckpointSource } from "./run-subject-title.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { assertRunStateFactOwner, type createRunStateFacts, type RunAdmissionFact, type RunStepFact } from "../../storage/sqlite/run-state-facts.js";
+import { assertRunStateFactOwner, type createRunStateFacts, type RunAdmissionFact, type RunStepFact, type StoredQueueFact } from "../../storage/sqlite/run-state-facts.js";
 import { nodeIdOfTaskSpanPath } from "../lifecycle/support.js";
 import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
 import { ProjectionDegradedError } from "../commands/refusals.js";
@@ -22,7 +22,7 @@ export interface StepPresentation {
 
 export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typeof createRunStateFacts>, "list">) {
   let admission: RunAdmissionFact | undefined;
-  let queueEid: string | undefined;
+  let queueFacts: readonly StoredQueueFact[] = [];
   const steps: StepPresentation[] = [];
   const open = new Map<string, StepPresentation[]>();
   const rows = source.list(run.envelope.runId);
@@ -48,12 +48,12 @@ export function runStatePresentation(run: RunRecord, source: Pick<ReturnType<typ
         step = { attempt: fact.attempt, spanPath: fact.execution, name: nodeIdOfTaskSpanPath(fact.execution) ?? fact.execution };
         steps.push(step);
       }
-      if (fact.attempt === run.envelope.attempt && fact.outcome === "done" && fact.queueEid !== undefined) queueEid = fact.queueEid;
+      if (fact.attempt === run.envelope.attempt && fact.queueFacts !== undefined) queueFacts = fact.queueFacts;
       step.endedAt = fact.at;
       step.outcome = fact.outcome;
     }
   }
-  return { admission, steps, revision: rows.length, queueEid };
+  return { admission, steps, revision: rows.length, queueFacts };
 }
 
 export interface ReplayEvidenceSource {
