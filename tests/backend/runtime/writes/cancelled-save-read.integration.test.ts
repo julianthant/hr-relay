@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterEach, it, vi } from "vitest";
 import * as build from "../../../../src/backend/runtime/build-id.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
+import { cancelledSaveHistory } from "../../../../src/backend/runs/trust/cancelled-save-receipt.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
 import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
@@ -139,4 +140,12 @@ it("keeps a failed read parked and authenticates the receipt across a later gene
   const { database } = h.restart();
   const service = createReceiptService({ database, descriptors: [writeFixtureDescriptor], runReader: createTrustRunReader(database, h.clock) });
   assert.deepEqual(service.ensureReceipt(WRITE_FIXTURE_RUN_ID), receipt);
+  const { authority } = database;
+  const { writeAttempts, evidenceReceipts } = authority;
+  assert.throws(() => cancelledSaveHistory({ ...authority, writeAttempts: {
+    ...writeAttempts, listByIntent: id => writeAttempts.listByIntent(id).slice(1),
+  } }, run), /cancelled-save-attempt-chain-mismatch/u);
+  assert.throws(() => cancelledSaveHistory({ ...authority, evidenceReceipts: {
+    ...evidenceReceipts, findByRun: () => undefined,
+  } }, run), /cancelled-save-original-mismatch/u);
 });

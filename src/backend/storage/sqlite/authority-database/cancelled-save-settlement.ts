@@ -40,6 +40,9 @@ function requireClaim(repositories: AuthorityRepositories, activity: Answer["act
     || opened?.payload.kind !== "recovery-activity-started" || saveDigest(opened.payload) !== saveDigest({ ...activity, kind: "recovery-activity-started" })) {
     throw new Error("cancelled-save-claim-lost");
   }
+  const original = answer.audit.cancelledSave;
+  if (original === undefined || saveDigest(repositories.evidenceReceipts.findByRun(activity.runId) ?? null) !== original.receiptDigest
+    || saveDigest(repositories.writeAttempts.listByIntent(activity.writeIntentId)) !== original.attemptsDigest) throw new Error("cancelled-save-original-mismatch");
   return answer;
 }
 
