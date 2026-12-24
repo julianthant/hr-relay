@@ -5,6 +5,7 @@ import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wir
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
 import type { SheetAccess } from './sheets-v2-access-model.js';
+import { MAX_WORKBOOK_FILE_BYTES, MAX_WORKBOOK_FILE_MEGABYTES } from '../../../../rules/spreadsheets/workbook-size.js';
 import { prepareSpreadsheetColumns } from '../../../../rules/spreadsheets/column-mapping.js';
 import { importSpreadsheetInWorker } from '../spreadsheet-import-client.js';
 import { SPREADSHEET_FIELDS } from '../../../../models/fields/workbook-fields.js';
@@ -98,6 +99,10 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
   if (readOnly && sharePoint) setSharePoint(false);
   const onFile = async (file: File) => {
     if (!canEdit()) return;
+    if (file.size > MAX_WORKBOOK_FILE_BYTES) {
+      toasts.failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
+      return;
+    }
     const id = crypto.randomUUID();
     setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
     try {

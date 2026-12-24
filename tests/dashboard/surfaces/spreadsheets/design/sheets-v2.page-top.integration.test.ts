@@ -272,3 +272,15 @@ it('keeps an unconfirmed library change on the page until a read settles it', as
   await vi.waitFor(() => assert.equal(row() === undefined, true));
   assert.deepEqual(toasts(), ['The change was not saved']);
 });
+
+it('says that a chosen file is over 20 MB without reading it', async () => {
+  await openLibrary();
+  const arrayBuffer = vi.fn(async () => new ArrayBuffer(1));
+  const input = fileInput();
+  assert.ok(input);
+  Object.defineProperty(input, 'files', { configurable: true, value: [{ name: 'Large.xlsx', size: 20 * 1024 * 1024 + 1, arrayBuffer }] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.deepEqual(toasts(), ['That file is over 20 MB']);
+  assert.equal(arrayBuffer.mock.calls.length, 0);
+  assert.equal(draftName() === null, true);
+});
