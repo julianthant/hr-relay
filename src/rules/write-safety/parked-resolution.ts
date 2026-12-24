@@ -39,8 +39,8 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
       || command.target.intentGeneration !== intent.generation || command.target.writeAttemptId !== intent.currentAttemptId
       || command.target.bindingProofDigest !== intent.bindingProofDigest || command.payload.occurrenceKeyDigest !== intent.idempotencyKeyDigest;
   if (auditMismatch() || targetMismatch() || !isCurrentWriteAttempt(intent, attempt)) throw new ParkedWriteAuditMismatchError("parked-write-recheck-binding-mismatch");
-  if (audit.cancelledSave === undefined) authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
-  else {
+  const verifyCancelled = () => {
+    if (audit.cancelledSave === undefined) throw new ParkedWriteAuditMismatchError("cancelled-save-audit-missing");
     const { before, attemptDigest } = audit.cancelledSave;
     if (command.type === "fail-read-back" || audit.result.state !== "applied" || audit.result.commandId !== command.commandId
       || audit.result.affectedTargets.length !== 1 || audit.result.affectedTargets[0]?.family !== "run"
@@ -49,7 +49,9 @@ export function authenticateParkedWriteRecheck(intentInput: unknown, attemptInpu
       || canonicalJsonStringify({ ...before, updatedAt: request.requestedAt, recheck: request }) !== canonicalJsonStringify(intent)) {
       throw new ParkedWriteAuditMismatchError("cancelled-save-audit-mismatch");
     }
-  }
+  };
+  if (audit.cancelledSave === undefined) authenticateResult(audit, intent.runId, command.commandId, request.expectedRunVersion);
+  else verifyCancelled();
   return { intent, attempt, command, audit };
 }
 

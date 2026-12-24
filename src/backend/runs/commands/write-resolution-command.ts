@@ -2,10 +2,10 @@ import { type RunRecord, RunRecordSchema } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type WriteIntentRecord, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { cancelledSave, liveAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
+import { cancelledRunDigest, cancelledSave, pendingCancelledAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
 import { runTarget } from "../lifecycle/run-fan-out.js";
 import { applied, type CommandApplication } from "./command-application.js";
-import type { CommandKernelDependencies } from "./command-kernel.js";
+import type { CommandKernelDependencies, cancelledAnswerAudit } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 import { requireRun, requireStoredRunWorkflow, type RunCommand } from "./run-command-context.js";
 import { z } from "zod";
@@ -103,7 +103,9 @@ export function executeWriteResolution(
   dependencies: CommandKernelDependencies,
   repositories: AuthorityRepositories,
   request: WriteResolutionCommand,
-  { now, auditId }: Pick<WriteResolutionContext, "now" | "auditId">,
+  { now, auditId, receipt: issueReceipt, auditFor }: Pick<WriteResolutionContext, "now" | "auditId"> & {
+    receipt: ((runId: string) => unknown) | undefined; auditFor: typeof cancelledAnswerAudit;
+  },
 ): CommandApplication {
   const current = parkedRun(dependencies, repositories, request);
   const intent = parkedIntent(repositories, request);
@@ -115,13 +117,15 @@ export function executeWriteResolution(
     const saved = cancelledSave(repositories, current);
     const planned = raw.outcome.intent;
     if (saved === undefined || planned.status !== "parked" || planned.recheck === undefined || request.source.startsWith("assistant")
-      || liveAnswer(repositories, current, intent, now) !== undefined) reject(request, "invalid-state", "This save is not waiting for another answer.");
-    dependencies.ensureReceipt?.(request.target.runId);
+      || pendingCancelledAnswer({ repositories, auditFor }, current, intent, now) !== undefined) {
+      reject(request, "invalid-state", "This save is not waiting for another answer.");
+    }
+    issueReceipt?.(request.target.runId);
     const receipt = repositories.evidenceReceipts.findByRun(request.target.runId);
     if (receipt === undefined) reject(request, "invalid-state", "The original receipt is unavailable.");
     return {
       ...applied(request, [runTarget(request.target.runId)], []),
-      cancelledSave: { before: saved.intent, attemptDigest: saveDigest(saved.attempt), runDigest: saveDigest(current),
+      cancelledSave: { before: saved.intent, attemptDigest: saveDigest(saved.attempt), runDigest: cancelledRunDigest(current),
         attemptsDigest: saveDigest(repositories.writeAttempts.listByIntent(saved.intent.writeIntentId)), receiptDigest: saveDigest(receipt) },
       writeResolution: WriteIntentRecordSchema.parse({ ...intent, updatedAt: now, recheck: planned.recheck }),
     };

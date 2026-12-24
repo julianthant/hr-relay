@@ -124,7 +124,7 @@ function dispatchRun(dependencies: CommandKernelDependencies, repositories: Auth
     case "recheck-write":
     case "resolve-write-absent":
     case "fail-read-back":
-      return executeWriteResolution(dependencies, repositories, request, { now, auditId });
+      return executeWriteResolution(dependencies, repositories, request, { now, auditId, receipt: dependencies.ensureReceipt, auditFor: cancelledAnswerAudit });
   }
   throw new Error("command dispatch fell through an exhaustive family/action switch");
 }
@@ -379,4 +379,8 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),
   });
+}
+
+export function cancelledAnswerAudit(repositories: AuthorityRepositories, commandId: string) {
+  return repositories.commandAudits.findByCommand(commandId);
 }

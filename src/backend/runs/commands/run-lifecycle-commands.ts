@@ -1,4 +1,3 @@
-import { canCancelWaitingSave } from "../../storage/sqlite/cancelled-save.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { isTerminalRunState, runClaim, type RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -12,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved, hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";

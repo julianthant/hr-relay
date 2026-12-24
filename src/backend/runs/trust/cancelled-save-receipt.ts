@@ -1,3 +1,4 @@
+import { cancelledAnswerAudit } from "../commands/command-kernel.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RecoveryActivitySchema } from "../../../models/run/recovery-activity.js";
 import { timelineCheckpointReference, type TimelineEventRecord } from "../../../models/events/timeline.js";
@@ -27,15 +28,28 @@ function retainedSettlement(repositories: AuthorityRepositories, run: RunRecord)
   return found[0];
 }
 
+function currentIntentMismatch(current: WriteIntentRecord, after: Settled) {
+  return current.status === "observed-present" || current.generation < after.generation
+    || current.generation === after.generation && saveDigest(current) !== saveDigest(after)
+    || current.generation > after.generation && after.status !== "retryable";
+}
+
 function verifyGeneration(repositories: AuthorityRepositories, after: Settled) {
   const current = repositories.writeIntents.get(after.writeIntentId);
   const attempts = repositories.writeAttempts.listByIntent(after.writeIntentId);
-  if (current === undefined || current.status === "observed-present" || current.generation < after.generation
-    || current.generation === after.generation && saveDigest(current) !== saveDigest(after)
-    || current.generation > after.generation && after.status !== "retryable") throw new Error("cancelled-save-current-intent-mismatch");
+  if (current === undefined || currentIntentMismatch(current, after)) throw new Error("cancelled-save-current-intent-mismatch");
   for (const key of ["workflowId", "itemId", "system", "taskId", "idempotencyKey", "idempotencyKeyDigest", "createdAt", "writeIntentId"] as const) {
     if (current[key] !== after[key]) throw new Error("cancelled-save-permanent-key-mismatch");
   }
+  verifyChain(current, after, attempts);
+  const last = attempts.at(-1);
+  if (last?.writeAttemptId !== current.currentAttemptId || last.runId !== current.runId || last.runAttempt !== current.runAttempt
+    || last.bindingProofDigest !== current.bindingProofDigest || last.fencedAt !== current.fencedAt) throw new Error("cancelled-save-last-attempt-mismatch");
+  return attempts.slice(0, after.generation);
+}
+
+function verifyChain(current: Exclude<WriteIntentRecord, { status: "observed-present" }>, after: Settled,
+  attempts: ReturnType<AuthorityRepositories["writeAttempts"]["listByIntent"]>) {
   if (saveDigest(current.occurrence ?? null) !== saveDigest(after.occurrence ?? null) || attempts.length !== current.generation
     || attempts.some((attempt, index) => attempt.generation !== index + 1 || attempt.writeIntentId !== after.writeIntentId
       || attempt.bindingProof.taskId !== after.taskId || attempt.bindingProof.leaseId !== attempt.leaseId
@@ -43,10 +57,6 @@ function verifyGeneration(repositories: AuthorityRepositories, after: Settled) {
       || attempt.generation < current.generation && !["parked", "safe-to-retry"].includes(attempt.outcome.state))) {
     throw new Error("cancelled-save-attempt-chain-mismatch");
   }
-  const last = attempts.at(-1);
-  if (last?.writeAttemptId !== current.currentAttemptId || last.runId !== current.runId || last.runAttempt !== current.runAttempt
-    || last.bindingProofDigest !== current.bindingProofDigest || last.fencedAt !== current.fencedAt) throw new Error("cancelled-save-last-attempt-mismatch");
-  return attempts.slice(0, after.generation);
 }
 
 function verifyProof(repositories: AuthorityRepositories, settlement: Settlement, after: Settled) {
@@ -63,32 +73,44 @@ function verifyProof(repositories: AuthorityRepositories, settlement: Settlement
   return publication.checkpoint;
 }
 
+function verifyActivity(repositories: AuthorityRepositories, run: RunRecord,
+  end: End & { cancelledSave: NonNullable<End["cancelledSave"]>; settlement: Settlement }) {
+  const { settlement, cancelledSave: claim } = end;
+  const activity = RecoveryActivitySchema.strip().parse(end);
+  const opened = repositories.timelineEvents.get(answerActivityId(claim.commandId));
+  const audit = cancelledAnswerAudit(repositories, claim.commandId);
+  const { digest, ...evidence } = settlement;
+  const { after } = evidence;
+  if (audit?.cancelledSave === undefined || claim.auditDigest !== saveDigest(audit) || claim.auditId !== audit.auditId
+    || claim.commandId !== audit.request.commandId || opened?.payload.kind !== "recovery-activity-started"
+    || saveDigest(opened.payload) !== saveDigest({ ...activity, kind: "recovery-activity-started" })
+    || digest !== saveDigest({ activity, evidence }) || (after.status !== "committed" && after.status !== "retryable")
+    || after.resolution === undefined || after.runId !== run.envelope.runId || activity.runId !== after.runId
+  ) throw new Error("cancelled-save-receipt-mismatch");
+  verifyTimesAndOwner(run, activity, after, { completedAt: audit.completedAt, endedAt: end.endedAt });
+  return { audit, after, activity, original: audit.cancelledSave };
+}
+
+function verifyTimesAndOwner(run: RunRecord, activity: ReturnType<typeof RecoveryActivitySchema.parse>, after: Settled, times: { completedAt: string; endedAt: string }) {
+  if (activity.writeAttemptId !== after.currentAttemptId || activity.writeIntentId !== after.writeIntentId || activity.generation !== after.generation
+    || activity.traceId !== run.envelope.traceId || activity.attempt !== run.envelope.attempt || activity.workflow !== run.envelope.workflow
+    || Date.parse(activity.openedAt) < Date.parse(times.completedAt) || Date.parse(after.updatedAt) < Date.parse(activity.openedAt)
+    || Date.parse(after.updatedAt) > Date.parse(times.endedAt)) throw new Error("cancelled-save-receipt-mismatch");
+}
+
 export function cancelledSaveHistory(repositories: AuthorityRepositories, run: RunRecord) {
   if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "cancelled") return;
   const end = retainedSettlement(repositories, run);
   if (end === undefined) return;
   const { settlement, cancelledSave: claim } = end;
   if (claim === undefined || settlement === undefined) throw new Error("cancelled-save-record-missing");
-  const activity = RecoveryActivitySchema.strip().parse(end);
-  const opened = repositories.timelineEvents.get(answerActivityId(claim.commandId));
-  const audit = repositories.commandAudits.get(claim.auditId);
-  const { digest, ...evidence } = settlement;
-  const { after } = evidence;
-  if (audit?.cancelledSave === undefined || claim.auditDigest !== saveDigest(audit) || claim.runVersion !== run.version
-    || claim.commandId !== audit.request.commandId || opened?.payload.kind !== "recovery-activity-started"
-    || saveDigest(opened.payload) !== saveDigest({ ...activity, kind: "recovery-activity-started" })
-    || digest !== saveDigest({ activity, evidence }) || (after.status !== "committed" && after.status !== "retryable")
-    || after.resolution === undefined || after.runId !== run.envelope.runId || activity.runId !== after.runId
-    || activity.writeAttemptId !== after.currentAttemptId || activity.writeIntentId !== after.writeIntentId || activity.generation !== after.generation
-    || activity.traceId !== run.envelope.traceId || activity.attempt !== run.envelope.attempt || activity.workflow !== run.envelope.workflow
-    || Date.parse(activity.openedAt) < Date.parse(audit.completedAt) || Date.parse(after.updatedAt) < Date.parse(activity.openedAt)
-    || Date.parse(after.updatedAt) > Date.parse(end.endedAt)) throw new Error("cancelled-save-receipt-mismatch");
-  const answer = authenticateAnswer(repositories, run, audit.cancelledSave.before, audit);
+  const { audit, after, activity, original } = verifyActivity(repositories, run, { ...end, settlement, cancelledSave: claim });
+  const answer = authenticateAnswer(repositories, run, original.before, audit);
   authenticateParkedWriteResolution(after, answer.attempt, answer.command, audit);
   const attempts = verifyGeneration(repositories, after);
-  if (answer.recheck.nodeId !== activity.nodeId || after.status === "committed" && !confirmsSavedWrite(answer.command)
-    || saveDigest(attempts) !== audit.cancelledSave.attemptsDigest
-    || saveDigest(repositories.evidenceReceipts.findByRun(after.runId) ?? null) !== audit.cancelledSave.receiptDigest) throw new Error("cancelled-save-original-mismatch");
+  if (claim.runVersion !== answer.recheck.expectedRunVersion || answer.recheck.nodeId !== activity.nodeId || after.status === "committed" && !confirmsSavedWrite(answer.command)
+    || saveDigest(attempts) !== original.attemptsDigest
+    || saveDigest(repositories.evidenceReceipts.findByRun(after.runId) ?? null) !== original.receiptDigest) throw new Error("cancelled-save-original-mismatch");
   return { after, answer, attempts, checkpoint: verifyProof(repositories, settlement, after), eventId: answerEndId(claim.commandId) };
 }
 

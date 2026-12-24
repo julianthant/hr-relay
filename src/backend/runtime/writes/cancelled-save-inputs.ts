@@ -5,10 +5,8 @@ import { readContinuationGate, readRunCheckpoint } from "../../storage/sqlite/ru
 import { saveDigest } from "../../storage/sqlite/cancelled-save.js";
 import { authenticatePriorWrite, authenticateRecheckGate } from "../execution/recheck-evidence.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
-import { beginBoundedTask, RunnableTaskSchema, taskCtx, taskIndexOf } from "./bounded-task.js";
-import type { ProbeReadDeps } from "./idempotency-probe.js";
-import { rebuildScope } from "./write-input-rebuild.js";
-import type { RecoveryReadInput } from "./recovery-timeline.js";
+import { refreshPrerequisite, type ProbeReadDeps, type RecoveryReadInput } from "./recovery-activity.js";
+import { rebuildScope } from "./write-resolution-binding.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 
 type Inputs = Pick<RecoveryReadInput, "descriptor" | "run" | "node" | "signal"> & {
@@ -17,6 +15,12 @@ type Inputs = Pick<RecoveryReadInput, "descriptor" | "run" | "node" | "signal"> 
   intent: Extract<RecoveryReadInput["intent"], { status: "parked" }>;
 };
 type Task = Extract<RuntimeFlowNode, { kind: "task" }>;
+
+function omitted(input: Inputs, id: string) {
+  const steps = new Set((input.run.envelope.stepOmissions ?? []).flatMap(entry => entry.workflow === undefined ? [entry.step] : []));
+  return input.descriptor.stepOmissions.some(spec => steps.has(spec.step)
+    && (spec.skips?.includes(id) === true || spec.alsoSkips?.includes(id) === true));
+}
 
 function original(input: Inputs, node: RuntimeFlowNode) {
   const { database, descriptor, run, intent } = input;
@@ -55,42 +59,29 @@ function needsRead(input: Inputs, task: Task, refreshed: Set<string>, now: Date)
   }).length > 0;
 }
 
-async function refresh(input: Inputs, node: Task, scope: RuntimeScope, deps: ProbeReadDeps) {
-  const task = taskIndexOf(deps.stores).get(node.uses.id);
-  if (node.dryRun !== undefined || task?.contract.effect !== "read" || task.impl.sessions.length > 1) throw new Error("cancelled-save-read-required");
-  const parsed = node.uses.input.parse(node.bind(scope));
-  const invoke = async (driver?: unknown) => {
-    const invocation = beginBoundedTask(deps, node.uses.id, input.signal, { run: (signal, record) => RunnableTaskSchema.parse(task.impl.run)({
-      input: parsed, ctx: { ...taskCtx(node.uses.id, signal, record, deps.log), driver },
-    }) });
-    deps.retainCallback?.(invocation.settlement);
-    const { raw } = await invocation.bounded;
-    await invocation.settlement;
-    return node.uses.output.parse(raw);
-  };
-  const need = task.impl.sessions[0];
-  if (need === undefined) return await invoke();
-  const instance = input.run.envelope.resolvedInstance[need.system];
-  if (need.access !== "read" || instance === undefined || task.driver?.system !== need.system) throw new Error("cancelled-save-read-session-required");
-  return await deps.sessions.withDriver(need, instance, input.signal, { operation: async driver => await invoke(driver) });
-}
-
-export async function verifyCancelledInputs(input: Inputs, deps: ProbeReadDeps) {
+function requiredInputs(input: Inputs) {
   const nodes = descriptorRuntimeNodes(input.descriptor);
   const needed = new Set<string>(input.node.dependsOn);
   const prior = nodes.slice(0, nodes.findIndex(node => node.id === input.node.id));
   for (const node of prior.toReversed()) {
-    if (needed.has(node.id) && node.kind !== "transaction" && node.kind !== "child-run") node.dependsOn.forEach(id => needed.add(id));
+    if (!needed.has(node.id) || node.kind === "transaction" || node.kind === "child-run" || omitted(input, String(node.id))) continue;
+    if (node.kind === "task" && readRunCheckpoint(input.database.authority, input.run.envelope, node.id, true)?.assertion !== undefined) continue;
+    node.dependsOn.forEach(id => needed.add(id));
   }
+  return prior.filter(node => needed.has(node.id) && !omitted(input, String(node.id)));
+}
+
+export async function verifyCancelledInputs(input: Inputs, deps: ProbeReadDeps) {
   const refreshed = new Set<string>();
-  for (const node of prior) {
-    if (!needed.has(node.id)) continue;
+  for (const node of requiredInputs(input)) {
+    if (omitted(input, String(node.id))) continue;
     const retained = original(input, { ...input.node, dependsOn: [node.id] }).outputs[node.id];
     if (retained === undefined) continue;
+    if (node.kind === "task" && !needsRead(input, node, refreshed, deps.clock.now())) continue;
     const scope = original(input, node);
     authenticateSettled(input, node, scope);
-    if (node.kind !== "task" || !needsRead(input, node, refreshed, deps.clock.now())) continue;
-    const fresh = await refresh(input, node, scope, deps);
+    if (node.kind !== "task") continue;
+    const fresh = await refreshPrerequisite(input, node, scope, deps);
     if (saveDigest(fresh) !== saveDigest(retained)) throw new Error("cancelled-save-prerequisite-changed");
     refreshed.add(node.id);
   }

@@ -7,19 +7,23 @@ import { confirmsSavedWrite, isFreshParkedWriteAbsence, savedAnswerFenceRefusal 
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
-import { answerActivityId, answerEndId, cancelledSave, liveAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
+import { answerActivityId, answerEndId, cancelledSave, pendingCancelledAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
+import { cancelledAnswerAudit } from "../../runs/commands/command-kernel.js";
+import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import type { RunRecord } from "../../../models/run/record.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import { verifyCancelledInputs } from "./cancelled-save-inputs.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
-import { executeIdempotencyProbe, type RuntimeProbeVerdict } from "./idempotency-probe.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
-import { executeRecoveryRead, RecoveryActivityError } from "./recovery-activity.js";
-import type { RecoveryReadInput } from "./recovery-timeline.js";
+import { readRecoveryProbe, RecoveryActivityError, type RecoveryReadInput, type RuntimeProbeVerdict } from "./recovery-activity.js";
 import { rebuildCommitInput, rebuildPrepareInput, requireWriteResolutionBinding } from "./write-resolution-binding.js";
-import { proofFromPresentProbe } from "./write-sequencer/transaction-probe.js";
-import { requireNoEarlierAttestation, requireUnclaimedRecord } from "./write-sequencer/saved-answer-recovery.js";
-import { buildCommittedSettlement } from "./write-sequencer/write-commit.js";
+import { cancelledSaveProof } from "./write-sequencer.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
+
+function liveAnswer(repositories: AuthorityRepositories, run: RunRecord, before: WriteIntentRecord, now: string) {
+  return pendingCancelledAnswer({ repositories, auditFor: cancelledAnswerAudit }, run, before, now);
+}
 
 type Pending = NonNullable<ReturnType<typeof liveAnswer>>;
 type Read = Pick<RecoveryReadInput, "probe" | "sessions" | "signal" | "configureRun"> & {
@@ -51,8 +55,9 @@ function bindAnswer({ database, descriptor }: Read, answer: Pending) {
   const { node, binding } = requireWriteResolutionBinding({ repositories, descriptor, intent, run, arm });
   const commitContract = node.commit.uses;
   const { writeSafety } = commitContract;
+  const refusesAbsence = () => node.onAbsence === "stay-parked" || writeSafety.idempotency.recoveryAbsence.kind === "unprovable";
   if (node.id !== recheck.nodeId || binding.state !== "identical" || intent.taskId !== commitContract.id
-    || absent && (node.onAbsence === "stay-parked" || writeSafety.idempotency.recoveryAbsence.kind === "unprovable")
+    || absent && refusesAbsence()
     || saved && savedAnswerFenceRefusal({ writeSafety, intent, probePolicy: node.probePolicy, sourceBound: run.envelope.sourceBound !== undefined }) !== undefined) {
     throw new Error("cancelled-save-proof-unavailable");
   }
@@ -68,20 +73,19 @@ function presentProof(input: Read, bound: Bound, verdict: Extract<RuntimeProbeVe
   const { commitContract, commitInput, intent, run, node, saved, recheck } = bound;
   if (!saved) return;
   const { completion, attemptAttribution, savedRecovery } = commitContract.writeSafety;
-  const proof = proofFromPresentProbe(bound, verdict, intent);
+  const proof = cancelledSaveProof.parse(bound, verdict, intent);
   const attempt = { writeAttemptId: intent.currentAttemptId, generation: intent.generation, fencedAt: intent.fencedAt, bindingProofDigest: intent.bindingProofDigest };
   const attributed = attemptAttribution !== undefined && Reflect.apply(attemptAttribution, undefined, [{ input: commitInput, proof, attempt }]) === true;
   if (attemptAttribution !== undefined && !attributed) return;
   const exact = recheck.transactionId !== undefined;
-  if (exact && (typeof proof !== "object" || proof === null || Reflect.get(proof, "transactionId") !== recheck.transactionId)) return;
+  const matches = () => typeof proof === "object" && proof !== null && Reflect.get(proof, "transactionId") === recheck.transactionId;
+  if (exact && !matches()) return;
   if (!exact && !attributed && savedRecovery === undefined) return;
   const proofValue = JsonValueSchema.parse(proof);
   if (!isFreshOccurrenceProof(intent, run.envelope, { schemaHash: deriveSchemaHash(completion.proofSchema, "output"), value: proofValue })) return;
   const outputValue = JsonValueSchema.parse(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])));
   const proofSource = exact || attributed ? "recovery-probe" : "operator-attestation";
-  const check = proofSource === "operator-attestation" ? requireUnclaimedRecord : requireNoEarlierAttestation;
-  check(input.database.authority, { intent, commitContract, proof: proofValue });
-  const { commit, checkpoint } = buildCommittedSettlement({ descriptor: input.descriptor, nodeId: node.id, run, intent, commitContract,
+  const { commit, checkpoint } = cancelledSaveProof.build(input.database.authority, { descriptor: input.descriptor, nodeId: node.id, run, intent, commitContract,
     operator: LOCAL_OPERATOR_ACTOR_ID, implFingerprint: taskImplFingerprint(commitContract), proofSource, proofValue, outputValue, confirmedAt, ids: input.ids });
   return { decision: "present", commit, checkpoint };
 }
@@ -121,17 +125,16 @@ async function checkAnswer(input: Read, answer: Pending) {
   const { database, descriptor, workerId, signal, probe, sessions, configureRun } = input;
   const { run, intent, command, audit, recheck } = answer;
   const repositories = database.authority;
-  const claim = { commandId: command.commandId, auditId: audit.auditId, runVersion: run.version, workerId, nonce: input.ids.uuid(), auditDigest: saveDigest(audit) };
+  const claim = { commandId: command.commandId, auditId: audit.auditId, runVersion: recheck.expectedRunVersion, workerId, nonce: input.ids.uuid(), auditDigest: saveDigest(audit) };
   const current = liveAnswer(repositories, run, answer.before, probe.clock.now().toISOString());
   if (current?.command.commandId !== command.commandId) return;
   const bound = bindAnswer(input, current);
-  const { node, commitInput, commitContract } = bound;
+  const { node, commitInput } = bound;
   input.assertCurrent();
   if (repositories.timelineEvents.get(answerActivityId(command.commandId)) !== undefined) return;
-  await executeRecoveryRead({ operation: "parked-write-check", answer: claim, repositories, run, intent, descriptor, node, commitInput,
-    signal, probe, sessions, configureRun }, async (deps, options) => {
+  await readRecoveryProbe({ operation: "parked-write-check", answer: claim, repositories, run: current.run, intent, descriptor, node, commitInput,
+    signal, probe, sessions, configureRun }, { parkedRecheck: command.type === "recheck-write",
+    ...(recheck.transactionId === undefined ? {} : { transactionId: recheck.transactionId }) }, async deps => {
     if (bound.absent) await verifyCancelledInputs({ database, descriptor, run, intent, node, signal, ...input.gateSources === undefined ? {} : { gateSources: input.gateSources } }, deps);
-    return await executeIdempotencyProbe(deps, { ...options, commitContract, commitInput,
-      parkedRecheck: command.type === "recheck-write", ...(recheck.transactionId === undefined ? {} : { transactionId: recheck.transactionId }) });
   }, (activity, verdict) => settle(input, bound, activity, verdict));
 }

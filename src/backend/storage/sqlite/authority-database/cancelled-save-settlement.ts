@@ -6,10 +6,26 @@ import { localDatePart } from "../../../../rules/time/clock.js";
 import { confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolution.js";
 import { OperatorAbsenceResolutionSchema } from "../../../../rules/write-safety/negative-settlement.js";
 import { ParkedWriteResolutionBindingSchema, WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
-import { answerActivityId, answerEndId, cancelledSave, liveAnswer, saveDigest } from "../cancelled-save.js";
+import { answerActivityId, answerEndId, cancelledSave, authenticateAnswer, saveDigest } from "../cancelled-save.js";
 import { AtomicWriteCommitInputSchema } from "../write-commit-contracts.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
-import type { WriteConfirmationConnection } from "./write-confirmations.js";
+import { WORKER_REQUEST_DEADLINE_MS } from "../../../../models/run/worker-control.js";
+import type { WriteEvent } from "../../../../rules/write-safety/write-transitions.js";
+import type { WriteIntentRecord, WriteAttemptRecord } from "../../../../rules/write-safety/write-safety.js";
+import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
+import type { applyWriteTransition } from "../write-commit-contracts.js";
+
+interface SettlementConnection {
+  now(): string;
+  readAudit(id: string): CommandAuditRecord | undefined;
+  authenticateStoredResolution(intent: WriteIntentRecord): void;
+  rows: {
+    transitionWrite(id: string, expected: { generation: number; version: number },
+      event: Extract<WriteEvent, { type: "resolve-present" | "resolve-absent" }>): ReturnType<typeof applyWriteTransition>;
+    replaceIntent(record: WriteIntentRecord): void;
+    requireAttempt(id: string): WriteAttemptRecord;
+  };
+}
 
 const AnswerSchema = z.strictObject({
   activity: RecoveryActivitySchema,
@@ -21,29 +37,42 @@ const AnswerSchema = z.strictObject({
 type Answer = z.infer<typeof AnswerSchema>;
 type Present = Extract<Answer["proof"], { decision: "present" }>;
 
-function requireClaim(repositories: AuthorityRepositories, activity: Answer["activity"], now: string) {
+function claimLost(answer: ReturnType<typeof authenticateAnswer>, claim: NonNullable<Answer["activity"]["cancelledSave"]>,
+  worker: ReturnType<AuthorityRepositories["workerSlots"]["get"]>, run: NonNullable<ReturnType<AuthorityRepositories["runs"]["get"]>>) {
+  return answer.command.commandId !== claim.commandId || answer.audit.auditId !== claim.auditId
+    || claim.runVersion !== answer.recheck.expectedRunVersion || claim.auditDigest !== saveDigest(answer.audit)
+    || worker === undefined || worker.retiredAt !== null || worker.workflow !== run.envelope.workflow || worker.paused;
+}
+
+function requireClaim(repositories: AuthorityRepositories, activity: Answer["activity"], now: string, connection: SettlementConnection) {
   const claim = activity.cancelledSave;
   const run = repositories.runs.get(activity.runId);
   const saved = run === undefined ? undefined : cancelledSave(repositories, run);
   if (claim === undefined || run === undefined || saved === undefined) throw new Error("cancelled-save-owner-lost");
-  const answer = liveAnswer(repositories, run, saved.intent, now);
+  const audit = connection.readAudit(claim.auditId);
+  if (repositories.timelineEvents.get(answerEndId(claim.commandId)) !== undefined) throw new Error("cancelled-save-claim-ended");
+  if (audit === undefined || Date.parse(now) - Date.parse(audit.completedAt) >= WORKER_REQUEST_DEADLINE_MS) throw new Error("cancelled-save-claim-expired");
+  const answer = authenticateAnswer(repositories, run, saved.intent, audit);
   const opened = repositories.timelineEvents.get(activity.activityId);
   const worker = repositories.workerSlots.get(claim.workerId);
-  if (answer === undefined || answer.command.commandId !== claim.commandId || answer.audit.auditId !== claim.auditId
-    || claim.runVersion !== run.version || claim.auditDigest !== saveDigest(answer.audit)
-    || worker?.retiredAt !== null || worker.workflow !== run.envelope.workflow || worker.paused
-    || activity.activityId !== answerActivityId(claim.commandId) || activity.operation !== "parked-write-check"
+  if (claimLost(answer, claim, worker, run)) throw new Error("cancelled-save-claim-lost");
+  const lostActivity = () => activity.activityId !== answerActivityId(claim.commandId) || activity.operation !== "parked-write-check"
     || activity.workflow !== run.envelope.workflow || activity.traceId !== run.envelope.traceId || activity.attempt !== run.envelope.attempt
     || activity.writeAttemptId !== saved.intent.currentAttemptId || activity.writeIntentId !== saved.intent.writeIntentId
     || activity.generation !== saved.intent.generation || activity.nodeId !== answer.recheck.nodeId
     || Date.parse(activity.openedAt) < Date.parse(answer.audit.completedAt) || Date.parse(activity.openedAt) > Date.parse(now)
-    || opened?.payload.kind !== "recovery-activity-started" || saveDigest(opened.payload) !== saveDigest({ ...activity, kind: "recovery-activity-started" })) {
+    || opened?.payload.kind !== "recovery-activity-started" || saveDigest(opened.payload) !== saveDigest({ ...activity, kind: "recovery-activity-started" });
+  if (lostActivity()) {
     throw new Error("cancelled-save-claim-lost");
   }
-  const original = answer.audit.cancelledSave;
+  verifyOriginal(repositories, activity, answer.audit);
+  return answer;
+}
+
+function verifyOriginal(repositories: AuthorityRepositories, activity: Answer["activity"], audit: CommandAuditRecord) {
+  const original = audit.cancelledSave;
   if (original === undefined || saveDigest(repositories.evidenceReceipts.findByRun(activity.runId) ?? null) !== original.receiptDigest
     || saveDigest(repositories.writeAttempts.listByIntent(activity.writeIntentId)) !== original.attemptsDigest) throw new Error("cancelled-save-original-mismatch");
-  return answer;
 }
 
 function settlementRecord(answer: ReturnType<typeof requireClaim>, { activity, proof }: Answer) {
@@ -67,19 +96,20 @@ function settlementRecord(answer: ReturnType<typeof requireClaim>, { activity, p
   return { ...evidence, digest: saveDigest({ activity, evidence }) };
 }
 
-export function settleCancelledSave(connection: WriteConfirmationConnection, repositories: AuthorityRepositories, input: unknown,
+export function settleCancelledSave(connection: SettlementConnection, repositories: AuthorityRepositories, input: unknown,
   publish: (answer: ReturnType<typeof requireClaim>, proof: Present, after: ReturnType<typeof settlementRecord>["after"]) => void) {
   const parsed = AnswerSchema.parse(input);
   const { activity, proof } = parsed;
   const now = connection.now();
-  const answer = requireClaim(repositories, activity, now);
+  const answer = requireClaim(repositories, activity, now, connection);
   const settlement = settlementRecord(answer, parsed);
   const { after } = settlement;
   if (Date.parse(after.updatedAt) < Date.parse(activity.openedAt) || Date.parse(after.updatedAt) > Date.parse(now)) throw new Error("cancelled-save-proof-time");
   if ((after.status !== "retryable" && after.status !== "committed") || after.resolution === undefined) throw new Error("cancelled-save-resolution-missing");
   const { before } = answer;
   const transition = connection.rows.transitionWrite(before.writeIntentId, { generation: before.generation, version: before.version },
-    { type: proof.decision === "present" ? "resolve-present" : "resolve-absent", resolution: after.resolution });
+    proof.decision === "present" ? { type: "resolve-present", resolution: { ...after.resolution, decision: proof.decision } }
+      : { type: "resolve-absent", resolution: { ...after.resolution, decision: proof.decision } });
   if (transition.status !== after.status || saveDigest(transition.intent) !== saveDigest(before)) throw new Error("cancelled-save-transition-mismatch");
   connection.authenticateStoredResolution(after);
   if (proof.decision === "present") publish(answer, proof, after);

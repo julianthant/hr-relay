@@ -1,4 +1,4 @@
-import { cancelledSave } from "../../storage/sqlite/cancelled-save.js";
+import { cancelledSave, closeInterruptedAnswers } from "../../storage/sqlite/cancelled-save.js";
 import type { LogoutOperation } from "../../../models/profiles/profile.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError } from "../../storage/source-closure.js";
@@ -114,6 +114,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(repositories => {
+      closeInterruptedAnswers(repositories, clock.now().toISOString(), workerId);
       if (workerId === undefined) restoreStoppedWrites(input, repositories);
       const runs = workerId === undefined
         ? repositories.runs.listNonTerminal().toSorted(compareRunId)
