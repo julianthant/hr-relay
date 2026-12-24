@@ -20,7 +20,7 @@ const descriptor = defineWorkflowDescriptor({ id: sourceBoundReadDescriptor.id, 
     .build({ schema: sourceBoundReadContract.output, dependsOn: ["read"], derive: ({ outputs }) => outputs.read }) });
 
 function fixture(outcome: "done" | "failed" | "interrupted" | "cancelled", older = false,
-  uncertain?: "parked" | "attempting") {
+  uncertain?: "parked" | "attempting", crash = false) {
   const run = RunRecordSchema.parse({ ...QUEUED_RUN, version: 2, claimGeneration: 1,
     ...(["done", "failed"].includes(outcome) ? { completion: { schemaVersion: 1, kind: outcome,
       expectedVersion: 1, claim: { workerId: "fixture-worker", claimGeneration: 1 }, authorizedAt: QUEUED_RUN.updatedAt,
@@ -35,7 +35,7 @@ function fixture(outcome: "done" | "failed" | "interrupted" | "cancelled", older
     switch (key) {
       case "deletedRuns": return { get: () => undefined };
       case "runs": return { get: () => run };
-      case "failures": return { get: () => undefined };
+      case "failures": return { get: () => crash ? { code: "RUN_INTERRUPTED_BY_CRASH" } : undefined };
       case "writeIntents": return { listAttemptingByItem: () => uncertain === "attempting" ? [{}] : [],
         listByRun: () => uncertain === "parked" ? [{ status: "parked" }] : [] };
       case "runCheckpoints": return { listByItem: () => [] };
@@ -61,8 +61,16 @@ it("interrupted Rerun refuses continuation across a changed workflow contract", 
   assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
     error => error instanceof RerunRefusedError && error.code === "schema-mismatch");
 });
-it.each(["parked", "attempting"] as const)("interrupted Rerun refuses %s write authority", uncertain => {
-  const f = fixture("interrupted", false, uncertain);
+it.each(["failed", "interrupted", "cancelled"] as const)("starts a fresh Rerun for a %s source with a parked save", outcome => {
+  const f = fixture(outcome, false, "parked");
+  const plan = previewRerunWarnings(f.repositories, descriptor, f.source);
+  assert.deepEqual(plan.source, f.source);
+  assert.deepEqual(plan.warnings, []);
+  assert.equal(Object.hasOwn(plan, "continuation"), false);
+});
+
+it.each(["failed", "interrupted", "cancelled"] as const)("refuses Rerun during an active submission for a %s source", outcome => {
+  const f = fixture(outcome, false, "attempting");
   assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
     error => error instanceof RerunRefusedError && error.code === "invalid-state");
 });
@@ -73,8 +81,10 @@ it.each(["parked", "attempting"] as const)("ordinary Rerun still refuses %s writ
       error => error instanceof RerunRefusedError && error.code === "invalid-state");
   }
 });
-it.each(["parked", "attempting"] as const)("Rerun of a cancelled source still refuses %s write authority", uncertain => {
-  const f = fixture("cancelled", false, uncertain);
-  assert.throws(() => previewRerunWarnings(f.repositories, descriptor, f.source),
-    error => error instanceof RerunRefusedError && error.code === "invalid-state");
+
+it("starts fresh after a crash leaves a failed source with a parked save", () => {
+  const f = fixture("failed", false, "parked", true);
+  const plan = previewRerunWarnings(f.repositories, descriptor, f.source);
+  assert.deepEqual(plan.source, f.source);
+  assert.equal(Object.hasOwn(plan, "continuation"), false);
 });

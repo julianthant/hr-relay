@@ -17,6 +17,7 @@ import { nativeOrdinaryRecordFromRow } from "../native-record-row.js";
 import { runRecordFromRow } from "../run-record-row.js";
 import { runSettlementContext } from "../run-settlement-row.js";
 import type { RunAdmissionFact, RunStepFact } from "../run-state-facts.js";
+import { RunItemQuerySchema } from "../run-store-contracts.js";
 import { timelineEventFromRow } from "../timeline-repository.js";
 import type { AuthorityConnection, AuthorityNativeOperations } from "./connection.js";
 
@@ -237,6 +238,11 @@ function createRunResultRepository(connection: OutcomeConnection): AuthorityRepo
   });
 }
 
+function listDeletedRuns(connection: OutcomeConnection, selection: string, ...values: readonly string[]) {
+  const rows = connection.prepare(`SELECT * FROM deleted_runs ${selection}`).all(...values);
+  return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
+}
+
 function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<AuthorityRepositories, "configSnapshots" | "deletedRuns" | "gateResults"> {
   return {
     gateResults: Object.freeze({
@@ -263,11 +269,10 @@ function createSimpleRecordRepositories(connection: OutcomeConnection): Pick<Aut
     }),
     deletedRuns: Object.freeze({
       get: (runId: string) => connection.readRecord("deleted_runs", RunIdSchema.parse(runId), DeletedRunRecordSchema),
-      list: () => {
-        const rows = connection.prepare(
-          "SELECT * FROM deleted_runs ORDER BY deleted_at, run_id",
-        ).all();
-        return Object.freeze(rows.map((row) => deletedRunFromRow(row).receipt));
+      list: () => listDeletedRuns(connection, "ORDER BY deleted_at, run_id"),
+      listByItem: (input: unknown) => {
+        const { workflow, itemId } = RunItemQuerySchema.parse(input);
+        return listDeletedRuns(connection, "WHERE workflow = ? AND item_id = ? ORDER BY attempt", workflow, itemId);
       },
     }),
   };
