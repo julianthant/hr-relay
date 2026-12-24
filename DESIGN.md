@@ -745,7 +745,8 @@ Keyboard focus is `dsFocus`: a 2px `--ds-focus-ring` outline (the info blue) wit
 edge. A container that owns focus for a child uses `dsFocusWithin`. A pointer
 press on a button, link or select blurs it, so pointer focus draws nothing (`ds/theme/motion.ts`).
 A surface that moves focus when it opens uses `focusOpened` (`lib/opened-focus.ts`): opened with the mouse, the focused
-control draws no ring until the next key press; opened with the keyboard, it draws the ring at once.
+control draws no ring until the next key press; opened with the keyboard, it draws the ring at once. The control
+shows no hover label until it is focused or pointed at again.
 
 ## Do's and Don'ts
 
