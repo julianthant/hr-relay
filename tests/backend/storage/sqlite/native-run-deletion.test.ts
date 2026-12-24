@@ -133,7 +133,10 @@ describe("native terminal run deletion", () => {
     const f = fixture(); const prepared = f.prepare();
     expect(prepared.receipt.removed).toEqual([{table:"run_checkpoints",rows:1},{table:"runs",rows:1}]);
     const receipt = f.transaction(()=>executeNativeRunDeletion(f.db,prepared,step=>{
-      if(step === "tombstone") expect(deletedRunFromRow(f.db.prepare("SELECT * FROM deleted_runs").get()).receipt).toEqual(prepared.receipt);
+      if (step !== "tombstone") return;
+      expect(deletedRunFromRow(f.db.prepare("SELECT * FROM deleted_runs").get()).receipt).toEqual(prepared.receipt);
+      expect(f.db.prepare("SELECT id FROM runs").all()).toHaveLength(1);
+      expect(f.db.prepare("SELECT id FROM run_checkpoints").all()).toHaveLength(1);
     }));
     expect(f.db.prepare("SELECT * FROM runs").all()).toEqual([]);
     expect(deletedRunFromRow(f.db.prepare("SELECT * FROM deleted_runs").get()).receipt).toEqual(receipt);

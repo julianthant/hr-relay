@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { z } from "zod";
+import { workerExecArgv } from "../../src/backend/app/host/backend-entry.js";
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { WorkflowIdSchema } from "../../src/rules/identity/ids.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -172,7 +173,7 @@ if (entryPath !== undefined && pathToFileURL(entryPath).href === import.meta.url
       const results: Record<Shape, Run[]> = { A: [], B: [] };
       for (let index = 0; index < runs; index++) {
         for (const shape of ShapeSchema.options) {
-          const output = runBenchShape(["--import", "tsx", fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs],
+          const output = runBenchShape([...workerExecArgv(), fileURLToPath(import.meta.url), profile, "--shape", shape, "--cloned-workspace", workspace, ...fixtureArgs],
             workspace, profile, values.seeded === true);
           results[shape].push(RunSchema.parse(JSON.parse(output.trim().split("\n").at(-1) ?? "")));
         }

@@ -58,7 +58,7 @@ function sourceRun(deps: RerunValuesDependencies, request: Request) {
 
 type SourceRun = ReturnType<typeof sourceRun>;
 
-function sourceIntents({ deps, request, run, descriptor, older }: SourceRun, schemaReader?: EvidenceSchemaReader) {
+function sourceIntents({ deps, request, run, descriptor, older, lifecycle }: SourceRun, schemaReader?: EvidenceSchemaReader) {
   if (!older && ((schemaReader?.({ kind: "run-input", id: run.envelope.runId }, run.input, run.input.parsed.schemaHash, deriveSchemaHash(descriptor.canonicalInput, "output")) ?? run.input.parsed.schemaHash) !== deriveSchemaHash(descriptor.canonicalInput, "output")
     || !descriptor.canonicalInput.safeParse(run.input.parsed.value).success)) refuse("source-invalid");
   const repositories = deps.database.authority;
@@ -67,7 +67,7 @@ function sourceIntents({ deps, request, run, descriptor, older }: SourceRun, sch
   const intents = repositories.writeIntents.listByRun(request.runId);
   if (intents.some((intent) => !("runId" in intent) || intent.runId !== request.runId
     || intent.workflowId !== descriptor.id || intent.itemId !== run.envelope.itemId || intent.runAttempt > run.envelope.attempt)) refuse("source-invalid");
-  if (intents.some(({ status }) => status === "parked" || status === "attempting")
+  if (intents.some(({ status }) => status === "attempting" || (status === "parked" && lifecycle.outcome === "done"))
     || repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0) refuse("source-ineligible");
   return { repositories, intents };
 }

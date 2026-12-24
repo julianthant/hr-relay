@@ -39,6 +39,12 @@ export function isBackendEntrypoint(module: string): boolean {
   return started !== undefined && pathToFileURL(started).href === backendEntry(module).href;
 }
 
+function sourceLoader(parentExecArgv: readonly string[]): string {
+  const flag = parentExecArgv.indexOf("--import");
+  const named = flag === -1 ? undefined : parentExecArgv[flag + 1];
+  return named?.startsWith("file:") === true ? named : import.meta.resolve("tsx");
+}
+
 export function workerExecArgv(parentExecArgv: readonly string[] = process.execArgv): string[] {
   const conditions: string[] = [];
   for (let index = 0; index < parentExecArgv.length; index++) {
@@ -46,5 +52,5 @@ export function workerExecArgv(parentExecArgv: readonly string[] = process.execA
     if (argument.startsWith("--conditions=")) conditions.push(argument);
     else if ((argument === "--conditions" || argument === "-C") && index + 1 < parentExecArgv.length) conditions.push(`--conditions=${parentExecArgv[++index]}`);
   }
-  return BACKEND_BUNDLE ? conditions : [...conditions, "--import", import.meta.resolve("tsx")];
+  return BACKEND_BUNDLE ? conditions : [...conditions, "--import", sourceLoader(parentExecArgv)];
 }

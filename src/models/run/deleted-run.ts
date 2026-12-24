@@ -1,4 +1,3 @@
-/** The DELETE tombstone: the ONE row that survives deleting a run, inserted FIRST in the transaction that removes everything else. */
 import { z } from "zod";
 import {
   CommandIdSchema,
@@ -9,8 +8,8 @@ import {
   TraceIdSchema,
   WorkflowIdSchema,
 } from "../../rules/identity/ids.js";
+import type { RunEnvelope } from "./envelope.js";
 
-/** Which door the operator used. The cascade is the same; the admission is not. */
 export const DeletedRunOriginSchema = z.enum(["queue", "storage"]);
 
 export const DeletedRunTableSchema = z.enum([
@@ -26,14 +25,12 @@ export const DeletedRunRecordSchema = z.strictObject({
   itemId: ItemIdSchema,
   attempt: PositiveIntSchema,
   runNumber: PositiveIntSchema.nullable(),
+  sourceRunId: RunIdSchema.optional(),
   ordinalSource: z.literal("tombstone"),
   origin: DeletedRunOriginSchema,
-  /** the journaled command that performed the delete — the tombstone's provenance */
   commandId: CommandIdSchema,
   deletedAt: IsoInstantSchema,
-  /** Exact native cascade counts, fixed before the tombstone is inserted. */
   tallyVersion: z.literal(3),
-  /** rows removed per table, in cascade order; a table absent here removed nothing */
   removed: z.array(z.strictObject({
     table: DeletedRunTableSchema,
     rows: z.number().int().nonnegative(),
@@ -43,7 +40,10 @@ export const DeletedRunRecordSchema = z.strictObject({
 });
 export type DeletedRunRecord = z.infer<typeof DeletedRunRecordSchema>;
 
-/** The repository's input: the identity facts plus who is deleting and when. */
+export function sourceRunIdOf({ sourceBound, retryOf }: Pick<RunEnvelope, "sourceBound" | "retryOf">) {
+  return sourceBound?.source.runId ?? retryOf;
+}
+
 export const RunDeleteInputSchema = z.strictObject({
   runId: RunIdSchema,
   origin: DeletedRunOriginSchema,

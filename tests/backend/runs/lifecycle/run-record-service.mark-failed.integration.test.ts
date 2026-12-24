@@ -126,7 +126,7 @@ describe("Mark as failed on a waiting save", () => {
     assert.equal(authority.writeUnresolved?.(later), false);
     const refused = kernel.execute({ commandId: randomUUID(), requestedAt: WRITE_FIXTURE_NOW, requestedBy: "local-operator", source: "dashboard",
       family: "run", type: "delete", target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: ended.version } });
-    assert.ok(refused.state === "rejected" && refused.code === "policy-refused", JSON.stringify(refused));
+    assert.ok(refused.state === "rejected" && refused.code === "RUN_DELETE_SAVE_UNRESOLVED", JSON.stringify(refused));
   });
 
   it("offers Mark as failed last and names what the operator must finish", async () => {
