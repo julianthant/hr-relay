@@ -33,11 +33,11 @@
 .notice-action { position: absolute; top: 4px; right: 8px; display: flex; }
 .notice-action > * { opacity: 0; }
 .notice-line:is(:hover, :focus-within) .notice-action > * { opacity: 1; }
-.notice-line[data-clearable]:is(:hover, :focus-within) .notice-age { visibility: hidden; }
+.notice-line[data-clearable]:is(:hover, :focus-within) .notice-age { opacity: 0; }
 @media (hover: none) {
   .notice-line[data-clearable] .notice-head { padding-right: 30px; }
   .notice-line .notice-action > * { opacity: 1; }
-  .notice-line[data-clearable]:is(:hover, :focus-within) .notice-age { visibility: visible; }
+  .notice-line[data-clearable]:is(:hover, :focus-within) .notice-age { opacity: 1; }
 }
 
 .notice-loading { display: flex; flex-direction: column; gap: 8px; padding: 12px; }
