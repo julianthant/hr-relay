@@ -8,7 +8,10 @@ import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { Field } from './sheets-v2-model.js';
 import { additionalMappedFields } from './sheets-v2-library-model.js';
 import { mappingPickerFinalFocus, panelTabIndex, useClearedMappingFocus } from './sheets-v2-focus-model.js';
-import { matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll, type Cell, type CellPick, type Dataset, type Mapping, type previewWindow } from './sheets-v2-dataset-model.js';
+import {
+  cellAt, cellsOf, matchedCount, PREVIEW_GUTTER_WIDTH, PREVIEW_ROW_HEIGHT, samplesOf, useCellSelection, useGridScroll,
+  type Cell, type CellPick, type Dataset, type Mapping, type previewWindow,
+} from './sheets-v2-dataset-model.js';
 import { keepPanelFocus, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-menu.js';
 import {
   Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
@@ -21,6 +24,8 @@ const Highlight = ({ text, query }: { text: string; query: string }) => {
   const at = query ? text.toLowerCase().indexOf(query) : -1;
   return at < 0 ? <>{text}</> : <>{text.slice(0, at)}<mark className="rounded-sm bg-[color-mix(in_srgb,var(--ds-fg)_22%,transparent)] text-inherit">{text.slice(at, at + query.length)}</mark>{text.slice(at + query.length)}</>;
 };
+const matchingRows = (headers: Dataset['headers'], rows: Dataset['rows'], query: string): readonly number[] =>
+  rows.flatMap((row, index) => headers.some((_, column) => cellAt(row, column).text.toLowerCase().includes(query)) ? [index] : []);
 type PreviewWindow = ReturnType<typeof previewWindow>;
 type HeaderReview = Readonly<{ original: readonly string[]; competing?: ReadonlyMap<number, string>; invalid?: string }>;
 type GridView = Readonly<{ dataset: Dataset; windowed: boolean; rowCount: number; columnWidth: number; columns: PreviewWindow; rows: PreviewWindow; marked: number;
@@ -50,7 +55,7 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
   return <tr {...windowed ? { 'aria-rowindex': r + 2, style: { height: PREVIEW_ROW_HEIGHT } } : { className: line }}>
     <td className={`px-2 text-right tabular-nums text-ui-muted ${windowed ? line : 'py-1'}`}>{i + 1}</td>
     {columns.before > 0 && gap}
-    {dataset.rows[i].slice(columns.start, columns.end).map((cell, offset) => {
+    {cellsOf(dataset.rows[i], columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
       return <td key={c} onMouseDown={event => {
         const container = viewport.current;
@@ -111,12 +116,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
-  const matches = useMemo(() => {
-    if (!q) return undefined;
-    const indices: number[] = [];
-    dataset.rows.forEach((row, index) => { if (row.some(cell => cell.text.toLowerCase().includes(q))) indices.push(index); });
-    return indices;
-  }, [dataset.rows, q]);
+  const matches = useMemo(() => q ? matchingRows(dataset.headers, dataset.rows, q) : undefined, [dataset.headers, dataset.rows, q]);
   const rowCount = matches?.length ?? dataset.rows.length;
   const columnCount = dataset.headers.length;
   const windowed = dataset.rows.length > 32 || columnCount > 16;
@@ -135,7 +135,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const copyCells = async () => {
     if (!box) return;
     const cellCount = (box.r1 - box.r0 + 1) * (box.c1 - box.c0 + 1);
-    const rows = Array.from({ length: box.r1 - box.r0 + 1 }, (_, offset) => dataset.rows[rowIndex(box.r0 + offset)].slice(box.c0, box.c1 + 1));
+    const rows = Array.from({ length: box.r1 - box.r0 + 1 }, (_, offset) => cellsOf(dataset.rows[rowIndex(box.r0 + offset)], box.c0, box.c1 + 1));
     const html = `<table>${rows.map(row => `<tr>${row.map(cell => `<td style="${style(cell)}">${esc(cell.text)}</td>`).join('')}</tr>`).join('')}</table>`;
     const text = rows.map(row => row.map(cell => cell.text).join('\t')).join('\n');
     try { await navigator.clipboard.write([new ClipboardItem({ 'text/html': new Blob([html], { type: 'text/html' }), 'text/plain': new Blob([text], { type: 'text/plain' }) })]); toast({ tone: 'success', title: `Copied ${cellCount === 1 ? '1 cell' : `${cellCount} cells`}` }); }

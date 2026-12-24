@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, it } from "vitest";
-import { inboxProjection, notificationPolicy, notificationTargetMatches } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
+import { foldRows, inboxProjection, notificationPolicy, notificationTargetMatches } from "../../../src/dashboard/state/inbox-wiring-adapter.js";
 import { alertSwitch } from "../../../src/dashboard/surfaces/notifications/notification-rail-model.js";
 import { NEUTRAL_PERSON_PREFERENCES } from "../../../src/models/config/person-preferences.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
@@ -152,7 +152,7 @@ it("maps command notices with policy tone, served detail and priority, and count
   const readDanger = row("run-failed", { notificationId: "00000000-0000-4000-8000-000000000115", readState: "read", state: "read" });
   const info = row("storage-degraded", { notificationId: "00000000-0000-4000-8000-000000000116", severity: "info", sourceEvent: { state: "unavailable" } });
   const warning = row("gate-opened", { notificationId: "00000000-0000-4000-8000-000000000117" });
-  const projection = inboxProjection([unknown, refused, bulk, positive, readDanger, info, warning], now);
+  const projection = inboxProjection(foldRows([unknown, refused, bulk, positive, readDanger, info, warning]), now);
   assert.equal(projection.state.state, "ready");
   if (projection.state.state !== "ready") throw new Error("inbox unavailable");
   const [unknownItem, refusedItem, bulkItem, positiveItem] = projection.state.items;
@@ -171,11 +171,11 @@ it("maps command notices with policy tone, served detail and priority, and count
   assert.equal(bulkItem.detail, "Some items in this batch were not done. Open it to see each one.");
   assert.equal(bulkItem.action, "Open");
   assert.equal(positiveItem.priority, false);
-  assert.equal(projection.needsYou, 3);
-  const fallback = inboxProjection([
+  assert.equal(projection.state.items.filter(item => item.priority && !item.read).length, 3);
+  const fallback = inboxProjection(foldRows([
     commandRow("command-refused", { sourceEvent: { state: "unavailable" }, severity: "error", summary: "Served summary." }),
     commandRow("command-unknown", { notificationId: "00000000-0000-4000-8000-000000000118", sourceEvent: { state: "unavailable" }, severity: "warning", summary: "Served summary." }),
-  ], now);
+  ]), now);
   if (fallback.state.state !== "ready") throw new Error("inbox unavailable");
   assert.equal(fallback.state.items[0].tone, "danger");
   assert.equal(fallback.state.items[1].tone, "warning");
@@ -352,7 +352,11 @@ it("sends no clear while the inbox is unavailable, reconnecting or reloading, an
 });
 
 it("a repeating-failure notice lists in the bell without raising a toast, and a failure raises one", () => {
-  const items = (kind: string) => { const { state } = inboxProjection([row(kind)], now); if (state.state !== "ready") throw new Error("inbox not ready"); return state.items; };
+  const items = (kind: string) => {
+    const { state } = inboxProjection(foldRows([row(kind)]), now);
+    if (state.state !== "ready") throw new Error("inbox not ready");
+    return state.items;
+  };
   assert.equal(alertSwitch(items("repeating-failure")[0], NEUTRAL_PERSON_PREFERENCES.notifications), false);
   assert.equal(alertSwitch(items("run-failed")[0], NEUTRAL_PERSON_PREFERENCES.notifications), true);
 });
