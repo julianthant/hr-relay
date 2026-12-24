@@ -292,7 +292,7 @@ describe("a terminal refusal keeps the dialog and invalidates the plan", () => {
     const dialog = await reachResult();
     assert.deepEqual(closed, []);
     assert.equal(planIsDrawn(), false);
-    await dialog.press("Back");
+    await dialog.press("1 Input");
     assert.equal(dialog.stage(), "Input");
     assert.equal(dialog.typedInput().value, TYPED);
     assert.equal(window.sessionStorage.length, 0);
