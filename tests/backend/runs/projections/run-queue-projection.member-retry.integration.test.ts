@@ -191,8 +191,8 @@ it("withholds member Retry after an UNKNOWN write", async () => {
   const target = f.current(executed.run.envelope.runId);
   const intents = f.database.authority.writeIntents.listByRun(target.envelope.runId);
   assert.equal(target.envelope.workflow, "emergency-contact-member");
-  assert.ok(intents.every(intent => intent.runId === target.envelope.runId));
   assert.deepEqual(intents.map(intent => intent.status), ["parked"]);
+  assert.ok(intents.every(intent => intent.status === "parked" && intent.runId === target.envelope.runId));
   const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
     stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
     ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });

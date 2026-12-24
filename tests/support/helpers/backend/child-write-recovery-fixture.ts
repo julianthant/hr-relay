@@ -17,6 +17,7 @@ import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_EID } from "../../fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor } from "../../fixtures/write-sequencer-descriptors.js";
 import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../fixtures/write-sequencer-fixtures.js";
+import type { BoundProfileStorageFixture } from "../admission-fixture.js";
 import { createCredentialStore } from "../synthetic-storage-admission.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import type { createRunExecutorTestWorld } from "./run-executor-world.js";
@@ -35,7 +36,7 @@ const fixtureRoots = {
 };
 
 export async function childWriteRecoveryFixture(
-  world: ReturnType<typeof createRunExecutorTestWorld>,
+  world: ReturnType<typeof createRunExecutorTestWorld<BoundProfileStorageFixture>>,
   mode: keyof typeof fixtureRoots = "single",
   dryRun = false,
 ) {

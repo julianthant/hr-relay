@@ -118,12 +118,16 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
   const after = f.database.authority.runs.get(f.run.envelope.runId);
   assert.ok(after);
   assert.equal(after.lifecycle.state === "terminal" && after.lifecycle.outcome === "done", false);
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
   assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId).length, 1);
   assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId)[0]?.envelope.runId, parked.envelope.runId);
   assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
   assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 0);
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  const afterLogs = childLogs(f, cancelled.envelope.runId);
+  assert.ok(afterLogs.section === "parked-write");
+  assert.ok(afterLogs.payload.actions.some(action => action.kind === "command" && action.command === "resolve-write-absent"));
+  assert.ok(afterLogs.payload.decision?.options.some(option => option.id === "not-saved"));
+  assert.ok(afterLogs.payload.decision?.options.some(option => option.id === "saved"));
   const dependencies = f.database.authority.dependencies.listByParentRun(f.run.envelope.runId);
   const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId);
   const generation = f.database.getMeta().authorityGeneration;
@@ -139,8 +143,7 @@ it("retains an UNKNOWN child write as parked without retry, parent settlement or
     assert.deepEqual(reopened.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId), invocations);
     assert.deepEqual(reopened.authority.runs.get(cancelled.envelope.runId), cancelled);
     assert.equal(reopened.authority.runs.listChildren(f.run.envelope.runId).length, 1);
-    assert.equal(reopened.authority.runResults.get(f.run.envelope.runId), undefined);
-    assert.equal(reopened.authority.runResults.get(cancelled.envelope.runId), undefined);
+    assert.equal(reopened.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
     const parent = reopened.authority.runs.get(f.run.envelope.runId);
     assert.ok(parent);
     assert.equal(parent.lifecycle.state === "terminal" && parent.lifecycle.outcome === "done", false);

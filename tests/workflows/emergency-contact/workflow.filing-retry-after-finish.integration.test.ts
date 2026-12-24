@@ -325,8 +325,9 @@ describe("Stop while a joined filing is held", () => {
     assert.equal(current.envelope.workflow, "onbase");
     const intents = f.database.authority.writeIntents.listByRun(current.envelope.runId);
     assert.equal(intents.length, 1);
-    assert.equal(intents[0]?.runId, current.envelope.runId);
-    assert.equal(intents[0]?.status, "parked");
+    const original = intents[0];
+    assert.ok(original?.status === "parked");
+    assert.equal(original.runId, current.envelope.runId);
     assert.deepEqual(f.database.authority.writeIntents.listByRun(member.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.deepEqual(f.database.authority.writeIntents.listByRun(root.envelope.runId).filter(intent => intent.status === "parked"), []);
     assert.equal(available(current), false);
@@ -336,8 +337,6 @@ describe("Stop while a joined filing is held", () => {
     assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
     assert.equal(f.filing.imports(), 1);
     assert.equal(ancestorEvidence([root, member]), before);
-    const original = intents[0];
-    assert.ok(original);
     assert.deepEqual(f.database.authority.writeIntents.get(original.writeIntentId), original);
     await f.raw.step(f.parentRun, signal()).catch(() => undefined);
     assert.equal(f.filing.imports(), 1);
