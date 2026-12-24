@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { act } from "react";
-import { afterEach, describe, it, onTestFinished } from "vitest";
+import { afterEach, describe, it, onTestFinished, vi } from "vitest";
 import { StartPlanRequestSchema as StartPlanSubmissionSchema, type StartPlanWire as StartPlanResponse, StartPlanWireSchema as StartPlanResponseSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { type CommandResult } from "../../../../src/rules/commands/commands.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
@@ -374,6 +374,7 @@ describe("a forced step is unchecked and LOCKED while the choice that forces it 
     const request = StartPlanSubmissionSchema.parse(submitted);
     assert.deepEqual(request.stepOmissions?.map(({ step }) => step), ["kronos-timecard", "ucpath-transaction"]);
 
+    await vi.waitFor(() => assert.equal(dialog.disabled("Kronos timecard"), false), { timeout: 10_000 });
     await dialog.press("Kronos timecard");
     assert.ok(dialog.text().includes("8 of 8 included"), "undoing the choice left the forced step out");
     assert.equal(dialog.disabled("UCPath transaction"), false);

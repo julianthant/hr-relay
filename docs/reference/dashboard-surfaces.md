@@ -383,7 +383,7 @@ unavailable rather than looking like a successful receipt.
 
 `RunLaunchHost` mounts the common launcher. Its picker uses the catalog's capability/availability
 and current workflow. Served launches use the canonical planner and typed client. Pending locks prevent duplicate
-activation, and refusal/recovery stays visible inside the launcher.
+activation, and a refusal stays visible inside the launcher.
 
 When a reference needs several fields, the References heading lists them once. The picker
 explains why a spreadsheet has no compatible worksheet. For a single required field, it names
@@ -682,11 +682,14 @@ origin show no screen claim. An unknown queued send reads back
 before a later send. Absent sends recover with the read revision and failed readbacks remain unknown.
 When the earlier message is present and the text, message attachments and spreadsheet identities
 match, the notice keeps the draft for a deliberate repeat, including after a run or approval mode
-change. Spreadsheets are saved to the library. Attached files upload when Send is pressed, never in
-the background. A file whose read fails with `NotFoundError` is left out, and the request carries
+change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
+same text sent later is a new message. A Send pressed before that read is still the earlier message and
+sends nothing. Spreadsheets are saved to the library. Attached files upload
+when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
 `attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. Any other read failure or a refusal stops the send with
-one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
+is left out with the same mark and stays until the message is sent. Any other read failure or a
+refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
 A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
@@ -701,8 +704,9 @@ unchanged sent draft, even when the chat is reopened before the send finishes. A
 the text or files is preserved, including text changed back to its original value. Other chats
 retain their own drafts.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
-returns. While a reply waits or a run from the chat is live, it is also read two seconds after the
-last read, even when the panel is closed. An idle chat has no timer, and a hidden window reads nothing.
+returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
+closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
+no timer, and a hidden window reads nothing.
 The chat list, run notices and attention count are read when the server reports a change to any chat,
 when the panel opens and when the window returns with the panel open or a change waiting. Each window
 keeps its own open chat. If that chat was deleted, the window opens the last selected chat. The list
@@ -1200,10 +1204,10 @@ answer keeps Full access only while it stays on. `authorization.ts` compares set
 between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. It permits transaction-free reads and supported
-dry runs when the turn and profile allow Full access. A single-run chip links to the run and can send the eligible cancel
-command. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
+dry runs when the turn and profile allow Full access. The chat links each started run
+and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
-lists rows missing from UCPath. The workbook stays read-only. One chip shows progress across the batch. Stop requests
+lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests
 cancellation for active checks, skips later checks and returns the results already available. The command effect hook
 checks the exact assistant attribution. The launcher combines open proposal and run-watch attention counts.
 
@@ -1251,7 +1255,7 @@ The result stays in memory until Relay restarts or the chat is cleared.
   Observation-only, recovery-only and unresolved Imports are uncertain. Invalid evidence fails the check. Earlier or
   deleted runs may be unavailable. A missing verified upload does not show that OnBase lacks the document. This read starts no run.
 - OnBase presence uses the shared `onbase-lookup` workflow. Relay starts it through `start_session` in Ask mode, which
-  admits only transaction-free reads, in the same waves of 20 with the same progress chip and Stop as the cross-check
+  admits only transaction-free reads, in the same waves of 20 with the same Stop as the cross-check
   (`src/backend/assistant/check-batch.ts`). If a person already has an active lookup, admission can
   refuse the group. That group and later groups remain unchecked. A found document does not show
   that Relay filed it.

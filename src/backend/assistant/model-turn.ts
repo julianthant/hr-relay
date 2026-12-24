@@ -200,16 +200,11 @@ type ParsedCall = NonNullable<ReturnType<typeof parseCall>>;
 
 function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) {
   const { crossCheck, ctx, reads, assertAuthority, context, proposal, sessionParts, unrecovered, selectChainWorkflow } = tools;
-  const { acceptance, signal, operatorStop, assertRetained, crossChecks, conversationId, options } = ctx;
+  const { acceptance, signal, operatorStop, assertRetained, options } = ctx;
   if (crossCheck !== undefined) {
     ctx.effectful = true;
     const report = crossCheck.execute(parameters, { accepted: acceptance.acceptedTurn, start: recordLookups(ctx, reads.sessions?.start), signal,
-      stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority,
-      progress: read => {
-        if (read === undefined) crossChecks.delete(conversationId);
-        else crossChecks.set(conversationId, read);
-        options.changed?.(conversationId);
-      } });
+      stopped: () => signal.reason === operatorStop, assertOwner: assertRetained, assertCurrent: assertAuthority });
     return { kind: "report" as const, report };
   }
   if (tool.name === ASSISTANT_CHAIN_TOOL) {

@@ -18,7 +18,7 @@ const display = {
     pdfInput: { draft: null, picks: {}, loading: false, error: null, retryable: false, restore: noop, pick: noop,
       reset: noop, choose: async () => {}, retry: noop, clear: noop, remove: noop },
     draft: freshLaunchDraft(undefined), typedValues: {}, typedInputRef: { current: null },
-    preview: { entries: [], submissions: [], problem: null }, busy: false, sending: false, recovery: null,
+    preview: { entries: [], submissions: [], problem: null }, busy: false, sending: false,
     spreadsheets: {
       library: { ...adapter.snapshot(), adapter, key: null, draft: undefined },
       selectedWorkflow: undefined, workbookReference: undefined, workbookCheck: undefined, requiredTypes: [],
@@ -37,10 +37,10 @@ const display = {
   },
   stepsView: { snapshot: null, rows: [], selectedStepKeys: [], manualRows: [], forcedByStep: new Map(),
     handOffByStep: new Map(), openRows: [], multiSubject: false, inputDriven: () => false, stepsFailure: null, copiedOmissions: {} },
-  isRerun: false, workflows: [], steps: [], customizeSteps: false, defaultStepKeys: [],
+  isRerun: false, steps: [], customizeSteps: false, defaultStepKeys: [],
   priority: "bulk", typedOcr: false, browserMode: "headless", supportsDryRun: true, dryRunDescription: "", dryRun: true,
   launchFields: [], checks: { state: "ready", rows: [] }, typedDeclaration: undefined,
-  sourceError: null, recoveryError: null, readback: false, error: null, sentOmittedSteps: [], planOmittedSteps: [],
+  sourceError: null, error: null, sentOmittedSteps: [], planOmittedSteps: [],
   blockedReason: null, stepsBlockedReason: null, optionsBlockedReason: null,
 } satisfies Parameters<typeof runDialogView>[3];
 

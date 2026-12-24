@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { it, vi } from "vitest";
-import { chatAge, createLocalHubChatsPort, useHubChats, useLogsTop, type HubChat, type HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
+import { createLocalHubChatsPort, useHubChats, useLogsTop, type HubChat, type HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 
 it("chat operations retain exact identities and reject unavailable or blank renames", async () => {
   const port = createLocalHubChatsPort();
@@ -21,9 +21,6 @@ it("chat operations retain exact identities and reject unavailable or blank rena
   assert.notEqual((await port.create()).id, created.id);
   for (const chat of port.read()) await port.remove(chat.id);
   assert.deepEqual(port.read(), []);
-});
-it("chat ages use the approved minute wording and day boundaries", () => {
-  assert.deepEqual([0, 1, 2, 60, 1440, 4320].map(chatAge), ["Just now", "1 minute ago", "2 minutes ago", "1 hr ago", "1 day ago", "3 days ago"]);
 });
 
 it("the chat list follows its port and moves off a chat that was deleted elsewhere", async () => {

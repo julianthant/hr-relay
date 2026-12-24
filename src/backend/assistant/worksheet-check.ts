@@ -1,7 +1,7 @@
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import type { AssistantFailureCode, AssistantWorksheetScope } from "../../models/dashboard/assistant.js";
 import type { RunRecord } from "../../models/run/record.js";
-import { runCheckBatch, type CheckRuns, type CheckProgress, type CheckTurn } from "./check-batch.js";
+import { runCheckBatch, type CheckRuns, type CheckTurn } from "./check-batch.js";
 import type { RelayFilingEvidence } from "./onbase-filing-evidence.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
 import { WorksheetCheckArguments } from "./plugins/sessions/index.js";
@@ -45,24 +45,16 @@ async function checkPresence(source: Presence, { subjects, ...read }: CheckSubje
   const { start, signal, stopped } = turn;
   if (start === undefined) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
   if (subjects.length === 0) return { ...read, source: "onbase-presence", rows: [], stopped: false, startRefusal: undefined, stopUnconfirmed: 0 };
-  let completed = 0;
-  const view = (): CheckProgress => ({ messageId: turn.accepted.messageId, completed, total: subjects.length, stopping: stopped(), label: "Worksheet check · Emergency Contact" });
-  turn.progress(view);
-  try {
-    const batch = await runCheckBatch({ rows: subjects, key: subject => subject.eid, runs: source.runs, signal, operatorStopped: stopped,
-      admittedKey: run => run.envelope.workflow === source.workflowId && !run.envelope.dryRun ? source.admittedEid(run) : undefined,
-      assertOwner: turn.assertOwner, progress: count => {
-        completed = count;
-        turn.progress(view);
-      },
-      start: eids => start(turn.accepted, { workflowId: source.workflowId, entries: eids.map(eid => source.entry(eid)) },
-        { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
-    const settled = new Map<string, WorksheetCheckRow>();
-    for (const { row, run, result } of batch.observations) settled.set(row.eid, { ...row, run, state: result.state === "unavailable" ? "failed" : result.state });
-    for (const { row, run } of batch.failed) settled.set(row.eid, { ...row, run, state: "failed" });
-    const rows = subjects.map((subject): WorksheetCheckRow => settled.get(subject.eid) ?? { ...subject, state: "unchecked" });
-    return { ...read, source: "onbase-presence", rows, stopped: batch.stopped, startRefusal: batch.startRefusal, stopUnconfirmed: batch.stopUnconfirmed };
-  } finally { turn.progress(undefined); }
+  const batch = await runCheckBatch({ rows: subjects, key: subject => subject.eid, runs: source.runs, signal, operatorStopped: stopped,
+    admittedKey: run => run.envelope.workflow === source.workflowId && !run.envelope.dryRun ? source.admittedEid(run) : undefined,
+    assertOwner: turn.assertOwner,
+    start: eids => start(turn.accepted, { workflowId: source.workflowId, entries: eids.map(eid => source.entry(eid)) },
+      { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
+  const settled = new Map<string, WorksheetCheckRow>();
+  for (const { row, run, result } of batch.observations) settled.set(row.eid, { ...row, run, state: result.state === "unavailable" ? "failed" : result.state });
+  for (const { row, run } of batch.failed) settled.set(row.eid, { ...row, run, state: "failed" });
+  const rows = subjects.map((subject): WorksheetCheckRow => settled.get(subject.eid) ?? { ...subject, state: "unchecked" });
+  return { ...read, source: "onbase-presence", rows, stopped: batch.stopped, startRefusal: batch.startRefusal, stopUnconfirmed: batch.stopUnconfirmed };
 }
 
 type Check = (read: CheckSubjects, turn: CheckTurn) => Promise<WorksheetCheckOutcome>;
