@@ -160,5 +160,23 @@
     "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
     "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "shows, edits and removes the Open assistant shortcut",
+    "line": "expect(byLabel(host, 'Edit Search shortcut 1')).toBeTruthy();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "shows, edits and removes the Open assistant shortcut",
+    "line": "expect(byLabel(host, 'Edit Start run shortcut 1')).toBeTruthy();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "disables sample keyboard changes and emits no saved notice",
+    "line": "expect(remove.disabled).toBe(true);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
   }
 ]
