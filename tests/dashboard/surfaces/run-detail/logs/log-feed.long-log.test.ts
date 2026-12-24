@@ -60,6 +60,7 @@ const CONTROLS = 'button:not([disabled]), input:not([disabled]), [tabindex="0"]'
 async function tab(delta: 1 | -1): Promise<string> {
   const controls = [...document.querySelectorAll<HTMLElement>(CONTROLS)];
   const next = controls[controls.findIndex(control => control === document.activeElement) + delta];
+  assert.ok(next, "Tab passed the last control");
   await act(async () => next.focus());
   if (next.closest("[data-log-block]")) {
     if (!inView(next)) await scrollTo(Math.max(0, region().scrollTop + next.getBoundingClientRect().top - VIEW / 2));
