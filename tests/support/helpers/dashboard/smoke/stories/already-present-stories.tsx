@@ -66,7 +66,7 @@ function queueStory(title: string, surface: QueueSurfaceWire, open = false): Sto
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{LABEL} queue</h1>
-      <QueuePanel surfaces={[surface]} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: LABEL }}
+      <QueuePanel surfaces={[surface]} panel={{ panelLabel: LABEL }}
         state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "emergency-contact" }}
         handlers={{ onSelect: () => undefined, onOpenMember: () => undefined, onToggleWell: () => undefined }}
         outcomes={outcomes} actionsOf={row => row.actions} workflowLabelOf={() => LABEL} />

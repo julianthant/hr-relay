@@ -194,8 +194,8 @@ One level per role; the shared step components in `surfaces/shared/steps/` and
   (`surfaces/shell/permanent-shell.css`, `surfaces/settings/hub-settings.css`). Below 1200px window
   width the rail starts collapsed and its toggle still expands it
   (`surfaces/shell/workflow-rail-model.ts`).
-- The queue column is `--ds-w-queue-column`: 360px, the smallest width where a running card's
-  footer fits one line, and 336px below 1100px window width. Logs takes the rest
+- The queue column is `--ds-w-queue-column`: 360px, where a name, its tag and
+  its time fit one line, and 336px below 1100px window width. Logs takes the rest
   (`surfaces/shell/permanent-shell.css`).
 - Product body pages cap content at `--ds-w-body-content` (828px) through `DsBodyScope`.
 - A full-page replacement wears `TakeoverFrame`; never wrap it in a `Panel` (`ds/ui.tsx`).
@@ -304,8 +304,9 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - `StatusPill`'s `label` override is for non-status records only; never rename the status words.
 - `DS_ATTENTION_STATUSES` is `waiting` and `failed`. A displayed status confers no command
   permission; served actions decide which controls show (`src/dashboard/AGENTS.md`).
-- The queue bands are Needs you, Active, Queued and Finished today; waiting, parked and failed runs
-  sit under Needs you (`surfaces/queue/queue-model.ts`).
+- The queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
+  An empty section has no heading. Waiting runs, reviews and unclear saves sit under Needs you, and a
+  group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`).
 
 ### Pointer and hover labels
 
@@ -464,18 +465,18 @@ The ContextMenu primitive remains available, but Queue rows do not mount row con
 
 Built in `surfaces/queue/queue.tsx` and `surfaces/queue/queue-model.ts`.
 
-Queue rows and the Logs header use the same plain DRY RUN badge before the status label, without an icon.
+The Logs header uses a plain DRY RUN badge before the status label, without an icon. A Queue row has at most one tag, Dry run or Test, beside the name.
 
-Queue rows draw no subtitle. A group's count chip carries its size ("12/12"). A batch with a
+A Queue row draws one muted line under the name: what happens now or how the run ended. A group's line carries its progress ("7 of 12 done · 1 failed"). A batch with a
 cancelled member uses "1 of 2 done" so the count distinguishes completed people from the full batch.
-Queue group headings (Needs you, Active, Finished today) are a label, a count pill and a hairline rule; under Finished today a separate dashed "Today:" box holds the outcome breakdown. A run card draws its title on the left and truncating, and the labels (test, dry run, warning count, status, member count) on the same line at the right; a long title gives way before the labels wrap. A run with one member keeps the member table like any group or batch. Each member has one status on one line at the right. A finished person shows the save status alone, and a dry run shows only Previewed. A filed page without Save proof on a person who was stopped, failed or interrupted says "Filed, then stopped", "Filed, then failed" or "Filed, then interrupted". A filing still at work replaces it ("Waiting for OnBase", "Filing to OnBase", "Retrying OnBase"), and a filing problem joins it in the warning or danger colour ("Saved, OnBase failed", "Saved, review OnBase", "Saved, check OnBase", "Saved, OnBase stopped"). The glyph, count and screen reader label follow that status, and the status opens the OnBase attempt in Logs. The selected card keeps the card fill and takes the loud border only. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
-The queue column is `--ds-w-queue-column` (360px, the smallest width where a running card's footer fits; 336px below 1100px window width, where the footer also drops the run id). A running card's footer has Pause beside Cancel; a batch footer has only the selected person's actions. Queue footers stay on one line. They show time, `#attempt`, trace text, and duration. Context about
+The Queue is one panel with the surface, border and corner of Logs, lined up with it. Its header is a title, the options and the plus directly on that surface, with no fill and no line. Sections and rows have no box. A section heading has the type of a sidebar group heading, with its count in the same type; Done adds "N with warnings". Done shows five runs and "Show N more" while other work is open, and never folds the selected run away. A row starts with a state mark, a shape with a text for screen readers, then the name, one tag and the start time at the right edge. The hovered and the selected run take the fill and corner of a sidebar row. Row buttons show on hover, on keyboard focus and on the selected run. The selected run also shows its result, who started it and the link to its parent run, on its muted line. Hover, focus and selection never change the height of a row, and a row that only a selection kept in view stays until the pointer leaves the list. A group is one row with a chevron, folded by default. While it runs, the people who failed or need the operator still show under the folded row. An open group shows five people and "Show N more", as single lines beside a thin guide line. People who differ from the finished group come first, with a mark and a word; the others carry their name alone. Everyone who waits for the operator and the selected person are always shown. A group of one person is one row with that person's name. It opens the group's run, and a link on its muted line opens the person's own run. It stands under Failed when that person failed. Its muted line keeps the count ("0 of 1 done") when the person failed or the save is unclear. A group stands where its people put it: under Needs you while one of them waits for the operator, then under Running, then Waiting to run, then Failed, and under Done only when none of that is left. A failed person moves a group that still works only when that person is its only one, and a cancelled group stays under Cancelled unless a person still runs or waits to run. The line counts failed, interrupted and cancelled people apart. A status filter also finds a group by the state of its people, such as a filing that waits. While the pointer is in the list, runs keep their section and place, and new runs join the end of their section. A run that changes state there is never folded away. The places are released when the pointer leaves, when the window loses focus, when the sort, filter, day or workflow changes, and when a list key moves the selection. Each person has one status that covers the Save and the OnBase filing, and order, count, mark and word all come from it. A filed page without Save proof on a person who was stopped, failed or interrupted says "Filed, then stopped", "Filed, then failed" or "Filed, then interrupted". A filing still at work replaces the save word ("Waiting for OnBase", "Filing to OnBase", "Retrying OnBase"), and a filing problem joins it in the warning or danger colour ("Saved, OnBase failed", "Saved, review OnBase", "Saved, check OnBase", "Saved, OnBase stopped"). "Unclear save" is only for a Save that Relay cannot prove. The status opens the OnBase attempt in Logs; for a plain finished person that link shows on hover, on keyboard focus and on the selected person. An unfinished OnBase filing counts as work of its person, also after the group ended. A paused run or batch stands under Waiting to run. The search palette's filters (All, Actions, Runs, Workflows, Spreadsheets) are one row at the bottom, after the results, under a top border. Every page title, Settings and Analytics alike, is the 20px `pageTitle` step with no per-page size. A day with no runs shows one title, "No runs on this day", and the Start run button.
+The queue column is `--ds-w-queue-column` (360px, the smallest width where a name, its tag and its time fit one line; 336px below 1100px window width). A running row has Pause beside Cancel. The duration stands at the right end of the muted line; the run ID is in Logs. Context about
 how a run was created belongs in its information disclosure. Clicking anywhere on a member line selects
 that member. Its name remains a keyboard-accessible button without a hover underline. A cut title or member name shows in full on keyboard focus. Logs group ordered action entries
 under steps; read/fill observations use aligned label/value rows with shared facts at the heading. Timeline segments are
 categorical and equal width. Duration text carries elapsed time separately from segment width.
 
-Pause and Resume live in the real row footer. A recorded pause reuses the outline Queued pill with a Paused label.
+Pause and Resume are row buttons. A paused run sits under Waiting to run with the pause mark, and its line says only "Paused" unless something holds Resume back.
 At compact action widths, Start a run uses its existing icon and accessible name so every toolbar control stays visible.
 
 ### Shell and rail
@@ -491,11 +492,9 @@ The Baton mark appears in the loader, the setup title and an empty chat. In the 
 
 ### Mac window
 
-The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). Three parts stand on one line, 34 px from the top of the window. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The Queue panel starts with its header: the title at 14 px, and its actions at the panel's right end as 16 px icons in 28 px buttons, 8 px apart. That header has no box or line, and the list starts directly under it. Logs takes the full height with the same 12 px gap on every side, so its own header is the third part. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
+The Mac app has no title bar (`surfaces/shell/mac-window.tsx` and `mac-window.css`). The Queue panel and Logs are the same panels as in a browser. With the sidebar open both start at the same line, 12 px from the top, and take the full height. The sidebar starts with a 56 px strip in its own colour: the window buttons, the sidebar toggle and, at its right end, Back and Forward. The centre of the window buttons is 34 px from the top, on one line with the Queue's title and the run's title. The main part has a quiet edge and a 10 px corner at its top left. In full screen the window buttons leave and the toggle moves to the edge.
 
-A collapsed sidebar is gone, with no narrow version: the Queue panel starts at the left with the 12 px margin. The row then holds the window buttons, the toggle, the workflow name, the bell with its dot, the filter and Start run. Back and Forward leave it, because the name would be cut. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after the 200 ms that labels wait. Nothing moves under it. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The slide takes `--ds-dur-move`, which is 0 with reduced motion.
-
-The workflow name opens a menu of the workflows in their sidebar groups, with a check on the current one and an amber dot on one with runs that wait for the operator. It is there with the sidebar open too.
+A collapsed sidebar is gone, with no narrow version. A row then stands above the Queue panel only, on the same 34 px line: the window buttons, the toggle directly after them and the bell above Start run. It holds nothing else. The Queue panel starts under it, 56 px from the top, and Logs keeps the full height. The pointer or keyboard focus at the left window edge shows the full sidebar floating over the Queue with the `--ds-elev-3` shadow, Back and Forward included, after a wait of 200 ms. Nothing moves under it, and it is the way to another workflow. It closes when the pointer or focus leaves and on Escape; the toggle keeps it open. Focus that would return to a control in the hidden sidebar goes to the toggle. The sidebar and the Queue panel slide together for `--ds-dur-move`, which is 0 with reduced motion.
 
 Settings has none of these controls. The window buttons stand alone above its section list, which keeps the sidebar's colour, and the main part starts at the top of the window with the same edge and corner. Each page keeps its own title and actions.
 
@@ -615,7 +614,7 @@ Review records opens in a dialog over the dashboard. The queue card, notificatio
 
 #### Status signals
 
-Each state keeps its own badge in the queue row and the run header, its own word in the step's time column, and its own timeline bar. Waiting uses one colour everywhere: the warning colour of the queue's Needs you band, the hatched timeline bar and the time column. Waiting, failed and parked runs sit under Needs you.
+Each state keeps its own badge in the queue row and the run header, its own word in the step's time column, and its own timeline bar. Waiting uses one colour everywhere: the warning colour of the queue's Needs you band, the hatched timeline bar and the time column. Waiting and parked runs sit under Needs you, failed runs under Failed.
 
 | State | Header and queue | Time column under the step time |
 | --- | --- | --- |
