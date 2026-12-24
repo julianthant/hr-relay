@@ -18,6 +18,13 @@ afterAll(() => profiles.close());
 const { setup, mount, cleanup, press, reachChecks, checkbox, button, fill, text } = createMountedRerunWorld(profiles.create);
 afterEach(async () => { vi.restoreAllMocks(); await cleanup(); });
 
+async function closeAndCheckFocus(rerun: boolean): Promise<void> {
+  await press("Close");
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  assert.equal(document.querySelector('[role="dialog"]') === null, true);
+  assert.equal(document.activeElement?.textContent, rerun ? "Rerun source" : "Run workflow");
+}
+
 for (const rerun of [false, true]) {
   const warned = 0;
   const start = rerun ? "Start live run" : "Start dry run", firstStart = rerun ? `${start} again` : start;
@@ -73,6 +80,7 @@ for (const rerun of [false, true]) {
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(h.queueRoots.length, rerun ? 1 : 0);
     assert.equal(h.finalCommands.length, 1);
+    await closeAndCheckFocus(rerun);
   });
   it(`${rerun ? "Rerun" : "Run"} keeps the dialog open with a safe reason if expiry re-preview fails`, async () => {
     const h = await setup(); let previews = 0;
@@ -87,6 +95,7 @@ for (const rerun of [false, true]) {
     assert.equal(text().includes("PRIVATE_REPREVIEW_MARKER"), false);
     assert.equal(h.finalCommands.length, 1); assert.equal(previews, 2 + warned);
     assert.equal(window.sessionStorage.length, 0);
+    await closeAndCheckFocus(rerun);
   });
   it(`${rerun ? "Rerun" : "Run"} coalesces Start while expiry re-preview is pending`, async () => {
     const h = await setup(); const gate = Promise.withResolvers<void>(); let previews = 0;
