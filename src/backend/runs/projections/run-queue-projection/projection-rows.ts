@@ -306,6 +306,10 @@ function endedWithUnresolvedWrite({ run, deps }: Pick<QueueRowInput, "run" | "de
     && deps.authority.writeUnresolved?.(run.envelope.runId) === true;
 }
 
+function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+  return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
+}
+
 function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -319,7 +323,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
-    writeInFlight: run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true,
+    writeInFlight: hasWriteInFlight({ run, deps }),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,

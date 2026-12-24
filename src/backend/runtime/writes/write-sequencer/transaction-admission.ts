@@ -259,6 +259,7 @@ async function decideExistingWrite(deps: AdmissionDeps, ports: AdmissionPorts, i
     const { absence, probeCompletedAt } = recovery;
     if (deps.lifecycle.stopBeforeWrite({ runId: envelope.runId, claim: context.claim,
       beforeStop: () => { settleProvedAbsence(deps, context, absence); } })) throw new RunCancellationRequestedError("cancelled");
+    requireEarlierSavesSettled(deps.authority.authority, context);
     return { state: "ready" as const, durable, resolvedProbeAt: probeCompletedAt, absence, generation: durable.generation + 1, expectedVersion: durable.version + 1 };
   }
   const decision = refuseBlockingIntent(input, identity, decideDurableIntent(durable, { runId: envelope.runId, runAttempt: envelope.attempt }));

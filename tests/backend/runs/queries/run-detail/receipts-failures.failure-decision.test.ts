@@ -30,9 +30,9 @@ const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, system:
 describe("failureDecision", () => {
   it.each([
     ["committed", "waiting", "Answer the save in that run. Another change was already saved."],
-    ["committed", "ended", "Check and finish it in UCPath. Another change was already saved."],
+    ["committed", "ended", "Check and finish it in UCPath. Relay cannot save this record again. Another change was already saved."],
     ["verified", "waiting", "Answer the save in that run. Another change was already saved."],
-    ["verified", "ended", "Check and finish it in UCPath. Another change was already saved."],
+    ["verified", "ended", "Check and finish it in UCPath. Relay cannot save this record again. Another change was already saved."],
   ] as const)("keeps the earlier run apart from the run's own %s save when the earlier run is %s", (writeState, state, next) => {
     const decision = failureDecision(FailureDetailWireSchema.parse({ ...base, ...capable, writeState }), EARLIER[state]);
     assert.equal(decision.type, "failed-after-write");

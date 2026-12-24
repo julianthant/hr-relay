@@ -720,7 +720,7 @@ confirmation publication. A correction that changes a completed task or transact
 refuses reuse. A settlement the run made itself is not compared unless the transaction reaches a
 child run, directly or through a conditional dependency: the run's input is fixed, so a later read is
 an observation, and the sequencer's key and proof checks decide the replay. The [write check](write-safety.md) blocks external changes while a save on the same workflow and item
-or in the Rerun source chain remains unresolved. Saved results never authorize another submit.
+or linked through the Rerun source chain remains unresolved. Saved results never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
 before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.

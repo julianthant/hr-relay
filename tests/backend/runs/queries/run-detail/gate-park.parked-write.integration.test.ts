@@ -111,7 +111,8 @@ function parkedFixture({ readBack = false, held = false, updated = false, stale,
     canonical: { descriptors: { resolve: () => held || updated ? descriptorOver(held, updated) : descriptor }, database: { authority: {
       runs: { listByWorker: (id: string) => read("runs", live.rows.filter(row => runClaim(row)?.workerId === id)),
         get: () => read("runs", stale === "run" ? { ...run, version: run.version + 1 } : run) },
-      writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent) },
+      writeIntents: { get: () => read("write_intents", stale === "intent" ? { ...intent, version: intent.version + 1 } : intent),
+        listUnresolved: () => read("write_intents", [intent]) },
       writeAttempts: { get: () => read("write_attempts", live.attempt) }, workerSlots: { list: () => read("worker_slots", [live.slot]) },
       commandAudits: { parkedWriteChecks: () => read("command_audits", checks).map(result => ({
         request: { type: "check-parked-write", requestedBy: result.requestedBy, source: "run-detail",

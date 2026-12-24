@@ -61,8 +61,9 @@ export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORD
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;
 
-export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save"): string {
+export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save" | "earlier-save"): string {
   const system = savedRecordSystem(taskId);
+  if (unproved === "earlier-save") return `An earlier run may already have saved this record, so nothing was saved again in ${system}. Open the earlier run.`;
   if (unproved === "earlier-read") return `Relay could not check the earlier results of this run, so nothing was saved again in ${system}. Try again.`;
   if (unproved === "new-save") return `Relay found no saved record in ${system}, but it could not start the new save. Nothing was saved again. Try again.`;
   return `Relay cannot confirm the earlier results of this run, so nothing was saved again. ${finishByHand(system)}`;

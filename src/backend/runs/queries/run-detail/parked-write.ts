@@ -21,6 +21,7 @@ import { parkedWriteRecordId } from "../../decisions/decision-catalog.js";
 import { hasStoppedCascadeAncestor } from "../../lifecycle/run-claim-admission.js";
 
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
+import { otherUnresolvedSave } from "./failure-retry.js";
 import { parkedWriteDecision } from "./parked-write-decision.js";
 
 function parkedSource(deps: RunDetailQueryDeps, authority: RunRecord) {
@@ -125,7 +126,8 @@ export function readParkedWrite(deps: RunDetailQueryDeps, authority: RunRecord) 
   const cannotSettle = authority.envelope.buildId !== currentBuildId() || descriptor?.version !== authority.envelope.descriptorVersion
     || descriptor?.contractFingerprint !== authority.envelope.contractFingerprint || savedStaysParked(authority, intent, transactions);
   const batchStopped = source.repositories !== undefined && hasStoppedCascadeAncestor(source.repositories, authority);
-  return { ...source, ...event, batchStopped, descriptor, workflowAvailable, acceptsTransactionId, absence, absenceStaysParked, savedStaysParked: cannotSettle };
+  const earlierSave = source.repositories === undefined ? undefined : otherUnresolvedSave(deps.canonical, authority);
+  return { ...source, ...event, batchStopped, earlierSave, descriptor, workflowAvailable, acceptsTransactionId, absence, absenceStaysParked, savedStaysParked: cannotSettle };
 }
 
 export type ParkedWrite = ReturnType<typeof readParkedWrite>;
@@ -199,7 +201,7 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, batchStopped: context.batchStopped,
+    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack, batchStopped: context.batchStopped, earlierSave: context.earlierSave,
       ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
   });
 }

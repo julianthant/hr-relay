@@ -9,6 +9,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Required completion proof, read probe, and recovery policy | `src/models/task/write-safety.ts`, `src/models/task/task-contract.ts` |
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
+| Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
@@ -449,14 +450,33 @@ resolution evidence for a write. The parked-write commands retain that authority
 
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
 Rerun leaves the original intent and attempt intact. The new run can read. Before the first
-external write, including a delete or a pending termination sweep, Relay checks other runs of the
-same workflow and item and follows the entire Rerun source chain, including batch members.
-A changed item, a corrected date or consent to repeat a completed step cannot bypass this check.
+external write, including a delete or a pending termination sweep, `checkEarlierSaves` in
+`src/backend/storage/sqlite/earlier-save.ts` reads every attempting and parked save once. Relay
+stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
 
-If any of those saves is still attempting or parked, Relay stops with `EARLIER_SAVE_UNRESOLVED`.
-The same check applies to ordinary Start for the same workflow and item and to transaction previews.
-Relay checks again when it takes the write fence. Once every outstanding save has settled, the
-usual submission rules still apply, including the permanent key check.
+- another run of the same workflow and item
+- a run in the new run's Rerun source chain, including batch parents and their sources
+- another run of an item found in that chain
+- another Rerun of a source in that chain, even with a different item
+- a batch member whose batch, or a source of it, is in that chain
+
+Runs under the same batch parent stop each other only for the same item. A changed item, a
+corrected date or consent to repeat a completed step cannot bypass the check.
+
+The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
+the write fence, so the later of two saves that start together stops. It also runs after a Not saved
+answer. The run then stays parked, and its card links the run with the other save. Once every
+outstanding save has settled, the usual submission rules still apply, including the permanent key check.
+
+If a source in the new run's chain was deleted, Relay stops with `EARLIER_RUN_DELETED` and the operator
+starts a new run. If a source is missing without a deletion record, Relay stops with `RUN_CONTINUATION_REFUSED`.
+
+The check compares runs and items, not people or documents:
+
+- An ordinary Start with another item for the same person is not stopped, for example a hire or
+  termination with another effective date.
+- If a deleted run was the only link between an unresolved save and the new run's chain, the save is
+  not found.
 
 An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
 settles that exact generation. Starting a run grants no permission to repeat the save.

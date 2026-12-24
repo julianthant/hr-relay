@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
+import { checkEarlierSaves, type EarlierSaveRepositories } from "../../../../src/backend/storage/sqlite/earlier-save.js";
+import { otherUnresolvedSave } from "../../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { repeatEvidenceDigest } from "../../../../src/models/run/rerun.js";
@@ -11,13 +14,13 @@ import { OnboardingReadHirePlan } from "../../../../src/models/workflows/onboard
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../src/workflow-kit/errors.js";
 import { UUID_5 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
-import { absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { absentProbeEvidence, WriteFixtureCommit, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { WRITE_FIXTURE_MOVED_EID, writeFixtureDescriptorWithMovedKeySameContract, writeFixtureQueuedRun } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import { createWriteSequencerTestWorld } from "../../../support/helpers/backend/write-sequencer-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { releaseSeededWriteOwners } from "../../../support/helpers/timeline-write-fixture.js";
-import { fenceWriteFixture, writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
-import { overlay } from "./write-sequencer.stale-authority.js";
+import { fenceWriteFixture, seedCorruptWriteFenceFixture, writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
 
 const { harness, claimRunning, contextFor, attemptingIntentFixture, cleanup, intentByKey } = createWriteSequencerTestWorld();
 afterEach(cleanup);
@@ -75,6 +78,75 @@ function refused(id: string) {
     assert.equal(error.earlierWriteIntentId, id);
     return true;
   };
+}
+
+type Stored = Pick<World, "database">;
+
+function queuedRun(itemId: string = randomUUID(), attempt = 1) {
+  const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId }));
+  return RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt } });
+}
+
+function memberOf(parent: RunRecord, run: RunRecord) {
+  return RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, shape: "operation-member",
+    parent: { runId: parent.envelope.runId, tracePrefix: parent.envelope.traceId, edgeId: "members" } } });
+}
+
+function storedBatch(h: Stored, run: RunRecord) {
+  const batch = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope, workflow: "batch-fixture", shape: "operation" } });
+  assert.equal(h.database.authority.runs.enqueue(batch).state, "inserted");
+  return batch;
+}
+
+function endedRun(h: World, queued: RunRecord) {
+  const { run, claim } = claimRunning(h.database, h.clock, queued);
+  const ended = h.database.authority.runs.transition({ runId: run.envelope.runId, expectedVersion: run.version,
+    claim, now: WRITE_FIXTURE_NOW, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: WRITE_FIXTURE_NOW } });
+  assert.ok(ended.state === "applied");
+  return ended.run;
+}
+
+function fenceSave(h: Stored, { envelope }: RunRecord, key: string) {
+  const { intent, attempt } = attemptingIntentFixture(envelope.runId);
+  const owner = { runId: envelope.runId, runAttempt: envelope.attempt };
+  assert.equal(fenceWriteFixture(h.database, { attempt: { ...attempt, ...owner }, intent: { ...intent, ...owner, itemId: envelope.itemId,
+    idempotencyKey: key, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }).state, "fenced");
+  return intent.writeIntentId;
+}
+
+function storeMemberSave(h: Stored, member: RunRecord | undefined, key: string) {
+  assert.ok(member);
+  const { runId, itemId } = member.envelope;
+  const { intent, attempt } = attemptingIntentFixture(runId);
+  seedCorruptWriteFenceFixture(h.database, { attempt, intent: { ...intent, itemId, idempotencyKey: key,
+    idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", key) } }, DatabaseSync);
+  return intent.writeIntentId;
+}
+
+function parkSave(h: Stored, run: RunRecord, key: string) {
+  const id = fenceSave(h, run, key);
+  releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
+  assert.equal(h.database.authority.writeIntents.get(id)?.status, "parked");
+  return id;
+}
+
+function countedReads({ database: { authority } }: Stored) {
+  const reads = { runs: 0, deletedRuns: 0, unresolved: 0 };
+  const repositories: EarlierSaveRepositories = {
+    runs: { get: runId => {
+      reads.runs += 1;
+      return authority.runs.get(runId);
+    } },
+    deletedRuns: { get: runId => {
+      reads.deletedRuns += 1;
+      return authority.deletedRuns.get(runId);
+    } },
+    writeIntents: { listUnresolved: () => {
+      reads.unresolved += 1;
+      return authority.writeIntents.listUnresolved();
+    } },
+  };
+  return { reads, repositories };
 }
 
 it.each([
@@ -167,33 +239,142 @@ it("allows a different save only after the operator answers the earlier attempt"
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });
 
-it("stops a new batch member when a different member of the source batch has an unclear save", async () => {
-  const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId: randomUUID(), itemId: randomUUID() }));
-  const batch = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, workflow: "batch-fixture", shape: "operation" } });
-  const member = (parent: RunRecord, run: RunRecord) => ({ ...run, envelope: { ...run.envelope, shape: "operation-member",
-    parent: { runId: parent.envelope.runId, tracePrefix: parent.envelope.traceId, edgeId: "members" } } });
-  const h = await harness({ authority: database => {
-    const { runs } = database.authority;
-    const listChildren = (id: string) => {
-      if (id !== batch.envelope.runId) return runs.listChildren(id);
-      const previous = runs.get(UUID_5);
-      assert.ok(previous);
-      return [RunRecordSchema.parse(member(batch, previous))];
-    };
-    const authority = overlay(database.authority, { runs: overlay(runs, { listChildren }) });
-    return overlay(database, { authority, withAuthorityTransaction: database.withAuthorityTransaction.bind(database) });
-  } });
-  assert.equal(h.database.authority.runs.enqueue(batch).state, "inserted");
-  const id = fence(h, "original-member-save");
-  releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
-  const planned = rerun(batch);
-  const next = RunRecordSchema.parse({ ...planned, envelope: { ...planned.envelope, workflow: batch.envelope.workflow, shape: "operation" } });
-  assert.equal(h.database.authority.runs.enqueue(next).state, "inserted");
-  const { run, claim } = claimRunning(h.database, h.clock);
-  const context = contextFor(RunRecordSchema.parse(member(next, run)), claim);
+it("stops a new batch member after reading a source batch of 100 stored members only three times", async () => {
+  const h = await harness();
+  const sourceBatch = storedBatch(h, queuedRun());
+  const members = Array.from({ length: 100 }, () => memberOf(sourceBatch, queuedRun()));
+  for (const member of members) assert.equal(h.database.authority.runs.enqueue(member).state, "inserted");
+  assert.equal(h.database.authority.runs.listChildren(sourceBatch.envelope.runId).length, 100);
+  const nextBatch = storedBatch(h, rerun(sourceBatch));
+  const own = memberOf(nextBatch, queuedRun());
+  assert.equal(checkEarlierSaves(h.database.authority, own).state, "clear");
+  const id = storeMemberSave(h, members.at(-1), "original-member-save");
+  const { reads, repositories } = countedReads(h);
+  const check = checkEarlierSaves(repositories, own);
+  assert.ok(check.state === "unresolved");
+  assert.equal(check.save.writeIntentId, id);
+  assert.deepEqual(reads, { runs: 3, deletedRuns: 0, unresolved: 1 });
+});
+
+it("stops the new batch member before staging", async () => {
+  const h = await harness();
+  const { run, claim } = claimRunning(h.database, h.clock, queuedRun());
+  const sourceBatch = storedBatch(h, queuedRun());
+  const first = memberOf(sourceBatch, queuedRun());
+  assert.equal(h.database.authority.runs.enqueue(first).state, "inserted");
+  const id = storeMemberSave(h, first, "original-member-save");
+  const nextBatch = storedBatch(h, rerun(sourceBatch));
   h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-  await assert.rejects(h.execute(context), refused(id));
+  await assert.rejects(h.execute(contextFor(memberOf(nextBatch, run), claim)), refused(id));
   assert.deepEqual(h.world.events, []);
+});
+
+it("does not let members of one batch stop each other unless they share an item", async () => {
+  const h = await harness();
+  const batch = storedBatch(h, queuedRun());
+  const first = memberOf(batch, queuedRun());
+  assert.equal(h.database.authority.runs.enqueue(first).state, "inserted");
+  storeMemberSave(h, first, "sibling-member-save");
+  assert.equal(checkEarlierSaves(h.database.authority, memberOf(batch, queuedRun())).state, "clear");
+  assert.equal(checkEarlierSaves(h.database.authority, memberOf(batch, queuedRun(first.envelope.itemId, 2))).state, "unresolved");
+});
+
+it("ignores an unclear save of an unrelated run", async () => {
+  const h = await harness();
+  const other = claimRunning(h.database, h.clock, queuedRun());
+  parkSave(h, other.run, "unrelated-save");
+  const { run, claim } = claimRunning(h.database, h.clock, queuedRun());
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await h.execute(contextFor(run, claim));
+  assert.equal(intentByKey(h.database)?.status, "committed");
+});
+
+it("stops a changed-item Rerun of an ordinary run whose item has an unclear save", async () => {
+  const h = await harness();
+  const first = claimRunning(h.database, h.clock, queuedRun());
+  const id = parkSave(h, first.run, "first-date");
+  const ordinary = endedRun(h, queuedRun(first.run.envelope.itemId, 2));
+  const { run, claim } = claimRunning(h.database, h.clock, rerun(ordinary));
+  assert.notEqual(run.envelope.itemId, first.run.envelope.itemId);
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
+it("stops a second Rerun of one source while its first Rerun has an unclear save", async () => {
+  const h = await harness();
+  const source = endedRun(h, queuedRun());
+  const sibling = claimRunning(h.database, h.clock, rerun(source));
+  const id = parkSave(h, sibling.run, "sibling-date");
+  const { run, claim } = claimRunning(h.database, h.clock, rerun(source));
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
+it("stops the later of two Reruns that save at the same moment", async () => {
+  const fences: (() => void)[] = [];
+  const h = await harness({ onCapture: async boundary => {
+    if (boundary === "before-submit") fences.splice(0).forEach(run => { run(); });
+  } });
+  const source = endedRun(h, queuedRun());
+  h.admitWorker(2);
+  const second = h.database.authority.workerSlots.list(source.envelope.workflow).find(slot => slot.poolIndex === 2);
+  assert.ok(second);
+  const sibling = claimRunning(h.database, h.clock, rerun(source), second.workerId);
+  const { run, claim } = claimRunning(h.database, h.clock, rerun(source));
+  let id = "";
+  fences.push(() => { id = fenceSave(h, sibling.run, "sibling-date"); });
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => refused(id)(error));
+  assert.ok(h.world.events.includes("prepare"));
+  assert.ok(!h.world.events.some(event => event.startsWith("commit-click:")));
+});
+
+it("names a deleted run in the Rerun chain and asks for a new Start", async () => {
+  const h = await harness();
+  const first = endedRun(h, queuedRun());
+  const second = endedRun(h, rerun(first));
+  testRunService(h.database, h.clock).delete({ runId: first.envelope.runId, commandId: randomUUID(), expectedVersion: first.version });
+  assert.equal(h.database.authority.runs.get(first.envelope.runId), undefined);
+  const { run, claim } = claimRunning(h.database, h.clock, rerun(second));
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await assert.rejects(h.execute(contextFor(run, claim)), (error: unknown) => {
+    assert.ok(error instanceof TaskError, String(error));
+    assert.equal(error.code, "EARLIER_RUN_DELETED");
+    assert.match(error.message, /The earlier run was deleted\. Start a new run\./u);
+    return true;
+  });
+  assert.deepEqual(h.world.events, []);
+});
+
+it("answers Not saved without filling the form while another run of the item has an unclear save", async () => {
+  const h = await workers.roundTrip();
+  assert.equal((await h.park()).outcomes[0]?.state, "parked-write");
+  const own = workers.parkedIntent(h.database);
+  const runId = randomUUID();
+  h.enqueue(runId, 2);
+  const other = h.database.authority.runs.get(runId);
+  assert.ok(other);
+  const otherId = parkSave(h, other, "other-save");
+  const waiting = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(waiting);
+  assert.equal(h.kernel.execute(workers.resolutionCommand("resolve-write-absent", { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: waiting.version,
+    writeIntentId: own.writeIntentId, intentGeneration: own.generation }, {})).state, "applied");
+  delete h.world.commitThrows;
+  h.world.events.length = 0;
+  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  assert.ok(!h.world.events.includes("prepare"));
+  const held = workers.parkedIntent(h.database);
+  assert.ok(held.status === "parked" && held.recheck === undefined);
+  assert.equal(held.generation, own.generation);
+  assert.equal(held.message, "An earlier run may already have saved this record, so nothing was saved again in the target system. Open the earlier run.");
+  assert.equal(h.database.authority.writeIntents.get(otherId)?.status, "parked");
+  const current = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(current);
+  const shown = otherUnresolvedSave({ database: h.database, reader: testRunService(h.database, h.clock) }, current);
+  assert.equal(shown?.run?.runId, runId);
 });
 
 it("fails closed before staging if the source run is missing", async () => {
