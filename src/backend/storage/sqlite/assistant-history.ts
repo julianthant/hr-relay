@@ -148,8 +148,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   const { database } = ports, profileId = z.uuid().parse(ports.profileId());
   const liveAttempts = new Map<string, AssistantM1Attempt>();
   const files = createAssistantAttachmentStore(database, () => profileId, refuse);
-  const fileNames = (messageId: string) => database.prepare("SELECT id,json_extract(payload_json,'$.name') AS name FROM assistant_attachments WHERE message_id=? ORDER BY ordinal")
-    .all(messageId).map(row => z.object({ id: z.uuid(), name: z.string() }).parse(row));
+  const fileNames = (conversationId: string) => Map.groupBy(database.prepare(`SELECT m.id AS messageId,a.id,json_extract(a.payload_json,'$.name') AS name
+    FROM assistant_messages m JOIN assistant_attachments a ON a.message_id=m.id WHERE m.conversation_id=? ORDER BY m.ordinal,a.ordinal`)
+    .all(conversationId).map(row => z.strictObject({ messageId: z.uuid(), id: z.uuid(), name: z.string() }).parse(row)), file => file.messageId);
   const conversationRow = (id: string) => {
     const row = database.prepare("SELECT * FROM assistant_conversations WHERE id=?").get(id);
     if (row === undefined) return undefined;
@@ -166,15 +167,17 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     if (record.revision !== expected) refuse("ASSISTANT_CONVERSATION_STALE");
     return record;
   };
-  const validateMembership = (row: AssistantM1MessageRecord, chat: AssistantConversationRecord) => {
+  const messageRow = (id: string) => {
+    const row = database.prepare("SELECT * FROM assistant_messages WHERE id=?").get(id);
+    return row === undefined ? undefined : assistantM1MessageFromRow(row);
+  };
+  const validateMembership = (row: AssistantM1MessageRecord, chat: AssistantConversationRecord, acceptedMessage: typeof messageRow = messageRow) => {
     const recording = row.payload.recording;
     if (recording.kind === "accepted-turn" && (recording.acceptedTurn.profileId !== chat.profileId
       || recording.acceptedTurn.acceptedRevision > chat.revision)) refuse("ASSISTANT_CONVERSATION_STALE");
     if (recording.kind === "reply") {
-      const raw = database.prepare("SELECT * FROM assistant_messages WHERE id=?").get(recording.acceptedMessageId);
-      if (raw === undefined) refuse("ASSISTANT_CONVERSATION_STALE");
-      const accepted = assistantM1MessageFromRow(raw), link = accepted.payload.recording;
-      if (link.kind !== "accepted-turn" || accepted.conversationId !== chat.id || accepted.ordinal >= row.ordinal
+      const accepted = acceptedMessage(recording.acceptedMessageId), link = accepted?.payload.recording;
+      if (accepted === undefined || link?.kind !== "accepted-turn" || accepted.conversationId !== chat.id || accepted.ordinal >= row.ordinal
         || link.acceptedTurn.profileId !== chat.profileId || link.acceptedTurn.acceptedRevision > chat.revision
         || accepted.delivery === "sending") refuse("ASSISTANT_CONVERSATION_STALE");
     }
@@ -193,12 +196,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
   };
   const messages = (conversationId: string) => {
     const chat = conversationRow(conversationId) ?? refuse("ASSISTANT_CONVERSATION_STALE");
-    return database.prepare("SELECT * FROM assistant_messages WHERE conversation_id=? ORDER BY ordinal")
-      .all(conversationId).map(raw => validateMembership(assistantM1MessageFromRow(raw), chat));
-  };
-  const messageRow = (id: string) => {
-    const row = database.prepare("SELECT * FROM assistant_messages WHERE id=?").get(id);
-    return row === undefined ? undefined : assistantM1MessageFromRow(row);
+    const rows = database.prepare("SELECT * FROM assistant_messages WHERE conversation_id=? ORDER BY ordinal").all(conversationId).map(assistantM1MessageFromRow);
+    const byId = new Map(rows.map(row => [row.id, row]));
+    return rows.map(row => validateMembership(row, chat, id => byId.get(id)));
   };
   const filesStart = (conversationId: string) => z.strictObject({ start: z.number().int() }).parse(database.prepare(`SELECT COALESCE(MAX(ordinal),0) AS start
     FROM assistant_messages WHERE conversation_id=? AND json_extract(payload_json,'$.recording.acceptedTurn.attachmentsLeftOut')=1`).get(conversationId)).start;
@@ -207,18 +207,16 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     if (recording.kind !== "accepted-turn" || prior.kind !== "turn" || prior.role !== "operator" || prior.delivery === "settled") return refuse("ASSISTANT_CONVERSATION_STALE");
     if (prior.conversationId !== input.conversationId || recording.acceptedTurn.profileId !== profileId || recording.acceptedTurn.epoch !== ports.epoch()
       || canonicalJsonStringify(prior.payload.parts) !== canonicalJsonStringify([{ kind: "text", runs: [{ kind: "plain", text: input.text }] }])
-      || recording.acceptedTurn.attachmentsLeftOut !== input.attachmentsLeftOut
-      || prior.subjectRef !== input.subjectRef || canonicalJsonStringify(fileNames(prior.id).map(file => file.id)) !== canonicalJsonStringify(input.attachments)) refuse("ASSISTANT_CONVERSATION_STALE");
+      || recording.acceptedTurn.attachmentsLeftOut !== input.attachmentsLeftOut || prior.subjectRef !== input.subjectRef
+      || canonicalJsonStringify((fileNames(prior.conversationId).get(prior.id) ?? []).map(file => file.id)) !== canonicalJsonStringify(input.attachments)) refuse("ASSISTANT_CONVERSATION_STALE");
     validateMembership(prior, record);
     return { state: "repeat", ordinal: prior.ordinal, revision: record.revision, delivery: prior.delivery,
       conversationCreatedAt: record.createdAt, acceptedTurn: recording.acceptedTurn, usage: recording.usage };
   };
   const nextOrdinal = (conversationId: string) => z.object({ next: z.number().int() }).parse(
     database.prepare("SELECT COALESCE(MAX(ordinal),0)+1 AS next FROM assistant_messages WHERE conversation_id=?").get(conversationId)).next;
-  const bump = (id: string) => {
-    database.prepare("UPDATE assistant_conversations SET revision=revision+1 WHERE id=?").run(id);
-    return z.object({ revision: z.number().int().positive() }).parse(database.prepare("SELECT revision FROM assistant_conversations WHERE id=?").get(id)).revision;
-  };
+  const bump = (id: string) => z.object({ revision: z.number().int().positive() })
+    .parse(database.prepare("UPDATE assistant_conversations SET revision=revision+1 WHERE id=? RETURNING revision").get(id)).revision;
   const insertMessage = (message: AssistantM1MessageRecord) => {
     AssistantM1MessageRecordSchema.parse(message);
     validateMembership(message, conversationRow(message.conversationId) ?? refuse("ASSISTANT_CONVERSATION_STALE"));
@@ -241,14 +239,17 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     if (ordinal + count - 1 + (hasSending(conversationId) ? 1 : 0) + 2 * waiting > ASSISTANT_MESSAGES_MAX) refuse("ASSISTANT_CHAT_FULL");
     return ordinal;
   };
-  const textUnits = (sql: string, now: string) => database.prepare(sql).all(profileId, now)
-    .reduce<number>((sum, row) => sum + Object.values(row).reduce<number>((units, value) => units + String(value).length, 0), 0);
+  const textUnits = (sql: string, now: string) => {
+    let units = 0;
+    for (const row of database.prepare(sql).iterate(profileId, now)) for (const value of Object.values(row)) units += String(value).length;
+    return units;
+  };
   const withinBudget = <T>(now: string, write: Readonly<{ result: T; changes: number }>) => {
-    const units = textUnits("SELECT json_extract(payload_json,'$.title') AS title,draft,composer FROM assistant_conversations WHERE profile_id=? AND expires_at>?", now)
+    let units = textUnits("SELECT json_extract(payload_json,'$.title') AS title,draft,composer FROM assistant_conversations WHERE profile_id=? AND expires_at>?", now)
       + textUnits(`SELECT json_extract(item.value,'$.request.message') AS message FROM assistant_conversations c,
-        json_each(c.payload_json,'$.turnQueue.items') item WHERE c.profile_id=? AND c.expires_at>?`, now)
-      + database.prepare("SELECT m.* FROM assistant_messages m JOIN assistant_conversations c ON c.id=m.conversation_id WHERE c.profile_id=? AND c.expires_at>?")
-        .all(profileId, now).reduce<number>((sum, raw) => sum + assistantReplyDisplayUnits(assistantM1MessageFromRow(raw).payload.parts), 0);
+        json_each(c.payload_json,'$.turnQueue.items') item WHERE c.profile_id=? AND c.expires_at>?`, now);
+    const stored = database.prepare("SELECT m.* FROM assistant_messages m JOIN assistant_conversations c ON c.id=m.conversation_id WHERE c.profile_id=? AND c.expires_at>?");
+    for (const raw of stored.iterate(profileId, now)) units += assistantReplyDisplayUnits(assistantM1MessageFromRow(raw).payload.parts);
     if (units > ASSISTANT_HISTORY_METADATA_MAX_UNITS) refuse("ASSISTANT_HISTORY_FULL");
     return write;
   };
@@ -416,11 +417,11 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
     },
     conversation(id: string, now: string): AssistantM1ConversationView | undefined {
       return ports.read(() => {
-        const record = owned(id, now);
+        const record = owned(id, now), named = fileNames(id);
         return record === undefined ? undefined : AssistantM1ConversationViewSchema.parse({ id: record.id, title: record.title, revision: record.revision, draft: record.draft, composer: record.composer,
           importTotal: record.importTotal, importNotice: record.importNotice,
           messages: messages(id).map(row => ({ id: row.id, ordinal: row.ordinal, at: row.createdAt, role: row.role, kind: row.kind, payload: row.payload, delivery: row.delivery, code: row.code,
-            actionId: row.actionId, attachments: row.kind === "turn" ? fileNames(row.id) : [] })) });
+            actionId: row.actionId, attachments: (named.get(row.id) ?? []).map(({ id, name }) => ({ id, name })) })) });
       });
     },
     appendRunWatch(event: AssistantRunWatchEvent, part: AssistantReplyPart, now: string): AppendRunWatchResult {
@@ -533,10 +534,9 @@ export function createAssistantM1HistoryRepository(ports: Ports & Readonly<{ epo
           database.prepare("UPDATE assistant_messages SET delivery='delivery-unknown',updated_at=? WHERE id=? AND delivery='sending'").run(now, row.id);
           bump(row.conversationId);
         }
-        const changes = rows.length;
         const reclaimed = files.reclaim(now, true);
         ports.afterCommit(() => { for (const row of rows) liveAttempts.delete(row.id); });
-        return { result: changes, changes: changes + reclaimed };
+        return { result: rows.length, changes: rows.length + reclaimed };
       });
     },
     reclaimExpired(now: string): number {

@@ -96,7 +96,7 @@ const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div cla
 </div>;
 
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
-  <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
+  <Tooltip content={label}><button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button></Tooltip>;
 
 type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
@@ -114,7 +114,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   history?: AssistantPanelHistory; controls?: AssistantPanelControls;
 }) {
   const loading = historyLoading === true;
-  const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet } });
+  const model = useAssistantPanel({ conversationPort, served, ports: { onAttachFile, onRegisterSpreadsheet }, onOpenTarget });
   const { conversation, transcript, atLatest, busy } = model;
   const { state, queue } = served;
   const { messages, turn, turnQueue } = state;
@@ -133,7 +133,7 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   };
   const queueEdit = useQueueEdit(conversation.id, queued, {
     save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
-  const onOpen: OpenTarget = target => onOpenTarget?.(target);
+  const { onOpen } = model;
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {
     const element = transcript.current;
@@ -170,9 +170,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
   return <section ref={panel} id="hub-panel-assistant" className="hub-assistant-panel" role="region" aria-label="Relay assistant" data-source="served" data-turn-active={waiting || undefined}>
     {header()}
     <div className="hub-panel-content">
-      <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
+      <div className="hub-thread-wrap"><div className="hub-transcript" ref={model.attachTranscript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
         {loading ? <TranscriptSkeleton /> : thread()}
-      </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button> : null}</div>
+      </div>{model.showLatest && <Tooltip content="Scroll to latest message">
+        <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button></Tooltip>}</div>
       {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}
       {notice && <ChatNotice notice={notice} />}

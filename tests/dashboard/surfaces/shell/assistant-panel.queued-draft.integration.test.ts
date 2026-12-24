@@ -187,3 +187,26 @@ it.each(['Synthetic refusal', 'Delivery unknown'])('keeps a reopened draft when 
   assert.equal(reopened.text(), 'Check again');
   assert.equal(draft.read().text, 'Check again');
 });
+
+it.each([
+  ['the sent text', 'Check again', 'succeeds', ''],
+  ['another text', 'Next question', 'succeeds', 'Next question'],
+  ['the sent text', 'Check again', 'has an unclear result', 'Check again'],
+])('comes back from another chat with %s (%s) while a held send %s', async (_, text, result, left) => {
+  const gate = Promise.withResolvers<void>();
+  const { draft, other } = sessionDraft();
+  const panel = await mountPanel('Check again', () => gate.promise, draft);
+  await panel.send();
+  await unmountPanel();
+  assert.equal((await mountPanel('', unexpected, other)).text(), 'Other draft');
+  await unmountPanel();
+  const reopened = await mountPanel('', unexpected, draft);
+  if (text !== 'Check again') await reopened.edit(text);
+  await act(async () => {
+    if (result === 'succeeds') gate.resolve();
+    else gate.reject(new AssistantTurnDeliveryUnknown());
+  });
+  assert.equal(reopened.text(), left);
+  assert.equal(draft.read().text, left);
+  assert.equal(other.read().text, 'Other draft');
+});

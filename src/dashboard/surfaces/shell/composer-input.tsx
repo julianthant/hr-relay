@@ -38,7 +38,7 @@ export function CapturedRows() {
   const { label, refusal } = capture;
   return <div className="hub-rows" data-worksheet-scope=""><Table aria-hidden /><Tooltip content={label} whenCut><span>{label}</span></Tooltip>
     {refusal !== undefined && <Tooltip content={refusal} whenCut variant="wrap"><small role="status">{refusal}</small></Tooltip>}
-    <button className="hub-icon" type="button" aria-label={`Remove ${label}`} onClick={worksheetCapture.dismiss}><X aria-hidden /></button></div>;
+    <Tooltip content="Remove"><button className="hub-icon" type="button" aria-label={`Remove ${label}`} onClick={worksheetCapture.dismiss}><X aria-hidden /></button></Tooltip></div>;
 }
 
 type ComposerDraftControls = { port?: ComposerDraftPort; initialText?: string; initialApproval?: AssistantApprovalMode; onEdit?: (value: string) => void };

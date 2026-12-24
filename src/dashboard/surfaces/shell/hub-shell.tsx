@@ -32,7 +32,7 @@ export function HubShell(props: HubShellProps) {
   const canRead = opened && revealed;
   const [everOpened, setEverOpened] = useState(canRead);
   if (canRead && !everOpened) setEverOpened(true);
-  const [history, listed] = useShellHistory(client, props.authority);
+  const [history, listed] = useShellHistory(client, props.authority, props.commands?.authority.dayState.rows);
   return <HubShellBody key={history.session ?? (history.pending ? 'loading' : 'session')} shell={props} history={history} everOpened={everOpened} listed={listed} restoreFocus={focus.restore} />;
 }
 const assistantPanel = preloadable(() => import("./assistant-panel.js").then(module => module.AssistantPanel));
