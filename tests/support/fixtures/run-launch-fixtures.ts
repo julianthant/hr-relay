@@ -42,7 +42,16 @@ import { buildWriteFixtureRegistry } from "./write-sequencer-fixtures.js";
 import { createRowStore } from "../../../src/dashboard/client/index.js";
 
 const Input = z.strictObject({ eid: EidSchema, memo: z.string().optional() });
-export function launchDescriptor(enqueue: EnqueuePolicy = "reject-active", current: { version?: number; fingerprint?: string; stepPrefix?: string; gateDependency?: boolean; readReplay?: "checkpoint" | "always-rerun"; confirmAfterFiling?: boolean } = {}) {
+type LaunchDescriptorOptions = {
+  version?: number;
+  fingerprint?: string;
+  stepPrefix?: string;
+  gateDependency?: boolean;
+  readReplay?: "checkpoint" | "always-rerun";
+  confirmAfterFiling?: boolean;
+};
+
+export function launchDescriptor(enqueue: EnqueuePolicy = "reject-active", current: LaunchDescriptorOptions = {}) {
   const prefix = current.stepPrefix ?? "";
   const readFlow = () => flow(Input)
     .step("read", sourceBoundReadContract, { dependsOn: [], replay: current.readReplay ?? "checkpoint", bind: ({ input }) => input })

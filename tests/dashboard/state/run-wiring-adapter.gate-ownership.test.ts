@@ -192,7 +192,9 @@ describe("served Logs wiring", () => {
       assert.equal(approve().disabled, false); await act(async () => approve().click());
     }
     await serve(RUN);
-    const root = await mount(panel(selected)); await answer(); assert.equal(sent.length, 1);
+    const root = await mount(panel(selected));
+    await answer();
+    assert.equal(sent.length, 1);
     await serve(OTHER); await act(async () => root.render(panel(selection(OTHER))));
     await serve(RUN); await act(async () => root.render(panel(selected)));
     assert.match(document.body.textContent ?? "", /Pending/); assert.equal(approve().disabled, true);
@@ -221,10 +223,14 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /That was refused/);
     assert.equal(approve().disabled, false);
     await act(async () => root.render(panel(next, binding))); assert.equal(sent.length, 1);
-    await answer(); assert.equal(sent.length, 2); assert.notEqual(sent[1].commandId, sent[0].commandId);
+    await answer();
+    assert.equal(sent.length, 2);
+    assert.notEqual(sent[1].commandId, sent[0].commandId);
     function checkCorrectedEnvelopes() {
-      for (const envelope of sent) { assert.equal(envelope.family, "gate"); if (envelope.family === "gate") assert.deepEqual(envelope.payload,
-        { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref }); }
+      for (const envelope of sent) {
+        assert.equal(envelope.family, "gate");
+        if (envelope.family === "gate") assert.deepEqual(envelope.payload, { decision: "approved", gateRef: gate.gateRef, optionRef: gate.options[0].ref });
+      }
     }
     checkCorrectedEnvelopes();
     assert.match(document.body.textContent ?? "", /Pending/); assert.doesNotMatch(document.body.textContent ?? "", /That was refused/); assert.equal(approve().disabled, true);
