@@ -24,7 +24,7 @@ export function createModelConnection() {
       publish(state === "degraded" ? { state, cause: refusalCauseOf(failure) } : { state });
     },
     tick,
-    warmRunViews() {
+    warmRunViews: () => {
       if (warmRequested) return;
       worker?.postMessage({ kind: "model-warm" });
       warmRequested = true;
