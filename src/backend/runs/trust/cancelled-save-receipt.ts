@@ -39,7 +39,9 @@ function currentIntentMismatch(current: WriteIntentRecord, after: Settled) {
 function verifyGeneration(repositories: AuthorityRepositories, after: Settled) {
   const current = repositories.writeIntents.get(after.writeIntentId);
   const attempts = repositories.writeAttempts.listByIntent(after.writeIntentId);
-  if (current === undefined || currentIntentMismatch(current, after)) throw new Error("cancelled-save-current-intent-mismatch");
+  if (current === undefined || current.status === "observed-present" || currentIntentMismatch(current, after)) {
+    throw new Error("cancelled-save-current-intent-mismatch");
+  }
   for (const key of ["workflowId", "itemId", "system", "taskId", "idempotencyKey", "idempotencyKeyDigest", "createdAt", "writeIntentId"] as const) {
     if (current[key] !== after[key]) throw new Error("cancelled-save-permanent-key-mismatch");
   }

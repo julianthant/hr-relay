@@ -11,6 +11,7 @@ import type { WriteAttemptRecord, WriteIntentRecord } from "../../../rules/write
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 type Readers = Pick<AuthorityRepositories, "writeIntents" | "writeAttempts" | "commands" | "timelineEvents">;
+type ParkedSaveIntent = Extract<WriteIntentRecord, { status: "parked" }>;
 export const saveDigest = (value: unknown) => FingerprintSchema.parse(sha256Hex(canonicalJsonStringify(value)));
 
 export function cancelledRunDigest({ version: _version, updatedAt: _updatedAt, displayName: _displayName, ...run }: RunRecord) {
@@ -25,7 +26,7 @@ export function cancelledSave(repositories: Pick<Readers, "writeIntents" | "writ
   return waitingSave(repositories, run);
 }
 
-function waitingOwner(intent: WriteIntentRecord, attempt: WriteAttemptRecord | undefined, envelope: RunRecord["envelope"]) {
+function waitingOwner(intent: ParkedSaveIntent, attempt: WriteAttemptRecord | undefined, envelope: RunRecord["envelope"]) {
   if (attempt === undefined) throw new Error("cancelled-save-owner-mismatch");
   const wrongRun = intent.workflowId !== envelope.workflow || intent.itemId !== envelope.itemId
     || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt || attempt.outcome.state !== "parked";

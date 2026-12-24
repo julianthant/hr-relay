@@ -28,7 +28,9 @@ export function cancelledLogsIntent(deps: RunDetailQueryDeps, run: RunRecord) {
   const parked = cancelledParked(deps, run);
   if (parked === undefined || parked.length === 0) return;
   if (parked.length === 1) return cancelledQuestion(deps, run);
-  return parked.find(intent => intent.status === "parked");
+  const intent = parked.find(candidate => candidate.status === "parked");
+  if (intent === undefined || intent.status !== "parked") return;
+  return intent;
 }
 
 export function availableSections(
