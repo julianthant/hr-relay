@@ -41,7 +41,7 @@ export interface InboxSession {
   readonly markGone: (id: string) => void;
 }
 
-export const ownsInbox = ({ live, request }: Pick<InboxSession, "live" | "request">): boolean => live.current.request === request;
+const ownsInbox = ({ live, request }: Pick<InboxSession, "live" | "request">): boolean => live.current.request === request;
 
 export function usableInbox(session: InboxSession): boolean {
   return session.request.enabled && ownsInbox(session) && session.live.current.usable;

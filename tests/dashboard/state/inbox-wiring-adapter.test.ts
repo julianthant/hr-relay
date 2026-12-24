@@ -237,7 +237,8 @@ it("read-all names every listed unread notice in one command without counting a 
   assert.equal(h.commands.length, 1);
   const command = h.commands[0]; assert.equal(command.family, "notification");
   if (command.family !== "notification" || !("members" in command.target)) throw new Error("collection command required");
-  assert.equal(command.type, "notification-read-listed"); assert.equal(command.target.matchingCount, 25);
+  assert.equal(command.type, "notification-read-listed");
+  assert.equal(command.target.matchingCount, 25);
   assert.deepEqual(command.target.members.map(row => [row.notificationId, row.expectedVersion]), [[id, 1], [second, 1], ...extra.map(row => [row.notificationId, 1])]);
   assert.equal(h.value.state.state, "ready"); if (h.value.state.state === "ready") assert(h.value.state.items.every(item => item.read));
   assert.equal(h.value.notice, "");
