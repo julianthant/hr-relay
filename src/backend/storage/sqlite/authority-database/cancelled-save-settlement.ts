@@ -7,6 +7,7 @@ import { confirmsSavedWrite } from "../../../../rules/write-safety/parked-resolu
 import { OperatorAbsenceResolutionSchema } from "../../../../rules/write-safety/negative-settlement.js";
 import { ParkedWriteResolutionBindingSchema, WriteIntentRecordSchema } from "../../../../rules/write-safety/write-safety.js";
 import { answerActivityId, answerEndId, cancelledSave, authenticateAnswer, saveDigest } from "../cancelled-save.js";
+import { authenticateDescendantHome } from "../delegation-authority.js";
 import { AtomicWriteCommitInputSchema } from "../write-commit-contracts.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../models/run/worker-control.js";
@@ -37,11 +38,18 @@ const AnswerSchema = z.strictObject({
 type Answer = z.infer<typeof AnswerSchema>;
 type Present = Extract<Answer["proof"], { decision: "present" }>;
 
-function claimLost(answer: ReturnType<typeof authenticateAnswer>, claim: NonNullable<Answer["activity"]["cancelledSave"]>,
-  worker: ReturnType<AuthorityRepositories["workerSlots"]["get"]>, run: NonNullable<ReturnType<AuthorityRepositories["runs"]["get"]>>) {
+function claimLost(input: Readonly<{
+  repositories: AuthorityRepositories;
+  answer: ReturnType<typeof authenticateAnswer>;
+  claim: NonNullable<Answer["activity"]["cancelledSave"]>;
+  worker: ReturnType<AuthorityRepositories["workerSlots"]["get"]>;
+  run: NonNullable<ReturnType<AuthorityRepositories["runs"]["get"]>>;
+}>) {
+  const { repositories, answer, claim, worker, run } = input;
   return answer.command.commandId !== claim.commandId || answer.audit.auditId !== claim.auditId
     || claim.runVersion !== answer.recheck.expectedRunVersion || claim.auditDigest !== saveDigest(answer.audit)
-    || worker === undefined || worker.retiredAt !== null || worker.workflow !== run.envelope.workflow || worker.paused;
+    || worker === undefined || worker.retiredAt !== null || worker.paused
+    || !authenticateDescendantHome(repositories, run, worker.workflow);
 }
 
 function requireClaim(repositories: AuthorityRepositories, activity: Answer["activity"], now: string, connection: SettlementConnection) {
@@ -55,7 +63,7 @@ function requireClaim(repositories: AuthorityRepositories, activity: Answer["act
   const answer = authenticateAnswer(repositories, run, saved.intent, audit);
   const opened = repositories.timelineEvents.get(activity.activityId);
   const worker = repositories.workerSlots.get(claim.workerId);
-  if (claimLost(answer, claim, worker, run)) throw new Error("cancelled-save-claim-lost");
+  if (claimLost({ repositories, answer, claim, worker, run })) throw new Error("cancelled-save-claim-lost");
   const lostActivity = () => activity.activityId !== answerActivityId(claim.commandId) || activity.operation !== "parked-write-check"
     || activity.workflow !== run.envelope.workflow || activity.traceId !== run.envelope.traceId || activity.attempt !== run.envelope.attempt
     || activity.writeAttemptId !== saved.intent.currentAttemptId || activity.writeIntentId !== saved.intent.writeIntentId

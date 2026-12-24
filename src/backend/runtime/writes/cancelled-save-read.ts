@@ -8,6 +8,7 @@ import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { answerActivityId, answerEndId, cancelledSave, pendingCancelledAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
+import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { cancelledAnswerAudit } from "../../runs/commands/command-kernel.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -38,9 +39,10 @@ type Read = Pick<RecoveryReadInput, "probe" | "sessions" | "signal" | "configure
 export function nextCancelledAnswer(database: AuthorityDatabase, workflow: string, now: string) {
   const repositories = database.authority;
   for (const intent of repositories.writeIntents.listUnresolved()) {
-    if (intent.workflowId !== workflow || intent.status !== "parked") continue;
+    if (intent.status !== "parked") continue;
     const run = repositories.runs.get(intent.runId);
     if (run === undefined || cancelledSave(repositories, run) === undefined) continue;
+    if (!authenticateDescendantHome(repositories, run, workflow)) continue;
     const answer = liveAnswer(repositories, run, intent, now);
     if (answer !== undefined && repositories.timelineEvents.get(answerActivityId(answer.command.commandId)) === undefined) return answer;
   }
