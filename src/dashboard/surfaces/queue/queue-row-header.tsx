@@ -68,10 +68,21 @@ function GroupChevron({ group, title, onToggle }: { group: NonNullable<RowDerive
 
 const COPIED = /\d{5}/u;
 
+function hideWhenCut(fact: HTMLElement | null) {
+  const line = fact?.parentElement;
+  if (!fact || !line) return undefined;
+  const observer = new ResizeObserver(() => {
+    fact.toggleAttribute("data-cut", fact.getBoundingClientRect().top + 1 > line.getBoundingClientRect().bottom);
+  });
+  observer.observe(line);
+  observer.observe(fact);
+  return () => observer.disconnect();
+}
+
 function Fact({ fact, index }: { fact: RowFact; index: number }) {
   const copied = COPIED.test(fact.value);
   const lead = factLead(fact);
-  return <span data-queue-fact className="max-w-full truncate" onClick={copied ? event => event.stopPropagation() : undefined}>
+  return <span data-queue-fact ref={index > 0 ? hideWhenCut : undefined} className="max-w-full truncate data-cut:invisible" onClick={copied ? event => event.stopPropagation() : undefined}>
     <span className="select-none whitespace-pre text-[color:var(--ds-fg-muted)]">
       {index > 0 && <span aria-hidden> · </span>}
       {lead === undefined ? <span className="sr-only">{fact.label}: </span> : `${lead} `}
@@ -82,9 +93,10 @@ function Fact({ fact, index }: { fact: RowFact; index: number }) {
 
 export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   if (facts.length === 0) return null;
-  return <Tooltip content={facts.map(({ label, value }) => `${label}: ${value}`).join(" · ")} variant="wrap">
+  const all = facts.map(({ label, value }) => `${label}: ${value}`).join(" · ");
+  return <Tooltip content={all} variant="wrap">
     <div data-queue-facts className={cn(dsText.meta, "flex h-[1lh] min-w-0 flex-wrap overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]")}>
-      {facts.map((fact, index) => <Fact key={fact.label} fact={fact} index={index} />)}
+      {facts.map((fact, index) => <Fact key={`${fact.label} in ${all}`} fact={fact} index={index} />)}
     </div>
   </Tooltip>;
 }

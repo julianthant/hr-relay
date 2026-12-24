@@ -18,7 +18,8 @@ const edges = (part: Locator) => part.evaluate(node => {
 
 const shownFacts = (row: Locator) => row.locator("[data-queue-facts]").evaluate(line => {
   const { bottom } = line.getBoundingClientRect();
-  return [...line.children].filter(fact => fact.getBoundingClientRect().top < bottom).map(fact => fact.textContent);
+  const shown = [...line.children].filter(fact => fact.checkVisibility({ visibilityProperty: true }));
+  return shown.map(fact => fact.getBoundingClientRect().top < bottom ? fact.textContent : `cut: ${fact.textContent}`);
 });
 
 const markColumns = (page: Page) => page.locator("[data-queue-members] table")
