@@ -27,6 +27,21 @@ const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title
     return [box.x, box.y, box.width, box.height];
   }));
 
+async function selectAndReach(row: Element) {
+  const buttons = row.querySelector("[data-queue-row-actions]");
+  const button = buttons?.querySelector("button");
+  if (!buttons || !button) throw new Error("the running row has no buttons");
+  const box = button.getBoundingClientRect();
+  const reached = () => document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === button;
+  const resting = reached();
+  row.closest(".queue-row")?.setAttribute("data-selected", "");
+  const atOnce = { shown: getComputedStyle(buttons).opacity, reached: reached() };
+  const waits = buttons.getAnimations();
+  const delays = waits.map(wait => wait.effect?.getTiming().delay);
+  await Promise.all(waits.map(wait => wait.finished));
+  return { resting, atOnce, delays, later: reached() };
+}
+
 for (const viewport of DESKTOP_VIEWPORTS) {
   test(`row buttons take the place of the time and move nothing at ${viewport.width}`, async ({ mount, page }) => {
     await page.setViewportSize(viewport);
@@ -97,20 +112,7 @@ test.describe("on a touch screen", () => {
   test("a second tap within 300 ms after the buttons appear presses none of them", async ({ mount, page }) => {
     await mount(STORY);
     await expect(rowOf(page, RUNNING)).toBeVisible();
-    const seen = await rowOf(page, RUNNING).evaluate(async row => {
-      const buttons = row.querySelector("[data-queue-row-actions]");
-      const button = buttons?.querySelector("button");
-      if (!buttons || !button) throw new Error("the running row has no buttons");
-      const box = button.getBoundingClientRect();
-      const reached = () => document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)?.closest("button") === button;
-      const resting = reached();
-      row.closest(".queue-row")?.setAttribute("data-selected", "");
-      const atOnce = { shown: getComputedStyle(buttons).opacity, reached: reached() };
-      const waits = buttons.getAnimations();
-      const delays = waits.map(wait => wait.effect?.getTiming().delay);
-      await Promise.all(waits.map(wait => wait.finished));
-      return { resting, atOnce, delays, later: reached() };
-    });
+    const seen = await rowOf(page, RUNNING).evaluate(selectAndReach);
     expect(seen).toEqual({ resting: false, atOnce: { shown: "1", reached: false }, delays: [300], later: true });
   });
 });

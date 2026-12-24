@@ -90,7 +90,7 @@ it("gives a person of a document batch the buttons of their own run, and none be
   assert.deepEqual(calls, [`cancel ${uuid(11)}`]);
 });
 
-const FILING = { state: "filing", saveLabel: "Saved", current: { ...LINK, runId: uuid(12), attempt: 1, version: 1 } };
+const FILING = { state: "filing", saveLabel: "Saved", current: { ...LINK, label: "OnBase Emergency Contact", runId: uuid(12), attempt: 1, version: 1 } };
 
 it.each([
   ["a paused run", "paused", {}, "Paused", true],
