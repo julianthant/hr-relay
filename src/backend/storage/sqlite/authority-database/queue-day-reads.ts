@@ -108,21 +108,29 @@ const RELATED_CHANGE_SQL = `WITH RECURSIVE changed(id) AS (
           SELECT 1 FROM json_each(?) item WHERE runs.workflow = json_extract(item.value, '$.workflowId')
             AND runs.item_id = json_extract(item.value, '$.itemId')
         ) LIMIT 1`;
-const FAMILY_CHANGE_SQL = `WITH RECURSIVE facts(id,parent,workflow,item) AS (
+const FAMILY_CHANGE_SQL = `WITH RECURSIVE live(id,parent,workflow,item) AS NOT MATERIALIZED (
           SELECT id,parent_id,workflow,item_id FROM runs
-          UNION SELECT json_extract(value,'$.runId'),json_extract(value,'$.parentId'),
+        ), prior(id,parent,workflow,item) AS MATERIALIZED (
+          SELECT json_extract(value,'$.runId'),json_extract(value,'$.parentId'),
             json_extract(value,'$.workflowId'),json_extract(value,'$.itemId') FROM json_each(?)
         ), changed(id) AS (
           SELECT DISTINCT json_extract(row_key,'$[0]') FROM ${CHANGE_LOG_TABLE} WHERE seq > ? AND table_name = 'runs'
         ), family(id) AS (
           SELECT id FROM changed
-          UNION SELECT f.parent FROM family a JOIN facts f ON f.id=a.id WHERE f.parent IS NOT NULL
-          UNION SELECT f.id FROM family a JOIN facts f ON f.parent=a.id
+          UNION SELECT f.parent FROM family a JOIN live f ON f.id=a.id WHERE f.parent IS NOT NULL
+          UNION SELECT f.parent FROM family a JOIN prior f ON f.id=a.id WHERE f.parent IS NOT NULL
+          UNION SELECT f.id FROM family a JOIN live f ON f.parent=a.id
+          UNION SELECT f.id FROM family a JOIN prior f ON f.parent=a.id
         ), affected(id) AS (
           SELECT id FROM family
-          UNION SELECT f.parent FROM affected a JOIN facts f ON f.id=a.id WHERE f.parent IS NOT NULL
-          UNION SELECT f.id FROM affected a JOIN facts f ON f.parent=a.id
-          UNION SELECT peer.id FROM affected a JOIN facts f ON f.id=a.id JOIN facts peer ON peer.workflow=f.workflow AND peer.item=f.item
+          UNION SELECT f.parent FROM affected a JOIN live f ON f.id=a.id WHERE f.parent IS NOT NULL
+          UNION SELECT f.parent FROM affected a JOIN prior f ON f.id=a.id WHERE f.parent IS NOT NULL
+          UNION SELECT f.id FROM affected a JOIN live f ON f.parent=a.id
+          UNION SELECT f.id FROM affected a JOIN prior f ON f.parent=a.id
+          UNION SELECT p.id FROM affected a JOIN live f ON f.id=a.id CROSS JOIN live p ON p.workflow=f.workflow AND p.item=f.item
+          UNION SELECT p.id FROM affected a JOIN prior f ON f.id=a.id CROSS JOIN live p ON p.workflow=f.workflow AND p.item=f.item
+          UNION SELECT p.id FROM affected a JOIN live f ON f.id=a.id CROSS JOIN prior p ON p.workflow=f.workflow AND p.item=f.item
+          UNION SELECT p.id FROM affected a JOIN prior f ON f.id=a.id CROSS JOIN prior p ON p.workflow=f.workflow AND p.item=f.item
         ) SELECT affected.id, runs.local_day, affected.id IN (SELECT id FROM family) AS count_family
           FROM affected LEFT JOIN runs ON runs.id=affected.id`;
 

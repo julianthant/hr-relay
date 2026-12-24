@@ -279,3 +279,82 @@ it("updates both dates when a rename coincides with an insertion on another day"
   assert.deepEqual(warmCounts, ["2026-08-04"]);
   assert.deepEqual(after.monthCounts, [{ day: DAY, count: 2 }, { day: "2026-08-04", count: 1 }]);
 });
+
+it("visits only the changed Queue family with a thousand unrelated runs", async () => {
+  const { w, target, warm, cold, rename } = await fixture();
+  const child = queuedEventOf(w, { seed: 3, parentSeed: 2, shape: "operation-member" });
+  warm.buildDashboardDayWire(DAY);
+  const through = w.database.dashboard.checkQueueDaySources(DAY)?.through;
+  assert.ok(through);
+  assert.equal(rename().state, "applied");
+  const prepare = vi.spyOn(DatabaseSync.prototype, "prepare");
+  let sql;
+  try {
+    const actual = warm.buildDashboardDayWire(DAY);
+    sql = prepare.mock.calls.find(([text]) => text.includes("AS count_family"))?.[0];
+    assert.deepEqual(actual, cold.buildDashboardDayWire(DAY));
+  } finally {
+    prepare.mockRestore();
+  }
+  assert.ok(sql);
+  const db = new DatabaseSync(join(w.stateRoot, "state.db"), { readOnly: true });
+  try {
+    const plan = db.prepare(`EXPLAIN QUERY PLAN ${sql}`).all("[]", through).map(row => String(row.detail)).join("\n");
+    assert.match(plan, /runs_parent_idx/u);
+    assert.match(plan, /workflow=\? AND item_id=\?/u);
+    assert.doesNotMatch(plan, /SCAN runs\b/u);
+    const visited = new Set<string>();
+    db.function("visit", id => {
+      visited.add(String(id));
+      return 1;
+    });
+    db.exec(`CREATE TEMP TABLE sample(id TEXT PRIMARY KEY, parent_id TEXT, workflow TEXT, item_id TEXT, local_day TEXT);
+      CREATE INDEX sample_parent ON sample(parent_id,id);
+      CREATE INDEX sample_item ON sample(workflow,item_id);
+      INSERT INTO sample SELECT id,parent_id,workflow,item_id,local_day FROM main.runs;
+      WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+      INSERT INTO sample SELECT 'other-'||i,NULL,'other','item-'||i,'2026-08-04' FROM n;
+      CREATE TEMP VIEW runs AS SELECT * FROM sample WHERE visit(id)`);
+    const rows = db.prepare(sql).all("[]", through);
+    const family = new Set([target.runId, child.runId]);
+    assert.deepEqual(new Set(rows.map(row => row.id)), family);
+    assert.deepEqual(visited, family);
+  } finally {
+    db.close();
+  }
+});
+
+it.each(["reparented child", "unknown change"] as const)("matches a full Queue rebuild with a %s and off-day peers", async change => {
+  const { w, target, independent, warm, cold, rename } = await fixture();
+  const child = queuedEventOf(w, { seed: 3, parentSeed: 1, shape: "operation-member" });
+  const peer = runRecordOf({ seed: 8, attempt: 2, enqueuedAt: "2026-08-04T17:00:00.000Z" });
+  w.database.authority.runs.enqueue({ ...peer, envelope: { ...peer.envelope, itemId: target.itemId } });
+  const other = runRecordOf({ seed: 9, workflow: "separations" });
+  w.database.authority.runs.enqueue({ ...other, envelope: { ...other.envelope, itemId: target.itemId } });
+  warm.buildDashboardDayWire(DAY);
+  assert.equal(rename().state, "applied");
+  const check = w.database.dashboard.checkQueueDaySources.bind(w.database.dashboard);
+  let result: ReturnType<typeof check>;
+  const observed = vi.spyOn(w.database.dashboard, "checkQueueDaySources").mockImplementation((day, previous) => {
+    if (typeof previous !== "object") return check(day, previous);
+    const relationships = change === "unknown change" ? previous.relationships.filter(row => row.runId !== target.runId)
+      : previous.relationships.map(row => row.runId === child.runId ? { ...row, parentId: target.runId } : row);
+    result = check(day, { ...previous, relationships });
+    return result;
+  });
+  try {
+    const actual = warm.buildDashboardDayWire(DAY);
+    assert.ok(result);
+    if (change === "unknown change") assert.equal(result.kind, "full");
+    else {
+      assert.equal(result.kind, "runs");
+      assert.deepEqual(new Set(result.runIds), new Set([target.runId, independent.runId, child.runId, peer.envelope.runId]));
+      assert.deepEqual(new Set(result.dayRunIds), new Set([target.runId, independent.runId, child.runId]));
+      assert.deepEqual(result.countDays, [DAY]);
+    }
+    assert.deepEqual(actual, cold.buildDashboardDayWire(DAY));
+    assert.deepEqual(warm.buildDashboardDayWire("2026-08-04"), cold.buildDashboardDayWire("2026-08-04"));
+  } finally {
+    observed.mockRestore();
+  }
+});
