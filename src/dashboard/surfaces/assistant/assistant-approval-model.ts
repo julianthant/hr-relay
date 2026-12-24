@@ -78,9 +78,9 @@ function readSteps(said: readonly SaidPart[]): { before: SaidPart[]; steps: Step
 
 const stepEffect = ({ request, lines }: Step): Effect | undefined => lines.map(effectOf).find(effect => effect !== undefined) ?? (request.dryRun ? "nothing" : undefined);
 
-function browserWords(lines: readonly string[]): string {
+function browserWords(lines: readonly string[], started = false): string {
   const read = lines.map(line => BROWSER_LINE.exec(line)).find(found => found !== null);
-  return read ? ` with the browser ${read[1]} and ${read[2] === "on" ? "screenshots on" : "no screenshots"}` : "";
+  return read && (!started || read[1] === "visible") ? ` with the browser ${read[1]} and ${read[2] === "on" ? "screenshots on" : "no screenshots"}` : "";
 }
 
 function askWords(asked: string, steps: readonly Step[]): string {
@@ -94,7 +94,7 @@ const sentence = (line: string) => /[.?!]$/u.test(line) ? line : `${line.replace
 function stepTitle({ request, table, lines }: Step, started: number): string {
   const skipped = table?.names.indexOf(SKIPPED) ?? -1, total = table?.rows.filter(row => skipped === -1 || row[skipped].length === 0).length ?? 0;
   const people = table === undefined || total === 0 ? "" : counted(table, total);
-  if (started > 0) return startedTitle(request, started === total ? "" : ` for ${String(started)} of ${people}`);
+  if (started > 0) return startedTitle(request, `${started === total ? "" : ` for ${String(started)} of ${people}`}${browserWords(lines, true)}`);
   return askedTitle(request, `${request.verb === undefined || people === "" ? "" : ` for ${people}`}${browserWords(lines)}`);
 }
 

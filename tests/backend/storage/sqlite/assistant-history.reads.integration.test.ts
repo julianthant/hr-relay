@@ -1,0 +1,124 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { DatabaseSync, StatementSync } from "node:sqlite";
+import { afterEach, it, vi } from "vitest";
+import { ASSISTANT_HISTORY_METADATA_MAX_UNITS } from "../../../../src/models/dashboard/assistant.js";
+import { assistantM1HistoryFixture } from "../../../support/helpers/assistant-m1-history-fixture.js";
+
+const NOW = "2026-11-08T12:00:00.000Z", LATER = "2026-11-08T12:05:00.000Z";
+const databases: DatabaseSync[] = [];
+afterEach(() => {
+  vi.restoreAllMocks();
+  for (const database of databases.splice(0)) database.close();
+});
+
+function world() {
+  const fixture = assistantM1HistoryFixture({ now: NOW, acceptedAt: LATER });
+  databases.push(fixture.database);
+  return fixture;
+}
+type World = ReturnType<typeof world>;
+
+const usage = { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 } as const;
+const said = (text: string) => [{ kind: "text" as const, runs: [{ kind: "plain" as const, text }] }];
+
+function stage(w: World, conversationId: string, name: string): string {
+  const id = randomUUID();
+  w.history.stage({ id, conversationId, mediaType: "text/plain", name, bytes: new TextEncoder().encode(name), now: LATER });
+  return id;
+}
+
+function ask(w: World, conversationId: string, attachments: readonly string[] = []) {
+  const attempt = w.history.accept({ ...w.input(conversationId), attachments });
+  assert.ok(attempt.state === "accepted");
+  const replyId = randomUUID(), messageId = attempt.acceptedTurn.messageId;
+  w.history.settle(attempt, { delivery: "answered", usage, reply: { id: replyId, kind: "answer", parts: said("Done"), modelText: "Done" } }, LATER);
+  return { messageId, replyId };
+}
+
+function statements(w: World, read: () => unknown): number {
+  const prepare = vi.spyOn(w.database, "prepare");
+  read();
+  const count = prepare.mock.calls.length;
+  prepare.mockRestore();
+  return count;
+}
+
+it("opens a chat of 100 answered turns with as many reads as a chat of one", () => {
+  const w = world(), short = w.create(), long = w.create();
+  ask(w, short);
+  for (let turn = 0; turn < 100; turn += 1) ask(w, long);
+  const opened = (id: string) => statements(w, () => assert.ok(w.history.conversation(id, LATER)));
+  const replayed = (id: string) => statements(w, () => assert.ok(w.history.replay(id, 201, LATER).length > 0));
+  assert.equal(w.history.conversation(long, LATER)?.messages.length, 200);
+  assert.deepEqual([opened(long), replayed(long)], [opened(short), replayed(short)]);
+});
+
+it("names the files of each turn in the order they were sent", () => {
+  const w = world(), conversationId = w.create(), other = w.create();
+  const [second, first, last] = ["second.txt", "first.txt", "last.txt"].map(name => stage(w, conversationId, name));
+  ask(w, other, [stage(w, other, "other.txt")]);
+  ask(w, conversationId, [first, second]);
+  ask(w, conversationId);
+  ask(w, conversationId, [last]);
+  assert.deepEqual(w.history.conversation(conversationId, LATER)?.messages.filter(row => row.kind === "turn").map(row => row.attachments), [
+    [{ id: first, name: "first.txt" }, { id: second, name: "second.txt" }], [], [{ id: last, name: "last.txt" }],
+  ]);
+});
+
+const setJson = (w: World, id: string, path: string, value: string | number) => {
+  w.database.exec("DROP TRIGGER IF EXISTS assistant_messages_settle_only");
+  w.database.prepare("UPDATE assistant_messages SET payload_json=json_set(payload_json,?,?) WHERE id=?").run(path, value, id);
+};
+const linkReply = (w: World, replyId: string, messageId: string) => setJson(w, replyId, "$.recording.acceptedMessageId", messageId);
+type Turns = Readonly<{ w: World; conversationId: string; first: ReturnType<typeof ask>; second: ReturnType<typeof ask> }>;
+
+it.each([
+  ["missing", ({ w, first }: Turns) => linkReply(w, first.replyId, randomUUID())],
+  ["in another chat", ({ w, first }: Turns) => linkReply(w, first.replyId, ask(w, w.create()).messageId)],
+  ["later than the reply", ({ w, first, second }: Turns) => linkReply(w, first.replyId, second.messageId)],
+  ["another reply", ({ w, first, second }: Turns) => linkReply(w, second.replyId, first.replyId)],
+  ["still being sent", ({ w, first, second }: Turns) => {
+    linkReply(w, second.replyId, first.messageId);
+    w.database.prepare(`UPDATE assistant_messages SET delivery='sending',payload_json=json_set(payload_json,'$.recording.usage',json('{"state":"pending"}'))
+      WHERE id=?`).run(first.messageId);
+  }],
+  ["newer than the chat", ({ w, first }: Turns) => setJson(w, first.messageId, "$.recording.acceptedTurn.acceptedRevision", 9000)],
+])("refuses a chat whose reply answers a message that is %s", (_, change) => {
+  const w = world(), conversationId = w.create();
+  const first = ask(w, conversationId), second = ask(w, conversationId);
+  assert.ok(w.history.conversation(conversationId, LATER));
+  change({ w, conversationId, first, second });
+  assert.throws(() => w.history.conversation(conversationId, LATER), /ASSISTANT_CONVERSATION_STALE/u);
+});
+
+function filled() {
+  const w = world(), full = randomUUID(), rest = randomUUID();
+  const base = { operation: "import" as const, draft: "", composer: "", notice: null, start: 1 };
+  const rows = (count: number) => Array.from({ length: count }, () => ({ messageId: randomUUID(), role: "assistant" as const, text: "x".repeat(8000) }));
+  w.history.apply({ ...base, conversationId: full, title: "A", total: 200, messages: rows(200) }, NOW);
+  w.history.apply({ ...base, conversationId: rest, title: "B", total: 49, messages: rows(49) }, NOW);
+  return { w, rest, save: (draft: string, composer: string) => w.history.apply({ operation: "draft", conversationId: rest, draft, composer }, NOW) };
+}
+
+it("saves a draft without holding every stored message, and counts text to the exact limit", () => {
+  const { w, rest, save } = filled(), left = ASSISTANT_HISTORY_METADATA_MAX_UNITS - 249 * 8000 - "AB".length;
+  const exact = ["😀".repeat(2000), "x".repeat(left - 4000)] as const;
+  const read = vi.spyOn(StatementSync.prototype, "all");
+  save(...exact);
+  assert.equal(read.mock.calls.length, 0);
+  read.mockRestore();
+  const generation = w.generation();
+  assert.throws(() => save(exact[0], `${exact[1]}x`), /ASSISTANT_HISTORY_FULL/u);
+  assert.equal(w.generation(), generation);
+  const { draft, composer } = w.history.conversation(rest, NOW) ?? assert.fail();
+  assert.deepEqual([draft, composer], exact);
+});
+
+it("saves no draft while the last stored message cannot be read", () => {
+  const w = world(), conversationId = w.create(), { replyId } = ask(w, conversationId);
+  w.database.exec("DROP TRIGGER assistant_messages_settle_only");
+  w.database.prepare("UPDATE assistant_messages SET payload_json='{}' WHERE id=?").run(replyId);
+  assert.throws(() => w.history.apply({ operation: "draft", conversationId, draft: "Next", composer: "" }, LATER));
+  assert.deepEqual({ ...w.database.prepare("SELECT draft FROM assistant_conversations WHERE id=?").get(conversationId) }, { draft: "" });
+});

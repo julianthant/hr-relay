@@ -96,3 +96,8 @@ it.each([
   await expect(pdfPageCount(bytes)).rejects.toThrow(refusal);
   expect(await filePreview(new File([bytes], 'scan.pdf'))).toEqual({ detail: fileSize(bytes.byteLength) });
 });
+
+it('refuses a stream length behind many blanks', async () => {
+  const text = `${catalog(tree(3))}7 0 obj\n<</Length 8 0 R>>\nstream\nabc\nendstream\nendobj\n8 0 obj${' '.repeat(10)}3\nendobj\n`;
+  await expect(pdfPageCount(bytesOf(text))).rejects.toThrow('The PDF names no stream length');
+});

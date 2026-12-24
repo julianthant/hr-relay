@@ -315,7 +315,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   const request = WorkbookLocalImportRequestSchema.parse(writes[0].body);
   assert.ok(request.importId);
   assert.deepEqual(request.tags, ['Quarterly']);
-  assert.match(document.body.textContent ?? '', /Still confirming August/u);
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Still confirming August/u));
   const [saved] = await client.workbookCatalog();
   assert.ok(saved);
   assert.deepEqual(saved.state.tags, ['Quarterly']);
@@ -328,9 +328,8 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   assert.equal(writes.length, 2);
   assert.deepEqual(writes[1], writes[0]);
   assert.deepEqual((await client.workbookCatalog()).map(entry => [entry.libraryId, entry.state.tags]), [[saved.libraryId, ['Quarterly']]]);
-  const row = host.querySelector('li[aria-label="August"]');
-  assert.match(row?.textContent ?? '', /Quarterly/u);
-  assert.match(document.body.textContent ?? '', /Added August/u);
+  await vi.waitFor(() => assert.match(host.querySelector('li[aria-label="August"]')?.textContent ?? '', /Quarterly/u));
+  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Added August/u));
 });
 
 it('opens a picked file as a draft page whose grid waits for the read, with Add to library off until then', async () => {

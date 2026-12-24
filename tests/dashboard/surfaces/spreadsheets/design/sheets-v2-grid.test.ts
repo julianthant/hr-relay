@@ -14,7 +14,7 @@ it.each(['row order', 'row removal', 'column order', 'column removal', 'middle f
   const rows = [['Match A', 'A'], ['Hidden', 'H'], ['Match B', 'B'], ['Match C', 'C']];
   const render = (labels: string[], cells: string[][]) => act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
     fields: [], mapping: {}, onMap: vi.fn(),
-    dataset: { headers: labels, rows: cells.map(row => row.map(text => ({ text }))) },
+    dataset: { headers: labels, rows: cells.map(row => ({ cells: row.map(value => ({ value })) })) },
   }))));
   const selected = () => [...host.querySelectorAll('[data-selected="true"]')].map(cell => cell.textContent);
   const copy = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Copy');
@@ -74,8 +74,8 @@ it('copies the selected filtered cells and clears their selection when the searc
       dataset: {
         headers: ['Name', 'Code', 'Notes'],
         rows: [
-          [{ text: 'Oak' }, { text: 'O-1' }, { text: 'Other row' }],
-          [{ text: 'Maple' }, { text: 'M-2' }, { text: 'Unselected cell' }],
+          { cells: [{ value: 'Oak' }, { value: 'O-1' }, { value: 'Other row' }] },
+          { cells: [{ value: 'Maple' }, { value: 'M-2' }, { value: 'Unselected cell' }] },
         ],
       },
     }))));

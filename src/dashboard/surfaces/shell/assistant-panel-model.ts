@@ -1,6 +1,6 @@
 import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand } from '../assistant/assistant-model.js';
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
@@ -12,7 +12,7 @@ import {
   type AssistantSendQueue, type AssistantUpload, type SendPress,
 } from './assistant-upload-model.js';
 import { AssistantTurnDeliveryUnknown } from '../assistant/assistant-turn-queue-model.js';
-import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 
 export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
 export interface AssistantFile {
@@ -134,7 +134,18 @@ function reportSend({ failure, progress, shown, current }: SendResult, { notSent
   } else if (failure !== undefined) notSent(SOLVED_BY_SEND.has(catalogedError(failure)?.code) ? undefined : failureSentence(failure));
 }
 
-export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
+type OpenTarget = (target: AssistantDataTarget) => void;
+
+function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
+  const latest = useRef(onOpenTarget);
+  latest.current = onOpenTarget;
+  return useCallback(target => latest.current?.(target), []);
+}
+
+export function useAssistantPanel({ conversationPort, ports, served, onOpenTarget }: {
+  served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
+}) {
+  const onOpen = useSteadyOpen(onOpenTarget);
   const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
   const scrolling = useTranscript();
   const [stoppingId, setStoppingId] = useState<string>();
@@ -168,7 +179,7 @@ export function useAssistantPanel({ conversationPort, ports, served }: { served:
     return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  return { conversation, error, busy, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+  return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
     stopTurn: (activeId: string, stop: () => Promise<void>) => {
       setStoppingId(activeId);
       return runStop(stop, generation, sentence => {

@@ -34,7 +34,7 @@ it("shows retained failed-run workflow and reason without unavailable text or an
   const summary = "UCPath could not be reached.";
   const retained = row("run-failed", { title: "Run failed", summary,
     context: { state: "workflow-only", workflow: "Onboarding" }, sourceEvent: { state: "unavailable" } });
-  const projection = inboxProjection([retained], now);
+  const projection = inboxProjection(foldRows([retained]), now);
   assert(projection.state.state === "ready");
   const item = projection.state.items[0];
   assert.equal(item.workflow, "Onboarding");
@@ -42,7 +42,7 @@ it("shows retained failed-run workflow and reason without unavailable text or an
   assert.equal(item.detail, summary);
   assert.equal(notificationPolicy(retained), undefined);
 
-  const unavailable = inboxProjection([retained, row("run-failed", { notificationId: failureId, summary, context: { state: "unavailable" } })], now);
+  const unavailable = inboxProjection(foldRows([retained, row("run-failed", { notificationId: failureId, summary, context: { state: "unavailable" } })]), now);
   assert(unavailable.state.state === "ready");
   assert.equal(unavailable.state.items[1].subject, "");
   assert.equal(unavailable.state.items[1].detail, summary);
@@ -58,7 +58,7 @@ it("folds a failure repeated across runs into one item per workflow, person and 
     row("gate-opened", { notificationId: "00000000-0000-4000-8000-0000000000a7", title: "Run waiting", occurredAt: "2026-08-03T14:30:00.000Z" }),
     row("gate-opened", { notificationId: "00000000-0000-4000-8000-0000000000a8", title: "Run waiting", occurredAt: "2026-08-03T14:15:00.000Z", link: { kind: "run", runId: other } }),
     row("storage-degraded", { notificationId: "00000000-0000-4000-8000-0000000000b1", occurredAt: "2026-08-03T14:00:00.000Z" }), row("storage-degraded", { notificationId: "00000000-0000-4000-8000-0000000000b2", occurredAt: "2026-08-03T13:00:00.000Z", count: 5 })];
-  const projection = inboxProjection(rows, now);
+  const projection = inboxProjection(foldRows(rows), now);
   assert(projection.state.state === "ready");
   assert.deepEqual(projection.state.items.map(item => [item.id, item.title, item.count, item.age, item.read]), [
     ["00000000-0000-4000-8000-0000000000a2", "Run failed", 3, "30 min ago", false],
@@ -76,7 +76,7 @@ it.each([
   { kind: "run-failed", summary: "UCPath sign-in failed.", text: "UCPath sign-in failed", first: true },
   { kind: "run-failed", summary: "UCPath could not be reached.", text: "UCPath could not be reached", first: undefined },
 ])("reads a stored $kind notice as $text and says whether it stands first", ({ kind, summary, text, first }) => {
-  const { state } = inboxProjection([row(kind, summary === undefined ? {} : { title: "Run failed", summary })], now);
+  const { state } = inboxProjection(foldRows([row(kind, summary === undefined ? {} : { title: "Run failed", summary })]), now);
   assert(state.state === "ready");
   assert.deepEqual(state.items.map(item => [item.event, item.first]), [[{ kind, text }, first]]);
 });
@@ -86,7 +86,8 @@ it("keeps the same failure of one person in a live run and a dry run as two item
     link: { kind: "failure", runId: run, failureId } });
   const rows = [failed("00000000-0000-4000-8000-0000000000e1", live), failed("00000000-0000-4000-8000-0000000000e2", dry)];
   const modesOf = (second: "live" | "dry-run") => {
-    const { state } = inboxProjection(rows, now, { modes: new Map<string, "live" | "dry-run">([[live, "live"], [dry, second]]) });
+    const modes = new Map<string, "live" | "dry-run">([[live, "live"], [dry, second]]);
+    const { state } = inboxProjection(foldRows(rows, modes), now, { modes });
     assert(state.state === "ready");
     return state.items.map(item => [item.mode, item.count]);
   };
@@ -119,10 +120,9 @@ it("keeps a folded item unread while any repeat is unread, and marking it read c
   const older = "00000000-0000-4000-8000-0000000000c1", newer = "00000000-0000-4000-8000-0000000000c2";
   const repeats = [row("storage-degraded", { notificationId: older, occurredAt: "2026-08-03T16:00:00.000Z" }),
     row("storage-degraded", { notificationId: newer, occurredAt: "2026-08-03T16:30:00.000Z", readState: "read", state: "read" })];
-  const folded = inboxProjection(repeats, now);
+  const folded = inboxProjection(foldRows(repeats), now);
   assert(folded.state.state === "ready");
   assert.deepEqual(folded.state.items.map(item => [item.id, item.read]), [[newer, false]]);
-  assert.equal(folded.needsYou, 1);
   const h = await harness(); h.setRows(repeats);
   await act(async () => { h.listeners[0](publication(repeats[1])); await new Promise(resolve => setTimeout(resolve, 0)); });
   assert.deepEqual(await openItem(h.value), ["opened"]);
@@ -136,7 +136,7 @@ it("withholds raw subject-mismatch summaries when source evidence is unavailable
   for (const state of ["available", "unavailable"] as const) {
     const source = state === "available" ? { state, kind: "subject-mismatch" } : { state };
     const wire = notificationWireOf(record, Date.parse(now), { context: { state: "workflow-only", workflow: "Person Lookup" }, sourceEvent: source });
-    const projection = inboxProjection([wire], now);
+    const projection = inboxProjection(foldRows([wire]), now);
     assert(projection.state.state === "ready");
     const item = projection.state.items[0];
     assert.equal(item.workflow, "Person Lookup");
