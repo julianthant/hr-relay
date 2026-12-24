@@ -12,12 +12,13 @@ type NotificationWireOptions = {
   sourceEvent?: z.infer<typeof NotificationSourceEventWireSchema>;
   readOnlyHistory?: true;
   standing?: true;
+  personKey?: string | undefined;
 };
 
 export function notificationWireOf(
   record: z.infer<typeof NotificationRecordSchema>,
   nowMs: number,
-  { context, sourceEvent, readOnlyHistory, standing }: NotificationWireOptions = {},
+  { context, sourceEvent, readOnlyHistory, standing, personKey }: NotificationWireOptions = {},
 ): z.infer<typeof NotificationWireSchema> {
   const publication = notificationPublication(record, readOnlyHistory, sourceEvent);
   if (record.trigger === "backfill-gap") {
@@ -56,6 +57,7 @@ export function notificationWireOf(
     summary: record.trigger === "failed" ? shortFailureText(record.summary) : record.summary,
     channel: record.channel,
     trigger: record.trigger,
+    ...(personKey === undefined ? {} : { personKey }),
     ...(link === undefined ? {} : { link: link.kind === "storage" ? { kind: "storage" } : link }),
   });
 }

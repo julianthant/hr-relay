@@ -51,6 +51,13 @@ describe("one row for one event", () => {
     assert.equal(rows(done("a", ""), done("b", ""))[0].detail, "2 runs in Onboarding");
   });
 
+  it("counts two people with one displayed name as two, and one person known two ways as one", () => {
+    const eid = (digit: string) => ({ personKey: `eid:${digit.repeat(64)}` });
+    assert.equal(rows(done("a", "Morrow, Bea", eid("a")), done("b", "Morrow, Bea", eid("b")))[0].detail, "Bea Morrow and Bea Morrow in Onboarding");
+    assert.equal(rows(done("a", "Morrow, Bea", eid("a")), done("b", "Morrow, Bea", eid("a")))[0].detail, "Bea Morrow in Onboarding, 2 times");
+    assert.equal(rows(done("a", "Morrow, Bea", eid("a")), done("b", "Morrow, Bea", { personKey: `email:${"c".repeat(64)}` }))[0].detail, "Bea Morrow in Onboarding, 2 times");
+  });
+
   it.each([
     ["Montgomery, Alexandria Jane · EID 10554120", "Alexandria Jane Montgomery · EID 10554120"],
     ["Morrow, Bea, Jr.", "Morrow, Bea, Jr."],
