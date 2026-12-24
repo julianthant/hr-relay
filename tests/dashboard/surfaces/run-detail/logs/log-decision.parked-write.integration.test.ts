@@ -93,12 +93,25 @@ describe("a termination whose Submit did not confirm", () => {
     assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
     const parked = relay.stored.parkedWrites();
     await act(async () => { rerun.click(); });
+    if (lost === "landed") {
+      const sweep = await relay.waitFor(() => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')]
+        .find(input => input.closest("label")?.textContent === "Include Check pending termination"), "the pending termination switch");
+      assert.equal(sweep.checked, false);
+      await act(async () => { sweep.click(); });
+      assert.equal(sweep.checked, true);
+    }
     await relay.press(confirmDialog, /^Next$/u);
     assert.equal(relay.stored.runs().length, 1);
     await relay.press(confirmDialog, /^Start (?:live )?run$/u);
+    if (lost === "landed") {
+      await relay.waitFor(() => document.querySelector('[aria-label="Repeat transaction warning"]'), "the repeat warning");
+      assert.equal(relay.stored.runs().length, 1);
+      await relay.press(confirmDialog, /^Start (?:live )?run again$/u);
+    }
     const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== relay.runId), "the new run");
     await relay.ends(next.runId, "failed");
     assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    if (lost === "landed") assert.equal(relay.stored.failures().find(row => row.runId === next.runId)?.nodeId, "clear-pending");
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), saved);
