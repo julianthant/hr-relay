@@ -1,4 +1,5 @@
 import { ASSISTANT_FAILURES } from '../../../models/dashboard/assistant.js';
+import { pdfPageCount } from './assistant-pdf-pages.js';
 
 export type FilePreview = Readonly<{ thumbnail?: string; detail: string }>;
 export type FileProblem = Readonly<{ words: string; retry: boolean }>;
@@ -51,8 +52,7 @@ async function pictureThumbnail(file: File): Promise<string> {
 }
 
 async function pdfPages(file: File): Promise<string> {
-  const { PDFDocument } = await import('@cantoo/pdf-lib');
-  const pages = (await PDFDocument.load(await file.arrayBuffer(), { updateMetadata: false })).getPageCount();
+  const pages = await pdfPageCount(new Uint8Array(await file.arrayBuffer()));
   return pages === 1 ? '1 page' : `${pages} pages`;
 }
 
