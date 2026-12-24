@@ -40,6 +40,14 @@ async function floatSidebar(page: Page, name: string) {
   return control(page, name);
 }
 
+async function expectBellBesideSearch(page: Page) {
+  await expect.poll(async () => {
+    const bell = await page.locator(".notice-bell").boundingBox();
+    const search = await page.locator(".workspace-rail-header").getByRole("button", { name: "Search", exact: true }).boundingBox();
+    return bell && search ? [search.x - bell.x, search.y - bell.y, search.width - bell.width] : undefined;
+  }).toEqual([36, 0, 0]);
+}
+
 for (const viewport of VIEWPORTS) {
   test.describe(`Mac window Queue row at ${String(viewport.width)}x${String(viewport.height)}`, () => {
     test.use({ viewport });
@@ -63,11 +71,17 @@ for (const viewport of VIEWPORTS) {
       await expect(page.locator(".notice-popover")).toHaveCount(0);
 
       await floatSidebar(page, "Settings");
+      await expectBellBesideSearch(page);
+      await page.locator(".notice-bell").hover();
+      await expect(page.locator(".window-sidebar[data-peek]")).toHaveCount(1);
+      await expectBellBesideSearch(page);
       expect(await top(page, ".dashboard-queue-column")).toBe(56);
       await page.mouse.move(700, 400);
       await expand.click();
       await expect.poll(() => top(page, ".dashboard-queue-column")).toBe(12);
       expect(await top(page, ".dashboard-log-column")).toBe(12);
+      await expectBellBesideSearch(page);
+      expect(await rowCentres(page)).toEqual([34, 34, 34, 78]);
       for (const button of await page.locator(".queue-header button").all()) await expect(button).toHaveCSS("-webkit-app-region", "no-drag");
     });
 

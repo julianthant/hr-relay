@@ -78,16 +78,18 @@ async function render(element: ReactElement) {
   await act(async () => root?.render(createElement(TooltipProvider, { children: element })));
 }
 
-it("keeps the toggle, the bell, Back and Forward in the row with the sidebar shown and hidden", async () => {
+it("keeps the toggle, Back, Forward and the one bell, with its focus, when the sidebar is hidden and shown", async () => {
   await openDashboard(MAC);
   assert.equal(document.querySelectorAll("[data-app-root][data-mac-window]").length, 1);
   const row = () => labels(".window-controls").map(label => label?.replace(/^Notifications.*$/u, "Notifications"));
-  assert.deepEqual(row(), ["Collapse sidebar", "Notifications", "Back", "Forward"]);
+  assert.deepEqual(row(), ["Collapse sidebar", "Back", "Forward", "Notifications"]);
   assert.equal(labels(".workspace-rail-header").includes("Collapse sidebar"), false);
-  assert.equal(document.querySelectorAll(".workspace-rail .notice-bell").length, 0);
+  const bell = document.querySelector<HTMLElement>(".notice-bell");
+  bell?.focus();
+  assert.ok(bell !== null && document.activeElement === bell);
   await act(async () => button("Collapse sidebar").click());
-  assert.deepEqual(row(), ["Expand sidebar", "Notifications", "Back", "Forward"]);
-  assert.equal(document.querySelectorAll(".window-controls .notice-bell").length, 1);
+  assert.deepEqual(row(), ["Expand sidebar", "Back", "Forward", "Notifications"]);
+  assert.equal(document.activeElement, bell);
   assert.equal(document.querySelectorAll(".notice-bell").length, 1);
   assert.equal(document.querySelector(".window-sidebar")?.hasAttribute("data-hidden"), true);
   assert.equal(document.querySelector(".workspace-rail")?.hasAttribute("data-collapsed"), false);
@@ -141,6 +143,26 @@ describe("the hidden sidebar at the window edge", () => {
     await focus("#inside");
     assert.equal(floating(), true);
     await focus('.window-controls button[aria-label="Expand sidebar"]');
+    assert.equal(floating(), false);
+  });
+
+  it("stays while the pointer is on the bell or its notifications are open", async () => {
+    const bell = createElement("button", { type: "button", id: "bell" }, "Notifications");
+    await render(createElement(MacSidebar, { hidden: true, onHide: vi.fn(), bell, children: null }));
+    const edge = document.querySelector(".window-sidebar");
+    const shown = document.querySelector("#bell");
+    assert.ok(edge && shown);
+    const leave = (from: Element, to: Element) => act(async () => {
+      from.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: to }));
+    });
+    await point("pointerover");
+    await leave(edge, shown);
+    assert.equal(floating(), true);
+    shown.setAttribute("aria-expanded", "true");
+    await leave(shown, document.body);
+    assert.equal(floating(), true);
+    shown.setAttribute("aria-expanded", "false");
+    await leave(shown, document.body);
     assert.equal(floating(), false);
   });
 
