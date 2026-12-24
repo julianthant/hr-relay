@@ -20,10 +20,7 @@ export const emergencyContactMemberWorkflow = defineWorkflow({
   surface: { shape: "operation-member" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {},
   role: defineWorkflowRole({ kind: "composition" }), identity: { matchKey: input => `${input.approval.sourceRunId}:${input.record.recordId}` },
   presentation: { title: input => input.record.assertedEid ?? input.record.recordId, subtitle: () => "Primary Emergency Contact" },
-  details: [
-    { key: "employee-id", label: "EID", source: { nodeId: "read-contacts", fieldPath: "contacts.emplId" }, display: "eid", queue: { order: 1 } },
-    { key: "disposition", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text" },
-  ],
+  details: [{ key: "disposition", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text" }],
   scenarios: EMERGENCY_CONTACT_SCENARIOS,
   nodePurposes: [
     { nodeId: "map-contact", purpose: "Map only approved contact fields." },

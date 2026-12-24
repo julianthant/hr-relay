@@ -22,7 +22,7 @@ function checkpoint(nodeId: string, value: object, asserted = false) {
 function recorder(protectedInput = false) {
   const base = runRecordOf({ seed: 1, descriptor: personLookupDescriptor });
   const protectedBindings = protectedInput
-    ? [{ kind: "test-data-local" as const, inputPath: "emplId", name: "personLookupCanaryEid" as const, sourceId: uuidOf(99) }] : [];
+    ? [{ kind: "test-data-local" as const, inputPath: "emplId" as const, name: "personLookupCanaryEid" as const, sourceId: uuidOf(99) }] : [];
   const initial = { ...base, input: { ...base.input, parsed: { ...base.input.parsed, protectedBindings } } };
   return createQueueFactRecorder({ descriptor: personLookupDescriptor, initial, nodes: descriptorRuntimeNodes(personLookupDescriptor),
     afterCommit: publish => publish() });

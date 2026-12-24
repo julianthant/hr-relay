@@ -74,7 +74,7 @@ describe("the queue row's served facts", () => {
       { lifecycle: gate("hire-review"), line: "Check the record" },
       { lifecycle: gate("identity-approval"), line: "Pick a person" },
       { lifecycle: gate("roster-choice"), line: "Pick a person" },
-      { lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt, code: "unknown" }, line: "Confirm the save" },
+      { lifecycle: { state: "parked-write", writeIntentId: uuidOf(700), intentGeneration: 1, parkedAt, code: "unknown", message: "The save did not confirm." }, line: "Confirm the save" },
       { lifecycle: gate("some-other-question"), line: undefined },
       { lifecycle: { state: "queued" }, line: undefined },
     ];
