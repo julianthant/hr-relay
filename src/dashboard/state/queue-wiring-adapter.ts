@@ -72,22 +72,33 @@ function includedRuns({ candidates, roots, mayFollow }: ReturnType<typeof scopeC
   return included;
 }
 
+type AttemptTiming = NonNullable<ReturnType<AttemptTimings["get"]>>;
+const scopedRows = new WeakMap<QueueSurfaceWire, Readonly<{ timing: AttemptTiming | undefined; kept: boolean; row: QueueSurfaceWire }>>();
+
 function scopedSurface(surface: QueueSurfaceWire, metadata: AttemptTimings | undefined, kept: boolean): QueueSurfaceWire {
   const timing = metadata?.get(surface.runId);
   if (metadata !== undefined && timing === undefined) throw new Error("queue run has no selected-day attempt metadata");
+  const known = scopedRows.get(surface);
+  if (known !== undefined && known.timing === timing && known.kept === kept) return known.row;
+  const row = scopeSurface(surface, timing, kept);
+  scopedRows.set(surface, { timing, kept, row });
+  return row;
+}
+
+function scopeSurface(surface: QueueSurfaceWire, timing: AttemptTiming | undefined, kept: boolean): QueueSurfaceWire {
   const actions = kept ? [] : surface.actions.filter(action => action.kind !== "command" || action.command !== "archive");
   if (timing === undefined && actions.length === surface.actions.length) return surface;
   return { ...surface, ...(timing === undefined ? {} : { startedAt: timing.startedAt, endedAt: timing.endedAt }), actions };
 }
 
-function useQueueSurfaces({ allRows, attemptHistory, rows, activeWorkflowId, kept = false, filter }: QueueWiringInput): readonly QueueSurfaceWire[] {
+function useDayRuns({ allRows, attemptHistory, rows, activeWorkflowId, kept = false }: QueueWiringInput): readonly QueueSurfaceWire[] {
   return useMemo(() => {
     if (allRows === undefined) return [];
     const metadata = attemptHistory === undefined ? undefined : new Map(attemptHistory.map(entry => [entry.runId, entry]));
     const scope = scopeCandidates(allRows, { rows, activeWorkflowId, metadata });
     const included = includedRuns(scope);
-    return filterQueueSurfaces(scope.candidates.filter(surface => included.has(surface.runId)).map(surface => scopedSurface(surface, metadata, kept)), filter);
-  }, [allRows, attemptHistory, rows, activeWorkflowId, kept, filter]);
+    return scope.candidates.filter(surface => included.has(surface.runId)).map(surface => scopedSurface(surface, metadata, kept));
+  }, [allRows, attemptHistory, rows, activeWorkflowId, kept]);
 }
 
 function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
@@ -113,15 +124,15 @@ function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
 
 export function useQueueWiring(input: QueueWiringInput) {
   const { activeWorkflowId, selectedRunId, selectedMember, openWells, now, sort } = input;
-  const surfaces = useQueueSurfaces(input);
+  const dayRuns = useDayRuns(input);
+  const surfaces = useMemo(() => filterQueueSurfaces(dayRuns, input.filter), [dayRuns, input.filter]);
   const queueHandlers = useQueueHandlers(input);
 
   const outcomes = useMemo((): ReadonlyMap<string, QueueBusinessOutcome> => new Map(
     surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[surface.runId, surface.outcome] as const]),
   ), [surfaces]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- surfaces only decides when to re-read the instant
-  const nowIso = useMemo(() => now(), [surfaces, now]);
+  const nowIso = useMemo(() => now(), [now]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- these inputs only decide when to re-read the instant
   const sortNowIso = useMemo(() => now(), [surfaces, sort, selectedRunId, selectedMember, openWells, activeWorkflowId, now]);
 

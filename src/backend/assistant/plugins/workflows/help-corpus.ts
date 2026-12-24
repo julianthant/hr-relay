@@ -25,9 +25,9 @@ export const helpTopics: readonly Topic[] = [
     terms: "global search across days dates find run filter",
     detail: `Open Search in the workspace rail (or press ${SEARCH_KEY} by default) to jump to actions, workflows, spreadsheets and retained runs across dates.` },
   { title: "Queue", source: "Dashboard → Queue",
-    terms: "queued pending running pause resume cancel delegated rows date filter sort status",
-    detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Sort by, Status or Attention first. Select a row to open its " +
-      "Logs. Row actions depend on the run's current state." },
+    terms: "queued pending running pause resume cancel delegated rows date filter sort group status run type started by",
+    detail: "Choose a workflow in the workspace rail and use Options in the Queue header to set Date, Group by, Sort by, Status or Attention first. Select a row to open its " +
+      "Logs. Point at a row, or move the keyboard focus to it, for its buttons, such as Pause, Resume, Cancel run or Rerun. They depend on the run's current state." },
   { title: "Run logs", source: "Queue → Run → Logs",
     terms: "timeline log logs steps evidence receipt debug screenshot copy download",
     detail: "Select a run in Queue to open its Logs, timeline, step details, decisions and retained evidence. Use More actions to rerun, copy or download logs, or " +

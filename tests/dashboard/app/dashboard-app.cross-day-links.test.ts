@@ -42,7 +42,7 @@ it('opens a linked child using its own partition day and exact run identity', as
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: preview }) })));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
-  const chip = host.querySelector<HTMLButtonElement>('button[aria-label^="Next day child · "]');
+  const chip = host.querySelector<HTMLButtonElement>('button[aria-label^="Open Next day child run, "]');
   assert(chip);
   await act(async () => { chip.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   const params = new URLSearchParams(window.location.search);
@@ -67,7 +67,8 @@ it('authenticates a child-only OCR destination after midnight when every approve
   assert.equal(f.host.textContent?.includes('Could not open this run'),false);
   await vi.waitFor(() => assert.equal(f.host.querySelector('[aria-label="Selected run logs"] h2')?.textContent,f.child.title));
   assert.ok(f.host.querySelector(`[data-demo-row-id="${f.child.runId}"]`));
-  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label*="the run that delegated this one"]');assert.ok(back);
+  const back = f.host.querySelector<HTMLButtonElement>('button[aria-label^="Open parent run "]');
+  assert.ok(back);
   await act(async () => back.click());
   await vi.waitFor(() => assert.equal(new URLSearchParams(window.location.search).get('run'),f.parent.runId));
   assert.equal(new URLSearchParams(window.location.search).get('day'),f.parentDay);

@@ -216,7 +216,7 @@ describe("Emergency Contact filing presentation", () => {
   it.each(["failed", "interrupted"] as const)("keeps a %s filing without Import proof in the exception count", async outcome => {
     const { member, row, detail } = await endFiling(outcome, false);
     assert.equal(member.filing?.state, "failed");
-    assert.equal(queueMemberStatus(member).label, "Saved, OnBase failed");
+    assert.equal(queueMemberStatus(member).label, "Failed");
     assert.equal(queueMemberRollup(row, []).failed, 1);
     assert.equal(row.outcome?.label, "Done with a filing exception");
     assert.equal(detail.childRetry !== undefined, outcome === "failed");

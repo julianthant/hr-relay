@@ -17,9 +17,12 @@ afterEach(async () => {
 
 const TODAY = "2026-10-30";
 
+const GROUPS = [{ key: "none", label: "None" }, { key: "status", label: "Status" }, { key: "started-by", label: "Started by" }] as const;
+
 function setup({ days: dayInput = {}, options: optionInput = {} }: { days?: Partial<QueueHeaderDays>; options?: Partial<QueueHeaderOptions> } = {}) {
   const days: QueueHeaderDays = { day: TODAY, today: TODAY, onDay: vi.fn(), ...dayInput };
-  const options: QueueHeaderOptions = { sort: "attention", order: "newest", onSort: vi.fn(), active: ["all"], counts: [], onFilter: vi.fn(), ...optionInput };
+  const options: QueueHeaderOptions = { sort: "attention", order: "newest", onSort: vi.fn(), group: "status", groups: GROUPS, onGroup: vi.fn(),
+    active: ["all"], counts: [], onFilter: vi.fn(), ...optionInput };
   const onStartRun = vi.fn();
   return { days, options, onStartRun, element: createElement(QueueHeader, { title: "Person Lookup", startId: "test-start-run", onStartRun, days, options }) };
 }
@@ -69,6 +72,7 @@ it.each([
   ["defaults", {}, {}, "Options"],
   ["an earlier day", { day: "2026-10-29" }, {}, "Options, 1 changed"],
   ["an earlier day, oldest order and a status filter", { day: "2026-10-29" }, { sort: "oldest", order: "oldest", active: ["failed"] }, "Options, 3 changed"],
+  ["no grouping", {}, { group: "none" }, "Options, 1 changed"],
 ] as const)("counts changed options from the grouped day and option props: %s", async (_name, days, options, label) => {
   await render(setup({ days, options }).element);
   assert.equal(optionsTrigger().getAttribute("aria-label"), label);
@@ -93,14 +97,16 @@ it("shows no day beside the title on today", async () => {
 });
 
 it("routes Reset to defaults through the grouped day, sort and filter callbacks", async () => {
-  const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", active: ["failed"] } });
+  const { element, days, options } = setup({ days: { day: "2026-10-29" }, options: { sort: "oldest", order: "oldest", group: "started-by", active: ["failed"] } });
   await render(element);
   await openOptions();
+  assert.equal(menuItem("menuitem", "Group by").querySelector(".queue-options-value")?.textContent, "Started by");
   const reset = menuItem("menuitem", "Reset to defaults");
   await act(async () => reset.click());
   assert.deepEqual(vi.mocked(days.onDay).mock.calls, [[TODAY]]);
   assert.deepEqual(vi.mocked(options.onFilter).mock.calls, [[["all"]]]);
   assert.deepEqual(vi.mocked(options.onSort).mock.calls, [["attention", "newest"]]);
+  assert.deepEqual(vi.mocked(options.onGroup).mock.calls, [["status"]]);
 });
 
 it("turns Attention first off into the grouped order", async () => {

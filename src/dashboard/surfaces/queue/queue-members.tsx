@@ -2,41 +2,45 @@ import { ArrowRight } from "lucide-react";
 import { BareButton, Tooltip } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsMotion, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
+import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { plural } from "../shared/status/format.js";
-import { dsStatusOf, NEEDS_YOU_STATUSES, type ProposedStatus } from "../shared/status/status-model.js";
+import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
-import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
-import { allMembersKey, groupPhase, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
+import { QueueAttemptSelector, RunLinks } from "./queue-chips.js";
+import { allMembersKey, groupPhase, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
-  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueMemberLine, type RecordMember,
+  canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { linkedRunPresentation } from "./queue-row-model.js";
+import { QueueButtons } from "./queue-row-actions.js";
+import { linkedRunLinks, rowFacts, type RunLink } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
-function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, onSelect, onSelectRun, onOpenMember }: {
+function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, onSelect, actionsOf, handlers }: {
   line: QueueMemberLine;
+  view: MemberView;
+  run?: QueueSurfaceWire;
+  factColumn: boolean;
   groupWaits: boolean;
-  workflowLabel: string;
-  selectedRunId?: string;
   selected: boolean;
+  links: readonly RunLink[];
   onSelect?: () => void;
-  onSelectRun: (runId: string) => void;
-  onOpenMember?: QueueHandlers["onOpenMember"];
+  actionsOf: QueueActionsOf;
+  handlers: QueueHandlers;
 }) {
-  const view = queueMemberPresentation(line, selectedRunId, workflowLabel);
   const word = memberWord(line, groupWaits, view.statusLabel);
   const record = recordOf(line);
+  const [fact] = rowFacts(run);
   const name = view.detail === undefined ? view.title : `${view.title} · ${view.detail}`;
   return <tr data-demo-row-id={view.key}
     data-queue-record-id={record?.record.recordId}
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
-    className={cn(dsText.meta, dsMotion.fast, "group/member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
+    className={cn(dsText.meta, dsMotion.fast, "queue-member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
-    <td className="max-w-0 px-[var(--ds-space-tight)] py-[var(--ds-space-hair)]">
+    <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-9 pr-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
@@ -44,95 +48,71 @@ function MemberLine({ line, groupWaits, workflowLabel, selectedRunId, selected, 
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">
           <span className="block truncate">{view.title}</span>
         </Tooltip></CutTitleButton>
+        <RunLinks links={links} />
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
-          surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={onSelectRun} />}
+          surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={handlers.onSelect} />}
       </div>
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
-    <MemberStatusCell view={view} word={word} selected={selected} record={record} onOpenMember={onOpenMember} />
+    {factColumn && <td data-queue-member-fact className="whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] tabular-nums text-[color:var(--ds-fg-muted)]"
+      onClick={event => event.stopPropagation()}><span className="cursor-text select-text">{fact?.value}</span></td>}
+    <MemberStatusCell view={view} word={word} surface={run} actions={run === undefined ? [] : actionsOf(run)} onAction={handlers.onAction} />
   </tr>;
 }
 
 type MemberView = ReturnType<typeof queueMemberPresentation>;
 
-const QUIET_LINK = "opacity-0 focus-visible:opacity-100 group-hover/member:opacity-100";
-
-export function SoloFiling({ line, onOpenMember }: { line: QueueMemberLine | undefined; onOpenMember: QueueHandlers["onOpenMember"] }) {
-  const record = recordOf(line);
-  if (line === undefined || record?.filing === undefined) return null;
+export function SoloWord({ line }: { line: QueueMemberLine | undefined }) {
+  if (line === undefined || recordOf(line)?.filing === undefined) return null;
   const view = queueMemberPresentation(line);
-  return <span data-queue-solo-filing className="-my-[var(--ds-space-tight)] flex shrink-0 items-center whitespace-nowrap">
-    {onOpenMember === undefined ? <span className={view.tone}>{view.statusLabel}</span>
-      : <FilingStatus view={view} text={view.statusLabel} record={record} filing={record.filing} onOpenMember={onOpenMember} />}
-  </span>;
+  return <span className={cn("shrink-0 whitespace-nowrap", view.tone)}>{view.statusLabel}</span>;
 }
 
-function MemberStatusCell({ view, word, selected, record, onOpenMember }: {
-  view: MemberView; word?: string; selected: boolean; record?: RecordMember; onOpenMember?: QueueHandlers["onOpenMember"];
+function MemberStatusCell({ view, word, surface, actions, onAction }: {
+  view: MemberView; word?: string; surface?: QueueSurfaceWire; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"];
 }) {
   const Icon = view.icon;
-  const filing = record?.filing;
-  const linked = record !== undefined && filing !== undefined && onOpenMember !== undefined;
-  return <td className={cn(dsText.meta, "w-px whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] text-right", view.tone)}>
-    {(word !== undefined || linked) && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word={word === undefined ? undefined : ""}
-      className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">
-      {word !== undefined && <Icon aria-hidden className={view.iconClass} />}
-      {linked ? <FilingStatus view={view} text={word ?? view.statusLabel} record={record} filing={filing} onOpenMember={onOpenMember}
-        className={word === undefined && !selected ? QUIET_LINK : undefined} /> : word}
-    </span></Tooltip>}
-    {view.native?.surface.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+  return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap py-[var(--ds-space-hair)] pl-[var(--ds-space-tight)] pr-[var(--ds-space-cozy)] text-right", view.tone)}>
+    <span className="queue-row-end">
+      {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
+        className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]"><Icon aria-hidden className={view.iconClass} />{word}</span></Tooltip>}
+      {surface?.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
+    </span>
+    {surface !== undefined && <QueueButtons name={view.title} surface={surface} actions={actions} onAction={onAction} />}
   </td>;
 }
 
-function FilingStatus({ view, text, record, filing, onOpenMember, className }: {
-  view: MemberView; text: string; record: RecordMember; filing: NonNullable<RecordMember["filing"]>; onOpenMember: NonNullable<QueueHandlers["onOpenMember"]>; className?: string;
-}) {
-  const destination = `Open OnBase attempt ${filing.current.attempt} in Logs`;
-  const open = (event: React.MouseEvent) => {
-    event.stopPropagation();
-    onOpenMember({ ...record, target: filing.current });
-  };
-  const trouble = NEEDS_YOU_STATUSES.includes(view.status);
-  return <Tooltip content={destination}><BareButton type="button" className={cn("relative underline-offset-2", trouble ? "underline" : "hover:underline", view.tone, dsFocus, className)}
-    aria-label={`${text} for ${record.title}. ${destination}`} onClick={open}>{text}</BareButton></Tooltip>;
-}
-
 const disclosureLink = cn(
-  dsText.meta,
-  "inline-flex cursor-pointer items-center gap-[var(--ds-space-tight)]",
-  dsFocus,
-  dsMotion.fast,
-  "text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
+  dsText.meta, dsFocus, dsMotion.fast,
+  "inline-flex cursor-pointer items-center gap-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)] hover:text-[color:var(--ds-fg)]",
 );
 
+const NO_LINKS: readonly RunLink[] = [];
 type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
 type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
-type RowsProps = Readonly<{ groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
+type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; factColumn: boolean;
+  groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
 
-function RecordMemberLine({ line, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
+function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
-  return <MemberLine line={line} groupWaits={groupWaits} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
-    onOpenMember={handlers.onOpenMember}
-    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(line.member)} />;
+  const run = memberRun(line, runs);
+  return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
+    selected={selected} links={NO_LINKS} actionsOf={actionsOf} handlers={handlers}
+    onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
 }
 
-function ItemMemberLine({ line, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
+function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: ItemLine }>) {
   const item = line.item;
   const visible = item.attempts.find(attempt => String(attempt.runId) === state.selectedRunId) ?? item.representative;
   const selected = item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
-  return <>
-    <MemberLine line={line} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
-      onSelect={() => handlers.onSelect(String(visible.runId))}
-      onSelectRun={handlers.onSelect} />
-    {visible.linkedRuns.length > 0 && <tr><td colSpan={2}><div className="flex flex-wrap gap-2 px-3 py-2">
-      {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
-    </div></td></tr>}
-  </>;
+  const view = queueMemberPresentation(line, state.selectedRunId, workflowLabel, visible);
+  return <MemberLine line={line} view={view} run={visible} factColumn={factColumn} groupWaits={groupWaits} selected={selected} actionsOf={actionsOf} handlers={handlers}
+    onSelect={() => handlers.onSelect(String(visible.runId))} links={linkedRunLinks(visible.linkedRuns, handlers.onOpenLinked)} />;
 }
 
 function MemberRows({ ordered, ...rows }: RowsProps & Readonly<{ ordered: readonly QueueMemberLine[] }>) {
   return <>
-    {ordered.length === 0 && <tr><td colSpan={2} className={cn(dsText.body, "px-[var(--ds-space-base)] py-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>Members not loaded</td></tr>}
+    {ordered.length === 0 && <tr><td colSpan={3} className={cn(dsText.body, "px-[var(--ds-space-base)] py-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>Members not loaded</td></tr>}
     {ordered.map(line => line.kind === "record" ? <RecordMemberLine key={line.key} line={line} {...rows} /> : <ItemMemberLine key={line.key} line={line} {...rows} />)}
   </>;
 }
@@ -143,7 +123,7 @@ function MembersFooter({ surface, group, hidden, canOpenRoster, handlers }: Read
   const { onToggleWell, onOpenRoster } = handlers;
   const canToggle = onToggleWell !== undefined && (hidden > 0 || group.fold === "all");
   if (group.fold === "folded" || (!canToggle && !canOpenRoster)) return null;
-  return <div className="flex h-[var(--ds-h-member-line)] items-center gap-[var(--ds-space-loose)] px-[var(--ds-space-tight)]">
+  return <div className="flex h-[var(--ds-h-member-line)] items-center gap-[var(--ds-space-loose)] pl-9 pr-[var(--ds-space-cozy)]">
     {canToggle && <BareButton type="button" aria-expanded={group.fold === "all"} className={disclosureLink} onClick={event => {
       event.stopPropagation();
       onToggleWell(allMembersKey(group.key));
@@ -167,12 +147,18 @@ function memberSelected(line: QueueMemberLine, state: QueueViewState): boolean {
   return line.item.attempts.some(attempt => String(attempt.runId) === state.selectedRunId);
 }
 
+function LoadedNote({ loaded, total }: Readonly<{ loaded: number; total: number }>) {
+  if (loaded === 0 || loaded >= total) return null;
+  return <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>{loaded} of {plural(total, "member")} loaded</span>;
+}
+
 export function GroupMemberList({
   surface,
   status = dsStatusOf(surface.status),
   group,
   members,
   membersOf,
+  actionsOf = NO_ACTIONS,
   state,
   handlers,
   workflowLabelOf,
@@ -182,6 +168,7 @@ export function GroupMemberList({
   status?: ProposedStatus;
   group: MemberGroup;
   members: readonly QueueSurfaceWire[];
+  actionsOf?: QueueActionsOf;
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
   state: QueueViewState;
   handlers: QueueHandlers;
@@ -192,17 +179,18 @@ export function GroupMemberList({
   const { works, waits } = groupPhase(dsStatusOf(surface.status), status);
   const shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
+  const runs = new Map([members, ...membersOf?.values() ?? []].flat().map(row => [String(row.runId), row] as const));
+  const factLabel = memberFactLabel(shown, runs, state.selectedRunId);
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
+  const rows = { runs, actionsOf, factColumn: factLabel !== undefined, groupWaits: waits, workflowLabel: batch ? title : workflowLabelOf(surface.workflowId), state, handlers };
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
-  return <div data-queue-members={group.fold} className="-ml-4 mt-[var(--ds-space-tight)] flex min-w-0 flex-col border-l border-[color:var(--ds-border)] pl-[11px]">
-    {group.fold !== "folded" && ordered.length > 0 && ordered.length < rollup.total && <span className={cn(dsText.meta, "px-[var(--ds-space-tight)] text-[color:var(--ds-fg-muted)]")}>
-      {ordered.length} of {plural(rollup.total, "member")} loaded
-    </span>}
+  return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
+    {group.fold !== "folded" && <LoadedNote loaded={ordered.length} total={rollup.total} />}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>
       <table aria-label={`Members of ${title}`} className="w-full border-collapse text-left">
-        <thead className="sr-only"><tr><th scope="col">Name</th><th scope="col">Status</th></tr></thead>
+        <thead className="sr-only"><tr><th scope="col">Name</th>{factLabel !== undefined && <th scope="col">{factLabel}</th>}<th scope="col">Status</th></tr></thead>
         <tbody>
-          <MemberRows ordered={shown} groupWaits={waits} workflowLabel={batch ? title : workflowLabelOf(surface.workflowId)} state={state} handlers={handlers} />
+          <MemberRows ordered={shown} {...rows} />
         </tbody>
       </table>
     </div>

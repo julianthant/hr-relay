@@ -6,6 +6,7 @@ import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
 import { KeptDayMark } from "../../../../../../src/dashboard/app/workspace-queue-column.js";
+import { groupChoices } from "../../../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
 import { QueueHeader } from "../../../../../../src/dashboard/surfaces/queue/queue-header.js";
 import { QuitDialog } from "../../../../../../src/dashboard/surfaces/queue/queue-toolbar.js";
 import { StartupLoading } from "../../../../../../src/dashboard/surfaces/shell/startup-loading.js";
@@ -17,6 +18,7 @@ import { SLOW_STARTUP_MS } from "../../../../../../src/dashboard/app/startup/fir
 import {
   SEARCH_STORY_DATA, SEARCH_STORY_WORKFLOWS, SHELL_STORY_COUNTS_IDLE, SHELL_STORY_COUNTS_RUNNING, SHELL_STORY_WORKFLOWS, inertDashboardClient,
 } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
+import { queueStoryRow } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -83,7 +85,9 @@ const header = (title: string, changed: boolean, play?: Story["play"], { ready, 
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
-    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop, active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
+    options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop,
+      group: changed ? "started-by" : "status", groups: groupChoices([queueStoryRow("done", 1)]), onGroup: noop,
+      active: changed ? ["failed"] : ["all"], counts: [], onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();
@@ -92,9 +96,9 @@ const openOptions: Story["play"] = async page => {
 const HEADER = {
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
-  "options-open": header("The Options menu open: Date, Sort by, Status, Attention first, Reset", false, openOptions),
+  "options-open": header("The Options menu open: Date, Group by, Sort by, Status, Attention first, Reset", false, openOptions),
   "options-changed": header("The queue header with options changed from their defaults", true),
-  "options-changed-open": header("The Options menu open with Date, Sort by and Status changed", true, openOptions),
+  "options-changed-open": header("The Options menu open with Date, Group by, Sort by and Status changed", true, openOptions),
 } satisfies Record<HeaderState, Story>;
 
 type LauncherState = "corner" | "focus" | "moved" | "held";

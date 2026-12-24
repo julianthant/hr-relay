@@ -3,6 +3,7 @@ import { isQueueMember } from '../../../models/dashboard/queue-parent.js';
 import { DISPLAY_STATUS_LABELS } from '../../../models/dashboard/status-vocabulary.js';
 import { NEEDS_YOU_STATUSES, PROPOSED_STATUS, dsStatusOf } from '../shared/status/status-model.js';
 import { BAND_LABEL } from './queue-bands-model.js';
+import type { QueueGrouping } from './queue-grouping-model.js';
 import { groupQueueAttempts, lookupBatchId, queueItemKey } from './queue-items-model.js';
 import { openPersonStatuses } from './queue-members-fold-model.js';
 import type { QueueSurfaceWire } from './queue-model.js';
@@ -38,11 +39,11 @@ export function shownStatuses(statuses: readonly StatusBucket[], active: readonl
   return statuses.filter(status => !RARE_STATUSES.includes(status) || active.includes(status) || count(status) > 0);
 }
 
-type QueueOptions = { day: string; today: string; sort: string; order?: string; active: readonly StatusBucket[] };
+type QueueOptions = { day: string; today: string; sort: string; order?: string; group?: QueueGrouping; active: readonly StatusBucket[] };
 
-export function nonDefaultOptionCount({ day, today, sort, order = 'newest', active }: QueueOptions): number {
+export function nonDefaultOptionCount({ day, today, sort, order = 'newest', group = 'status', active }: QueueOptions): number {
   const filtered = active.length > 0 && !active.includes('all');
-  return Number(day !== today) + Number(filtered) + Number(sort !== 'attention' || order !== 'newest');
+  return Number(day !== today) + Number(filtered) + Number(sort !== 'attention' || order !== 'newest') + Number(group !== 'status');
 }
 
 export function statusFilterValue(active: readonly StatusBucket[], label: (status: StatusBucket) => string): string {

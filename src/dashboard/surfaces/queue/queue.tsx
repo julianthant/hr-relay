@@ -9,6 +9,7 @@ import type { QueueMemberSelection, QueueRecordMember } from "../../../models/da
 import type { DashboardActionHandler } from "../shared/actions/actions.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { QueueOrder, QueueSortKey } from "./queue-bands-model.js";
+import type { QueueGrouping } from "./queue-grouping-model.js";
 import { NO_ACTIONS, queueMemberKey, type QueueActionsOf } from "./queue-members-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
@@ -32,7 +33,6 @@ export interface QueueHandlers {
   onAction?: DashboardActionHandler;
   onToggleWell?: (runId: string) => void;
   onOpenRoster?: (runId: string) => void;
-  onPreviewAction?: (action: 'retry' | 'delete', ids: readonly string[]) => void;
   onOpenParent?: (parent: NonNullable<QueueSurfaceWire["parent"]>) => void;
   onOpenLinked?: (link: LinkedRunWire) => void;
   onRenameTitle?: (runId: string, name: string) => void;
@@ -43,6 +43,7 @@ export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: st
 interface QueueListing {
   sort?: QueueSortKey;
   order?: QueueOrder;
+  group?: QueueGrouping;
   sortNowIso?: string;
   filter?: QueueFilterScope;
   scope?: string;
@@ -75,7 +76,7 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  listing: { sort = "attention", order, sortNowIso = state.nowIso, filter, scope } = {},
+  listing: { sort = "attention", order, group, sortNowIso = state.nowIso, filter, scope } = {},
   panel: { panelLabel, onStartRun },
   renderBody,
 }: {
@@ -92,11 +93,12 @@ export const QueuePanel = memo(function QueuePanel({
   const { top, membersOf } = useMemo(() => partition(surfaces), [surfaces]);
   const { displayTop, itemByRunId } = useMemo(() => queueItemLayout(top), [top]);
   const { held, hold, release } = useHeldPlaces(JSON.stringify([scope, sort, order, filter, state.panelWorkflowId]));
+  const drawnGroup = held === undefined ? group : held.group;
   const [kept, setKept] = useState<KeptSelection>();
   const [doneOpen, setDoneOpen] = useState(false);
   const { selectedRunId, selectedMember } = state;
   const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
-  const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), nowIso: sortNowIso }), held);
+  const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), ...(drawnGroup === undefined ? {} : { group: drawnGroup }), nowIso: sortNowIso }), held);
   const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);
@@ -110,7 +112,7 @@ export const QueuePanel = memo(function QueuePanel({
     state: { ...state, ...(kept === undefined ? {} : { kept }) }, handlers, actionsOf, workflowLabelOf, outcomes, itemByRunId, membersOf };
   const body = (
     <div ref={setScroller} data-queue-scroll className="flex min-h-0 flex-1 flex-col overflow-y-auto pb-3"
-      onPointerEnter={() => { hold(bands); }}
+      onPointerEnter={() => { hold(bands, drawnGroup); }}
       onPointerDownCapture={event => {
         const folding = event.target instanceof Element && event.target.closest("[aria-expanded]:not([aria-haspopup])") !== null;
         setKept(before => keptSelection(before, selection, folding));

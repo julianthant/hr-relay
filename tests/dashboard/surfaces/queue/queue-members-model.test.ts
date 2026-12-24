@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
+import { memberTarget } from "../../../../src/dashboard/surfaces/queue/queue-members-fold-model.js";
 import { queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine } from "../../../../src/dashboard/surfaces/queue/queue-members-model.js";
 import { QueueSurfaceWireSchema, type QueueRecordMember } from "../../../../src/models/dashboard/projection.js";
 import { FIXTURE_DAY, FIXTURE_DAY_WIRE } from "../../../support/fixtures/dashboard/fixture-day.js";
@@ -31,14 +32,14 @@ const PREVIEWED = { status: "done", statusLabel: "Previewed", saveLabel: "Save p
 const OUTSIDE = { status: "done", statusLabel: "Done outside Relay" } as const;
 
 const LIVE_STATES = [
-  ["queued", "Waiting for OnBase", "queued"],
-  ["filing", "Filing to OnBase", "running"],
-  ["retry-queued", "Waiting for OnBase", "queued"],
-  ["retrying", "Retrying OnBase", "running"],
-  ["failed", "Saved, OnBase failed", "failed"],
-  ["review", "Saved, review OnBase", "awaiting-approval"],
-  ["verification", "Saved, check OnBase", "blocked"],
-  ["cancelled", "Saved, OnBase stopped", "blocked"],
+  ["queued", "Waiting", "queued"],
+  ["filing", "Running", "running"],
+  ["retry-queued", "Waiting", "queued"],
+  ["retrying", "Running", "running"],
+  ["failed", "Failed", "failed"],
+  ["review", "Needs review", "awaiting-approval"],
+  ["verification", "Needs review", "blocked"],
+  ["cancelled", "Stopped", "blocked"],
   ["filed", "Saved", "done"],
   ["filed-after-stop", "Saved", "done"],
 ] as const;
@@ -57,7 +58,7 @@ describe("queue member status", () => {
     ["finished with the contact already there", { ...PREVIEWED, saveLabel: "Already present", state: "previewed" }, "Previewed", "done"],
     ["finished without a Save step", { status: "done", statusLabel: "Previewed", state: "previewed" }, "Previewed", "done"],
     ["still filing", { status: "running", statusLabel: "Previewing", state: "filing" }, "Previewing", "running"],
-    ["with a failed filing", { ...PREVIEWED, state: "failed" }, "Previewed, OnBase failed", "failed"],
+    ["with a failed filing", { ...PREVIEWED, state: "failed" }, "Failed", "failed"],
     ["stopped before its filing began", { status: "cancelled", statusLabel: "Cancelled", state: "queued" }, "Cancelled", "cancelled"],
     ["stopped with its filing", { status: "cancelled", statusLabel: "Cancelled", state: "cancelled" }, "Cancelled", "cancelled"],
   ])("never says Saved for a dry run %s", (_story, served, label, status) => {
@@ -68,11 +69,11 @@ describe("queue member status", () => {
 
   it.each([
     ["a Save done outside Relay", { ...OUTSIDE, state: "filed" }, "Done outside Relay"],
-    ["a Save done outside Relay with a failed filing", { ...OUTSIDE, state: "failed" }, "Done, OnBase failed"],
-    ["a failed filing without Save proof", { status: "failed", statusLabel: "Failed", state: "failed" }, "OnBase failed"],
-    ["an uncertain filing without Save proof", { status: "running", statusLabel: "Saving", state: "verification" }, "Check OnBase"],
-    ["a filing under review without Save proof", { status: "running", statusLabel: "Saving", state: "review" }, "Review OnBase"],
-    ["a held person whose Save is proved", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "Saved, OnBase failed"],
+    ["a Save done outside Relay with a failed filing", { ...OUTSIDE, state: "failed" }, "Failed"],
+    ["a failed filing without Save proof", { status: "failed", statusLabel: "Failed", state: "failed" }, "Failed"],
+    ["an uncertain filing without Save proof", { status: "running", statusLabel: "Saving", state: "verification" }, "Needs review"],
+    ["a filing under review without Save proof", { status: "running", statusLabel: "Saving", state: "review" }, "Needs review"],
+    ["a held person whose Save is proved", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "Failed"],
     ["a filed person still settling", { status: "running", statusLabel: "Saving", saveLabel: "Saved", state: "filed" }, "Saving"],
     ["a filed person stopped before settling", { status: "cancelled", statusLabel: "Cancelled", saveLabel: "Saved", state: "filed-after-stop" }, "Saved, then stopped"],
     ["a filed person who then failed", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "filed" }, "Saved, then failed"],
@@ -96,6 +97,24 @@ describe("queue member status", () => {
     assert.equal(view.tone, tone);
     assert.doesNotMatch(view.iconClass, /verified-done/u);
     assert.equal(view.accessibleName, `Example, Avery, Emergency Contact, ${view.statusLabel.toLowerCase()}`);
+  });
+
+  it.each([
+    ["a failed person whose filing waits", { status: "failed", statusLabel: "Failed", state: "queued" }, "own"],
+    ["a blocked person whose filing is retried", { status: "blocked", statusLabel: "Blocked", state: "retrying" }, "own"],
+    ["a person who failed after the filing", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "filed" }, "own"],
+    ["a failed person whose filing failed too", { status: "failed", statusLabel: "Failed", saveLabel: "Saved", state: "failed" }, "own"],
+    ["an interrupted person with a filing to check", { status: "interrupted", statusLabel: "Interrupted", state: "verification" }, "own"],
+    ["a person stopped with the filing", { status: "cancelled", statusLabel: "Cancelled", state: "cancelled" }, "own"],
+    ["a saved person whose filing runs", { ...SAVED, state: "filing" }, "own"],
+    ["a saved person whose filing failed", { ...SAVED, state: "failed" }, "filing"],
+    ["a saved person whose filing needs review", { ...SAVED, state: "review" }, "filing"],
+    ["a saved person whose filing must be checked", { ...SAVED, state: "verification" }, "filing"],
+    ["a saved person whose filing was stopped", { ...SAVED, state: "cancelled" }, "filing"],
+  ])("opens the run that needs the operator for %s", (_story, served, opened) => {
+    const member = person(served);
+    assert.ok(member.kind === "record" && member.filing !== undefined);
+    assert.equal(memberTarget(member).target.runId, opened === "own" ? member.target.runId : member.filing.current.runId);
   });
 
   it("counts only people whose one status is finished", () => {

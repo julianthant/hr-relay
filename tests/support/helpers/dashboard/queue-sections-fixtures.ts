@@ -39,8 +39,8 @@ type Listing = ComponentProps<typeof QueuePanel>["listing"];
 type Shown = Readonly<{ selectedRunId?: string; wells?: readonly string[]; listing?: Listing }>;
 
 function drawnSections(host: ParentNode): readonly string[] {
-  return [...host.querySelectorAll("[data-queue-band], [data-queue-title-head]")]
-    .map(node => node instanceof HTMLHeadingElement ? `# ${node.dataset.queueBand}` : node.parentElement?.textContent ?? "");
+  return [...host.querySelectorAll("[data-queue-band], [data-demo-row-title]")]
+    .map(node => node instanceof HTMLHeadingElement ? `# ${node.dataset.queueBand}` : node.textContent ?? "");
 }
 
 export function movePointer(host: ParentNode, type: "pointerover" | "pointerout"): Promise<void> {

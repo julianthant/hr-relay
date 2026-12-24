@@ -2,10 +2,14 @@
 [data-mac-window]::before { content: ""; position: fixed; inset: 0 0 auto; height: var(--window-row); pointer-events: none; -webkit-app-region: drag; }
 [data-mac-window] :is(button, a, input, [role="button"], [role="search"], [data-slot="toast"], #hub-shell-assistant), body > :not(#root), body > :not(#root) * { -webkit-app-region: no-drag; }
 
-.window-controls { position: absolute; top: 0; left: 0; z-index: var(--ds-layer-launcher); box-sizing: border-box; display: flex; width: var(--ds-sidebar-width); height: var(--window-row); align-items: center; padding: 12px 8px 0 max(10px, var(--window-lights)); pointer-events: none; user-select: none; }
+.window-controls { position: absolute; top: 0; left: 0; z-index: var(--ds-layer-launcher); box-sizing: border-box; display: flex; width: var(--ds-sidebar-width); height: var(--window-row); align-items: center; gap: 8px; padding: 12px 8px 0 max(10px, var(--window-lights)); pointer-events: none; user-select: none; }
 .window-controls button { width: 28px; height: 28px; min-width: 28px; border-radius: 8px; pointer-events: auto; }
 .window-controls svg { stroke-width: 1.5; }
 .window-history { display: flex; margin-left: auto; gap: 8px; }
+.window-bell { display: contents; }
+.window-controls:is(:not([data-sidebar-hidden]), [data-peek]) .notice-bell { position: absolute; top: calc(var(--window-row) + 8px); left: calc(var(--ds-sidebar-width) - 75px); }
+.window-controls[data-peek] .notice-bell { animation: window-bell-in var(--ds-dur-move) var(--ds-ease-out) 200ms backwards; }
+@keyframes window-bell-in { from { opacity: 0; } }
 .dashboard-shell[data-settings-takeover="true"] :is(.window-controls, .window-edge) { display: none; }
 
 .window-sidebar .workspace-rail { box-sizing: border-box; width: var(--ds-sidebar-width); padding-top: var(--window-row); transition: transform var(--ds-dur-move) var(--ds-ease-out); }
@@ -19,15 +23,12 @@
 .window-sidebar[data-hidden] .workspace-rail::after { content: none; }
 .window-edge { position: absolute; top: var(--window-row); bottom: 0; left: 0; z-index: var(--ds-layer-rail); width: 8px; padding: 0; border: 0; background: transparent; cursor: default; }
 .window-controls[data-sidebar-hidden] { width: calc(var(--ds-w-queue-column) + var(--ds-space-cozy)); padding-right: 13px; }
-.window-controls[data-sidebar-hidden] .window-history { position: absolute; left: calc(var(--ds-sidebar-width) - 72px); visibility: hidden; }
-.window-controls[data-sidebar-hidden]:has(+ .window-sidebar[data-peek]) .window-history { visibility: visible; transition: visibility 0s 200ms; }
-.window-controls[data-sidebar-hidden] .notice-bell { margin-left: auto; }
 
 [data-mac-window] .dashboard-queue-column { transition: margin-top var(--ds-dur-move) var(--ds-ease-out); }
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) > main:not(:has(:first-child ~ * .dashboard-panel-columns)) .dashboard-queue-column { margin-top: calc(var(--window-row) - var(--ds-space-cozy)); }
 [data-mac-window] [aria-label="Spreadsheet intake"] > header { min-height: var(--window-row); padding-top: 12px; }
-[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(max(10px, var(--window-lights)) + 76px); }
-.dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .notice-bell { margin-left: 0; }
+[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(max(10px, var(--window-lights)) + 156px); }
+.dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .window-history { margin-left: 0; }
 [data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
 
 [data-mac-window] .ds-layer-skip-focus:focus { left: max(8px, var(--window-lights)); }

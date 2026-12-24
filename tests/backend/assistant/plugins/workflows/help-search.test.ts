@@ -100,7 +100,7 @@ function topic(title: string) {
 
 const SURFACES = "src/dashboard/surfaces/";
 it.each([
-  ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Sort by", "Status", "Attention first"]],
+  ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Group by", "Sort by", "Status", "Attention first"]],
   ["Run logs", "run-detail/logs/log-actions-menu.tsx", ["More actions"]],
   ["Start or rerun", "queue/queue-header.tsx", ["Start run"]],
   ["Start or rerun", "run-start/run-start.tsx", ["Rerun"]],

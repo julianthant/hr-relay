@@ -1,114 +1,71 @@
-import { useContext } from "react";
 import { cn } from "../../lib/class-names.js";
-import { useServedView } from "../../state/served-clock.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import { Tooltip } from "../../ds/ui.js";
-import { OperatorLabelContext, startedByText } from "../../state/operator-label.js";
-import { isTerminalQueueStatus, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { OutcomeActionButton } from "../shared/actions/actions.js";
-import { runTiming } from "../shared/status/format.js";
-import { LinkedRunChip, OpenRunChip, ParentBackChip } from "./queue-chips.js";
-import { GroupMemberList, SoloFiling } from "./queue-members.js";
-import { queueGateAge, queueRowTitle } from "./queue-model.js";
+import { GroupMemberList, SoloWord } from "./queue-members.js";
+import { RowFacts } from "./queue-row-header.js";
+import type { RowView } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 const OMIT_KEYS: Partial<Record<string, string[]>> = { failed: ["open-failure", "reupload"], parked: ["open-park"], waiting: ["open-gate"] };
 
-function RunTimingText({ surface, nowIso }: { surface: Parameters<typeof runTiming>[0]; nowIso: string }) {
-  const text = useServedView(nowIso, now => runTiming(surface, now, isTerminalQueueStatus)?.text);
-  return <Tooltip content={runTiming(surface, nowIso, isTerminalQueueStatus)?.title} variant="wrap">
-    <span data-queue-duration className="shrink-0 whitespace-nowrap tabular-nums">{text}</span>
+export function RowProgress({ steps }: { steps: RowView["steps"] }) {
+  if (steps === undefined) return null;
+  return <div data-queue-progress role="img" aria-label={`Step ${steps.count}`} className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ds-border)]">
+    <div className="h-full bg-ui-info" style={{ width: `${String(Math.round(steps.share * 100))}%` }} />
+  </div>;
+}
+
+function Sentence({ sentence: { lead, rollup, text, full } }: { sentence: RowDerived["sentence"] }) {
+  if (text === "") return null;
+  return <Tooltip content={full} whenCut={text === full} variant="wrap">
+    <span data-queue-line data-shortened={text === full ? undefined : ""} className="min-w-0 flex-1 truncate">
+      {rollup === undefined ? text : <>
+        {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{rollup.rest.map(part => ` · ${part}`)}
+      </>}
+    </span>
   </Tooltip>;
 }
 
-function GateAgeText({ row }: { row: QueueRowProps }) {
-  const age = useServedView(row.state.nowIso, now => queueGateAge(row.surface, now));
-  return <span data-queue-duration className="shrink-0 whitespace-nowrap tabular-nums">{age}</span>;
-}
-
-function duration(row: QueueRowProps) {
-  const timed = row.batch ?? row.surface;
-  const { nowIso } = row.state;
-  if (row.batch === undefined && row.surface.gateOpenedAt.state === "present") return <GateAgeText row={row} />;
-  if (row.batch === undefined && isTerminalQueueStatus(timed.status) && timed.endedAt.state === "absent") return null;
-  return runTiming(timed, nowIso, isTerminalQueueStatus) === undefined ? null : <RunTimingText surface={timed} nowIso={nowIso} />;
-}
-
-function elsewhereLabel({ surface, batch, state }: QueueRowProps, workflowLabel: string): string | undefined {
-  if (surface.workflowUnavailable === true) return UNAVAILABLE_WORKFLOW_LABEL;
-  return surface.workflowId === state.panelWorkflowId || batch !== undefined ? undefined : workflowLabel;
-}
-
-function selectedFacts({ surface, batch }: QueueRowProps, { selected }: RowDerived): readonly string[] {
-  if (!selected || batch !== undefined || surface.facts.state !== "present") return [];
-  return surface.facts.value.map(fact => `${fact.label}: ${fact.value}`);
-}
-
-function RowLinks({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, batch, state, handlers, workflowLabelOf } = row;
-  const { solo, view: { linkedRuns } } = derived;
-  const child = solo?.kind === "run" && state.selectedRunId === String(surface.runId) ? solo.item.representative : undefined;
-  const selected = derived.selected && batch === undefined;
-  const parent = selected ? surface.parent : null;
-  if (linkedRuns.length === 0 && parent === null && !(selected && solo !== undefined)) return null;
-  return <span data-queue-links className="-my-[var(--ds-space-tight)] flex max-w-[60%] min-w-0 items-center gap-[var(--ds-space-base)]">
-    {linkedRuns.map(redirect => <LinkedRunChip key={redirect.link.runId} quiet view={redirect} onOpen={() => handlers.onOpenLinked?.(redirect.link)} />)}
-    {selected && solo !== undefined && <OpenRunChip title={child === undefined ? queueRowTitle(surface) : workflowLabelOf(child.workflowId)}
-      onOpen={() => handlers.onSelect(child?.runId ?? surface.runId)} />}
-    {parent !== null && <ParentBackChip parent={parent} onOpen={() => handlers.onOpenParent?.(parent)} />}
-  </span>;
-}
-
-function hasSelectedDetails({ surface, batch }: QueueRowProps, { solo }: RowDerived): boolean {
-  return batch === undefined && (solo !== undefined || surface.parent !== null || surface.startedBy !== undefined || surface.facts.state === "present");
-}
-
 function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
-  const { surface, handlers: { onAction, onOpenMember } } = row;
-  const operator = useContext(OperatorLabelContext);
-  const facts = selectedFacts(row, derived);
-  const lead = [elsewhereLabel(row, derived.workflowLabel), derived.line].filter(part => part !== undefined && part !== "");
-  const { rollup, view: { linkedRuns } } = derived;
-  const counts = rollup === undefined ? [] : [rollup.done, ...rollup.rest];
-  const shown = [...lead, ...counts, ...facts];
-  const started = derived.selected && row.batch === undefined ? startedByText(surface.startedBy, operator) : undefined;
-  const full = [derived.line, ...counts, ...facts, started].filter(part => part !== undefined && part !== "").join(" · ");
-  const time = duration(row);
-  if (shown.length === 0 && time === null && linkedRuns.length === 0 && !hasSelectedDetails(row, derived)) return null;
-  return <div data-queue-row-footer className={cn(dsText.meta, "flex min-h-4 min-w-0 items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-muted)]")}>
-    <SoloFiling line={derived.solo} onOpenMember={onOpenMember} />
-    <Tooltip content={full} whenCut variant="wrap"><span data-queue-line className="min-w-0 flex-1 truncate">
-      {rollup === undefined ? shown.join(" · ") : <>
-        {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{[...rollup.rest, ...facts].map(part => ` · ${part}`)}
-      </>}
-      {started !== undefined && <>{shown.length > 0 && " · "}<span data-started-by>{started}</span></>}
-    </span></Tooltip>
-    <RowLinks row={row} derived={derived} />
+  const { surface, handlers: { onAction } } = row;
+  const steps = derived.group === undefined ? derived.view.steps : undefined;
+  return <div data-queue-text className={cn(dsText.meta, "flex min-w-0 items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-secondary)] empty:hidden")}>
+    <SoloWord line={derived.solo} />
+    <Sentence sentence={derived.sentence} />
+    {steps !== undefined && <span data-queue-step-count className="ml-auto shrink-0 tabular-nums text-[color:var(--ds-fg-muted)]">{steps.count}</span>}
     <OutcomeActionButton
       actions={derived.actions}
       target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}
       {...(onAction === undefined ? {} : { onAction })}
-      className="shrink-0"
+      className="ml-auto shrink-0"
       omitKeys={OMIT_KEYS[derived.view.badge.status] ?? []}
     />
-    {time}
   </div>;
 }
 
-export function RowDetails({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+export function RowText({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
+  return <div className="flex min-w-0 flex-col gap-[var(--ds-space-tight)] pl-6">
+    <RowFacts facts={derived.view.facts} />
+    <StatusLine row={row} derived={derived} />
+    {row.batch === undefined && <StartedByLine surface={row.surface} className="block" />}
+  </div>;
+}
+
+export function RowMembers({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, batch, membersOf, state, handlers, workflowLabelOf } = row;
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
-  return <div className="flex min-w-0 flex-col pl-6">
-    <StatusLine row={row} derived={derived} />
-    {memberSurface !== undefined && derived.group !== undefined && <GroupMemberList
-      surface={memberSurface}
-      status={derived.view.status}
-      group={derived.group}
-      members={derived.members}
-      membersOf={membersOf}
-      state={state}
-      handlers={handlers}
-      workflowLabelOf={workflowLabelOf}
-    />}
-  </div>;
+  if (memberSurface === undefined || derived.group === undefined) return null;
+  return <GroupMemberList
+    surface={memberSurface}
+    status={derived.view.status}
+    group={derived.group}
+    members={derived.members}
+    actionsOf={derived.actionsOf}
+    membersOf={membersOf}
+    state={state}
+    handlers={handlers}
+    workflowLabelOf={workflowLabelOf}
+  />;
 }

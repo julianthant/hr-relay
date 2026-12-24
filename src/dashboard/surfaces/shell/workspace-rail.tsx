@@ -54,7 +54,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
       <div className="workspace-rail-actions">
         {!mac && <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />}
-        {!(mac && collapsed) && bell}
+        {!mac && bell}
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>
