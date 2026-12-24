@@ -421,6 +421,12 @@ Relay returns the save to its waiting state for another answer.
 unchanged. Logs show **Run cancelled** and **Save unclear**. **Mark as failed** ends the run
 with a permanent hold. Only Cancelled runs keep the save question after they end.
 
+An unread answer on a cancelled run counts as worker demand for that run’s home workflow.
+The command that records the answer, process capacity and startup restore all use that demand,
+so a worker wakes or starts the same way an answer on an open run does. The worker request
+deadline starts when the read starts, at the recorded start of that read. An unread answer
+does not expire. While the answer is unread, Logs show it as sent and refuse a second answer.
+
 A worker checks one answer against the run, attempt, generation, intent and digest recorded with
 the answer, and against the command, audit and node. A later rename does not change that claim.
 It can only read. **Saved** requires the operator's confirmation and a fresh matching
