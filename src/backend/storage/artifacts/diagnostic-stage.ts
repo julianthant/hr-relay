@@ -25,9 +25,9 @@ export function syncArtifactDirectory(root: string): void {
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: "stage" | "reclaim" | "publish" = "publish") {
+export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: "stage" | "pending" | "reclaim" | "publish" = "publish") {
   admission.checks.assertArtifactRoot(path);
-  return inspectOwnedStoredFile(path, digest, purpose === "publish");
+  return inspectOwnedStoredFile(path, digest, purpose === "publish" || purpose === "pending");
 }
 
 function readDiagnosticBytes(descriptor: number, size: number) {
@@ -42,7 +42,12 @@ function readDiagnosticBytes(descriptor: number, size: number) {
   return buffer.subarray(0, length);
 }
 
-function winnerStageReleased(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
+function sameStage(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
+  return before.dev === after.dev && before.ino === after.ino && before.mode === after.mode
+    && before.uid === after.uid && before.gid === after.gid && before.size === after.size && fileModified(before) === fileModified(after);
+}
+
+function secondLinkReleased(before: ReturnType<typeof descriptorStatus>, after: ReturnType<typeof descriptorStatus>) {
   return privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
 }
 
@@ -52,7 +57,7 @@ function assertStagePath(path: string, status: ReturnType<typeof descriptorStatu
     throw new Error("diagnostic-stage-custody-changed");
 }
 
-function inspectOwnedStoredFile(path: string, digest: string, publishing = false) {
+function inspectOwnedStoredFile(path: string, digest: string, allowLinkRelease = false) {
   const descriptor = openSync(path, ARTIFACT_READ_FLAGS);
   try {
     const status = descriptorStatus(descriptor);
@@ -60,20 +65,22 @@ function inspectOwnedStoredFile(path: string, digest: string, publishing = false
     if (status.size > MAX_DIAGNOSTIC_ENVELOPE_BYTES) throw new Error("diagnostic-stage-size-exceeded");
     const stored = readDiagnosticBytes(descriptor, privateFileNumber(status.size));
     const after = descriptorStatus(descriptor);
-    if (after.size !== status.size || fileModified(after) !== fileModified(status)) throw new Error("diagnostic-stage-custody-changed");
-    if (publishing && winnerStageReleased(status, after)) {
-      if (!stored.equals(readDiagnosticBytes(descriptor, stored.length)) || fileChanged(descriptorStatus(descriptor)) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
-    } else if (fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
+    if (!sameStage(status, after)) throw new Error("diagnostic-stage-custody-changed");
+    if (allowLinkRelease && secondLinkReleased(status, after)) {
+      if (!stored.equals(readDiagnosticBytes(descriptor, stored.length))) throw new Error("diagnostic-stage-custody-changed");
+      const verified = descriptorStatus(descriptor);
+      if (!sameStage(after, verified) || verified.nlink !== after.nlink || fileChanged(verified) !== fileChanged(after)) throw new Error("diagnostic-stage-custody-changed");
+    } else if (after.nlink !== status.nlink || fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
     assertStagePath(path, status);
     const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
     return { path, device: status.dev, inode: status.ino, storedDigest: createHash("sha256").update(stored).digest("hex"), ...decoded };
   } finally { closeSync(descriptor); }
 }
 
-export function inspectDiagnosticStage(admission: RuntimeAdmission, path: string) {
+export function inspectDiagnosticStage(admission: RuntimeAdmission, path: string, purpose: "stage" | "pending" = "stage") {
   const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
   if (match === null) throw new Error("diagnostic-stage-name-invalid");
-  return { ...inspectStoredFile(admission, path, match[1], "stage"), retention: match[4] };
+  return { ...inspectStoredFile(admission, path, match[1], purpose), retention: match[4] };
 }
 export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
   admission.assertReadable();

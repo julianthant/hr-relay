@@ -86,7 +86,7 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
   return names.filter(name => name.endsWith(".diagnostic.tmp")).flatMap(name => {
     let stage: ReturnType<typeof inspectDiagnosticStage>;
-    try { stage = inspectDiagnosticStage(admission, join(admission.artifactRoot, name)); }
+    try { stage = inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "pending"); }
     catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return []; throw error; }
     return !ordinaryOnly || stage.retention === "ordinary" ? [stage.ref] : [];
   });
