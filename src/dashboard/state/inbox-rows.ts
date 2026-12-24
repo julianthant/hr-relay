@@ -165,13 +165,12 @@ export function inboxProjection(
   groups: ReturnType<typeof foldRows>,
   nowIso: string,
   { gone, modes }: Readonly<{ gone?: ReadonlySet<string> | undefined; modes?: RunModes }> = {},
-): { state: NotificationsState; needsYou: number } {
+): { state: NotificationsState } {
   const items = groups.map((group): NotificationItem => {
     const shown = notificationItem(group[0], nowIso, modes);
     const counted = group.filter(row => row === group[0] || !repeatingNotice(row)).reduce((sum, row) => sum + (row.kind === "notification" ? row.count : 1), 0);
     return { ...shown, read: group.every(row => row.readState === "read"), ...(counted > 1 ? { count: counted } : {}), ...(group.some(row => gone?.has(row.notificationId)) ? { gone: true } : {}),
       ...(group.some(row => row.standing === true) ? { standing: true as const } : {}) };
   });
-  const needsYou = items.filter(item => !item.read && (item.tone === "danger" || item.tone === "warning")).length;
-  return { state: { state: "ready", items, pinned: [] }, needsYou };
+  return { state: { state: "ready", items, pinned: [] } };
 }

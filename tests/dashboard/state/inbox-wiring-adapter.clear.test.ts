@@ -171,7 +171,7 @@ it("maps command notices with policy tone, served detail and priority, and count
   assert.equal(bulkItem.detail, "Some items in this batch were not done. Open it to see each one.");
   assert.equal(bulkItem.action, "Open");
   assert.equal(positiveItem.priority, false);
-  assert.equal(projection.needsYou, 3);
+  assert.equal(projection.state.items.filter(item => item.priority && !item.read).length, 3);
   const fallback = inboxProjection(foldRows([
     commandRow("command-refused", { sourceEvent: { state: "unavailable" }, severity: "error", summary: "Served summary." }),
     commandRow("command-unknown", { notificationId: "00000000-0000-4000-8000-000000000118", sourceEvent: { state: "unavailable" }, severity: "warning", summary: "Served summary." }),

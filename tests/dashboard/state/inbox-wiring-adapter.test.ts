@@ -123,7 +123,6 @@ it("keeps a folded item unread while any repeat is unread, and marking it read c
   const folded = inboxProjection(foldRows(repeats), now);
   assert(folded.state.state === "ready");
   assert.deepEqual(folded.state.items.map(item => [item.id, item.read]), [[newer, false]]);
-  assert.equal(folded.needsYou, 1);
   const h = await harness(); h.setRows(repeats);
   await act(async () => { h.listeners[0](publication(repeats[1])); await new Promise(resolve => setTimeout(resolve, 0)); });
   assert.deepEqual(await openItem(h.value), ["opened"]);
