@@ -57,7 +57,7 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
       if (!closed) {
         if (attempt.warning) dismiss(attempt.warning);
         attempt.warning = adapter.draft(id)?.intent
-          ? failed('Column save unconfirmed', 'Reload saved columns to resolve the pending save.')
+          ? failed('Save not confirmed', 'Reload columns to resolve the pending save.')
           : failed("Column changes aren't saved", 'Edit a column to retry, or choose Back again to discard.');
       }
       else {
@@ -148,8 +148,8 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
 export interface SheetNavigation { readonly setOpenId: SetOpenId; readonly access: SheetAccess }
 
 function mappingUnavailable({ catalogReadFailed, catalogLoading, catalogRefreshing, catalogError }: Pick<Wiring, 'catalogReadFailed' | 'catalogLoading' | 'catalogRefreshing' | 'catalogError'>) {
-  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options.' };
-  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping.', catalogReadFailed };
+  if ((catalogLoading || catalogRefreshing) && !catalogReadFailed) return { reason: 'Refreshing column mapping options' };
+  if (catalogReadFailed || catalogError) return { reason: 'Reload Spreadsheets to restore access to column mapping', catalogReadFailed };
   return undefined;
 }
 

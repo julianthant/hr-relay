@@ -6,6 +6,7 @@ import { CalendarMonthSchema } from "./calendar.js";
 
 export const DAILY_RECORDS_PAGE_SIZE = 100;
 export const DAILY_RECORDS_MAX_ROWS = 5_000;
+export const DAILY_RECORDS_SEARCH_MAX = 200;
 const DailyRecordOutcomeSchema = z.enum([
   "pending", "completed", "failed", "cancelled", "rejected", "preview", "observed-existing",
   "verified-submission", "verified-recovery", "unknown",
@@ -28,15 +29,16 @@ export const DAILY_RECORD_ACTION_LABELS = Object.freeze({
   "upload-verify": "Uploaded and verified",
 } satisfies Record<z.infer<typeof WriteCompletionKindSchema>, string>);
 
-export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection.";
+export const DAILY_RECORDS_EXPORT_EMPTY = "No retained daily records match this selection";
 export const DAILY_RECORDS_FUTURE = "Daily records are available through today.";
 export function emergencyContactPageLabel(page: number | null | undefined) {
   return page == null ? null : `Emergency Contact · page ${String(page)}`;
 }
+const DailyRecordsSearchSchema = z.string().trim().min(1).max(DAILY_RECORDS_SEARCH_MAX);
 const DailyRecordJobSchema = z.strictObject({ kind: z.enum(["position-number", "employment-record-number"]), number: z.string().regex(/^\d{1,16}$/u) });
 const DailyRecordUnavailableReasonSchema = z.enum(["older-evidence-format", "identity-not-verified"]);
 
-const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order.";
+const dailyRecordsRangeMessage = "Select up to 31 consecutive days in order";
 const orderedDailyRecordsRange = ({ from, to }: { from: string; to: string }) =>
   from <= to && Date.parse(to) - Date.parse(from) < 31 * 86_400_000;
 
@@ -56,6 +58,7 @@ export const DailyRecordsViewSchema = z.strictObject({
 export const DailyRecordsQuerySchema = z.strictObject({
   month: CalendarMonthSchema,
   ...DailyRecordsSelectionSchema.shape,
+  search: DailyRecordsSearchSchema.optional(),
   offset: z.number().int().nonnegative().optional(),
   selectionDigest: FingerprintSchema.optional(),
 }).refine(orderedDailyRecordsRange, { message: dailyRecordsRangeMessage })
@@ -68,6 +71,7 @@ export const DailyRecordsExportRequestSchema = z.strictObject({
     month: CalendarMonthSchema,
     ...DailyRecordsSelectionSchema.shape,
     workflow: WorkflowIdSchema,
+    search: DailyRecordsSearchSchema.optional(),
     selectionDigest: FingerprintSchema,
   }),
   scope: z.enum(["day", "range", "workbook"]),

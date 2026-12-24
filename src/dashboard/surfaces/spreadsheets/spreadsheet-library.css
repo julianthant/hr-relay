@@ -7,17 +7,18 @@ html[data-motion=off] .hub-sheets-library :not(.ds-segment-thumb) { transform:no
 html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 @media (prefers-reduced-motion:reduce) { .hub-sheets-library button { translate:none!important; } }
 
-.records-frame { --table-top: 0px; --table-hold: 170px; }
+.records-frame { --table-top: 0px; --records-workflow: 0px; --records-result: 276px; --records-time: 88px; }
+.records-frame.records-workflows { --records-workflow: 160px; }
+.records-frame.records-days { --records-time: 140px; }
+.records-frame > .ds-table { min-width: calc(36px + 168px + var(--records-workflow) + var(--records-result) + var(--records-time)); }
+.ds-table-scroll.records-frame .ds-table-held:not(.ds-table-mark) { width: auto; min-width: 0; }
+.records-workflow { width: var(--records-workflow); }
+.records-result { width: var(--records-result); }
+.records-time { width: var(--records-time); }
+.ds-table-scroll.records-frame:has(.ds-table-mark.ds-table-held) { --table-hold: 168px; margin-inline: 0; }
 .records-frame:not([tabindex]) { --table-top: calc(-1 * var(--ds-space-page)); }
 .records-frame:not([tabindex]) .ds-table-held { left: auto; }
 .ds-table-scroll.records-frame:not([tabindex]) .ds-table-held::after { content: none; }
-.records-frame .records-person[data-several] + .ds-table-mark { background-position: 100% 100%; background-size: calc(100% - 8px) 1px; }
-.records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child { background-size: 100% 1px; }
-.records-frame tbody tr:last-child:not(:first-child, :hover) > .ds-table-cell:first-child { border-radius: 0; }
-.records-frame .records-person { font-weight: 500; }
-.records-frame .records-person[data-group] { cursor: default; }
-.records-frame .records-person > span { position: sticky; top: calc(var(--table-top) + 47px); display: block; }
-.records-frame .records-person[data-several] + .ds-table-mark { border-radius: 6px 0 0 6px; }
 .records-frame tbody button { scroll-margin-top: 47px; }
 
 .sv2-row button[aria-pressed=false] { opacity:0; }

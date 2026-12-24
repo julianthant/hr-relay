@@ -111,7 +111,7 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
-      else if (result.state === 'uncertain') failed('Column save unconfirmed', result.reason, receipt);
+      else if (result.state === 'uncertain') failed('Save not confirmed', result.reason, receipt);
       else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
       else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
       else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
@@ -134,7 +134,7 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         if (selected.current !== selection || !canEdit()) return;
         setOffer(undefined);
         if (discarded) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
-        else failed('Column save unconfirmed', 'Could not verify the offered version. Your edits are still pending. Reload the saved columns again.', receipt);
+        else failed('Save not confirmed', 'Could not verify the offered version. Your edits are still pending. Reload the saved columns again.', receipt);
       });
     },
   };

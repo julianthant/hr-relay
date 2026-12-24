@@ -230,6 +230,10 @@ backend paths are connected to that preview.
 
 ### Daily records
 
+`POST /api/v1/records/daily/search` accepts same-origin loopback JSON with the same selection and a `search` of at most
+200 characters, and answers like the read below. `GET` refuses `search`, so employee data never enters an address. The server
+filters the rows it has already read, so a search adds no query per record, and binds the text into the selection digest.
+
 `GET /api/v1/records/daily` accepts a worksheet `month` and inclusive Pacific `from` and
 `to` dates spanning up to 31 days. Optional `workflow` and `outcome` filters apply to the
 record selection. The navigation field `workflows` includes every declared Records workbook with
@@ -467,7 +471,7 @@ Catalogue actions check both the catalogue and content revisions. The immutable 
 supports a read-only result check after a lost response. Removing a spreadsheet preserves captured run evidence.
 
 Mapping Save and Use for all worksheets check the expected content version and share a held intent.
-For an unconfirmed write, Reload saved columns
+For an unconfirmed write, Reload columns
 reads the workbook and checks its library ID and creation timestamp. The expected next version
 with an exact pending-content match confirms the save. A version above the original expected
 version prevents the earlier save from applying there. Exact confirmation of an earlier write
