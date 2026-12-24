@@ -180,7 +180,8 @@ it("stops a new batch member when a different member of the source batch has an 
       assert.ok(previous);
       return [RunRecordSchema.parse(member(batch, previous))];
     };
-    return overlay(database, { authority: overlay(database.authority, { runs: overlay(runs, { listChildren }) }) });
+    const authority = overlay(database.authority, { runs: overlay(runs, { listChildren }) });
+    return overlay(database, { authority, withAuthorityTransaction: database.withAuthorityTransaction.bind(database) });
   } });
   assert.equal(h.database.authority.runs.enqueue(batch).state, "inserted");
   const id = fence(h, "original-member-save");

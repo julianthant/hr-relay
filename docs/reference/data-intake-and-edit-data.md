@@ -423,7 +423,7 @@ The query checks run, workflow/item, attempt, claim generation, descriptor ident
 
 ### 6.2 Source-bound Rerun
 
-`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. An active submission blocks Rerun. A failed, interrupted or cancelled source with a parked save can start a fresh run. The parked save still blocks another submission of the same record.
+`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. An active submission blocks Rerun. A failed, interrupted or cancelled source with a parked save can start a fresh run. The new run can read, but the [write check](write-safety.md) stops it before any external change while a save on the same workflow and item or in the Rerun source chain remains unresolved, including in a batch member.
 
 Prior transactions provide repeat-warning evidence, not execution authority. The warning acknowledgment and final start consumption remain separate boundaries. [Write safety](write-safety.md) owns their execution and repeat-consent requirements.
 

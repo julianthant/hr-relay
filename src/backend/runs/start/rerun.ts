@@ -70,7 +70,9 @@ function validateSourceState({ repositories, descriptor, source, run }: WarningS
     && String(run.lifecycle.gateId) === source.gateCorrection.gateId;
   const ended = run.lifecycle.state === "terminal" && ["failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome);
   const done = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done";
-  if (!parkedAtCorrectedGate && !ended && !done) throw new RerunRefusedError("invalid-state", "Rerun requires a finished or gate-corrected source");
+  if (!parkedAtCorrectedGate && !ended && !done) {
+    throw new RerunRefusedError("invalid-state", "Rerun requires a finished or gate-corrected source. Active runs with uncertain writes must wait.");
+  }
   const freshStart = ended && source.failureCorrection === undefined && source.gateCorrection === undefined;
   if (repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0
     || (!freshStart && repositories.writeIntents.listByRun(source.runId).some(intent => intent.status === "parked"))) {

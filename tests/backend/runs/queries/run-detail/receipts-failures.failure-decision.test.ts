@@ -41,6 +41,12 @@ describe("failureDecision", () => {
     assert.deepEqual(decision.options.map(({ id }) => id), ["mark-as-failed"]);
   });
 
+  it("asks the operator to wait while the earlier submission is in progress", () => {
+    const decision = failureDecision(base, { ...waiting, state: "attempting" });
+    assert.equal(decision.context, `${waiting.sentence} Wait for that run to finish saving.`);
+    assert.deepEqual(decision.options, []);
+  });
+
   it("asks for the answer without a retry when no Retry step is served", () => {
     const decision = failureDecision(base, waiting);
     assert.equal(decision.context, `${waiting.sentence} Answer the save in that run.`);

@@ -448,9 +448,18 @@ Worker Remove and Retry control a worker process and its browser custody. Neithe
 resolution evidence for a write. The parked-write commands retain that authority.
 
 An operator can start a fresh run from a failed, interrupted or cancelled run with a parked save.
-Rerun leaves the original intent and attempt intact. The transaction check still refuses another
-submission of the same record with `EARLIER_SAVE_UNRESOLVED`.
-An UNKNOWN submission never authorizes generic retry, another occurrence, cancellation, or automatic success. It retains its fence until typed positive or permitted negative evidence settles that exact generation.
+Rerun leaves the original intent and attempt intact. The new run can read. Before the first
+external write, including a delete or a pending termination sweep, Relay checks other runs of the
+same workflow and item and follows the entire Rerun source chain, including batch members.
+A changed item, a corrected date or consent to repeat a completed step cannot bypass this check.
+
+If any of those saves is still attempting or parked, Relay stops with `EARLIER_SAVE_UNRESOLVED`.
+The same check applies to ordinary Start for the same workflow and item and to transaction previews.
+Relay checks again when it takes the write fence. Once every outstanding save has settled, the
+usual submission rules still apply, including the permanent key check.
+
+An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
+settles that exact generation. Starting a run grants no permission to repeat the save.
 
 ## 4.1 Parked-write resolution
 

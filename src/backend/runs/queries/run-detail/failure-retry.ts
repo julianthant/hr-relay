@@ -14,7 +14,7 @@ import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
-  & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
+  & (Readonly<{ state: "attempting" | "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
 
 type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
 
@@ -29,6 +29,7 @@ export function earlierSaveOf(canonical: SaveReader | undefined, failure: Failur
     const earlier = source.state === "present" && source.disposition === "live" ? source.run : undefined;
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
+    if (save.status === "attempting") return { sentence, state: "attempting", run };
     if (save.status !== "parked") return { sentence, state: "settled", run };
     return earlier === undefined || earlier.lifecycle.state === "terminal"
       ? { sentence, state: "ended", system: savedRecordSystem(save.taskId), run }
@@ -37,7 +38,7 @@ export function earlierSaveOf(canonical: SaveReader | undefined, failure: Failur
 }
 
 export function earlierSaveBlocksRetry(earlier: EarlierSave | undefined): boolean {
-  return earlier?.state === "ended";
+  return earlier?.state === "ended" || earlier?.state === "attempting";
 }
 
 export function memberEarlierSave(canonical: SaveReader, { lifecycle }: RunRecord): EarlierSave | undefined {
@@ -48,7 +49,8 @@ export function memberEarlierSave(canonical: SaveReader, { lifecycle }: RunRecor
 
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
   const answer = failure.retry === undefined ? "Answer the save in that run." : "Answer the save in that run, then retry.";
-  const next = earlier.state === "ended" ? `Check and finish it in ${earlier.system}.` : answer;
+  const next = earlier.state === "attempting" ? "Wait for that run to finish saving."
+    : earlier.state === "ended" ? `Check and finish it in ${earlier.system}.` : answer;
   const saved = failure.writeState === "committed" || failure.writeState === "verified" ? "Another change was already saved." : undefined;
   return [earlier.sentence, earlier.state === "settled" ? undefined : next, saved].filter(part => part !== undefined).join(" ");
 }

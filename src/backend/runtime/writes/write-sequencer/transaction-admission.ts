@@ -20,7 +20,7 @@ import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
 import { validateSettledCheckpoint, type createSettledWriteReuse } from "./settled-write-reuse.js";
 import { parseMatchingProof, type createTransactionProbe } from "./transaction-probe.js";
-import { settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, settleProvedAbsence, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import type { createWriteSettlement } from "./write-settlement.js";
 
 type AdmissionDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "lifecycle">;
@@ -369,6 +369,7 @@ async function admitStaging(
 export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPorts, context: WriteSequencerContext) {
   const input = readAdmission(deps, bindRealTransaction(context));
   const { commitContract, commitInput, envelope, recheck, savedAnswer, absenceOperator, payPathRecheck, replay } = input;
+  if (recheck === undefined && replay === undefined) requireEarlierSavesSettled(deps.authority.authority, context);
   const identity = derivePermanentWriteKey(ports, input);
   const { system, key, keyDigest, naturalKey } = identity;
   if (recheck !== undefined && (payPathRecheck || recheck.intent.idempotencyKeyDigest !== keyDigest)) {

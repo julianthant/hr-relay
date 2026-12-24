@@ -13,8 +13,10 @@ import type { AtomicWriteCommitReport, SequencedWriteCommitStep } from "../../..
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
+export { requireEarlierSavesSettled } from "./earlier-save.js";
+
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
-  readonly runs: Pick<AuthorityRepositories["runs"], "get">;
+  readonly runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listChildren">;
 };
 
 export interface WriteSequencerAuthority {

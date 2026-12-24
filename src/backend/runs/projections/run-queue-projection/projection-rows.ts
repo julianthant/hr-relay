@@ -319,6 +319,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
+    writeInFlight: run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true,
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,
