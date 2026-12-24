@@ -308,7 +308,7 @@ it("withdraws the missing-fields instruction while refreshing and after an unava
   assert.equal(duo()?.querySelector("button")?.disabled, true);
   const fresh = await unknown.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   await act(async () => refreshing.resolve(fresh));
-  assert.match(host?.textContent ?? "", /Could not load credentials/u);
+  assert.match(host?.textContent ?? "", /Credentials unavailable/u);
   assert.doesNotMatch(duo()?.textContent ?? "", missing);
   assert.equal(duo()?.querySelector("button")?.disabled, true);
 });

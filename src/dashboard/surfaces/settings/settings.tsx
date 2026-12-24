@@ -123,10 +123,9 @@ export function SettingsPage(page: SettingsPageProps) {
   const check = openedCheck(backToRun, requestedTarget);
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
-  const { searchContext, onVisit } = useSectionArrival(content, {
+  const { searchContext, onVisit, leaveSheet } = useSectionArrival(content, {
     activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
   });
-  const leaveSheet = useRef<(() => void) | undefined>(undefined);
   const openSection = (id: string, searchTargetId?: string): void => {
     if (id === activeId) {
       if (id === "spreadsheets") leaveSheet.current?.();

@@ -136,6 +136,7 @@ type Arrival = Readonly<{
 export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { activeId, searchTarget, requestedTarget, backToRun, selected, hold, duoReturnFocus }: Arrival) {
   const [searchVisit, setSearchVisit] = useState(0);
   const scrollPositions = useRef(new Map<string, number>());
+  const leaveSheet = useRef<(() => void) | undefined>(undefined);
   const target = selected?.target;
   const searchContext = useMemo(() => ({ target, visit: searchVisit }), [target, searchVisit]);
   useEffect(() => {
@@ -153,5 +154,5 @@ export function useSectionArrival(content: RefObject<HTMLDivElement | null>, { a
     duoReturnFocus: target === DUO_SECURITY_TARGET ? duoReturnFocus : undefined,
   });
   useEffect(() => { if (backToRun && requestedTarget === undefined) content.current?.focus(); }, [content, backToRun, requestedTarget]);
-  return { searchContext, onVisit: () => setSearchVisit(visit => visit + 1) };
+  return { searchContext, leaveSheet, onVisit: () => setSearchVisit(visit => visit + 1) };
 }
