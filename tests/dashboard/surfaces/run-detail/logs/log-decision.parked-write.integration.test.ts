@@ -116,7 +116,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.press(confirmDialog, /^Delete run$/u);
     const refusal = await relay.waitFor(() => [...document.querySelectorAll('[role="alert"]')]
       .find(alert => alert.textContent?.startsWith("Could not delete")), "the refused deletion");
-    assert.equal(refusal.textContent, "Could not delete: a save linked to this run is still unresolved. Resolve that save first");
+    assert.equal(refusal.textContent, "Could not delete: A save linked to this run is still unresolved. Resolve that save first");
     assert.ok(relay.stored.runs().some(run => run.runId === next.runId));
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);

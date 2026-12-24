@@ -45,7 +45,7 @@ for (const table of ["deleted_runs", "artifacts"] as const) it(`preserves ${tabl
 it("proves the source of a deleted run with the rest of its record", () => {
   const rowsWith = (receipt: object) => readRestoreWriteFences(reader({ deleted_runs: [{ run_id: "middle", receipt_json: JSON.stringify(receipt) }] }))
     .tables.find(table => table.name === "deleted_runs")?.rows;
-  assert.deepEqual(rowsWith({ runId: "middle", sourceRunId: "first" })?.map(row => JSON.parse(row)),
+  assert.deepEqual(rowsWith({ runId: "middle", sourceRunId: "first" })?.map((row): unknown => JSON.parse(row)),
     [{ run_id: "middle", receipt_json: JSON.stringify({ runId: "middle", sourceRunId: "first" }) }]);
   assert.notDeepEqual(rowsWith({ runId: "middle", sourceRunId: "first" }), rowsWith({ runId: "middle" }));
 });
