@@ -899,8 +899,8 @@ safely reopen the saved version. After a lost reply, the original revision keeps
 even when the operation queue is empty. A newer revision can release a draft with no later edits.
 When a read confirms the earlier write, later edits stay visible with an unsaved notice.
 When the same workbook has advanced beyond the revision used by the earlier save and the read
-does not confirm that save, Relay keeps the later edits visible and offers **Discard edits and open
-saved version**. Confirming reads the workbook again and opens it only if the offered revision and
+does not confirm that save, Relay keeps the later edits visible, says "Newer version available" and
+offers **Open it**. Confirming with **Discard** reads the workbook again and opens it only if the offered revision and
 content still match. If the revision changed or the latest read is inconclusive, Relay retains the
 draft and offers Reload again. Canceling keeps the draft and its save held.
 If the read fails or the proof is incomplete, Relay keeps the draft held and leaves Reload available.

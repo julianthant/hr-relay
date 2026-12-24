@@ -469,15 +469,20 @@ it('keeps the tag filter after opening a matching row and returning', async () =
   assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
 });
 
-it.each([
-  ['fails', () => Promise.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }))],
-  ['is still pending', () => new Promise<never>(() => {})],
-] as const)('requests one file picker from installed Import while the catalog read %s', async (state, workbookCatalog) => {
+it.each(['is still pending', 'is retried after a failure'] as const)('requests one file picker from installed Import while the catalog read %s', async state => {
   const { client } = sheetsStoryServer();
+  const workbookCatalog = vi.fn(() => client.workbookCatalog());
+  if (state === 'is still pending') workbookCatalog.mockReturnValue(new Promise<never>(() => {}));
+  else workbookCatalog.mockRejectedValueOnce(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' }));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await render({ ...client, workbookCatalog });
-    if (state === 'fails') await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+    if (state !== 'is still pending') {
+      await vi.waitFor(() => assert.match(host.textContent ?? '', /Could not load spreadsheets/u));
+      assert.equal(button('Import') === undefined, true);
+      await click(button('Retry'));
+      await vi.waitFor(() => assert.ok(host.querySelector('li[data-sheet]')));
+    }
     await click(button('Import'));
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);

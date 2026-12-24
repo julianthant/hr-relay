@@ -209,7 +209,7 @@ it('shows selection totals, expands evidence, opens Logs and binds paging and ex
     assert.equal(exportDailyRecords.mock.calls.length, 3);
     await click(button('Export'));
     assert.equal(button('Open Logs')?.getAttribute('aria-disabled'), 'true');
-    assert.match(host.textContent ?? '', /Records changed/u);
+    assert.match(host.textContent ?? '', /Previous result/u);
     await click(button('Open Logs'));
     assert.equal(onOpenRun.mock.calls.length, 2);
     await click(host.querySelector('[aria-label="All results Result"]'));

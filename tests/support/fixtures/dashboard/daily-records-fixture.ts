@@ -44,7 +44,7 @@ function recordRow(query: DailyRecordsQuery, number: number) {
 }
 
 export function dailyRecordsFixture(query: DailyRecordsQuery, population: "records" | "empty" | "no-match" = "records") {
-  const { month, offset = 0, selectionDigest: _digest, ...selection } = query;
+  const { month, offset = 0, selectionDigest: _digest, search: _search, ...selection } = query;
   const totals = population !== "records" ? EMPTY_TOTALS
     : query.outcome === "failed" ? { ...EMPTY_TOTALS, records: 1, distinctPeople: 1, identified: 1 } : RECORD_TOTALS;
   const workflows = [{ workflowId: RECORD_WORKFLOW, label: "Person Lookup",

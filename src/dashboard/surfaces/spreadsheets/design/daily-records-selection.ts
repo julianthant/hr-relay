@@ -1,15 +1,16 @@
-import { useCallback, useContext, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useMemo, useState } from "react";
 import { DailyRecordsViewSchema, type DailyRecordsQuery } from "../../../../models/dashboard/daily-records.js";
 import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.js";
 import { systemClock } from "../../../../rules/time/clock.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { formatLocalDay } from "../../../lib/date-format.js";
 import type { DashboardClient } from "../../../client/index.js";
+import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
 
 const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZONE);
 
-export const RECORDS_SEARCH_PAUSE_MS = 250;
+const RECORDS_SEARCH_PAUSE_MS = 250;
 const typedSearches = new WeakMap<DashboardClient, string>();
 
 function useRecordsSearch(client: DashboardClient, fresh: boolean) {
@@ -18,13 +19,13 @@ function useRecordsSearch(client: DashboardClient, fresh: boolean) {
     return typedSearches.get(client) ?? "";
   });
   const [search, setSearch] = useState(text);
-  const pause = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const [pause] = useState(() => createPause(RECORDS_SEARCH_PAUSE_MS));
   const type = (next: string) => {
-    clearTimeout(pause.current);
+    pause.stop();
     typedSearches.set(client, next);
     setText(next);
     if (next.trim() === "") setSearch("");
-    else pause.current = setTimeout(() => setSearch(next), RECORDS_SEARCH_PAUSE_MS);
+    else pause.start(() => setSearch(next));
   };
   return { text, type, search: search.trim() || undefined };
 }

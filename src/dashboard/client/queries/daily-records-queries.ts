@@ -9,7 +9,7 @@ import { verifySelectionDownload, type SelectionDownload } from "./selection-dow
 import type { DashboardTransport } from "../transport.js";
 
 const PATH = "/api/v1/records/daily";
-const SEARCH_PATH = `${PATH}/search`;
+const SEARCH_PATH = "/api/v1/records/daily/search";
 export interface DailyRecordsQueries {
   dailyRecords(query: DailyRecordsQuery, signal?: AbortSignal): Promise<DailyRecordsWire>;
   exportDailyRecords(request: DailyRecordsExportRequest, signal?: AbortSignal): Promise<SelectionDownload>;

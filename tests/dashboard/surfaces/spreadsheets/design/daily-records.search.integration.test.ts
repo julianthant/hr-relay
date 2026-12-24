@@ -54,7 +54,7 @@ it("reads once after a pause, keeps the old rows until the answer and never show
     await type("person 7");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 2));
     await release();
-    await vi.waitFor(() => expect(text(host)).toContain("11 records · 11 people"));
+    await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
     expect(names(host)).not.toContain("O'Example, José María");
   }));
 

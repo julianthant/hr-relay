@@ -89,9 +89,10 @@ function readDeadline(accountStatus: boolean, accountCompletion: boolean): numbe
   return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
 }
 
+const canReadBounded = (method: string, retry: boolean): boolean => method === "GET" || retry && method === "POST";
+
 function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
-  const method = init?.method?.toUpperCase() ?? "GET";
-  if (method !== "GET" && !(retry && method === "POST")) return undefined;
+  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry)) return undefined;
   const route = path.split("?")[0] ?? "";
   const accountStatus = route === "/api/v1/settings/chatgpt-account";
   const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);
@@ -101,9 +102,8 @@ function boundedRead(path: string, init: RequestInit | undefined, retry: boolean
   return { code, deadline: readDeadline(accountStatus, accountCompletion), attempts: retried ? BOUNDED_READ_ATTEMPTS : 1 };
 }
 
-function finalResponse(response: JsonResponse, last: boolean): boolean {
-  return last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
-}
+const finalResponse = (response: JsonResponse, last: boolean): boolean =>
+  last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
 
 function finalFailure(error: unknown, last: boolean): boolean {
   return last || !(error instanceof DashboardClientError && error.kind === "network");

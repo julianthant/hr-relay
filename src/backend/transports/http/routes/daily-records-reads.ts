@@ -14,12 +14,6 @@ const addressedQuery = DailyRecordsQuerySchema.refine(({ search }) => search ===
 });
 const searchRefusal = "Use valid dates and a search of at most 200 characters.";
 
-function searchedQuery(bytes: Uint8Array | undefined): DailyRecordsQuery | undefined {
-  if (bytes === undefined) return undefined;
-  try { return DailyRecordsQuerySchema.safeParse(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes))).data; }
-  catch { return undefined; }
-}
-
 export function registerDailyRecordsReadRoute(app: DashboardApp, records: Pick<DailyRecordsReader, "read"> | undefined): void {
   const answer = async (query: DailyRecordsQuery, signal: AbortSignal) => {
     if (records === undefined) throw new SectionUnavailableError("Daily records authority is unavailable.");
@@ -34,7 +28,13 @@ export function registerDailyRecordsReadRoute(app: DashboardApp, records: Pick<D
     return answer(addressedQuery.parse({ ...raw, ...(offset === undefined ? {} : { offset }) }), c.req.raw.signal);
   });
   app.post("/api/v1/records/daily/search", operatorMutationIngressGuard, async c => {
-    const query = searchedQuery(await readBoundedUpload(c.req.raw.body, 4 * 1024));
-    return query === undefined ? c.json(wireError("SCHEMA_INVALID", searchRefusal, false), 400) : answer(query, c.req.raw.signal);
+    const refuse = () => c.json(wireError("SCHEMA_INVALID", searchRefusal, false), 400);
+    const bytes = await readBoundedUpload(c.req.raw.body, 4 * 1024);
+    if (bytes === undefined) return refuse();
+    let body: unknown;
+    try { body = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)); }
+    catch { return refuse(); }
+    const query = DailyRecordsQuerySchema.safeParse(body);
+    return query.success ? answer(query.data, c.req.raw.signal) : refuse();
   });
 }

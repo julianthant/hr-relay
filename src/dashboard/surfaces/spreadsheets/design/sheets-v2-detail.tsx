@@ -110,7 +110,8 @@ export function WorkbookGrid({ document, fields, onMap, onCopy, readOnly, repair
   const notice = previewOnly ? { readOnly: true, reason: uneditableReason(document) } : needsRepair && !catalogReadFailed
     ? { repair: () => repair?.onRepair(worksheet.id) }
     : mappingUnavailable && { reason: mappingUnavailable.reason, keepFields: true };
-  return <MappingGrid saved={draft !== undefined} saving={draft?.saving !== undefined} notice={notice} headerReview={headerReview} key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
+  return <MappingGrid saved={draft !== undefined} saving={draft?.saving !== undefined} notice={notice} headerReview={headerReview}
+    key={worksheet.id} fields={fields} dataset={dataset} mapping={mapping}
     onMap={canMap ? patch => onMap(worksheet.id, patch) : undefined}
     copy={readOnly || catalogReadFailed ? undefined : copyControl(document, worksheet.id, onCopy, draft)}
     worksheets={{ items: document.sheets.map(item => ({ name: item.name, matched: matchedCount(fields, item === worksheet ? mapping : mappingOf(item, fields)) })), current: worksheet.name,

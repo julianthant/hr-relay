@@ -1,5 +1,5 @@
 import { Search, TriangleAlert } from 'lucide-react';
-import type { ComponentProps, ReactNode } from 'react';
+import type { ComponentProps } from 'react';
 import { Button, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';

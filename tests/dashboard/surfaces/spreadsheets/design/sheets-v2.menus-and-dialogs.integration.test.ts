@@ -547,15 +547,16 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Draft rename');
   await click(byText('button', 'Cancel'));
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
+  assert.equal(byText('button', 'Import') === undefined, true);
+  catalog.mockImplementation(() => client.workbookCatalog());
+  await click(byText('button', 'Retry'));
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await click(byText('button', 'Import'));
     await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
-  catalog.mockImplementation(() => client.workbookCatalog());
-  await click(byText('button', 'Retry'));
-  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   assert.equal(search()?.value, 'Department');
   assert.equal(actions.length, 1);
 });

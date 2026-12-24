@@ -713,10 +713,10 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
 - Spreadsheets tags and pins: Add tag on the draft page and + on every list row open one tag menu: search the library's tags, check to add, type to create. A list row shows a slanted pin, filled when pinned. An unpinned row shows its outline on hover and focus only, and always on touch. Download lives in ⋯.
 - Spreadsheets mapping: a Columns side panel sits beside the grid. It has the same maximum height as the grid and scrolls inside. The worksheet choice in the row above opens the worksheets there with "matched of total" and a search. A read-only sheet has no side panel: Columns in the row above the full-width grid opens the mapped fields and the names of the rest. Otherwise every field shows its column and sample values; picking one marks and scrolls its column. "Use for all N worksheets" copies this worksheet's mapping to worksheets with the same headers.
 - A saved worksheet with missing bindings keeps its preview and worksheet picker. The Columns
-  panel explains that it needs setup and offers Set up column mapping when writes are available.
+  panel explains that it needs setup and offers Set up columns when writes are available.
   Field pickers return after save readback confirms setup.
   The Spreadsheets link keeps an unconfirmed save or mapping copy pending while returning to the
-  library. Reopening in the same dashboard session restores the held draft. Reload saved columns
+  library. Reopening in the same dashboard session restores the held draft. Reload columns
   checks the earlier write. Later edits stay visible as unsaved when Reload confirms the earlier write.
 - Analytics: Export sits beside the page title because it exports the whole report; the toolbar holds the Dates menu Records uses (Last 7, 30 and 90 days, and Custom date with Start and End) and the workflow filter. A failed export is a toast. Runs is the one chart, stacked bars in the Done, Failed and Needs attention status colours, under five figures that double as its legend. Each Workflows row carries a thin result bar in the same colours; Messages and Proposed actions are small neutral lines. Counts and times in one row come from the same runs.
 - Analytics refresh keeps the active refusal or the loaded Runs and Logs controls mounted while a same-authority reset reads. Actions that depend on the old result stay blocked until the read settles. If it fails, the report or run list goes away and the centered message with Retry takes its place until a good read.
