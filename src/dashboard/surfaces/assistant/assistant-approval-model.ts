@@ -1,32 +1,28 @@
-import type { ReplyProposal, SaidPart } from "./assistant-reply-parts-model.js";
+import type { AssistantProposalFact, AssistantProposalPlan, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
+import type { ReplyProposal, SaidPart, SplitProposal } from "./assistant-reply-parts-model.js";
 import { EMPLOYEE_ID, lineText, namedTable, runCell, SKIPPED, startedTables, type ReplyTable, type SessionPart, type Sessions } from "./assistant-table-model.js";
 
-const BROWSER_LINE = /^Runs in a (hidden|visible) browser, screenshots (on|off)\.$/u;
-const DRY_LEAD = "Dry run, saves nothing.", DRY_LINE = /^Stops before the commit(?:: .+)?\.$/u;
-const SAYS = { saves: "Saves.", nothing: "Saves nothing." } as const;
-type Effect = keyof typeof SAYS;
-const LINE_EFFECT = new Map<string, Effect>([["Runs for real and saves.", "saves"], ["Reads data and saves nothing.", "nothing"]]);
-const effectOf = (line: string): Effect | undefined => DRY_LINE.test(line) ? "nothing" : LINE_EFFECT.get(line);
+type ServedStep = AssistantProposalPlan["steps"][number];
+type Request = Readonly<{ label: string; verb: "Start" | "Rerun" | undefined; workflow: string; dryRun: boolean }>;
 const plainText = (text: string): SaidPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
 const plainLine = (part: SaidPart | undefined) => part?.kind === "text" && part.runs.length === 1 && part.runs[0].kind === "plain" ? part.runs[0].text : undefined;
 
-type Request = Readonly<{ label: string; verb: "Start" | "Rerun" | undefined; workflow: string; dryRun: boolean; lead: string }>;
-
-function requestOf(part: SaidPart): Request | undefined {
-  if (part.kind !== "text") return undefined;
-  const title = part.runs.at(-1), before = part.runs.slice(0, -1);
-  if (title?.kind !== "bold" || !before.every(run => run.kind === "plain")) return undefined;
-  const lead = lineText(before).trim(), label = title.text, dryRun = lead === DRY_LEAD;
+function requestOf({ label, dryRun }: ServedStep): Request {
   const verb = (["Start", "Rerun"] as const).find(candidate => label.startsWith(`${candidate} `));
-  return { label, verb, workflow: verb === undefined ? label : label.slice(verb.length + 1), dryRun, lead: dryRun ? "" : lead };
+  return { label, verb, workflow: verb === undefined ? label : label.slice(verb.length + 1), dryRun };
 }
 
 const NOUNS: Readonly<Record<string, readonly [string, string]>> = { Person: ["person", "people"], [EMPLOYEE_ID]: ["person", "people"], File: ["file", "files"], Request: ["request", "requests"] };
 const counted = (table: ReplyTable, count: number) => `${String(count)} ${NOUNS[table.names[0]][count === 1 ? 0 : 1]}`;
 
-function askedTitle({ label, verb, workflow, dryRun, lead }: Request, target: string): string {
+function askedTitle({ label, verb, workflow, dryRun }: Request, target: string): string {
   const dry = { Start: `Start a dry run of ${workflow}`, Rerun: `Rerun ${workflow} as a dry run` };
-  return `${lead === "" ? "" : `${lead} `}${!dryRun ? label : verb === undefined ? `${label} as a dry run` : dry[verb]}${target}`;
+  return `${!dryRun ? label : verb === undefined ? `${label} as a dry run` : dry[verb]}${target}`;
+}
+
+function namedTitle({ label, verb, workflow, dryRun }: Request, target: string): string {
+  if (dryRun) return `${verb === "Rerun" ? "Dry rerun" : "Dry run"} of ${workflow}${target}`;
+  return `${verb === "Start" ? workflow : label}${target}`;
 }
 
 function startedTitle({ verb, workflow, dryRun }: Request, target: string): string {
@@ -60,54 +56,53 @@ function linkRows(table: ReplyTable, request: Request, pool: Pool): { table: Rep
   return { table: { ...table, rows }, count: started.length };
 }
 
-export type ApprovalBlock = SaidPart | Readonly<{ kind: "table"; table: ReplyTable }>;
-type Step = Readonly<{ request: Request; table: ReplyTable | undefined; lines: string[]; rest: SaidPart[] }>;
+export type ApprovalBlock = SaidPart | Readonly<{ kind: "table"; table: ReplyTable; facts: readonly AssistantProposalFact[] }> | Readonly<{ kind: "facts"; facts: readonly AssistantProposalFact[] }>;
+type Step = Readonly<{ request: Request; table: ReplyTable | undefined; facts: readonly AssistantProposalFact[]; lines: string[]; rest: SaidPart[] }>;
 
-function readSteps(said: readonly SaidPart[]): { before: SaidPart[]; steps: Step[] } {
+const isTitle = (part: SaidPart) => part.kind === "text" && part.runs.at(-1)?.kind === "bold";
+
+function readSteps(said: readonly SaidPart[], placed: ReadonlyMap<AssistantReplyPart, ServedStep>): { before: SaidPart[]; steps: Step[] } {
   const before: SaidPart[] = [], steps: Step[] = [];
+  let own = false;
   said.forEach((part, at) => {
-    const request = requestOf(part), next = said.at(at + 1), step = steps.at(-1), line = plainLine(part);
-    if (request !== undefined) {
-      steps.push({ request, table: next?.kind === "bullets" ? namedTable(next.items, { fallback: "Request" }) : undefined, lines: [], rest: [] });
-    } else if (step === undefined) before.push(part);
-    else if (line !== undefined) step.lines.push(line);
-    else if (step.table === undefined || requestOf(said[at - 1]) === undefined) step.rest.push(part);
+    const served = placed.get(part), next = said.at(at + 1), step = steps.at(-1), line = plainLine(part);
+    if (served !== undefined) {
+      own = true;
+      steps.push({ request: requestOf(served), table: next?.kind === "bullets" ? namedTable(next.items, { fallback: "Request" }) : undefined, facts: served.facts ?? [], lines: [], rest: [] });
+      return;
+    }
+    if (step === undefined) {
+      before.push(part);
+      return;
+    }
+    if (isTitle(part)) own = false;
+    if (!own) step.rest.push(part);
+    else if (line === undefined) {
+      if (step.table === undefined || !placed.has(said[at - 1])) step.rest.push(part);
+    } else if (!step.facts.some(fact => fact.line === line)) step.lines.push(line);
   });
   return { before, steps };
 }
 
-const stepEffect = ({ request, lines }: Step): Effect | undefined => lines.map(effectOf).find(effect => effect !== undefined) ?? (request.dryRun ? "nothing" : undefined);
-
-function browserWords(lines: readonly string[], started = false): string {
-  const read = lines.map(line => BROWSER_LINE.exec(line)).find(found => found !== null);
-  return read && (!started || read[1] === "visible") ? ` with the browser ${read[1]} and ${read[2] === "on" ? "screenshots on" : "no screenshots"}` : "";
-}
-
-function askWords(asked: string, steps: readonly Step[]): string {
-  const effects = steps.map(stepEffect), nothing = steps.length > 0 && effects.every(effect => effect === "nothing");
-  const ends = effects.includes("saves") ? " and save" : nothing ? " and save nothing" : "";
-  return asked.replace(/^(Reply yes to (?:start\b|[^,.]+))[^.]*\.$/u, "$1.").replace(/^Reply yes to approve these steps/u, `$&${ends}`);
-}
-
 const sentence = (line: string) => /[.?!]$/u.test(line) ? line : `${line.replace(" · ", ": ")}.`;
 
-function stepTitle({ request, table, lines }: Step, started: number): string {
+type Asking = Readonly<{ open: boolean; ask: string | undefined; name: string | undefined }>;
+
+function stepTitle({ request, table }: Step, started: number, name: string | undefined): string {
   const skipped = table?.names.indexOf(SKIPPED) ?? -1, total = table?.rows.filter(row => skipped === -1 || row[skipped].length === 0).length ?? 0;
   const people = table === undefined || total === 0 ? "" : counted(table, total);
-  if (started > 0) return startedTitle(request, `${started === total ? "" : ` for ${String(started)} of ${people}`}${browserWords(lines, true)}`);
-  return askedTitle(request, `${request.verb === undefined || people === "" ? "" : ` for ${people}`}${browserWords(lines)}`);
+  if (started > 0) return startedTitle(request, started === total ? "" : ` for ${String(started)} of ${people}`);
+  const target = request.verb === undefined || people === "" ? "" : ` for ${people}`;
+  return name === undefined ? askedTitle(request, target) : `${name}${namedTitle(request, target)}`;
 }
 
-function stepNote(step: Step, open: boolean, ask: string | undefined): string {
-  const effect = open ? stepEffect(step) : undefined, others = step.lines.filter(line => effectOf(line) === undefined && !BROWSER_LINE.test(line)).map(sentence);
-  return [effect && SAYS[effect], ...others, ask].filter(Boolean).join(" ");
-}
-
-function stepBlocks(step: Step, { open, ask }: { open: boolean; ask: string | undefined }, pool: Pool): ApprovalBlock[] {
-  const linked = step.table && linkRows(step.table, step.request, pool), note = stepNote(step, open, ask);
-  const said = stepTitle(step, linked?.count ?? 0), title = `${said}${open ? "?" : note === "" ? "" : "."}`;
-  if (linked) return [{ kind: "table", table: { ...linked.table, title, note } }, ...step.rest];
-  return [{ kind: "text", runs: [{ kind: "bold", text: title }, ...(note === "" ? [] : [{ kind: "plain" as const, text: ` ${note}` }])] }, ...step.rest];
+function stepBlocks(step: Step, { open, ask, name }: Asking, pool: Pool): ApprovalBlock[] {
+  const { facts, rest } = step, linked = step.table && linkRows(step.table, step.request, pool);
+  const note = [...step.lines.map(sentence), ask].filter(Boolean).join(" ");
+  const said = stepTitle(step, linked?.count ?? 0, name), title = `${said}${name !== undefined ? note === "" ? "" : "." : open ? "?" : note === "" ? "" : "."}`;
+  if (linked) return [{ kind: "table", table: { ...linked.table, title, note }, facts }, ...rest];
+  return [{ kind: "text", runs: [{ kind: "bold", text: title }, ...(note === "" ? [] : [{ kind: "plain" as const, text: ` ${note}` }])] }, ...rest,
+    ...(facts.length === 0 ? [] : [{ kind: "facts" as const, facts }])];
 }
 
 function withAsk(before: readonly SaidPart[], ask: string | undefined): readonly SaidPart[] {
@@ -116,13 +111,27 @@ function withAsk(before: readonly SaidPart[], ask: string | undefined): readonly
   return question === undefined ? [...before, plainText(ask)] : [...before.slice(0, -1), plainText(`${question} ${ask}`)];
 }
 
-export function approvalView(said: readonly SaidPart[], request: SaidPart | undefined, proposal: ReplyProposal, sessions: Sessions | undefined) {
+function planLead(before: readonly SaidPart[], ask: string, count: number): SaidPart[] {
+  return [...before, { kind: "text", runs: [{ kind: "bold", text: `Start these ${String(count)} steps?` }, { kind: "plain", text: ` ${ask}` }] }];
+}
+
+function askedBlocks(before: readonly SaidPart[], steps: readonly Step[], asking: Pick<Asking, "open" | "ask"> & { served: string | undefined }, pool: Pool): ApprovalBlock[] {
+  const { open, ask, served } = asking;
+  if (served !== undefined && steps.length > 1) {
+    const numbered = !before.some(part => part.kind === "bullets" && part.start !== undefined);
+    return [...planLead(before, served, steps.length), ...steps.flatMap((step, index) =>
+      stepBlocks(step, { open, ask: undefined, name: numbered ? `${String(index + 1)}. ` : "" }, pool))];
+  }
+  const single = steps.length === 1 && steps[0].rest.length === 0;
+  return [...withAsk(before, single ? undefined : ask), ...steps.flatMap(step => stepBlocks(step, { open, ask: single ? ask : undefined, name: undefined }, pool))];
+}
+
+export function approvalView({ said, request, placed }: Pick<SplitProposal, "said" | "request" | "placed">, proposal: ReplyProposal, sessions: Sessions | undefined) {
   const open = proposal.state === "open", started = proposal.state === "answered" ? proposal.started : undefined;
   const pool: Pool = { runs: started?.runs ?? [], whole: started?.whole === true, sessions };
-  const { before, steps } = readSteps(said), asked = open ? plainLine(request) : undefined, ask = asked === undefined ? undefined : askWords(asked, steps);
-  const inTitle = steps.length === 1 && steps[0].rest.length === 0;
-  const blocks: ApprovalBlock[] = [...withAsk(before, inTitle ? undefined : ask), ...steps.flatMap(step => stepBlocks(step, { open, ask: inTitle ? ask : undefined }, pool))];
-  if (open && request !== undefined && asked === undefined) blocks.push(request);
+  const { before, steps } = readSteps(said, placed), served = open ? proposal.plan?.ask : undefined;
+  const ask = open ? served ?? plainLine(request) : undefined, blocks = askedBlocks(before, steps, { open, ask, served }, pool);
+  if (open && request !== undefined && ask === undefined) blocks.push(request);
   const linked = pool.runs.length < (started?.runs.length ?? 0);
-  return { blocks: [...blocks, ...startedTables(pool.runs, sessions).map(table => ({ kind: "table" as const, table }))], linked };
+  return { blocks: [...blocks, ...startedTables(pool.runs, sessions).map(table => ({ kind: "table" as const, table, facts: [] }))], linked };
 }

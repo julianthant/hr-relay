@@ -2,7 +2,7 @@ import type { AssistantQueries } from "../../../../src/dashboard/client/index.js
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import type { ChatGptAccountPort, ChatGptAccountSnapshot } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { z } from "zod";
-import type { AssistantFailureCode, AssistantInlineSchema, AssistantStageResult } from "../../../../src/models/dashboard/assistant.js";
+import type { AssistantFailureCode, AssistantInlineSchema, AssistantProposalFact, AssistantStageResult } from "../../../../src/models/dashboard/assistant.js";
 import { scriptedEnvelope, type AssistantReplyPartInput as AssistantReplyPart, type ScriptedReply } from "../../helpers/dashboard/assistant-served-client.js";
 
 export const ASSISTANT_STORY_PROMPT = "Look up Avery Sample in Person Lookup.";
@@ -24,6 +24,8 @@ const LONG: AssistantReplyPart[] = [...ANSWER,
   say(plain("Avery works full time as a Residence Hall Coordinator. The appointment started 07/01/2026 and has no end date. Morgan Vega is the supervisor.")),
   say(plain("The address and the emergency contact were last changed on 09/14/2026. No transaction is pending.")),
   say(plain("Dining also has an Avery Samson. The birth date differs, so I left that record out."))];
+export const PROPOSAL_FACTS: AssistantProposalFact[] = [{ label: "Saves", value: "Nothing", line: "Reads data and saves nothing." },
+  { label: "Browser", value: "Hidden", line: "Runs in a hidden browser, screenshots on." }, { label: "Screenshots", value: "On", line: "Runs in a hidden browser, screenshots on." }];
 const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kind: "bold", text: "Start Person Lookup" }),
   { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
   say(plain(rows.length === 1 ? "Reply yes to start, or tell me what to change." : `Reply yes to start all ${String(rows.length)}, or tell me which to skip or change.`))];
@@ -39,7 +41,7 @@ const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | 
   "settings-edit": [edit("Changed Headless browser to ", "On", "Off")],
   "undo-edit": [edit("Changed Separations tracker, worksheet 1, row 2, column 1 back: ", "04/24/2031", "04/23/2031")],
   answer: ANSWER, "answer-long": LONG, proposal: proposal([person("Sample, Avery", "10101010")]),
-  "proposal-many": proposal([person("Sample, Avery", "10101010"), person("Vega, Morgan", "20202020"), person("Rivera, Alex", "30303030")]), "answered-yes": ANSWERED_YES,
+  "proposal-many": proposal([person("Sample, Avery", "10101010"), ...Array.from({ length: 19 }, (_, index) => person(`Vega, Person ${String(index + 1)}`, String(20202020 + index)))]), "answered-yes": ANSWERED_YES,
   "full-access-dry-run": [{ kind: "session", runId: ID, label: "Rivera, Alex", meta: "Separations" }],
 };
 const never = <Value,>(): Promise<Value> => new Promise<Value>(() => undefined);

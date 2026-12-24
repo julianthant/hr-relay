@@ -23,6 +23,12 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-open{position:absolute;top:9px;right:8px;width:14px;height:14px;color:var(--ui-muted)}
 .reply-list .reply-link{color:inherit;text-decoration-line:none}
 .reply-list :is([data-interactive]:hover th .reply-link,.reply-link:hover,.reply-link:focus-visible){text-decoration-line:underline}
+.reply-list .reply-fact>th{color:var(--ui-muted);font-weight:400}
+.reply-list .reply-fact>td{max-width:none;color:var(--ui-secondary)}
+.reply-list .reply-fact[data-first]>.ds-table-cell{height:44px;padding-top:19px}
+.reply-list .reply-fact[data-saves]>td{color:var(--ui-primary);font-weight:500}
+.reply-fact-value{position:sticky;right:8px;display:inline-block;max-width:264px}
+.reply-list .reply-more-cell{padding-block:0}
 .reply-more{height:32px;padding:0;border:0;background:none;color:var(--ui-secondary);font:inherit;cursor:pointer}
 .reply-more:hover{color:var(--ui-primary)}
 .reply-list+.reply-list{margin-top:16px}

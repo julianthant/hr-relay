@@ -2,7 +2,7 @@ import "../../../../../../src/dashboard/surfaces/shell/assistant-panel.css";
 import type { ReactNode } from "react";
 import { AssistantReplyParts } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts.js";
 import type { ReplyProposal } from "../../../../../../src/dashboard/surfaces/assistant/assistant-reply-parts-model.js";
-import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantReplyPart } from "../../../../../../src/models/dashboard/assistant.js";
+import { AssistantReplyPartsSchema, AssistantSessionViewSchema, type AssistantDataTarget, type AssistantInline, type AssistantProposalFact, type AssistantReplyPart } from "../../../../../../src/models/dashboard/assistant.js";
 import { LocalDateSchema, RunIdSchema } from "../../../../../../src/rules/identity/ids.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -58,31 +58,50 @@ const STARTED = {
   undescribed: scene("A started run the server has not described", [SESSION]),
 } satisfies Record<string, Story>;
 
-const PROPOSED = [say({ kind: "bold", text: "Start Person Lookup" }), list([[{ kind: "value", value: "Sample, Avery" }, plain(" · EID "), { kind: "value", value: "10101010" }]]),
-  say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start, or tell me what to change."))];
-const PERSON_ROWS = list([["Sample, Avery", "10101010"], ["Vega, Morgan", "20202020"]]
-  .map(([name, id]) => [{ kind: "value", value: name }, plain(" · EID "), { kind: "value", value: id }]));
+const HIDDEN = "Runs in a hidden browser, screenshots off.", VISIBLE = "Runs in a visible browser, screenshots on.";
+const optionsOf = (line: string): AssistantProposalFact[] => [{ label: "Browser", value: line === VISIBLE ? "Visible" : "Hidden", line }, { label: "Screenshots", value: line === VISIBLE ? "On" : "Off", line }];
+const REAL: AssistantProposalFact = { label: "Saves", value: "Yes", line: "Runs for real and saves.", saves: true };
+const READS: AssistantProposalFact = { label: "Saves", value: "Nothing", line: "Reads data and saves nothing." };
+const STOPS: AssistantProposalFact = { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." };
+const PDF: AssistantProposalFact[] = [{ label: "OnBase filing", value: "On", line: "File to OnBase." }, { label: "Roster", value: "New hires fall.xlsx", line: "Roster · New hires fall.xlsx" }];
+type Asked = Readonly<{ label: string; dryRun?: boolean; items: readonly (readonly string[])[]; facts: AssistantProposalFact[] }>;
+const askedParts = ({ label, dryRun = false, items, facts }: Asked) => [
+  say(...(dryRun ? [plain("Dry run, saves nothing. ")] : []), { kind: "bold", text: label }),
+  list(items.map(([name, column, value]) => [{ kind: "value", value: name }, ...(column === undefined ? [] : [plain(` · ${column} `), { kind: "value" as const, value }])])),
+  ...[...new Set(facts.map(({ line }) => line))].map(line => say(plain(line)))];
+function asked(title: string, steps: readonly Asked[], ask: string, before: readonly unknown[] = []) {
+  const parts = [...before], placed: { at: number; label: string; dryRun: boolean; facts: AssistantProposalFact[] }[] = [];
+  for (const step of steps) {
+    placed.push({ at: parts.length, label: step.label, dryRun: step.dryRun === true, facts: step.facts });
+    parts.push(...askedParts(step));
+  }
+  return scene(title, [...parts, say(plain(ask))], undefined, { proposal: { from: before.length, state: "open", plan: { steps: placed, ask } } });
+}
+const START = "Reply yes to start.", SAVE = "Reply yes to start and save.";
+const DOCUMENTS = [["Rivera, Alex", "Document", "4510"], ["Sample, Avery", "Document", "4522"], ["Vega, Morgan", "Document", "4527"], ["Brooks, Dana", "Document", "4531"], ["Ortega, Lin", "Document", "4540"]];
+const MANY = Array.from({ length: 20 }, (_, index) => [`Sample, Person ${String(index + 1)}`, "EID", String(10101010 + index)]);
+const LOOKUP: Asked = { label: "Start Person Lookup", items: [["Sample, Avery", "EID", "10101010"]], facts: [READS, ...optionsOf(HIDDEN)] };
+const DRY: Asked = { label: "Start Separations", dryRun: true, items: DOCUMENTS.slice(0, 1), facts: [STOPS, ...optionsOf(HIDDEN)] };
+const OATH: Asked = { label: "Start Oath Signature", items: [["Vega, Morgan", "EID", "20202020"]], facts: [REAL, ...optionsOf(VISIBLE)] };
+const PROPOSED = [...askedParts(LOOKUP), say(plain(START))];
+const LOOKUP_PLAN = { steps: [{ at: 0, label: LOOKUP.label, dryRun: false, facts: LOOKUP.facts }] };
 const PROPOSAL = {
-  open: scene("A proposal after the model's own words", [say(plain("One person matches. I can look them up.")), ...PROPOSED], undefined, { proposal: { from: 1, state: "open" } }),
-  "real-save": scene("A proposal that saves for real", [say({ kind: "bold", text: "Start Emergency Contact" }), PERSON_ROWS, say(plain("Runs in a hidden browser, screenshots on.")),
-    say(plain("Runs for real and saves.")), say(plain("Reply yes to save all 2, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
-  "visible-browser": scene("A proposal that shows its browser", [say({ kind: "bold", text: "Start Emergency Contact" }), PERSON_ROWS, say(plain("Runs in a visible browser, screenshots on.")),
-    say(plain("Runs for real and saves.")), say(plain("Reply yes to save all 2, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
-  "dry-run": scene("A proposal for a dry run", [
-    say(plain("Dry run, saves nothing. "), { kind: "bold", text: "Start Separations" }),
-    list([[{ kind: "value", value: "Rivera, Alex" }, plain(" · Document "), { kind: "value", value: "4510" }]]),
-    say(plain("Runs in a hidden browser, screenshots off.")),
-    say(plain("Stops before the commit: Clear Pending Terminations.")), say(plain("Reply yes to start this dry run, or tell me what to change."))], undefined, { proposal: { from: 0, state: "open" } }),
-  started: scene("A proposal the operator said yes to, with its run", PROPOSED, view("Sample, Avery"), { proposal: { from: 0, state: "answered", answer: { messageId: ID, at: AT }, started: { runs: [SESSION], whole: true } } }),
-  "many-rows": scene("A proposal with more than eight rows", [say({ kind: "bold", text: "Start Person Lookup" }),
-    list(Array.from({ length: 12 }, (_, index): AssistantInline[] => [{ kind: "value", value: `Sample, Person ${String(index + 1)}` }, plain(" · EID "), { kind: "value", value: String(10101010 + index) }])),
-    say(plain("Reads data and saves nothing.")), say(plain("Reply yes to start all 12, or tell me which to skip or change."))], undefined, { proposal: { from: 0, state: "open" } }),
-  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", answer: { messageId: ID, at: AT } } }),
-  superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded" } }),
+  open: asked("A proposal after the model's own words", [LOOKUP], START, [say(plain("One person matches. I can look them up."))]),
+  "real-save": asked("A proposal that saves for real, with its own options", [{ label: "Start Emergency Contact", items: [["Scan_0412.pdf"]], facts: [REAL, ...optionsOf(HIDDEN), ...PDF] }], SAVE),
+  "visible-browser": asked("A proposal that shows its browser", [OATH], SAVE),
+  "dry-run": asked("A proposal for a dry run", [DRY], START),
+  "dry-run-five": asked("A dry run of five people", [{ ...DRY, items: DOCUMENTS }], START),
+  "two-steps": asked("Two steps, the second saves", [{ ...DRY, items: DOCUMENTS.slice(0, 2) }, OATH], SAVE),
+  "many-rows": asked("A proposal with twenty people", [{ ...OATH, items: MANY }], SAVE),
+  older: scene("An older proposal stored without its values", [...askedParts(DRY), say(plain("Reply yes to start this dry run, or tell me what to change."))], undefined,
+    { proposal: { from: 0, state: "open", plan: { steps: [{ at: 0, label: DRY.label, dryRun: true }] } } }),
+  started: scene("A proposal the operator said yes to, with its run", PROPOSED, view("Sample, Avery"), { proposal: { from: 0, state: "answered", plan: LOOKUP_PLAN, answer: { messageId: ID, at: AT }, started: { runs: [SESSION], whole: true } } }),
+  answered: scene("A proposal the operator said yes to", PROPOSED, undefined, { proposal: { from: 0, state: "answered", plan: LOOKUP_PLAN, answer: { messageId: ID, at: AT } } }),
+  superseded: scene("A proposal closed by another message", PROPOSED, undefined, { proposal: { from: 0, state: "superseded", plan: LOOKUP_PLAN } }),
   "one-part": scene("A saved worksheet check with its request in one sentence", [
     say(plain("Check 4 people in worksheet New hires? Reply yes to start."))], undefined, { proposal: { from: 0, state: "open" } }),
   quoted: scene("The same words quoted from a worksheet", [say(plain("The worksheet notes say: Reply yes to start."))]),
-} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run" | "started" | "many-rows", Story>;
+} satisfies Record<ReplyProposal["state"] | "one-part" | "quoted" | "real-save" | "visible-browser" | "dry-run" | "dry-run-five" | "two-steps" | "older" | "started" | "many-rows", Story>;
 
 const bold = (text: string): AssistantInline => ({ kind: "bold", text });
 const MODEL = {
