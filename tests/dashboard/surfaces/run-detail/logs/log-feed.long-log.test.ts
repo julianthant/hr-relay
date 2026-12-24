@@ -56,7 +56,7 @@ const frames = () => act(async () => { await new Promise(resolve => setTimeout(r
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
     if (this.getAttribute("role") === "region") return new DOMRect(0, 0, 800, VIEW);
-    const all = cells(), own = this.closest<HTMLElement>("[data-log-block]") ?? this.querySelector<HTMLElement>("[data-log-block]");
+    const all = cells(), own = this.closest<HTMLElement>("[data-log-block]") ?? this.closest("section")?.querySelector<HTMLElement>("[data-log-block]") ?? null;
     const at = own === null ? all.length : all.indexOf(own);
     const top = all.slice(0, at).reduce((sum, cell) => sum + heightOf(cell), 0) - region().scrollTop;
     return new DOMRect(0, top, 800, own === null ? 0 : heightOf(own));
@@ -132,7 +132,8 @@ it("goes to a linked step, a later step, an entry and the latest line", async ()
   assert.equal(document.activeElement?.textContent, "Part 2 marker");
   await act(async () => jump?.("step-0", "0-210"));
   await frames();
-  assert.match(document.activeElement?.textContent ?? "", /Entry 0 210 marker/u);
+  drawnInView("0-200");
+  assert.match(block("0-200")?.textContent ?? "", /Entry 0 210 marker/u);
 
   await act(async () => [...document.querySelectorAll("button")].find(button => button.textContent === "Jump to latest")?.click());
   drawnInView("2-380");
@@ -158,4 +159,32 @@ it("moves nothing when lines arrive or a block above is drawn, and keeps a card 
   const top = seen.getBoundingClientRect().top;
   await act(async () => root.render(feed([...steps.slice(0, 3), { ...steps[3], entries: [...steps[3].entries, { kind: "note", id: "late", time, message: "Late" }] }])));
   assert.equal(seen.getBoundingClientRect().top, top);
+});
+
+it("names the entries of every block that is not drawn, in order and without a missing one", async () => {
+  await mount(feed(longLog(400)));
+  await scrollTo(8_000);
+  for (const section of region().querySelectorAll("section")) {
+    const blocks = [...section.querySelectorAll<HTMLElement>("[data-log-block]")];
+    assert.equal(blocks.length, 20);
+    blocks.forEach((cell, index) => {
+      const drawn = cell.firstChild !== null;
+      assert.equal(cell.childElementCount, drawn ? 20 : 0);
+      assert.equal(cell.getAttribute("role"), drawn ? null : "group");
+      assert.equal(cell.getAttribute("aria-label"), drawn ? null : `Entries ${index * 20 + 1} to ${index * 20 + 20} of 400`);
+    });
+  }
+});
+
+it("copies the whole log, drawn or not", async () => {
+  const writeText = vi.fn(async (_text: string) => undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  await mount(feed(longLog(400)));
+  await act(async () => tools?.copy());
+  Reflect.deleteProperty(navigator, "clipboard");
+  const [[text]] = writeText.mock.calls;
+  assert.deepEqual([...text.matchAll(/Entry (\d) (\d+) marker/gu)].map(([, step, index]) => `${step}-${index}`),
+    longLog(400).flatMap(step => step.entries.flatMap(entry => entry.kind === "note" ? [entry.id] : [])));
+  assert.equal(text.match(/Save marker/gu)?.length, 240);
+  assert.equal(tools?.copyState, "copied");
 });
