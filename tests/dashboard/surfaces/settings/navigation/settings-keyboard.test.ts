@@ -35,19 +35,143 @@ async function mountKeyboard(saved: string[], port = createPersonPreferences('pr
   return { port, host, done: () => { act(() => root.unmount()); host.remove(); } };
 }
 const byLabel = (host: HTMLElement, label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+const editButtons = (host: HTMLElement, label: string) => [...host.querySelectorAll('.ds-result-row')]
+  .find(row => row.querySelector('.ds-field-label')?.textContent === label)!.querySelectorAll('button[aria-label^="Edit"]');
+const keyFields = () => [...document.querySelectorAll<HTMLInputElement>('[role="dialog"] input[name="shortcutKeys"]')];
+const dialogButton = (text: string) => [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(button => button.textContent === text)!;
+const click = (button: HTMLButtonElement) => act(async () => button.click());
+async function press(target: HTMLElement, init: KeyboardEventInit) {
+  const event = new KeyboardEvent('keydown', { ...init, bubbles: true, cancelable: true });
+  await act(async () => { target.dispatchEvent(event); });
+  return event;
+}
+async function removeKey(host: HTMLElement, action: string) {
+  await click(byLabel(host, `Edit ${action} shortcut`));
+  await click(byLabel(document.body, `Remove ${action} shortcut 1`));
+  await click(dialogButton('Save'));
+}
+
+it('gives every command row one pencil and no bin', async () => {
+  const { host, done } = await mountKeyboard([]);
+  try {
+    const labels = [...host.querySelectorAll('.ds-result-row')].map(row => [...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label')));
+    expect(labels).toEqual([['Edit Search shortcut'], ['Edit Start run shortcut'], ['Edit Next run shortcut'], ['Edit Previous run shortcut'],
+      ['Edit Next run needing you shortcut'], ['Edit Open assistant shortcut'], ['Send shortcut']]);
+  } finally { done(); }
+});
+
+it('changes one of two keys and saves nothing before Save', async () => {
+  const saved: string[] = [];
+  const { port, host, done } = await mountKeyboard(saved);
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    expect(keyFields().map(field => [field.getAttribute('aria-label'), field.value])).toEqual([['Next run shortcut 1', 'j'], ['Next run shortcut 2', '↓']]);
+    expect(dialogButton('Save').disabled).toBe(true);
+    await press(keyFields()[1], { key: 'x' });
+    expect(keyFields().map(field => field.value)).toEqual(['j', 'x']);
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['j', 'ArrowDown']);
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['j', 'x']);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(saved).toEqual(['Saved Next run shortcut']);
+  } finally { done(); }
+});
+
+it('removes one of two keys, moves to its empty field and keeps the other', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await click(byLabel(document.body, 'Remove Next run shortcut 1'));
+    expect(keyFields().map(field => field.value)).toEqual(['', '↓']);
+    expect(document.activeElement).toBe(keyFields()[0]);
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['j', 'ArrowDown']);
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['ArrowDown']);
+  } finally { done(); }
+});
+
+it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil', async way => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    byLabel(host, 'Edit Next run shortcut').focus();
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await click(byLabel(document.body, 'Remove Next run shortcut 2'));
+    if (way === 'Cancel') await click(dialogButton('Cancel'));
+    else await press(keyFields()[1], { key: 'Escape' });
+    await act(async () => { await new Promise(done => setTimeout(done, 0)); });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['j', 'ArrowDown']);
+    expect(document.activeElement).toBe(byLabel(host, 'Edit Next run shortcut'));
+  } finally { done(); }
+});
+
+it('keeps Save on and focused while a save has no answer yet', async () => {
+  const port = createPersonPreferences('preview');
+  const { host, done } = await mountKeyboard([], { ...port, change: async patch => {
+    await port.change(patch);
+    return new Promise<boolean>(() => undefined);
+  } });
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    dialogButton('Save').focus();
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['x', 'ArrowDown']);
+    expect(dialogButton('Save').disabled).toBe(false);
+    expect(document.activeElement).toBe(dialogButton('Save'));
+  } finally { done(); }
+});
+
+it('keeps Save off when another window changes the open command', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Previous run shortcut'));
+    await act(async () => { await port.change({ 'preferences.shortcuts.bindings.previous': { set: ['p', 'ArrowUp'] } }); });
+    expect(port.snapshot().value.shortcuts.bindings.previous).toEqual(['p', 'ArrowUp']);
+    expect(dialogButton('Save').disabled).toBe(true);
+  } finally { done(); }
+});
+
+it.each(['Cancel', 'Escape'])('leaves no refusal on the page after %s', async way => {
+  const { host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Search shortcut'));
+    await press(keyFields()[0], { key: 'r' });
+    await click(dialogButton('Save'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('This shortcut is already assigned to another action.');
+    if (way === 'Cancel') await click(dialogButton('Cancel'));
+    else await press(keyFields()[0], { key: 'Escape' });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(host.textContent).not.toContain('This shortcut is already assigned to another action.');
+  } finally { done(); }
+});
+
+it('leaves Tab to the dialog and ignores a held key', async () => {
+  const { host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    const tab = await press(keyFields()[0], { key: 'Tab' });
+    const held = await press(keyFields()[0], { key: 'Enter', repeat: true });
+    expect(tab.defaultPrevented).toBe(false);
+    expect(held.defaultPrevented).toBe(true);
+    expect(keyFields().map(field => field.value)).toEqual(['j', '↓']);
+  } finally { done(); }
+});
 
 it('shows, edits and removes the Open assistant shortcut', async () => {
   const { port, host, done } = await mountKeyboard([]);
   try {
-    expect(byLabel(host, 'Edit Search shortcut 1')).toBeTruthy();
-    expect(byLabel(host, 'Edit Start run shortcut 1')).toBeTruthy();
+    expect(byLabel(host, 'Edit Search shortcut')).toBeTruthy();
+    expect(byLabel(host, 'Edit Start run shortcut')).toBeTruthy();
+    expect(editButtons(host, 'Search')).toHaveLength(1);
+    expect(editButtons(host, 'Start run')).toHaveLength(1);
     expect(host.textContent).toContain('⌘J');
-    await act(async () => byLabel(host, 'Edit Open assistant shortcut 1').click());
+    await act(async () => byLabel(host, 'Edit Open assistant shortcut').click());
     const keys = document.querySelector<HTMLInputElement>('input[name="shortcutKeys"]')!;
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'o', metaKey: true, bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());
     expect(port.snapshot().value.shortcuts.bindings).toMatchObject({ assistant: ['Meta+o'] });
-    await act(async () => byLabel(host, 'Remove Open assistant shortcut 1').click());
+    await removeKey(host, 'Open assistant');
     expect(port.snapshot().value.shortcuts.bindings).toMatchObject({ assistant: [] });
     expect(host.textContent).toContain('Unassigned');
   } finally { done(); }
@@ -57,7 +181,7 @@ it('Reset all to defaults restores every shortcut and says so', async () => {
   const saved: string[] = [];
   const { port, host, done } = await mountKeyboard(saved);
   try {
-    await act(async () => byLabel(host, 'Remove Search shortcut 1').click());
+    await removeKey(host, 'Search');
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual([]);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults')!.click());
     expect(port.snapshot().value.shortcuts.bindings.search).toEqual(['/']);
@@ -68,7 +192,7 @@ it('Reset all to defaults restores every shortcut and says so', async () => {
 it('shows a duplicate shortcut as one plain sentence', async () => {
   const { host, done } = await mountKeyboard([]);
   try {
-    await act(async () => byLabel(host, 'Edit Search shortcut 1').click());
+    await act(async () => byLabel(host, 'Edit Search shortcut').click());
     const keys = document.querySelector<HTMLInputElement>('input[name="shortcutKeys"]')!;
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());
@@ -84,20 +208,19 @@ it('disables sample keyboard changes and emits no saved notice', async () => {
   const { port, host, done } = await mountKeyboard(saved, createPersonPreferences('sample'));
   try {
     expect(host.textContent).not.toContain('Sample dashboard is read-only.');
-    const edit = byLabel(host, 'Edit Search shortcut 1');
-    const remove = byLabel(host, 'Remove Search shortcut 1');
+    const edit = byLabel(host, 'Edit Search shortcut');
     const send = byLabel(host, 'Send shortcut');
     const reset = [...host.querySelectorAll('button')].find(button => button.textContent === 'Reset all to defaults');
     expect(edit.disabled).toBe(true);
-    expect(remove.disabled).toBe(true);
+    expect(host.querySelector('button[aria-label^="Remove"]')).toBeNull();
     expect(send.disabled).toBe(true);
     expect(reset?.disabled).toBe(true);
     await act(async () => {
       edit.click();
-      remove.click();
       send.click();
       reset?.click();
     });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
     expect(port.snapshot().value.sendShortcut).toBe('enter');
     expect(saved).toEqual([]);
   } finally { done(); }
