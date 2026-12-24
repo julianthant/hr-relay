@@ -231,7 +231,6 @@ function assertDuoReturn(row: HTMLElement, workspace: Element, keptLaunch: boole
   } else assert.ok(row.closest("[inert]"));
   assert.ok(document.activeElement !== row);
 }
-
 it.each([
   ["commit", "", true],
   ["cancel", "", true],
