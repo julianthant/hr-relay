@@ -11,7 +11,7 @@ import { registerDataRoutes as registerDataRoutes_m3 } from "../../../src/backen
 import { failureStatus as failureStatus_m3 } from "../../../src/backend/transports/http/routes/failure-status.js";
 import { registerQueueRoutes as registerQueueRoutes_m3 } from "../../../src/backend/transports/http/routes/queue.js";
 import { createDashboardClient as createDashboardClient_m0,createDashboardClient as createDashboardClient_m1,createDashboardClient as createDashboardClient_m2,createDashboardClient as createDashboardClient_m3,createDashboardClient as createDashboardClient_m5,StartPlanRefusalError as StartPlanRefusalError_m3 } from "../../../src/dashboard/client/index.js";
-import { addLogPage as addLogPage_m5, joinLogPages as joinLogPages_m5 } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { addLogPage as addLogPage_m5 } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
 import { createRunLaunchService as createRunLaunchService_m3 } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DiagnosticBundleWireSchema as DiagnosticBundleWireSchema_m0 } from "../../../src/models/dashboard/diagnostic-bundle.js";
 import { RunDetailSectionResponseSchema as RunDetailSectionResponseSchema_m5 } from "../../../src/models/dashboard/run-detail.js";
