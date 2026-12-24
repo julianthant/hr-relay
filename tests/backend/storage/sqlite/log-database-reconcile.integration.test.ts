@@ -1,7 +1,7 @@
 import { DatabaseSync, StatementSync } from "node:sqlite";
 import { expect, it, vi } from "vitest";
 import { ZodError } from "zod";
-import { loggedRunEvidence, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
+import { loggedRunEvidence, pruneDebug, pruneTimeline, purgeDeletedRuns } from "../../../../src/backend/storage/sqlite/log-database-reconcile.js";
 import type { Sidecar } from "../../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { openAuthorityHarness } from "../../../support/helpers/phase1f-executor-harness.js";
@@ -10,6 +10,7 @@ import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
 function log(db: DatabaseSync, table: Sidecar["table"]): Sidecar {
   db.exec(`CREATE TABLE ${table}(run_id, id, cursor, worker_id, workflow, payload_json, kind, retention_class, retention_date)`);
   if (table === "timeline_events") db.exec("CREATE TABLE expired_run_evidence(id TEXT PRIMARY KEY, run_id)");
+  else db.exec("ALTER TABLE debug_events ADD COLUMN pinned");
   const unused = db.prepare("SELECT 1");
   return {
     db, table, removeRun: db.prepare(`DELETE FROM ${table} WHERE run_id=?`),
@@ -42,12 +43,12 @@ it.each([1, 1000])("checks tombstones once per nonempty log with %i retained run
   const insert = timeline.prepare("INSERT INTO timeline_events(run_id) VALUES(?)");
   for (const id of retained) insert.run(id);
   expect(membershipReads(state, logs)).toBe(1);
-  timeline.exec("INSERT INTO timeline_events(run_id) VALUES('both'), ('both'), (NULL)");
+  timeline.exec("INSERT INTO timeline_events(run_id) VALUES('both'), ('both'), (NULL), ('007'), ('7')");
   timeline.exec("INSERT INTO expired_run_evidence(run_id) VALUES('expired'), ('both'), ('keep')");
   debug.exec("INSERT INTO debug_events(run_id) VALUES('both'), ('debug-only'), ('keep')");
-  state.exec("INSERT INTO deleted_runs VALUES('both'), ('expired'), ('debug-only'), ('absent')");
+  state.exec("INSERT INTO deleted_runs VALUES('both'), ('expired'), ('debug-only'), ('absent'), ('007')");
   expect(membershipReads(state, logs)).toBe(2);
-  expect(remaining(timeline, "timeline_events")).toEqual([...retained, null]);
+  expect(remaining(timeline, "timeline_events")).toEqual([...retained, null, "7"]);
   expect(remaining(timeline, "expired_run_evidence")).toEqual(["keep"]);
   expect(remaining(debug, "debug_events")).toEqual(["keep"]);
 });
@@ -123,4 +124,19 @@ it("keeps both span boundaries until the later boundary expires", () => {
   expect(remaining(timeline, "timeline_events")).toEqual(["a", "a"]);
   pruneTimeline(state, sidecar, "2026-01-03");
   expect(remaining(timeline, "timeline_events")).toEqual([]);
+});
+
+it("keeps an SSE start and its settle until the later date expires", () => {
+  using state = new DatabaseSync(":memory:");
+  using dashboard = new DatabaseSync(":memory:");
+  const sidecar = log(dashboard, "debug_events");
+  state.exec("CREATE TABLE runs(id, state)");
+  const insert = dashboard.prepare("INSERT INTO debug_events(run_id, cursor, payload_json, retention_date, pinned) VALUES(?, ?, ?, ?, 0)");
+  const payload = (phase: string) => JSON.stringify({ scope: "fixture", payload: { event: { category: "sse", phase, correlationId: "stream" } } });
+  insert.run("start", 1, payload("started"), "2026-01-01");
+  insert.run("settle", 2, payload("settled"), "2026-01-02");
+  pruneDebug(state, sidecar, "2026-01-02");
+  expect(remaining(dashboard, "debug_events")).toEqual(["start", "settle"]);
+  pruneDebug(state, sidecar, "2026-01-03");
+  expect(remaining(dashboard, "debug_events")).toEqual([]);
 });
