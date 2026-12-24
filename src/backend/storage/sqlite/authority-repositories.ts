@@ -227,9 +227,9 @@ type RunCheckpointRepository = Readonly<{
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
-
 type DeletedRunRepository = Readonly<{
   get(runId: string): DeletedRunRecord | undefined;
+  listByItem(input: unknown): readonly DeletedRunRecord[];
   list(): readonly DeletedRunRecord[];
 }>;
 

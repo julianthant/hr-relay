@@ -1,9 +1,10 @@
+import { sourceRunIdOf, type DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
   runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem">;
-  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get">;
+  deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved">;
 }>;
 type UnresolvedSave = ReturnType<EarlierSaveRepositories["writeIntents"]["listUnresolved"]>[number];
@@ -15,13 +16,12 @@ type Family = Readonly<{ lineage: ReadonlySet<string>; items: ReadonlyMap<string
 type StoredRuns = ReturnType<typeof storedRuns>;
 
 const itemKey = ({ workflow, itemId }: Item) => JSON.stringify([workflow, itemId]);
-const sourceIdOf = ({ envelope }: RunRecord) => envelope.sourceBound?.source.runId ?? envelope.retryOf;
-const linksOf = (run: RunRecord) => [run.envelope.parent?.runId, sourceIdOf(run)].filter(runId => runId !== undefined);
+const linksOf = (run: RunRecord) => [run.envelope.parent?.runId, sourceRunIdOf(run.envelope)].filter(runId => runId !== undefined);
 
 function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunRecord) {
   const read = new Map<string, RunRecord | undefined>([[own.envelope.runId, own]]);
-  const deleted = new Map<string, Item | undefined>();
-  const items = new Map<string, readonly RunRecord[]>();
+  const deleted = new Map<string, DeletedRunRecord | undefined>();
+  const sources = new Map<string, readonly string[]>();
   const get = (runId: string) => {
     if (!read.has(runId)) read.set(runId, runs.get(runId));
     return read.get(runId);
@@ -30,15 +30,22 @@ function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunReco
     if (!deleted.has(runId)) deleted.set(runId, deletedRuns.get(runId));
     return deleted.get(runId);
   };
-  const ofItem = (item: Item) => {
-    const stored = items.get(itemKey(item)) ?? runs.listByItem({ workflow: item.workflow, itemId: item.itemId });
-    items.set(itemKey(item), stored);
+  const readSources = (item: Item) => {
+    const query = { workflow: item.workflow, itemId: item.itemId };
+    const stored = runs.listByItem(query);
+    const removed = deletedRuns.listByItem(query);
     for (const run of stored) {
       if (!read.has(run.envelope.runId)) read.set(run.envelope.runId, run);
     }
-    return stored;
+    for (const record of removed) deleted.set(record.runId, record);
+    return [...stored.map(run => sourceRunIdOf(run.envelope)), ...removed.map(record => record.sourceRunId)].filter(runId => runId !== undefined);
   };
-  return { get, deletedItem, ofItem, itemOf: (runId: string): Item | undefined => get(runId)?.envelope ?? deletedItem(runId) };
+  const sourcesOfItem = (item: Item) => {
+    const found = sources.get(itemKey(item)) ?? readSources(item);
+    sources.set(itemKey(item), found);
+    return found;
+  };
+  return { get, deletedItem, sourcesOfItem, itemOf: (runId: string): Item | undefined => get(runId)?.envelope ?? deletedItem(runId) };
 }
 
 function parentLineage(stored: StoredRuns, runId: string): ReadonlySet<string> {
@@ -52,7 +59,7 @@ function parentLineage(stored: StoredRuns, runId: string): ReadonlySet<string> {
 
 function brokenLink(stored: StoredRuns, run: RunRecord, runId: string): BrokenChain | undefined {
   const linked = stored.get(runId);
-  const isSource = runId === sourceIdOf(run);
+  const isSource = runId === sourceRunIdOf(run.envelope);
   if (linked === undefined) return isSource && stored.deletedItem(runId) !== undefined ? "source-deleted" : "chain-unavailable";
   return isSource && linked.envelope.workflow !== run.envelope.workflow ? "chain-unavailable" : undefined;
 }
@@ -94,9 +101,8 @@ function itemsThroughSources(stored: StoredRuns, family: Family): ReadonlySet<st
   for (const item of pending) {
     if (found.has(itemKey(item))) continue;
     found.add(itemKey(item));
-    for (const run of stored.ofItem(item)) {
-      const sourceId = sourceIdOf(run);
-      const source = sourceId === undefined ? undefined : stored.itemOf(sourceId);
+    for (const sourceId of stored.sourcesOfItem(item)) {
+      const source = stored.itemOf(sourceId);
       if (source !== undefined) pending.push(source);
     }
   }
