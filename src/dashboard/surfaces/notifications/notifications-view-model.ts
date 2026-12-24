@@ -48,10 +48,11 @@ export function noticeTime(at: string, nowIso: string): string {
 
 export type NotificationPinned = Readonly<{ id: string; title: string; detail: string }>;
 export type NotificationsState = Readonly<{ state: "ready"; items: readonly NotificationItem[]; pinned: readonly NotificationPinned[] }>
-  | Readonly<{ state: "loading" }> | Readonly<{ state: "unavailable"; reason: string }>;
+  | Readonly<{ state: "loading"; local?: readonly NotificationItem[] }> | Readonly<{ state: "unavailable"; reason: string; local?: readonly NotificationItem[] }>;
+export const listedItems = (state: NotificationsState): readonly NotificationItem[] => state.state === "ready" ? state.items : state.local ?? [];
 export function withCommandNotices(state: NotificationsState, notices: readonly NotificationItem[]): NotificationsState {
   if (notices.length === 0) return state;
-  return state.state === "ready" ? { ...state, items: [...notices, ...state.items] } : { state: "ready", items: notices, pinned: [] };
+  return state.state === "ready" ? { ...state, items: [...notices, ...state.items] } : { ...state, local: notices };
 }
 
 export function applyNotificationReads(state: NotificationsState, reads: Readonly<Record<string, boolean>>): NotificationsState {

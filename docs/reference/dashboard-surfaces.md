@@ -566,7 +566,7 @@ cleared after a reload until it repeats. Clearing a notice never changes its run
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
 When one read of the list fails after a good one, the rows stay with their actions off while the server reads again. When that read fails too,
-the panel shows only "Could not load notifications" until a read works.
+the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover. An open failure appears in the panel's status region, with focus and unread state
