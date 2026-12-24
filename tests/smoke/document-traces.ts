@@ -197,7 +197,7 @@ export async function saveContacts({ dashboard, seeded, page, failures }: TraceF
   expect(trail).toEqual(Array.from({ length: 2 }, () => ["read-contacts", "contact-preview", "contact-preview", "contact-preview"]).flat());
   expect(position).toMatchObject({ at: "settled", outcome: { state: "done", runId } });
   await expect(row).toContainText("Done");
-  await expect(row).toContainText("2/2");
+  await expect(row).toContainText("2 of 2 done");
   const writes = seeded.scripted.writes();
   expect(writes.map(write => write.eid).sort()).toEqual(["10800000", "10800001"]);
   expect(new Set(writes.map(write => write.runId)).size).toBe(2);
@@ -217,7 +217,8 @@ export async function failContact({ dashboard, seeded, page, failures }: TraceFi
   const run = await releaseEmergencyContact({ dashboard, seeded, page }, runId, ["10800000"]);
   expect(run.position).toEqual({ at: "step", nodeId: "read-contacts" });
   expect(await run.fail()).toMatchObject({ at: "settled" });
-  await expect(row).toContainText("0/1");
+  await expect(row.locator('[data-queue-mark="failed"]')).toBeVisible();
+  await expect(row).toContainText("0 of 1 done");
   await expect(row).toContainText("Failed");
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
@@ -236,7 +237,8 @@ export async function parkContactSave({ dashboard, seeded, page, failures }: Tra
   if (parked.at !== "settled" || parked.outcome.state !== "parked-write") throw new Error(`the Save did not park the run: ${JSON.stringify(parked)}`);
   expect(seeded.scripted.writes()).toEqual([{ runId: parked.outcome.runId, nodeId: "contact-preview", eid: "10800000" }]);
   await dashboard.reloadRun(runId);
-  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0/1");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("Write parked");
+  await expect(page.locator(`[data-demo-row-id="${runId}"]`)).toContainText("0 of 1 done");
   expect(seeded.scripted.writes()).toHaveLength(1);
 }
 

@@ -11,13 +11,23 @@ function readsForNextSave({ context: { nodes }, startIndex, plan }: Planning) {
   return needed;
 }
 
+export function writesConfirmedByRecheck({ context, recheck, retainedTransaction }: Planning) {
+  return recheck?.active === true && !recheck.refresh ? context.nodes.filter(retainedTransaction).map(node => node.id) : [];
+}
+
 function expiredReads(p: Planning) {
   const { descriptor, clock, envelope, runId, nodes } = p.context;
   const scheduled = nodes.filter(node => p.plan.get(node.id)?.mode === "execute" && !p.retainedTransaction(node)).map(node => node.id);
   return new Set<string>(p.replayedForFreshness.filter(read => auditCheckpointFreshness({
-    workflowId: descriptor.id, runId, startAt: p.startAt ?? read.nodeId, nodes, replayed: [read], scheduled, now: clock.now(), attempt: envelope.attempt,
+    workflowId: descriptor.id, runId, startAt: p.startAt ?? read.nodeId, nodes, replayed: [read], scheduled, settled: writesConfirmedByRecheck(p), now: clock.now(), attempt: envelope.attempt,
     ...(envelope.freshnessOverride === undefined ? {} : { overrides: envelope.freshnessOverride }),
   }).length > 0).map(read => read.nodeId));
+}
+
+export function readsToRepeat(p: Planning) {
+  if (p.recheck?.active !== true || p.recheck.refresh) return [];
+  const expired = expiredReads(p);
+  return p.context.nodes.filter(node => node.kind === "task" && node.dryRun === undefined && expired.has(node.id));
 }
 
 export function refreshReads(p: Planning) {

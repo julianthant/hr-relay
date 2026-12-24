@@ -2,7 +2,7 @@ import type { z } from "zod";
 import type { QueueBusinessOutcome, QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import {
-  QUEUE_STORY_DAY, QUEUE_STORY_GROUP, QUEUE_STORY_MEMBERS, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow,
+  QUEUE_STORY_GROUP, QUEUE_STORY_MEMBERS, QUEUE_STORY_NOW, QUEUE_STORY_WORKFLOW_LABEL, queueStoryRow,
 } from "../../../../fixtures/dashboard/queue-row-story-surfaces.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
@@ -19,7 +19,7 @@ function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfa
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{QUEUE_STORY_WORKFLOW_LABEL} queue</h1>
-      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
+      <QueuePanel surfaces={surfaces} outcomes={outcomes} panel={{ panelLabel: QUEUE_STORY_WORKFLOW_LABEL }}
         state={{ openWells: NO_WELLS, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "person-lookup", ...(selectedRunId === undefined ? {} : { selectedRunId }) }}
         handlers={{ onSelect: select }} actionsOf={surface => surface.actions} workflowLabelOf={() => QUEUE_STORY_WORKFLOW_LABEL} />
     </div>
@@ -28,6 +28,7 @@ function QueueStory({ surfaces, selectedRunId }: { surfaces: readonly QueueSurfa
 }
 
 const row = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} /> });
+const openRow = (title: string, surface: QueueSurfaceWire): Story => ({ title, render: () => <QueueStory surfaces={[surface]} selectedRunId={surface.runId} /> });
 
 const STATUS = {
   queued: row("A run waiting for a worker", queueStoryRow("queued", 1)),
@@ -58,8 +59,8 @@ const ROW = {
     title: "Alexandria Montgomery-Rivera — rehire eligibility and prior employment verification",
     dryRun: true,
   })),
-  "assistant-started": row("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
-  "assistant-started-live": row("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
+  "assistant-started": openRow("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
+  "assistant-started-live": openRow("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
   paused: row("A paused run, its current step still", queueStoryRow("running", 15, { pauseControl: { state: "paused", expectedVersion: 1 } })),
 } satisfies Record<"group" | "member" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
 

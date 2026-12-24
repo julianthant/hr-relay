@@ -81,8 +81,9 @@ Other affected tests run only if they fit within that target. The job deadline s
 I get a landing run when the pushed commit is a merge whose second parent is on
 `development`, even if that branch has since advanced. The merge CI makes in its checkout
 does not count. A landing run selects two unit shards, two architecture shards and up to six
-affected integration shards. They run every eligible file, longest first on the lightest shard.
-Both summaries list native or serial exclusions. Coder summaries also list files past the cap.
+affected integration shards. I get every mandatory test and the nearest affected tests that fit
+the [landing budget](../reference/guards-and-tests.md#2-vitest-selection-and-commands). Both summaries list files
+past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
 Only landing runs add the four smoke lanes when changes match the dashboard, selected BFF routes
 and stream handling, or smoke tests, fixtures, helpers and build configuration.
 Ready Staging and Production pull requests always select all four lanes. On working branches,

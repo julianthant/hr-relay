@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
+import { earlierSave } from "../../../support/helpers/write-fence-fixture.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { buildRunDetail } from "../../../../src/backend/runs/queries/run-detail.js";
 import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
@@ -116,6 +117,25 @@ it("serves a native admitted failed-member Retry and withdraws it after replacem
   assert.equal(f.canonical.kernel.execute(command).state, "already-applied");
   assert.ok(!projection.queueSurface(failed.envelope.runId)?.actions.some(action => action.key === "retry-member"));
   assert.equal(canonicalJsonStringify(f.current(successful.envelope.runId)), before);
+});
+
+it("withdraws Queue Retry from a failed aggregate member when the earlier save ends unresolved", async () => {
+  const f = await world.fixture();
+  const original = f.children().find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  assert.ok(original);
+  earlierSave.park(f.database);
+  assert.equal(f.canonical.kernel.execute(f.runCommand("retry", original)).state, "applied");
+  f.control.earlierWriteIntentId = earlierSave.writeIntentId;
+  const { run, outcome } = await f.canonical.step(f.parentRun, new AbortController().signal);
+  assert.ok(outcome.state === "failed");
+  assert.equal(f.database.authority.failures.get(outcome.failureId)?.earlierWriteIntentId, earlierSave.writeIntentId);
+  const projection = createOperatorProjection({ database: f.database, reader: f.canonical.lifecycle,
+    stateRoot: f.admission.stateRoot, clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const retry = () => projection.queueSurface(run.envelope.runId)?.actions.some(action => action.key === "retry-member");
+  assert.equal(retry(), true);
+  earlierSave.end(f.database);
+  assert.equal(retry(), false);
 });
 
 for (const unknown of [false, true]) it(`withholds member Retry after ${unknown ? "an UNKNOWN write" : "a committed Save followed by failure"}`, async () => {
