@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { placedGroups, queueDisplayGroups, rowBand, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { rowBand, statusGroups, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { flatGroup, groupSource, valueGroups, type QueueGrouping } from "./queue-grouping-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { queueItemKey } from "./queue-items-model.js";
@@ -24,7 +24,7 @@ export function queueBands(
   { sort, order = "newest", group = "status", nowIso }: { sort: QueueSortKey; order?: QueueOrder; group?: QueueGrouping; nowIso: string },
 ): readonly QueueBandGroup[] {
   const placeOf = (row: DisplayRow) => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf));
-  if (group === "status") return sort === "attention" ? placedGroups(rows, order, nowIso, placeOf) : queueDisplayGroups(rows, sort, nowIso, order);
+  if (group === "status") return statusGroups(rows, { sort, order, nowIso }, placeOf);
   const placing = { order: sort === "attention" ? order : sort, nowIso, needsYou: (row: DisplayRow) => sort === "attention" && placeOf(row) === "attention" };
   const source = groupSource(group);
   return source === undefined ? flatGroup(rows, placing) : valueGroups(rows, source, membersOf, placing);

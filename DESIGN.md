@@ -306,7 +306,8 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
   permission; served actions decide which controls show (`src/dashboard/AGENTS.md`).
 - Grouped by status, the queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
   An empty section has no heading. Waiting runs, reviews and unclear saves sit under Needs you, and a
-  group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`).
+  group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`). While Attention first is off,
+  Needs you stands after Waiting to run.
 - Group by offers None, Status, Run type (Dry run, Live) and Started by (You, Assistant), in that order (`surfaces/queue/queue-grouping-model.ts`).
   Status is the default, and Reset to defaults sets it again. An option shows only while a run of the day has such a value, or while it is chosen.
 - Grouped by a value, the sections are its values in alphabetical order, then Mixed, then "No run type". Needs you stays on top while Attention first is on.

@@ -21,7 +21,7 @@ const recordTaps = (page: Page) => page.evaluate(() => {
   }, true);
 });
 
-const boxes = (page: Page) => page.locator("[data-queue-body], [data-queue-title-head], [data-queue-line], [data-queue-members] tr, [data-queue-member-word]")
+const boxes = (page: Page) => page.locator("[data-queue-body], [data-demo-row-title], [data-queue-line], [data-queue-members] tr, [data-queue-member-word]")
   .evaluateAll(parts => parts.map(part => {
     const box = part.getBoundingClientRect();
     return [box.x, box.y, box.width, box.height];

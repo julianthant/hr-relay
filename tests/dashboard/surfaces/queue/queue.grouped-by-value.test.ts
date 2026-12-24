@@ -19,7 +19,7 @@ const RUNS = [
   run(5, "Review", "awaiting-approval", at("14:30")),
 ];
 
-const drawn = () => [...host.querySelectorAll("[data-queue-band], [data-queue-title-head]")].map(node =>
+const drawn = () => [...host.querySelectorAll("[data-queue-band], [data-demo-row-title]")].map(node =>
   node instanceof HTMLHeadingElement ? `# ${[...node.childNodes].map(part => part.textContent).join(" ")}` : node.textContent);
 
 it.each([
@@ -33,6 +33,14 @@ it.each([
 it("shows only the values while Attention first is off", async () => {
   await render(RUNS, { listing: { sort: "newest", order: "newest", group: "started-by" } });
   assert.deepEqual(drawn(), ["# Assistant 2", "Working", "Failed", "# You 3", "Waiting", "Review", "Early"]);
+});
+
+it.each([
+  ["newest", ["# Running 1", "Working", "# Waiting to run 1", "Waiting", "# Needs you 1", "Review", "# Failed 1", "Failed", "# Done 1", "Early"]],
+  ["attention", ["# Needs you 1", "Review", "# Running 1", "Working", "# Waiting to run 1", "Waiting", "# Failed 1", "Failed", "# Done 1", "Early"]],
+] as const)("keeps the Status headings in the %s sort", async (sort, expected) => {
+  await render(RUNS, { listing: { sort, order: "newest", group: "status" } });
+  assert.deepEqual(drawn(), expected);
 });
 
 it("groups by run type", async () => {

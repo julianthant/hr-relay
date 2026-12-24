@@ -6,7 +6,7 @@ export function FocusQueueHeader({ children }: { children?: ReactNode }) {
 }
 
 function isCutOnKeyboardFocus(button: HTMLButtonElement): boolean {
-  const title = button.parentElement?.querySelector(':scope > [data-queue-body] [data-queue-title-head]') ?? button.firstElementChild ?? button;
+  const title = button.parentElement?.querySelector(':scope > [data-queue-body] [data-demo-row-title]') ?? button.firstElementChild ?? button;
   return title.scrollWidth > title.clientWidth && button.matches(':focus-visible');
 }
 

@@ -35,7 +35,7 @@ it("keeps every run once when the sort changes while the pointer is in the list"
   const grouped = ["# active", "First", "# failed", "Second", "# finished", "Third"];
   await render(surfaces);
   await pointer("pointerover");
-  await render(surfaces, { listing: { sort: "newest" } });
+  await render(surfaces, { listing: { sort: "newest", group: "none" } });
   assert.deepEqual(sections(), ["First", "Second", "Third"]);
   await pointer("pointerout");
   await pointer("pointerover");

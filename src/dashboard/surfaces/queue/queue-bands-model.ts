@@ -68,15 +68,16 @@ export function sortQueueBand<Row extends QueueSortRow>(
 export type QueueHeadingKey = QueueBandKey | `value:${string}` | "mixed" | "absent" | null;
 type DisplayGroup<Row> = { key: QueueHeadingKey; label: string; rows: readonly Row[] };
 
-export function queueDisplayGroups<Row extends QueueSortRow>(
-  rows: readonly Row[], sort: QueueSortKey, nowIso: string, order: QueueOrder = "newest",
+const PLAIN_BAND_ORDER: readonly QueueBandKey[] = ["active", "queued", "attention", "failed", "finished", "cancelled"];
+
+export function statusGroups<Row extends QueueSortRow>(
+  rows: readonly Row[], { sort, order, nowIso }: Readonly<{ sort: QueueSortKey; order: QueueOrder; nowIso: string }>, placeOf: (row: Row) => QueueBandKey,
 ): readonly DisplayGroup<Row>[] {
-  if (sort !== "attention") return [{ key: null, label: "", rows: sortQueueBand(rows, sort, nowIso) }];
-  return placedGroups(rows, order, nowIso, row => rowBand(row));
+  return sort === "attention" ? placedGroups(BAND_ORDER, rows, { order, nowIso }, placeOf) : placedGroups(PLAIN_BAND_ORDER, rows, { order: sort, nowIso }, placeOf);
 }
 
-export function placedGroups<Row extends QueueSortRow>(
-  rows: readonly Row[], order: QueueOrder, nowIso: string, placeOf: (row: Row) => QueueBandKey,
+function placedGroups<Row extends QueueSortRow>(
+  bands: readonly QueueBandKey[], rows: readonly Row[], { order, nowIso }: Readonly<{ order: QueueOrder; nowIso: string }>, placeOf: (row: Row) => QueueBandKey,
 ): readonly DisplayGroup<Row>[] {
-  return BAND_ORDER.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => placeOf(row) === key), order, nowIso) }));
+  return bands.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => placeOf(row) === key), order, nowIso) }));
 }

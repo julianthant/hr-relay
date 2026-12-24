@@ -10,7 +10,7 @@ import { RenameableTitle } from "../shared/rename/renameable-title.js";
 import { QueueMark } from "./queue-mark.js";
 import { QueueRowActions } from "./queue-row-actions.js";
 import { queueRowTitleTooltip } from "./queue-model.js";
-import { factLead, splitRowTitle, type RowFact, type RowTag } from "./queue-row-model.js";
+import { factLead, type RowFact, type RowTag } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
@@ -23,7 +23,6 @@ function QueueTag({ tag }: { tag: RowTag }) {
 function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, batch, handlers } = row;
   const { title, solo } = derived;
-  const parts = splitRowTitle(title);
   const renames = batch === undefined && solo === undefined && handlers.onRenameTitle !== undefined
     && surface.actions.some(action => action.kind === "command" && action.command === "rename");
   const renamed = batch === undefined && solo === undefined ? queueRowTitleTooltip(surface) : undefined;
@@ -32,10 +31,9 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
     name={title}
     {...(renames ? { onRename: (name: string) => handlers.onRenameTitle?.(surface.runId, name) } : {})}
     inputClassName={dsText.title}
-    className={cn(dsText.title, "flex min-w-0 overflow-hidden font-medium text-[color:var(--ds-fg)]")}
+    className={cn(dsText.title, "min-w-[3ch] truncate font-medium text-[color:var(--ds-fg)]")}
   >
-    <span data-queue-title-head className="min-w-[3ch] shrink-[999] truncate">{parts.head}</span>
-    {parts.tail !== "" && <span data-queue-title-tail className="max-w-[70%] shrink-0 truncate whitespace-pre">{parts.tail}</span>}
+    {title}
   </RenameableTitle></Tooltip>;
 }
 

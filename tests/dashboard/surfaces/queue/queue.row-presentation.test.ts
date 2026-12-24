@@ -175,14 +175,13 @@ it('renders the wait reason on an operation with inline members while Resume is 
   assert.equal(restored.resumeButton, true);
 });
 
-it('keeps the distinguishing end of long titles visible and the full title on hover', () => {
-  const titles = ['Xerox Scan_10272026120410-ec-2pages-a.pdf', 'Xerox Scan_10272026120410-ec-2pages-b.pdf'];
-  const drawn = titles.map(title => draw(surfaceWith({ status: 'queued', displayName: absent, title })));
-  const tails = drawn.map(host => host.querySelector('[data-queue-title-tail]')?.textContent);
-  assert.notEqual(tails[0], tails[1]);
-  assert.ok(tails[0]?.endsWith('-a.pdf'));
-  drawn.forEach((host, index) => assert.equal(host.querySelector('[data-demo-row-title]')?.getAttribute('data-hover-label'), titles[index]));
-  assert.ok(!draw(surfaceWith({ status: 'queued', displayName: absent, title: 'Short title' })).querySelector('[data-queue-title-tail]'));
+it('cuts a long title at its end and gives it in full on hover', () => {
+  const title = 'Xerox Scan_10272026120410-ec-2pages-a.pdf';
+  const drawn = draw(surfaceWith({ status: 'queued', displayName: absent, title })).querySelector('[data-demo-row-title]');
+  assert.equal(drawn?.textContent, title);
+  assert.equal(drawn?.childElementCount, 0);
+  assert.ok(drawn?.classList.contains('truncate'));
+  assert.equal(drawn?.getAttribute('data-hover-label'), title);
 });
 
 it('shows an interrupted run as Interrupted in the Failed band, apart from a parked write', () => {

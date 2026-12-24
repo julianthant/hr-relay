@@ -8,13 +8,6 @@ import { rowStatus, type MemberNeed } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardText } from "./queue-row-text.js";
 
-const TITLE_TAIL_LENGTH = 16;
-
-export function splitRowTitle(title: string): { head: string; tail: string } {
-  if (title.length <= TITLE_TAIL_LENGTH * 2) return { head: title, tail: "" };
-  return { head: title.slice(0, -TITLE_TAIL_LENGTH), tail: title.slice(-TITLE_TAIL_LENGTH) };
-}
-
 const FACTS_SHOWN = 3;
 
 export type RowFact = Extract<QueueSurfaceWire["facts"], { state: "present" }>["value"][number];
