@@ -65,10 +65,11 @@ test("notification row: hovering puts Erase in the time's place and moves nothin
   await page.mouse.move(0, 0);
   await expect(remove).toHaveCSS("opacity", "0");
   await expect(row.locator(".notice-age")).toBeVisible();
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "1");
   const resting = await boxes();
   await row.hover();
   await expect(remove).toHaveCSS("opacity", "1");
-  await expect(row.locator(".notice-age")).toBeHidden();
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "0");
   expect(await boxes()).toEqual(resting);
   const [title, age] = await Promise.all([row.locator(".notice-title").boundingBox(), row.locator(".notice-age").boundingBox()]);
   expect(title !== null && age !== null && title.x + title.width <= age.x).toBe(true);

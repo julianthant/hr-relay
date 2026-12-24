@@ -20,7 +20,7 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | Search | `surfaces/shell/search/navbar-view.tsx` | Served cross-date search; the harness may supply sample results |
 | Action panel and date | `surfaces/queue/queue-focus.tsx`, app composition | Selected workflow/day, filters, and shared served clock |
 | Queue | `surfaces/queue/queue.tsx` | Served day projection and row action descriptors; `queue-focus.tsx` shows a cut title in full on keyboard focus |
-| Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs and first-fresh-snapshot opening anchor; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
+| Logs | `surfaces/run-detail/log-panel.tsx`, `surfaces/run-detail/logs/log-sample.tsx` | Served ordered logs and first-fresh-snapshot opening anchor. A log of more than 200 entries draws only those near the view and names each undrawn block for screen readers. It also draws the entries with the next, the previous and the last screenshot, so Tab and Shift+Tab reach every one. Search logs and Copy log reach all of them, and End and Home go to the last and the first; the harness injects sample logs through `DashboardHarness.LogPreview` from `tests/support/fixtures/dashboard/log-preview/` |
 | OCR Records | `surfaces/run-detail/review/review.tsx` | Authenticated review revisions, edit/gate authority and source-page manifest; explicit previews supply local records |
 | Run and Rerun | `surfaces/run-start/run-launch.tsx` | Catalog and planner/client for served launches |
 | Notifications | `surfaces/notifications/notifications-popover.tsx`, opened from the workspace rail bell | Served inbox, persisted read state and canonical destinations |
@@ -157,6 +157,24 @@ identity disclosure, and available actions. The row and its open button announce
 Starting when the badge shows that state. The focus toolbar sorts and filters the same row
 population. In Options, the Status menu lists Interrupted under Needs you with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
+A Queue row can carry up to three [workflow facts](workflow-model.md):
+
+| Workflow | Facts in order |
+| --- | --- |
+| Person Lookup | EID, HR status, Department |
+| Separations | EID, Separation date, Transaction status |
+| Onboarding | EID, Start date, Transaction status |
+| I-9 Lookup | I-9 Status, Authorized Official Signer |
+| I-9 Check person | EID, Retention action, Separation date |
+| I-9 Check batch | People |
+| Oath Signature, Work-Study | EID |
+| CRM document download | People, PDF documents |
+
+A Person Lookup in Match mode shows only the EID, and only when UCPath confirmed exactly one person, because Match reads no HR status or department.
+HR status is left out when the operator typed the employment status. Emergency Contact people declare none, because the evidence rules drop the employee ID UCPath shows there.
+Work-Study leaves out its effective date, because the operator types it. Other workflows declare none, because their status or outcome badge already gives the answer. Facts appear
+as steps finish and stay after a failure. The Assistant and notifications do not receive them.
+
 Confirmed person titles read `Last, First · EID #`, including operation members. The title resolver
 joins only a declared same-checkpoint identity or verified same-run result fields; unresolved searches
 keep their known input title. Operator names remain separate from the system subject.
@@ -560,14 +578,17 @@ completion time and receipt.
 
 The bell names loading, unavailable, or unread count and opens the inbox popover. A blue dot in the bell's open outline means something is unread.
 The inbox has All/Unread tabs, Mark all read, Clear all, Erase on each row, and exact destination actions.
+Mark all read sends one command with the notices and revisions on screen, so one that arrives later stays unread.
 A row leads with what happened and a short age, with the people and their workflow under it. An unknown kind leads with its own title. Ages use whole elapsed days starting at 24 hours.
 A dry-run row says Dry run after the people and workflow. Run events share a row when their kind, text, read state, day and mode match. The mode comes from the queue rows of the days opened in the session; a run whose mode is not known keeps its own row.
-A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. Opening a run marks its notice read; opening the list does not.
+A row with several people opens in place and lists each one with their own run and Erase. Up and Down move between rows and people, Right opens a row and Left closes it. When a change moves a notice to another row, an open row stays open and focus stays on that notice. Opening a run marks its notice read; opening the list does not.
 Erase, where a row can be cleared, takes the place of the age on hover or focus. A row with several people names it Erase all and how many. It sends one command with the notices and revisions the row shows, so one that arrives later stays.
 A row with several people whose notices still wait on the operator has no Erase and keeps its age; each notice is erased on its own in the opened row. An erased notice stays
 cleared after a reload until it repeats. Clearing a notice never changes its run, gate, write or storage state. Clear all skips notices
 still waiting on the operator. An unsettled recovery-command notice and read-only archive notices have no Clear.
 No notifications and no unread notifications are separate empty states.
+When one read of the list fails after a good one, the rows stay with their actions off while the server reads again. When that read fails too,
+the panel shows only "Could not load notifications" until a read works. A notice about a command sent from this window stays listed above the loading rows or that message.
 
 The rail reads one `InboxWiring`; the harness supplies sample notifications derived from current queue rows by `useNotificationsSampleInbox`, with read flags in memory. Read is separate from urgency resolution. Opening a valid target marks read and
 closes the popover. An open failure appears in the panel's status region, with focus and unread state
@@ -591,6 +612,7 @@ health observation. During that interval the server refuses Clear and any Clear 
 If the health write fails, the warning remains protected until a saved observation covers it. The operator can then dismiss it
 without opening Settings. Clear all skips the warning while the condition is still active.
 
+People with one displayed name count as different people when the server's `personKey` differs. It is a hash of the run's EID or email, absent for protected input, and never shown.
 Repeats fold into one row with a count: a failure folds across runs for the
 same workflow, person and failure text, with its repeating notice; every other event folds per run. Unread failures and waits, and every notice still waiting on the operator, sit under
 Needs you; read-only archive notices list under History; everything else, read ones included, lists under Earlier. Escape or a click outside closes the popover and returns focus to the bell. A ping uses
@@ -850,6 +872,12 @@ and settings command executor. The strict shared model rejects reserved keys and
 Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
 free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
 tooltip.
+
+Each command row has one pencil. Its dialog has one field and one bin for each key. A key press fills
+the focused field; Tab moves on and Escape closes the dialog. The bin empties its field, and Save drops
+empty fields and applies all changes together. A command without keys reads Unassigned. A refused key
+is reported in the dialog, which stays open. Closing the dialog returns focus to the pencil.
+
 Theme, animations, workflow panel mode, selected workflow and shortcuts share one renderer owner
 per person/session epoch. Switching people clears that owner and its settings read cache; superseded
 reads and command settlements cannot publish into the next person. Signed-out presentation uses
@@ -1194,7 +1222,7 @@ strictly later generation, so an old token returns "reference expired" instead o
 
 Inference runs under the selected profile's account and current model preference. The account operation rechecks currentness before the Responses request and during streaming.
 
-`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
+`src/backend/assistant/typed-proposals.ts` prepares workflow starts, reruns, run actions and spreadsheet proposals. It stores the values a proposal shows, such as Saves, Browser and Screenshots, with the proposal. Relay binds a typed answer to the rendered message and digest only when the operator sends no files and none were left out. Relay checks the queue before each row claim. Each claimed row is rechecked against current authority and settled independently. Unproved effects stay unknown. `src/backend/assistant/chains.ts` runs ordered operations through the same owners, stops on failure and checks eligibility before accepting a retry.
 
 Before each approved saving step Relay checks the same chat’s queue in the transaction that records the
 step start. It checks again immediately before claiming each row, including rows outside a plan.

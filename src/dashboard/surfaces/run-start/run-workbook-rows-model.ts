@@ -80,7 +80,7 @@ function previewWorkbookRow(surface: InputRunSurface, inputField: string, row: W
   if (preview.problem !== null) return preview.problem;
   if (preview.submissions.length !== 1) return "A selected row must produce exactly one input.";
   if (submission === null || typeof submission !== "object" || Array.isArray(submission) || Reflect.get(submission, inputField) !== row.key.value)
-    return "Parsed input must preserve the saved row key exactly.";
+    return "Check the lookup key in the spreadsheet for extra spaces or characters.";
   return { submission };
 }
 

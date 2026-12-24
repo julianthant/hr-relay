@@ -11,6 +11,7 @@ import { createDashboardClient } from "../../../../src/dashboard/client/index.js
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
+import { loadLazyPages } from "../../../support/helpers/dashboard/lazy-pages.js";
 import { MeasurementFreeResizeObserver } from "../../../support/helpers/settings-storage-doctor-fixtures.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -26,6 +27,7 @@ afterEach(() => {
 });
 
 async function shell(downAtStart: boolean, openAtOnce = true) {
+  await loadLazyPages();
   const server = assistantHistoryServer(), { app } = createFixtureBff();
   await server.client.assistantHistoryWrite({ operation: "create", conversationId: CHAT, title: "Saved chat" });
   const state = { down: downAtStart };

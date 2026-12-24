@@ -27,8 +27,9 @@ function entrySeparator(parser: ReturnType<typeof editableParserOf>, declaration
   return tupleDelimiter ?? (delimiters.includes("\n") ? "\n" : delimiters[0]);
 }
 
-function typedPlaceholder(surface: InputRunSurface, mode: TypedMode): string {
-  return mode?.placeholder ?? (inputRunFieldLabel(surface.parser) === "Kuali ID" ? surface.placeholder.replaceAll("Kuali document numbers", "Kuali IDs") : surface.placeholder);
+function typedPlaceholder(surface: InputRunSurface, mode: TypedMode, label: string): string {
+  const own = mode?.placeholder ?? (inputRunFieldLabel(surface.parser) === "Kuali ID" ? surface.placeholder.replaceAll("Kuali document numbers", "Kuali IDs") : surface.placeholder);
+  return own || label;
 }
 
 function LookupControls({ declaration, mode, values, locked, onValue }: {
@@ -125,10 +126,10 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
       </RunList>}
     </>}
     {rows === undefined
-      ? <RunSection title="Input" description={`${inputLabel}.`}>
+      ? <RunSection title="Input">
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
           aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
-          placeholder={typedPlaceholder(surface, mode)} onChange={event => onText(event.target.value)} onBlur={normalize} />
+          placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
         {inputError !== null && <p id={inputErrorId} role="alert" className="m-0 text-caption text-ui-danger">{inputError}</p>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice form="row" sentence={preview.problem} />}</>}

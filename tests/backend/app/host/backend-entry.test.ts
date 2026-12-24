@@ -28,3 +28,12 @@ it("hands a child the parent's export conditions and the tsx loader by absolute 
   assert.match(argv[3] ?? "", /^file:\/\/.*\/tsx\//u);
   assert.equal(argv.length, 4);
 });
+
+it("starts a child through the loader file its parent runs on and keeps tsx for every other import", () => {
+  const loader = "file:///private/loader.mjs";
+  assert.deepEqual(workerExecArgv(["--conditions=development", "--import", loader, "--import", "file:///private/probe.mjs"]),
+    ["--conditions=development", "--import", loader]);
+  for (const first of ["tsx", "data:text/javascript,0"]) {
+    assert.match(workerExecArgv(["--import", first, "--import", loader])[1] ?? "", /^file:\/\/.*\/tsx\//u);
+  }
+});

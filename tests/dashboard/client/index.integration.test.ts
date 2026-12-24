@@ -11,7 +11,7 @@ import { registerDataRoutes as registerDataRoutes_m3 } from "../../../src/backen
 import { failureStatus as failureStatus_m3 } from "../../../src/backend/transports/http/routes/failure-status.js";
 import { registerQueueRoutes as registerQueueRoutes_m3 } from "../../../src/backend/transports/http/routes/queue.js";
 import { createDashboardClient as createDashboardClient_m0,createDashboardClient as createDashboardClient_m1,createDashboardClient as createDashboardClient_m2,createDashboardClient as createDashboardClient_m3,createDashboardClient as createDashboardClient_m5,StartPlanRefusalError as StartPlanRefusalError_m3 } from "../../../src/dashboard/client/index.js";
-import { appendLogPage as appendLogPage_m5 } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { addLogPage as addLogPage_m5 } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
 import { createRunLaunchService as createRunLaunchService_m3 } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { DiagnosticBundleWireSchema as DiagnosticBundleWireSchema_m0 } from "../../../src/models/dashboard/diagnostic-bundle.js";
 import { RunDetailSectionResponseSchema as RunDetailSectionResponseSchema_m5 } from "../../../src/models/dashboard/run-detail.js";
@@ -379,6 +379,7 @@ describe_m5("fictional separation run through production authority", () => {
       const section = RunDetailSectionResponseSchema_m5.parse(await response.json());
       if (section.section !== "logs") throw new Error("separation-logs-missing");
       let page = section.payload;
+      const pages = [page];
       const client = createDashboardClient_m5({ baseUrl: server.baseUrl });
       const cursors = new Set<string>();
       for (let count = 0; page.nextCursor.state === "present"; count += 1) {
@@ -388,7 +389,8 @@ describe_m5("fictional separation run through production authority", () => {
         const next = await client.runSection(server.runId, "logs", { cursor });
         assert_m5.equal(next.section, "logs");
         if (next.section !== "logs") throw new Error("separation-pagination-section-mismatch");
-        page = appendLogPage_m5(page, cursor, next.payload);
+        addLogPage_m5(pages, cursor, next.payload);
+        page = next.payload;
       }
       const exactComments = reconcileFictionalSeparation_m5(fictionalSeparationDocument_m5).comments;
       const run = server.database.authority.runs.get(server.runId);

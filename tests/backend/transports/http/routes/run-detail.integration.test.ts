@@ -263,7 +263,7 @@ it("serves run routes and the stream panel through the composed read model and n
     const queued = queue.queueSurfaces.find(row => row.runId === canary.envelope.runId);
     assert.ok(queued);
     assert.equal(queued.title, "Protected test subject");
-    assert.deepEqual(queued.facts, { state: "absent", reason: "run is queued and has not produced a terminal result" });
+    assert.deepEqual(queued.facts, { state: "absent", reason: "no finished step of this run has recorded a key fact" });
   };
   for (const [index, lastName] of ["Hand", "Page", "Run", "Step", "Logs", "Search"].entries()) {
     await assertProtectedRun(index, lastName);

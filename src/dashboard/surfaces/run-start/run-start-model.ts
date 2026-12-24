@@ -76,7 +76,7 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
   return source ?? (refused.length > 1 || entry.entry > 1 ? `Entry ${String(entry.entry)}` : "This item");
 }
 
-function refusedSentence(entry: PlanRefusal, name: string, { rerun, checkFailed }: { rerun: boolean; checkFailed: boolean }): { sentence: string; goesToQueue: boolean } {
+function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean): { sentence: string; goesToQueue: boolean } {
   if (entry.code === "active-run-exists") {
     if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice. Remove the repeat.`, goesToQueue: false };
     return { sentence: `${name} already has a run in progress.`, goesToQueue: true };
@@ -84,7 +84,6 @@ function refusedSentence(entry: PlanRefusal, name: string, { rerun, checkFailed 
   if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text, goesToQueue: false };
   if (entry.code === "input-invalid") return { sentence: `Relay could not use ${name}. Fix it, then try again.`, goesToQueue: false };
   if (entry.code === "dry-run-unsupported") return { sentence: rerun ? "No dry run here; use Start run." : "No dry run here. Turn Dry run off.", goesToQueue: false };
-  if (entry.code === "preflight-failed" && checkFailed) return { sentence: "A check failed. Fix it in Checks.", goesToQueue: false };
   return { sentence: entry.message, goesToQueue: false };
 }
 
@@ -100,9 +99,9 @@ export function previewSubjectCount(preview: RunInputPreview): number {
 }
 
 export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: RunInputPreview["entries"], rerun = false, checkFailed = false): { sentence: string; goesToQueue: boolean } | null {
-  const entry = refused[0];
+  const entry = checkFailed ? refused.find(({ code }) => code !== "preflight-failed") : refused[0];
   if (entry === undefined) return null;
-  return refusedSentence(entry, refusedName(refused, entry, sources), { rerun, checkFailed });
+  return refusedSentence(entry, refusedName(refused, entry, sources), rerun);
 }
 
 export function workflowById<T extends Readonly<{ workflowId: string }>>(workflows: readonly T[], workflowId: string | undefined): T | undefined {

@@ -121,6 +121,8 @@ it.each([
   await view.rerender(withCommandNotices(inbox, [{ ...recovery, read: true }]));
   assert.deepEqual(view.groups(), [["Needs you", ["command:k"]]]);
   assert(view.host.querySelector('button[aria-label="Notifications, 0 unread"]'));
+  assert.equal(document.querySelectorAll(".notice-row").length, 1);
+  assert(document.querySelector(inbox.state === "loading" ? '[aria-label="Loading notifications"]' : '.notice-empty [role="alert"]'), "the panel still says the inbox is not there");
 });
 
 it("distinguishes a loading or unavailable inbox from an empty inbox", async () => {

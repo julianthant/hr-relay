@@ -30,7 +30,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     await dialog.type("Lee, Jordan, x, 123-45-6789");
     assert.match(dialog.text(), /Parsed input1 run/u);
     assert.match(dialog.text(), /Lee, Jordan, x, \[masked\]/u);
-    assert.doesNotMatch(dialog.text(), /Fix the refused entry first/u);
+    assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
     assert.doesNotMatch(dialog.text(), RAW);
   });
 
@@ -116,17 +116,19 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
   });
 
   it("labels each list by what it takes and accepts both separators", async () => {
-    const hints: Array<[string, boolean, RegExp, string]> = [
-      ["person-lookup", false, /Employee IDs or names\./u, "10000001"],
-      ["person-lookup", true, /Name, DOB and SSN\./u, "Lee, Jordan, x, 123-45-6789"],
-      ["separations", false, /Kuali ID\./u, "4502"],
-      ["work-study", false, /Employee IDs\./u, "10000001"],
+    const lists: Array<[string, boolean, string, string]> = [
+      ["person-lookup", false, "Employee IDs or names", "10000001"],
+      ["person-lookup", true, "Name, DOB and SSN", "Lee, Jordan, x, 123-45-6789"],
+      ["separations", false, "Kuali ID", "4502"],
+      ["work-study", false, "Employee IDs", "10000001"],
     ];
-    for (const [id, match, hint, one] of hints) {
+    for (const [id, match, label, one] of lists) {
       for (const separator of ["; ", "\n"]) {
         const dialog = await open(id);
         if (match) await pickMatch();
-        assert.match(dialog.text(), hint, `${id} label`);
+        assert.equal(dialog.typedInput().getAttribute("aria-label"), label);
+        assert.notEqual(dialog.typedInput().placeholder, "", `${id} placeholder`);
+        assert.equal(dialog.text().includes(`${label}.`), false, `${id} has no sentence above the field`);
         const second = one === "4502" ? "4510" : one === "10000001" ? "10000002" : "Kim, Alex, 01/01/2000, x";
         await dialog.type(`${one}${separator}${second}`);
         assert.match(dialog.text(), /Parsed input2 runs/u, `${id} ${JSON.stringify(separator)}`);
@@ -187,7 +189,7 @@ describe("Separations and Work-Study entries", () => {
     assert.equal(alert.textContent, "Choose a valid effective date.");
     assert.equal(date.getAttribute("aria-describedby"), alert.id);
     assert.equal(date.getAttribute("aria-invalid"), "true");
-    assert.doesNotMatch(dialog.text(), /Fix the refused entry first/u);
+    assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
     assert.deepEqual(parsedRows().map(row => row.classList.contains("text-ui-danger")), [false]);
     assert.equal(dialog.disabled("Next"), true);
   });

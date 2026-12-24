@@ -5,7 +5,7 @@ import { afterEach, describe, it } from "vitest";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
 import type { LostSubmit } from "../../../../support/helpers/separations-journey-ucpath.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
@@ -30,6 +30,8 @@ async function runWithLostSubmit(lost: LostSubmit) {
   await relay.show(runId);
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
   assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+  const { facts } = await relay.queueRow(runId);
+  assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
 }
 
@@ -146,7 +148,7 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.press(confirmDialog, /^Delete run$/u);
     const refusal = await relay.waitFor(() => [...document.querySelectorAll('[role="alert"]')]
       .find(alert => alert.textContent?.startsWith("Could not delete")), "the refused deletion");
-    assert.equal(refusal.textContent, "Could not delete: a save linked to this run is still unresolved. Resolve that save first");
+    assert.equal(refusal.textContent, "Could not delete: A save linked to this run is still unresolved. Resolve that save first");
     assert.ok(relay.stored.runs().some(run => run.runId === next.runId));
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
