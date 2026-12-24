@@ -35,7 +35,7 @@ export function nativeOf(runId = RUN, order = 1, nodeId = "first") {
     nodeId, spanPath: "first/span" });
 }
 export function runIdentityFixtures(runId = RUN) {
-  const fixture = createIdentityCeremonyFixtures(AT, "10833507", "10203262", () => runId);
+  const fixture = createIdentityCeremonyFixtures(AT, "10833507", () => runId);
   return { ...fixture, gateDetail: (...input: Parameters<typeof fixture.gateDetail>) => {
     const gate = fixture.gateDetail(...input);
     return IdentityGateDetailWireSchema.parse({ ...gate, order: 50 });

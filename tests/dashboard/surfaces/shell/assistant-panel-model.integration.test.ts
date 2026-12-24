@@ -14,6 +14,7 @@ import { resultClient, type ScriptedReply } from '../../../support/helpers/dashb
 import { assistantHistoryServer } from '../../../support/helpers/dashboard/assistant-history-server.js';
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import type { FileProblem } from '../../../../src/dashboard/surfaces/shell/assistant-file-model.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -25,15 +26,17 @@ const file: AssistantFile = { id: 'people', name: 'People.csv', status: 'Attache
   { id: 'one', cells: [{ value: 'Morgan Vega' }, { value: '2026-10-19' }] },
 ] }] } };
 const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
+const notSent = (description?: string) => ({ tone: 'warning', title: 'Message not sent', description });
 afterEach(async () => { await act(async () => { root?.unmount(); }); host?.remove(); root = undefined; });
 
 it('blocks every setup attachment before panel registration and both local file ports', async () => {
+  const toast = vi.fn(() => 'toast');
   let controller!: ReturnType<typeof useAssistantController>, registrations = 0, attachments = 0, requests = 0;
   const ports: AssistantPorts = { async onRegisterSpreadsheet() { registrations++; },
     async onAttachFile() { attachments++; return file; } };
   const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
   function Harness() {
-    controller = useAssistantController(client, 'profile', { shellMounted: false });
+    controller = useAssistantController(client, 'profile', { shellMounted: false, toast });
     model = useAssistantPanel({ conversationPort, ports, served: controller });
     return null;
   }
@@ -42,10 +45,10 @@ it('blocks every setup attachment before panel registration and both local file 
   for (const text of [ASSISTANT_MODEL_COMMAND]) {
     await act(async () => controller.onAction({ type: "edit", value: text }));
     await act(async () => {
-      expect(await model.attachFile(new File(['fixture'], 'fixture.txt'))).toBeNull();
+      await expect(model.attachFile(new File(['fixture'], 'fixture.txt'))).rejects.toThrow('text only');
       expect(await model.send({ text, files: [file], model: 'ignored', effort: 'ignored', approvalMode: 'ask' })).toBe(false);
     });
-    expect(model.error).toContain('text only');
+    expect(toast).toHaveBeenLastCalledWith(notSent('Assistant setup commands accept text only. Remove attachments before sending.'));
   }
   expect(registrations).toBe(0); expect(attachments).toBe(0); expect(requests).toBe(0);
   await act(async () => controller.onAction({ type: "edit", value: 'ordinary attachment' }));
@@ -56,10 +59,11 @@ it('blocks every setup attachment before panel registration and both local file 
 describe('assistant attachments', () => {
   const sendValue = (text: string, files: readonly AssistantFile[]) => ({ text, files, model: 'ignored', effort: 'ignored', approvalMode: 'ask' as const });
   const upload = (name: string, bytes = 'fixture', size = bytes.length) => ({ name, size, async arrayBuffer() { return new TextEncoder().encode(bytes).buffer; } }) as unknown as File;
+  const toast = vi.fn(() => 'toast');
   async function mountServed(client: ReturnType<typeof resultClient>, ports: AssistantPorts = { async onAttachFile(picked) { return { id: crypto.randomUUID(), name: picked!.name, status: 'Attached' }; } }) {
     let controller!: ReturnType<typeof useAssistantController>;
     function Harness() {
-      controller = useAssistantController(client, 'profile', { shellMounted: false });
+      controller = useAssistantController(client, 'profile', { shellMounted: false, toast });
       model = useAssistantPanel({ conversationPort, ports, served: controller });
       return null;
     }
@@ -84,6 +88,15 @@ describe('assistant attachments', () => {
     if (attached === null) throw new Error('Missing attached file');
     return attached;
   }
+
+  it('marks a message whose refused file never became an attachment', async () => {
+    const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
+    await mountServed(client);
+    await act(async () => { expect(await model.send({ ...sendValue('yes', []), fileLeftOut: true })).toBe(true); });
+    await vi.waitFor(() => expect(requests).toHaveLength(1));
+    expect(staged).toEqual([]);
+    expect(requests[0]).toMatchObject({ message: 'yes', attachmentsLeftOut: true });
+  });
 
   it('uploads a PDF only when Send is pressed and names the uploaded id in the request', async () => {
     const ids: string[] = [];
@@ -115,6 +128,7 @@ describe('assistant attachments', () => {
     const kept = await attach(upload('kept.pdf', '%PDF-1.4'));
     const gone = await attach(failing('gone.pdf', 'NotFoundError'));
     expect(model.error).toBeNull();
+    toast.mockClear();
     await act(async () => { expect(await model.send(sendValue('Check these files', [kept, gone]))).toBe(true); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
     expect(model.error).toBeNull();
@@ -123,7 +137,9 @@ describe('assistant attachments', () => {
     expect(requests[0].attachments).toHaveLength(1);
     expect(JSON.stringify(requests)).not.toContain('gone.pdf');
     expect(controller().state.messages.find(({ role }) => role === 'operator')?.attachments).toEqual([{ id: kept.id, name: 'kept.pdf' }]);
-    expect(model.conversation.files).toEqual([kept]);
+    expect(model.unsentFile).toBeUndefined();
+    expect(toast).not.toHaveBeenCalled();
+    expect(model.conversation.files).toEqual([{ ...kept, preview: undefined }]);
   });
   it('sends the text alone when its only file is gone', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
@@ -136,13 +152,15 @@ describe('assistant attachments', () => {
     expect(requests[0].attachments).toBeUndefined();
     expect(controller().state.messages.find(({ role }) => role === 'operator')?.attachments).toBeUndefined();
   });
-  it('stops the send with one line when a file exists but cannot be read', async () => {
+  it('stops the send and names the file on its tile when it exists but cannot be read', async () => {
     const { client, staged, requests } = recordingClient(async name => stagedResult(name, 8));
     await mountServed(client);
     const value = sendValue('Check these', [await attach(upload('kept.pdf', '%PDF-1.4')), await attach(failing('locked.pdf', 'NotReadableError'))]);
     for (let press = 1; press <= 2; press++) {
+      toast.mockClear();
       await act(async () => { expect(await model.send(value)).toBe(false); });
-      expect(model.error).toBe('locked.pdf: Could not read the file. Attach it again.');
+      expect(model.unsentFile).toEqual({ id: value.files[1].id, words: 'Could not read the file', retry: false });
+      expect(toast.mock.calls).toEqual([[notSent()]]);
     }
     expect(staged.map(({ name }) => name)).toEqual(['kept.pdf']);
     expect(requests).toEqual([]);
@@ -190,7 +208,7 @@ describe('assistant attachments', () => {
     const message = 'File these as Emergency Contact. Skip OnBase.';
     await act(async () => controller().onAction({ type: 'edit', value: message }));
     await act(async () => { expect(await model.send(sendValue(message, files))).toBe(false); });
-    expect(model.error).toBe('Attach at most 10 files to one message.');
+    expect(toast).toHaveBeenLastCalledWith(notSent('Attach at most 10 files to one message.'));
     expect(requests).toHaveLength(0);
     expect(staged).toHaveLength(0);
     const selected = files.slice(0, 10);
@@ -211,21 +229,21 @@ describe('assistant attachments', () => {
     await act(async () => { await expect(model.attachFile(upload('notes.txt', 'x', 33 * 1024))).rejects.toThrow(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE); });
     expect(staged).toHaveLength(0);
   });
-  it.each<[string, () => Promise<AssistantStageResult>, string]>([
-    ['a lost upload', async () => { throw new Error('500'); }, 'Could not attach the file. Try again.'],
-    ['a server refusal', async () => ({ state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' }), ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_INVALID],
-  ])('shows one line for %s at Send and uploads again on the next Send', async (_case, refuse, sentence) => {
+  it.each<[string, () => Promise<AssistantStageResult>, FileProblem]>([
+    ['a lost upload', async () => { throw new Error('500'); }, { words: 'Could not upload the file', retry: true }],
+    ['a server refusal', async () => ({ state: 'refused', code: 'ASSISTANT_ATTACHMENT_INVALID' }), { words: 'Damaged file', retry: false }],
+  ])('names the file for %s at Send and uploads again on the next Send', async (_case, refuse, problem) => {
     let failing = true;
     const { client, staged, requests } = recordingClient(async name => failing ? refuse() : stagedResult(name, 8));
     await mountServed(client);
     const value = sendValue('Check this file', [await attach(upload('report.pdf', '%PDF-1.4'))]);
     await act(async () => { expect(await model.send(value)).toBe(false); });
-    expect(model.error).toBe(`report.pdf: ${sentence}`);
+    expect(model.unsentFile).toEqual({ id: value.files[0].id, ...problem });
     expect(requests).toEqual([]);
     failing = false;
     await act(async () => { expect(await model.send(value)).toBe(true); });
     await vi.waitFor(() => expect(requests).toHaveLength(1));
-    expect(model.error).toBeNull();
+    expect(model.unsentFile).toBeUndefined();
     expect(staged).toHaveLength(2);
   });
   it('keeps a csv on the spreadsheet path: not staged, labelled as such, not named in the request', async () => {
@@ -246,7 +264,7 @@ async function mountUnknownDelivery() {
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [];
   const uploaded: string[] = [];
-  const reads = { failing: false };
+  const reads: { failing: boolean; held?: Promise<void> } = { failing: false };
   const sends = { lost: false };
   const client = resultClient({
     ...server.client,
@@ -257,6 +275,7 @@ async function mountUnknownDelivery() {
     },
     async assistantConversation(id: string) {
       if (reads.failing) throw new TypeError('readback unavailable');
+      await reads.held;
       return { ...await server.client.assistantConversation(id), turnQueue: server.repository.queueView(id, server.now()) };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
@@ -311,18 +330,14 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
       return;
     }
     await act(async () => { await composer.send(); });
-    expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
-    expect(composer.text).toBe('yes');
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('');
+    expect(composer.files).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
     await act(async () => { await composer.send(); });
-    expect(model.error).toBeNull();
-    expect(composer.text).toBe('');
-    expect(sent).toHaveLength(2);
-    assert.ok(sent[1]?.operation === 'enqueue');
-    expect(sent[1].request.attachments).toBeUndefined();
-    expect(composer.files).toEqual([]);
-    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;
@@ -330,7 +345,7 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
   }
 });
 
-it('uploads an attached file again only when its message is sent a second time after unknown delivery', async () => {
+it('never uploads or sends a received message with its file a second time after unknown delivery', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
     const source = new File(['%PDF-1.4'], 'report.pdf');
@@ -341,15 +356,46 @@ it('uploads an attached file again only when its message is sent a second time a
     expect(uploaded).toHaveLength(1);
     reads.failing = false;
     await act(async () => { await composer.send(); });
-    expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
-    expect(composer.files).toHaveLength(1);
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('');
+    expect(composer.files).toEqual([]);
+    expect(uploaded).toHaveLength(1);
+    expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.attachments : undefined)).toEqual([uploaded]);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
     expect(uploaded).toHaveLength(1);
     expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('keeps a text the operator changed while Relay confirms the earlier message, and sends it as its own', async () => {
+  const { server, sent, reads, id } = await mountUnknownDelivery();
+  try {
+    reads.failing = true;
     await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    reads.failing = false;
+    const gate = Promise.withResolvers<void>();
+    reads.held = gate.promise;
+    let confirming!: Promise<void>;
+    await act(async () => { confirming = composer.send(); });
+    await act(async () => composer.setText('yes, both rows'));
+    await act(async () => {
+      gate.resolve();
+      await confirming;
+    });
     expect(model.error).toBeNull();
-    expect(composer.files).toEqual([]);
-    expect(uploaded).toHaveLength(2);
-    expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.attachments : undefined)).toEqual(uploaded.map(upload => [upload]));
+    expect(composer.text).toBe('yes, both rows');
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(composer.text).toBe('');
+    expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.message : undefined)).toEqual(['yes', 'yes, both rows']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
     await act(async () => root?.unmount());
@@ -371,11 +417,32 @@ it('never sends a message twice when its reply was lost after a file was left ou
     read.mockRestore();
     reads.failing = false;
     await act(async () => { await composer.send(); });
-    expect(model.error).toBe('Your earlier message was received. Send again only if you want to send it a second time.');
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('');
+    expect(composer.files).toEqual([]);
     expect(uploaded).toEqual([]);
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ request: { attachmentsLeftOut: true } });
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+    await act(async () => { await composer.send(); });
+    expect(uploaded).toEqual([]);
+    expect(sent).toHaveLength(1);
+    expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('marks a queued message whose refused file never became an attachment', async () => {
+  const { server, sent } = await mountUnknownDelivery();
+  const dropFailed = vi.fn();
+  try {
+    await act(async () => { await composer.send(dropFailed); });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ request: { message: 'yes', attachmentsLeftOut: true } });
+    expect(dropFailed).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;

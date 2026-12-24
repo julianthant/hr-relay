@@ -57,7 +57,7 @@ it('draws nothing while the list is first read: a busy region, no guessed search
   const frame = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(frame);
   assert.equal(frame.childElementCount, 0);
-  assert.equal(host.querySelector('[data-slot="skeleton"], .ds-table-toolbar, .sv2-card, .sv2-row') === null, true);
+  assert.equal(host.querySelector('[data-slot="skeleton"], .sv2-list, .sv2-row') === null, true);
 });
 
 it('shows an opening sheet\'s heading at once and a loading frame only where its grid will be', async () => {

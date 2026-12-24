@@ -104,7 +104,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
   const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name)));
+    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
   const pinnedDigests = new Set(stages.filter(stage => stage.retention === "pinned").map(stage => stage.ref.sha256));
   const inventory = stages.map(stage => {
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
@@ -140,6 +140,26 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   return removed;
 }
 
+const writes = new WeakMap<RuntimeAdmission, { closing: boolean; pending: Set<Promise<void>> }>();
+
+function beginWrite(admission: RuntimeAdmission) {
+  const state = writes.get(admission) ?? { closing: false, pending: new Set<Promise<void>>() };
+  if (state.closing) throw new Error("artifact-writer-closed");
+  writes.set(admission, state);
+  const { promise, resolve } = Promise.withResolvers<void>();
+  state.pending.add(promise);
+  return () => {
+    state.pending.delete(promise);
+    resolve();
+  };
+}
+
+export async function closeArtifactWrites(admission: RuntimeAdmission) {
+  const pending = writes.get(admission)?.pending ?? new Set<Promise<void>>();
+  writes.set(admission, { closing: true, pending });
+  await Promise.all(pending);
+}
+
 export function createContentAddressedArtifactWriter(
   options: ContentAddressedArtifactWriterOptions,
 ): DiagnosticArtifactWriter & { readonly ready: Promise<void> } {
@@ -155,9 +175,20 @@ export function createContentAddressedArtifactWriter(
     get ready(): Promise<void> {
       return inspectRoot().then(() => { admission.assertReadable(); });
     },
-    stageDiagnostic: (source: Uint8Array, metadata: ArtifactPutMetadata, retention: "ordinary" | "pinned") =>
-      stageDiagnostic(admission, options, { source, metadataInput: metadata, retention }),
-    put: (source: Uint8Array | Readable, metadata: ArtifactPutMetadata) => putArtifact(admission, options, source, metadata),
+    async stageDiagnostic(source: Uint8Array, metadata: ArtifactPutMetadata, retention: "ordinary" | "pinned") {
+      const finish = beginWrite(admission);
+      try {
+        return await stageDiagnostic(admission, options, { source, metadataInput: metadata, retention, finish });
+      } catch (error) {
+        finish();
+        throw error;
+      }
+    },
+    async put(source: Uint8Array | Readable, metadata: ArtifactPutMetadata) {
+      const finish = beginWrite(admission);
+      try { return await putArtifact(admission, options, source, metadata); }
+      finally { finish(); }
+    },
     async open(refInput: ArtifactRef) {
       admission.assertReadable();
       const ref = ArtifactRefSchema.parse(refInput);

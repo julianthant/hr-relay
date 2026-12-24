@@ -36,7 +36,7 @@ export function notificationAge(at: string, nowIso: string): string {
   return days === 1 ? "1 day ago" : `${days} days ago`;
 }
 
-function shortAge(minutes: number): string {
+export function shortAge(minutes: number): string {
   if (minutes < 1) return "now";
   if (minutes < 60) return `${minutes}m`;
   return minutes < 1440 ? `${Math.floor(minutes / 60)}h` : `${Math.floor(minutes / 1440)}d`;

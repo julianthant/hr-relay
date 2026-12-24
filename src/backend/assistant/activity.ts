@@ -196,7 +196,7 @@ export function createAssistantActivityQuery(options: ActivityOptions) {
       const rows = historyRows(ctx);
       const chainStatus = {
         running: ["Chain in progress", "started"], "waiting-for-yes": ["Chain waiting for yes", "proposed"],
-        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain completed", "applied"],
+        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain done", "applied"],
       } as const;
       for (const chain of options.database.authority.assistantChains.activity(since, now)) {
         if (dayOf(chain.updated_at) !== day) continue;

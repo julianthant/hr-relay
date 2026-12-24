@@ -88,7 +88,7 @@ export const logReviewExamples = [
         ],
         "footer": "Employee selection required",
         "served": {
-          "type": "pick-person",
+          "type": "pick-row",
           "title": "Which Alex Morgan is this run about?",
           "context": "UCPath found 3 people with this name.",
           "options": [

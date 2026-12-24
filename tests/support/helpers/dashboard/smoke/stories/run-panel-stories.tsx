@@ -32,6 +32,7 @@ import {
 } from "../../../../fixtures/dashboard/run-panel-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
+import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -98,7 +99,6 @@ const PAUSE = {
 
 const DECISION: Record<RunDecisionType, Story> = {
   "identity-mismatch": exampleStory("One matching person, awaiting approval", "review-identity"),
-  "pick-person": exampleStory("Several candidates to pick from", "review-candidates"),
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
   "review-before-write": panel("Review before the write", {
     steps: decisionSteps("run-decision-entry", RUN_DECISIONS["review-before-write"]), timeline: logTimelineSample("waiting"),
@@ -289,7 +289,7 @@ const TIMELINE = {
 } satisfies Record<"hover-card", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
-  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, compare: COMPARE, card: CARD,
+  timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,
   command: COMMAND, member: MEMBER, answered: ANSWERED,
   write: WRITE, failure: FAILURE, capture: CAPTURE, "capture-problem": CAPTURE_PROBLEM, entry: ENTRY, note: NOTE, "dry-run": DRY_RUN, review: REVIEW, "review-notice": REVIEW_NOTICE,
 });

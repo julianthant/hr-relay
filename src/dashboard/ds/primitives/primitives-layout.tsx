@@ -55,27 +55,6 @@ export function PageHeading({
   );
 }
 
-export function TableList({ search, controls, summary, summaryPosition, children }: {
-  search: ReactNode; controls?: ReactNode; summary?: ReactNode; summaryPosition?: "end" | "near-search"; children: ReactNode;
-}) {
-  return <div className="ds-table-list">
-    <TableToolbar search={search} controls={controls} summary={summary} summaryPosition={summaryPosition} />
-    <div className="ds-table-list-frame">{children}</div>
-  </div>;
-}
-
-export function TableToolbar({ search, controls, summary, summaryPosition = "end" }: {
-  search: ReactNode; controls?: ReactNode; summary?: ReactNode; summaryPosition?: "end" | "near-search";
-}) {
-  const count = summary && <span className={cn("ds-table-toolbar-summary", summaryPosition === "near-search" && "ds-table-toolbar-summary--near-search")}>{summary}</span>;
-  return <div className="ds-table-toolbar">
-    <div className="ds-table-toolbar-search">{search}</div>
-    {summaryPosition === "near-search" && count}
-    {controls && <div className="ds-table-toolbar-controls">{controls}</div>}
-    {summaryPosition === "end" && count}
-  </div>;
-}
-
 export function FormGroup({
   label,
   className,

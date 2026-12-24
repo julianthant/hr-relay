@@ -44,7 +44,7 @@ function lookupRun(emplId: string, workflow: string): RunRecord {
 function checkTurn({ clock }: ServedAssistantFixture) {
   const accepted = AssistantAcceptedTurnSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), ordinal: 1,
     acceptedRevision: 2, acceptedAt: clock.now().toISOString(), profileId: randomUUID(), epoch: 1, proposalAnswer: null });
-  return { accepted, start: undefined, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {}, progress() {} };
+  return { accepted, start: undefined, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {} };
 }
 
 function presenceSource(admittedWorkflow: string) {
@@ -176,14 +176,14 @@ it('checks each employee once, applies the worksheet filter and separates uncert
 it('reads document presence in waves of 20 and keeps failed and unchecked employees apart after Stop', async () => {
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [Array.from({ length: 22 }, (_, index) => [eid(index), 'Fixtureworker, Sample'])]);
-    const presence = presenceSource(LOOKUP), controller = new AbortController(), stop = Symbol('operator-stop'), progress: unknown[] = [];
+    const presence = presenceSource(LOOKUP), controller = new AbortController(), stop = Symbol('operator-stop');
     const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, presence: presence.source };
     const references = createAssistantReferenceTable(1);
     const check = prepare(ports, `Check the ${NAME} for Emergency Contact documents in OnBase`, references);
     assert.ok(check && 'execute' in check);
     const base = checkTurn(fixture);
     const turn: Parameters<typeof check.execute>[1] = { ...base, start: presence.start, signal: controller.signal,
-      stopped: () => controller.signal.reason === stop, progress(read) { progress.push(read?.()); } };
+      stopped: () => controller.signal.reason === stop };
     const pending = check.execute({ workflow: 'worksheet-check', entries: [references.issue('S', roster.libraryId, NAME)] }, turn);
     await vi.waitFor(() => assert.equal(presence.listeners.size, 20));
     presence.waves[0].forEach((id, index) => {
@@ -197,8 +197,6 @@ it('reads document presence in waves of 20 and keeps failed and unchecked employ
       + '16 on file in OnBase. 1 not on file in OnBase. 1 uncertain. 2 failed. 0 skipped.');
     assert.deepEqual(presence.waves.map(wave => wave.length), [20, 2]);
     assert.deepEqual(presence.cancelled, presence.waves[1]);
-    assert.deepEqual(progress[0], { messageId: base.accepted.messageId, completed: 0, total: 22, stopping: false, label: 'Worksheet check · Emergency Contact' });
-    assert.equal(progress.at(-1), undefined);
     const text = JSON.stringify(AssistantReplyPartsSchema.parse(reply.parts));
     assert.match(text, /2 failed to check\./u);
     assert.match(text, /2 unchecked\./u);

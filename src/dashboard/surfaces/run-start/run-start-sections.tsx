@@ -1,7 +1,7 @@
 import type { ComponentProps } from "react";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, Button, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import type { RunCheckRow } from "./run-checks-model.js";
@@ -12,7 +12,6 @@ import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RunChoice, RunOptionsLayout, RunSwitchRow } from "./run-launch-layout.js";
 import { RunStartInput } from "./run-start-input.js";
-import { workflowById } from "./run-start-model.js";
 import { workbookRowLookupText, workbookRowsRunCount } from "./run-workbook-rows-model.js";
 import { typedDateControls, typedInputMode, usDateText } from "./run-start-typed-draft.js";
 import { pdfRunSelectValue, pdfRunSwitchValue } from "./run-start-pdfs.js";
@@ -24,7 +23,6 @@ type SectionActions = {
   fixCheck: (item: RunCheckRow) => void;
   recheck: ((check?: string) => void) | null;
   retrySource: (() => void) | null;
-  replay: (() => void) | null;
 };
 type Fact = { key: string; value: string };
 
@@ -62,19 +60,13 @@ function stepLabelOf(steps: RunDialogView["steps"]) {
 }
 
 function SourceNotices({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, stepsView: { snapshot }, sourceError, readback, workflows, input: { busy, recovery } } = view;
-  const { retrySource, replay } = actions;
+  const { isRerun, stepsView: { snapshot }, sourceError } = view;
+  const { retrySource } = actions;
   return <>
     {isRerun && snapshot === null && sourceError === null && <LoadingRegion label="Loading the earlier run" className="flex flex-col gap-3">
       {[0, 1, 2, 3].map(row => <Skeleton key={row} className="h-10" />)}
     </LoadingRegion>}
     {sourceError !== null && <FailureNotice empty sentence={sourceError} {...(retrySource === null ? {} : { action: { label: "Retry", onClick: retrySource } })} />}
-    {recovery !== null && !readback && !busy && (
-      <Banner tone="warning" title="A previous submission needs readback"
-        action={<Button size="sm" variant="link" disabled={busy || replay === null} onClick={replay ?? undefined}>Replay exact submission</Button>}>
-        {workflowById(workflows, recovery.target.workflowId)?.label ?? "An earlier start"}
-      </Banner>
-    )}
   </>;
 }
 
@@ -146,7 +138,7 @@ function SkippedWorkbookRows({ view }: { view: RunDialogView }) {
   const skippedRows = rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
   return <section aria-label="Skipped spreadsheet rows" className="launch-section">
     <p role="status">{`${skipped} skipped`}</p>
-    <Table label="Skipped spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+    <Table label="Skipped spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{skippedRows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
       <TD>{choice.sourceLabel}</TD>
       <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
   </section>;
@@ -163,12 +155,12 @@ function PlanSection({ view }: { view: RunDialogView }) {
 export function RunStartNotice({ view, notice, onGoToQueue }: {
   view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
 }) {
-  const { recoveryError, error, planRefusal } = view;
-  const failure = recoveryError ?? error;
-  if (failure === null && planRefusal === null && notice === null) return null;
+  const { unanswered, error, planRefusal } = view;
+  if (!unanswered && error === null && planRefusal === null && notice === null) return null;
   const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
   return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
-    {failure !== null && <FailureNotice form="row" sentence={failure} />}
+    {unanswered && <Banner form="row" title="Relay has not answered yet.">Check the Queue before you start this again.</Banner>}
+    {error !== null && <FailureNotice form="row" sentence={error} />}
     {planRefusal !== null && <FailureNotice form="row" sentence={planRefusal.sentence} {...(queue === undefined ? {} : { action: queue })} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;
