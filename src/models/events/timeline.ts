@@ -3,28 +3,19 @@ import type { RunCheckpointRecord } from "../workflow/checkpoint.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
 import {
-  FingerprintSchema, IsoInstantSchema, ItemIdSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema,
+  FingerprintSchema, IsoInstantSchema, NodeIdSchema, PositiveIntSchema, RunIdSchema, WorkerIdSchema,
   WorkflowIdSchema, WriteIntentIdSchema, TraceIdSchema, WriteAttemptIdSchema, FailureIdSchema, CommandIdSchema,
   ActorIdSchema, GateIdSchema,
 } from "../../rules/identity/ids.js";
 import { LedgerEntryPayloadSchema } from "../../rules/runs/ledger.js";
 import { NoteWireSchema, SpanEventWireSchema, type SpanEventWire } from "./span-wire.js";
-import { WriteIntentRecordSchema } from "../../rules/write-safety/write-safety.js";
+import { RecoveryEndedSchema, TimelineCheckpointReferenceSchema } from "./timeline-recovery.js";
 import { RecoveryActivitySchema } from "../run/recovery-activity.js";
 import { DebugEventSchema } from "./timeline-diagnostics.js";
 
 export * from "./timeline-diagnostics.js";
 
-export const TimelineCheckpointReferenceSchema = z.strictObject({
-  workflowId: WorkflowIdSchema,
-  itemId: ItemIdSchema,
-  nodeId: NodeIdSchema,
-  attempt: PositiveIntSchema,
-  claimGeneration: PositiveIntSchema,
-  runId: RunIdSchema,
-  outputDigest: FingerprintSchema,
-  writtenAt: IsoInstantSchema,
-});
+export { TimelineCheckpointReferenceSchema };
 
 const { proof: _proof, ...ledgerFields } = LedgerEntryPayloadSchema.shape;
 const ConfirmedOperationFactsSchema = z.strictObject(ledgerFields);
@@ -37,9 +28,7 @@ export const TimelinePayloadSchema = z.discriminatedUnion("kind", [
     attempt: PositiveIntSchema, traceId: TraceIdSchema, claimGeneration: PositiveIntSchema, libraryId: z.string().min(1),
     operationId: z.string().min(1), receiptDigest: FingerprintSchema, at: IsoInstantSchema, resolvedBy: CommandIdSchema.optional() }),
   RecoveryActivitySchema.extend({ kind: z.literal("recovery-activity-started") }),
-  RecoveryActivitySchema.extend({ kind: z.literal("recovery-activity-ended"), endedAt: IsoInstantSchema,
-    settlement: z.strictObject({ after: WriteIntentRecordSchema, proofDigest: FingerprintSchema,
-      checkpoint: TimelineCheckpointReferenceSchema.optional(), checkpointDigest: FingerprintSchema.optional(), digest: FingerprintSchema }).optional() }),
+  RecoveryEndedSchema,
   z.strictObject({
     kind: z.literal("write-parked"), runId: RunIdSchema, workflow: WorkflowIdSchema,
     attempt: PositiveIntSchema, traceId: TraceIdSchema, nodeId: NodeIdSchema,
