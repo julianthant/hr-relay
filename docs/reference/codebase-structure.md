@@ -88,6 +88,8 @@ the Person Lookup subject check. The [release procedure](../../scripts/release/R
 For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks the answer and
 `src/backend/runtime/writes/cancelled-save-inputs.ts` checks the original inputs.
 `src/backend/storage/sqlite/cancelled-save.ts` authenticates the claim.
+`src/backend/runs/commands/cancelled-save-demand.ts` counts an unread cancelled-save answer as worker demand.
+`src/backend/runs/queries/run-detail/cancelled-save-question.ts` serves that unread answer on the Logs question.
 `src/backend/storage/sqlite/authority-database/cancelled-save-settlement.ts` records the answer.
 `src/backend/runs/trust/cancelled-save-receipt.ts` verifies the original receipt after settlement from the cancelled-save audit reader.
 

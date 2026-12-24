@@ -24,6 +24,7 @@ import { hasStoppedCascadeAncestor } from "../../lifecycle/run-claim-admission.j
 import type { CommandAuditRecord } from "../../../../rules/commands/commands.js";
 import { otherUnresolvedSave } from "./failure-retry.js";
 import { parkedWriteDecision } from "./parked-write-decision.js";
+import { cancelledSaveQuestion } from "./cancelled-save-question.js";
 
 function parkedSource(deps: RunDetailQueryDeps, authority: RunRecord) {
   const { lifecycle } = authority;
@@ -229,9 +230,9 @@ export function parkedDetail(context: ParkedWrite, check: ReturnType<typeof park
     subject: workflowAvailable ? parkedWriteSubject(intent.bindingProof) : { state: "unavailable" },
     proofContract: parkedWriteProofContract(deps, authority, intent),
     actions,
-    decision: parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
+    decision: cancelledSaveQuestion(deps, authority, intent, parkedWriteDecision({ taskId: intent.taskId, system: intent.system, parkedCode: intent.parkedCode, acceptsTransactionId, readBack,
       cancelled: authority.lifecycle.state === "terminal", batchStopped: context.batchStopped, earlierSave: context.earlierSave,
-      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions),
+      ...(!workflowAvailable || hasProtectedTransactionInput(authority) || intent.occurrence !== undefined ? {} : { recordId: parkedWriteRecordId(intent.taskId, intent.idempotencyKey) }) }, actions)),
   });
 }
 

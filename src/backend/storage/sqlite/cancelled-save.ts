@@ -62,6 +62,13 @@ function checkedAnswer(repositories: Readers, run: RunRecord, before: Extract<Wr
   return { ...checked, command, run, before, recheck: intent.recheck };
 }
 
+function answerReadExpired(repositories: AuthorityRepositories, commandId: string, now: string) {
+  const start = repositories.timelineEvents.get(answerActivityId(commandId));
+  if (start === undefined) return false;
+  if (start.payload.kind !== "recovery-activity-started") return true;
+  return Date.parse(now) - Date.parse(start.payload.openedAt) >= WORKER_REQUEST_DEADLINE_MS;
+}
+
 export function pendingCancelledAnswer({ repositories, auditFor }: {
   repositories: AuthorityRepositories;
   auditFor: (repositories: AuthorityRepositories, commandId: string) => CommandAuditRecord | undefined;
@@ -70,7 +77,7 @@ export function pendingCancelledAnswer({ repositories, auditFor }: {
     const audit = auditFor(repositories, command.commandId);
     if (audit?.cancelledSave === undefined || audit.cancelledSave.before.writeIntentId !== before.writeIntentId
       || repositories.timelineEvents.get(answerEndId(command.commandId)) !== undefined
-      || Date.parse(now) - Date.parse(audit.completedAt) >= WORKER_REQUEST_DEADLINE_MS) return [];
+      || answerReadExpired(repositories, command.commandId, now)) return [];
     return [authenticateAnswer(repositories, run, before, audit)];
   });
   if (pending.length > 1) throw new Error("cancelled-save-duplicate-claim");

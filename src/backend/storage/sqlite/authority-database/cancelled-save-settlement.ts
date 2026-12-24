@@ -51,7 +51,7 @@ function requireClaim(repositories: AuthorityRepositories, activity: Answer["act
   if (claim === undefined || run === undefined || saved === undefined) throw new Error("cancelled-save-owner-lost");
   const audit = connection.readAudit(claim.auditId);
   if (repositories.timelineEvents.get(answerEndId(claim.commandId)) !== undefined) throw new Error("cancelled-save-claim-ended");
-  if (audit === undefined || Date.parse(now) - Date.parse(audit.completedAt) >= WORKER_REQUEST_DEADLINE_MS) throw new Error("cancelled-save-claim-expired");
+  if (audit === undefined || Date.parse(now) - Date.parse(activity.openedAt) >= WORKER_REQUEST_DEADLINE_MS) throw new Error("cancelled-save-claim-expired");
   const answer = authenticateAnswer(repositories, run, saved.intent, audit);
   const opened = repositories.timelineEvents.get(activity.activityId);
   const worker = repositories.workerSlots.get(claim.workerId);

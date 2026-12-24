@@ -16,6 +16,7 @@ import type { RunQueueProjection } from "../projections/run-queue-projection.js"
 import type { DiagnosticBundleQueryDeps } from "./diagnostic-bundle.js";
 import type { ItemAttemptHistoryRequest, ItemAttemptHistoryResponse } from "../../../models/dashboard/item-attempt-history.js";
 import type { ServedRunProjection } from "../projections/served-run-projection.js";
+import type { Clock } from "../../../rules/time/clock.js";
 
 
 export interface RunDetailTrustDeps {
@@ -92,6 +93,7 @@ export interface RunDetailQueryDeps {
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
   readonly operatorName?: () => string | undefined;
   readonly cancelledAnswerAudit?: (repositories: AuthorityRepositories, commandId: string) => CommandAuditRecord | undefined;
+  readonly clock?: Pick<Clock, "now">;
   readonly itemAttemptHistory?: Readonly<{
     read(runId: string, request: ItemAttemptHistoryRequest): ServedRunProjection<ItemAttemptHistoryResponse>;
   }>;
