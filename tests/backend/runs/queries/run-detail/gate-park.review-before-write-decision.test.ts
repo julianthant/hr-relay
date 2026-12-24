@@ -87,6 +87,7 @@ it("withholds bound values in both the spreadsheet location and the differing va
     rows: [{ label: "Employee ID", run: "Protected value", spreadsheet: "Protected value" }] }]);
   assert.equal(JSON.stringify(gate).includes(boundValue), false);
   const twoSources = readGate(run, personLookupDescriptor, ["First", "Second"].map(name => ({ ...dateMismatch, source: `${name} ${boundValue}` })));
+  assert.equal(twoSources.state, "open");
   assert.equal(twoSources.decision?.spreadsheetDifferences?.length, 2, "two workbooks that read the same stay two tables");
 });
 
