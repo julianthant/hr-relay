@@ -24,7 +24,8 @@ function focusTools() {
   const stoodInFor = (element: Element): readonly Element[] => {
     const box = element.getBoundingClientRect();
     const overlay = element instanceof HTMLInputElement && getComputedStyle(element).opacity === "0";
-    const field = element.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea") ? element.closest('[data-slot="search-field-group"], .ds-secret-input') : null;
+    const typed = element.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea");
+    const field = typed ? element.closest('[data-slot="search-field-group"], [data-slot="input-group"], .ds-secret-input') : null;
     if (field !== null) return [element, field];
     if (!(element instanceof HTMLInputElement) || box.width > 1 && box.height > 1 && !overlay) return [element];
     return [...element.labels ?? []].flatMap(label => [label, ...label.querySelectorAll("*")]).filter(part => part !== element);
