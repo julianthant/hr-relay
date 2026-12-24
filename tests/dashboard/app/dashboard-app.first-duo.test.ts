@@ -38,6 +38,7 @@ async function mount(credentials: SettingsCredentials, outcome = "commit", at = 
     if (path.includes("/duo/reenrol/")) return duo.reenrol(path, init);
     return fallback(url, init);
   }, at);
+  await act(async () => vi.dynamicImportSettled());
   return { ...app, calls: duo.calls, story, late: duo.late, reveal };
 }
 it.each(["cancel", "commit", "cancel-back"])("keeps the launch workspace mounted during first Duo %s", async outcome => {
@@ -222,7 +223,6 @@ function linkedDuoLayout() {
   };
   return { setVisible: (next: boolean) => { visible = next; }, restore };
 }
-
 function assertDuoReturn(row: HTMLElement, workspace: Element, keptLaunch: boolean) {
   if (keptLaunch) {
     assert.ok(row.closest(".dashboard-shell") === workspace);

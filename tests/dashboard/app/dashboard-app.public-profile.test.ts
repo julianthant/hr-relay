@@ -38,6 +38,7 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
   const button = (text: string) => { const result = [...host.querySelectorAll("button")].find(button => button.textContent === text); assert.ok(result); return result; };
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {}) })));
+    await act(async () => vi.dynamicImportSettled());
     if (source.startsWith("initial")) {
       assert.match(host.textContent ?? "", /Could not start Relay/u);
       if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential changed\./);
@@ -94,6 +95,7 @@ for (const ready of [false, true]) it(`reopens the server draft stage without or
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, {}) })));
+    await act(async () => vi.dynamicImportSettled());
     assert.ok(host.querySelector(".hub-onboarding"));
     assert.equal(host.querySelector("form") === null, true);
     assert.ok(calls.length > 0); assert.ok(calls.every(path => path === "/api/v1/profile/state"));

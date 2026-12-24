@@ -1,20 +1,26 @@
 import { TriangleAlert } from "lucide-react";
-import { useId, useRef, useState } from "react";
+import { Suspense, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
 import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
+import { CodeLoading } from "../lib/code-loading.js";
+import { preloadable } from "../lib/preloadable.js";
 import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
-import { OnboardingSetup } from "../surfaces/shell/onboarding-setup.js";
-import { Onboarding } from "../surfaces/shell/onboarding.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { accountPageOf, dashboardScreen, onboardingStep, type DashboardSession } from "./dashboard-session-model.js";
 import { deletionNoticeText } from "./deletion-notice-model.js";
 import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
+import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { WorkspaceInput } from "./workspace-input.js";
+
+const signInPage = preloadable(() => import("../surfaces/shell/onboarding.js").then(module => module.Onboarding));
+const duoSetupPage = preloadable(() => import("../surfaces/shell/onboarding-setup.js").then(module => module.OnboardingSetup));
+const Onboarding = signInPage.Component;
+const OnboardingSetup = duoSetupPage.Component;
 
 const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reload.";
 
@@ -91,16 +97,27 @@ function keepRunForDuo(session: DashboardSession, route: DashboardScreenProps["n
   return session.boot !== undefined && route.start && route.settingsFrom === "run";
 }
 
+function SetupPage({ children }: { children: ReactNode }) {
+  return <DashboardPageBoundary resetKey="" onRecover={() => window.location.reload()}>
+    <Suspense fallback={<><StartupLoading /><CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} /></>}>{children}</Suspense>
+  </DashboardPageBoundary>;
+}
+
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
   const { publicProfile, duoReenrol, boot } = session, { route, setRoute } = workspace.navigation;
   const currentRoute = useRef(route);
   currentRoute.current = route;
   const openDashboard = (): void => setRoute({ start: false });
   const screen = dashboardScreen(session, route);
+  const starting = screen === "startup";
+  useEffect(() => {
+    if (starting) return;
+    for (const page of [signInPage, duoSetupPage]) page.preload().catch((error: unknown) => { window.reportError(error); });
+  }, [starting]);
   const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
   const port = duoReenrol.port ?? publicProfile.port;
   const draft = port.onboarding;
-  const duoSetup = <OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} />;
+  const duoSetup = <SetupPage><OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} /></SetupPage>;
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
       return <EmptyState title="Invalid navigation link" description="This link is not valid." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
@@ -109,9 +126,9 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
     case "startup":
       return <StartupLoading />;
     case "profile-onboarding":
-      return <Onboarding step={onboardingStep(session)} port={publicProfile.port}
+      return <SetupPage><Onboarding step={onboardingStep(session)} port={publicProfile.port}
         {...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal)}
-        onCancelled={openDashboard} onDashboard={openDashboard} />;
+        onCancelled={openDashboard} onDashboard={openDashboard} /></SetupPage>;
     case "boot-failure":
       return <BootFailure session={session} />;
     case "workspace":

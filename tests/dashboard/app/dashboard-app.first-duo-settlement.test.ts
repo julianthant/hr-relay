@@ -45,6 +45,7 @@ async function mount(answers: Record<string, ReadAnswer>, ceremony: Record<strin
     assert.deepEqual(JSON.parse(init.body), body);
     return reply();
   }, "/?settings=account");
+  await act(async () => vi.dynamicImportSettled());
   return {
     ...app,
     click: (label: string) => act(async () => button(app.host, label).click()),

@@ -1,7 +1,7 @@
 # Dashboard surfaces
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
-stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
+stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
 and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Analytics, Explorer, and intake.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
