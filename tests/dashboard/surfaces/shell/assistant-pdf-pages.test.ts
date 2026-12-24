@@ -86,6 +86,7 @@ it.each([
   ['objects that overlap', `%PDF-1.4\n5 0 obj ${catalog(tree(3)).slice(9)}`, 'The PDF names no page tree'],
   ['an object without its end', `${catalog(tree(3))}${'1 0 obj '.repeat(3)}`, 'The PDF leaves an object open'],
   ['a stream longer than its object', `${catalog(tree(3))}7 0 obj\n<</Length 900>>\nstream\nabc\nendstream\nendobj\n`, 'The PDF names a stream longer than its object'],
+  ['a stream length behind many blanks', `${catalog(tree(3))}7 0 obj\n<</Length 8 0 R>>\nstream\nabc\nendstream\nendobj\n8 0 obj${' '.repeat(10)}3\nendobj\n`, 'The PDF names no stream length'],
   ['streams that together unpack to too many bytes', `${catalog(tree(3))}${zeroObjects(7)}${zeroObjects(8)}`, 'The PDF unpacks to too many bytes'],
   ['a page count that is a reference', catalog(tree('7 0 R')), 'The PDF names no page count'],
   ['a PDF that holds another PDF', attached('/Type/EmbeddedFile'), 'The PDF holds another file'],

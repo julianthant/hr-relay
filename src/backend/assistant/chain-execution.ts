@@ -11,6 +11,7 @@ import { AssistantToolRefusal, referenceSchema, type AssistantProposalDraft, typ
 import type { AssistantReferenceTable } from "./references.js";
 import { assistantFailurePart } from "./replies.js";
 import { assistantProposalParts } from "./typed-proposals.js";
+import { chainRequest } from "./proposal-display.js";
 import { plain, refused, notes, proposalId, stoppedForFiles, type Drafts, type Step, type ChainState } from "./chain-state.js";
 
 const LookupOutput = z.object({ people: z.array(z.object({ person: referenceSchema("P") })).max(20), morePeople: z.boolean() });
@@ -229,7 +230,7 @@ async function review(flow: Flow, steps: readonly Step[]) {
   if (drafts.length === 0) return undefined;
   const waiting = new Set(drafts.map(draft => draft.stepId));
   flow.chain = { ...flow.chain, state: "waiting-for-yes", steps: flow.chain.steps.map(step => waiting.has(step.id) ? { ...step, state: "waiting-for-yes" } : step) };
-  draftParts.push(drafts.flatMap(({ draft }) => draft.reply?.slice(-1) ?? [])[0] ?? plain("Reply yes to approve these steps."));
+  draftParts.push(chainRequest(drafts.map(({ draft }) => draft)));
   return answer(drafts);
 }
 
