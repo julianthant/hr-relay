@@ -9,12 +9,14 @@ import { DashboardAccessContext } from '../../../../../src/dashboard/state/clien
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
 import { createServedClock, ServedClockContext } from '../../../../../src/dashboard/state/served-clock.js';
 import { ViewNavigationContext, type ViewRoute } from '../../../../../src/dashboard/app/navigation/view-route-model.js';
+import { ERROR_CATALOG } from '../../../../../src/models/failures/error-catalog.js';
 import type { EditableWorkbook } from '../../../../../src/rules/spreadsheets/workbook-io.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
+const picked = vi.hoisted((): { workbook?: EditableWorkbook } => ({}));
 const DRAFT: EditableWorkbook = { name: 'file', themes: [], hasFormulas: false, sheets: [{ id: 'people', name: 'People', width: 1, hidden: [],
   rows: [{ id: 'h', cells: [{ value: 'Email' }] }, { id: 'r', cells: [{ value: 'avery@example.test' }] }] }] };
-vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => DRAFT }));
+vi.mock('../../../../../src/dashboard/surfaces/spreadsheets/spreadsheet-import-client.js', () => ({ importSpreadsheetInWorker: async () => picked.workbook ?? DRAFT }));
 const { SheetsV2 } = await import('../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js');
 
 function RouteHost({ children }: { children: ReactNode }) {
@@ -34,6 +36,7 @@ beforeEach(() => {
   root = createRoot(host);
 });
 afterEach(async () => {
+  picked.workbook = undefined;
   await act(async () => root?.unmount());
   root = undefined;
   host.remove();
@@ -225,4 +228,47 @@ it('says that no spreadsheet matches the search', async () => {
   await openLibrary();
   await type(host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]'), 'zzz');
   assert.match(host.textContent ?? '', /No spreadsheets match(?!\.)/u);
+});
+
+const toasts = () => [...document.body.querySelectorAll('[data-slot="toast-title"]')].map(title => title.textContent);
+
+it('counts the rows without a usable employee ID on the import page before Add', async () => {
+  picked.workbook = { ...DRAFT, sheets: [{ ...DRAFT.sheets[0], rows: [
+    { id: 'h', cells: [{ value: 'Employee ID' }] }, { id: 'a', cells: [{ value: '10000001' }] }, { id: 'b', cells: [{ value: 'unknown' }] },
+  ] }] };
+  await openLibrary();
+  await pickFile();
+  assert.match(host.textContent ?? '', /1 row has no usable employee ID and will be read as missing/u);
+  assert.deepEqual(toasts(), []);
+});
+
+it('keeps the SharePoint dialog open and says that the spreadsheet may already be added when the answer is lost', async () => {
+  const { client } = sheetsStoryServer();
+  await renderLibrary({ ...client, workbookImport: async () => { throw new TypeError('Failed to fetch'); } }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await click(button('Import', host));
+  await click([...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith('SharePoint link')));
+  await type(document.body.querySelector('input[aria-label="Workbook link"]'), 'https://example.test/roster.xlsx');
+  await type(document.body.querySelector('[role="dialog"] input[aria-label="Name"]'), 'Roster 2');
+  await click(button('Add', dialog() ?? undefined));
+  await vi.waitFor(() => assert.match(dialog()?.textContent ?? '', /Roster 2 may already be added; check the list first/u));
+  assert.deepEqual(toasts(), []);
+});
+
+it('keeps an unconfirmed library change on the page until a read settles it', async () => {
+  const { client } = sheetsStoryServer({ action: 'lost' });
+  const status = vi.fn<DashboardClient['workbookLibraryActionStatus']>(async () => { throw new TypeError('Failed to fetch'); });
+  await renderLibrary({ ...client, workbookLibraryActionStatus: status }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Hiring tracker.xlsx"]')));
+  await click(host.querySelector<HTMLElement>('button[aria-label="Pin Hiring tracker.xlsx"]'));
+  const row = () => [...host.querySelectorAll('[data-notice]')].find(notice => notice.textContent?.includes('Change to Hiring tracker.xlsx is not confirmed yet'));
+  await vi.waitFor(() => assert.ok(row()));
+  const reads = status.mock.calls.length;
+  await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
+  await vi.waitFor(() => assert.equal(status.mock.calls.length, reads + 1));
+  assert.ok(row(), 'a failed read keeps the row');
+  status.mockImplementation(async () => ({ state: 'retired', code: 'WORKBOOK_ACTION_RETIRED', message: ERROR_CATALOG.WORKBOOK_ACTION_RETIRED.text }));
+  await click(row()?.querySelector<HTMLElement>('button[aria-label="Retry"]'));
+  await vi.waitFor(() => assert.equal(row(), undefined));
+  assert.deepEqual(toasts(), ['The change was not saved']);
 });

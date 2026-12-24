@@ -216,6 +216,7 @@ const deleteKeys = async () => {
 };
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
+  wiring.pending = ['keys'];
   wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();

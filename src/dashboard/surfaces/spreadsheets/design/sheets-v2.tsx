@@ -81,7 +81,7 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
-  const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
+  const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access, pending: wiring.pendingLibraries }, toasts);
   const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = filter.tagFilter.groups.tags;

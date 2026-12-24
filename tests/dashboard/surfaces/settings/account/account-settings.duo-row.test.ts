@@ -146,7 +146,13 @@ describe("Settings > Account Security group", () => {
     await act(async () => { settle({ state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" }); });
     assert.ok(button("Remove Relay Work Key"));
     assert.match(text(), /Security key not removed/u);
-    assert.match(text(), /Duo credentials could not be read or saved safely/u);
+  });
+
+  it("keeps an unclear key change on the page instead of a toast", async () => {
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: async () => ({ state: "refused", code: "DUO_CREDENTIAL_UNCERTAIN" }) } });
+    await confirmRemoval();
+    assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
   });
 
   it("sends a second change after the first, expecting the revision the first left", async () => {

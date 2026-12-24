@@ -12,20 +12,20 @@ type Edit = WorkbookLibraryAction['change'];
 
 type Report = Readonly<{ id: string; done?: string; failure: string; name?: string }>;
 
-function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: string) => void }, result: LibraryChangeResult, { id, done, failure, name }: Report) {
+function reportChange({ added, failed, unclear }: SheetToasts & { unclear: (id: string, known: boolean) => void }, result: LibraryChangeResult, { id, done, failure, name }: Report) {
+  unclear(id, result.state !== 'uncertain');
   if (result.state === 'confirmed') {
     if (done) added(done, { name });
     return true;
   }
   if (result.state === 'refused') failed(failure, { name, key: failure });
-  else if (result.state === 'uncertain') unclear(id);
-  else added('Change recorded, then the library changed', { key: 'sheets-recorded' });
+  else if (result.state === 'recorded') added('Change recorded, then the library changed', { key: 'sheets-recorded' });
   return false;
 }
 
-export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange } }: SheetNavigation, sheetToasts: SheetToasts) {
+export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { setOpenId, access: { readOnly, canChange }, pending }: SheetNavigation & { pending: readonly string[] }, sheetToasts: SheetToasts) {
   const [unclearIds, setUnclearIds] = useState<ReadonlySet<string>>(new Set());
-  const toasts = { ...sheetToasts, unclear: (id: string) => setUnclearIds(held => new Set(held).add(id)) };
+  const toasts = { ...sheetToasts, unclear: (id: string, known: boolean) => setUnclearIds(held => new Set([...held].filter(item => item !== id).concat(known ? [] : [id]))) };
   const [dialog, setDialog] = useState<{ kind: DialogKind; id: string }>();
   if (readOnly && dialog) setDialog(undefined);
   const send = (id: string, edit: Edit): Promise<LibraryChangeResult> =>
@@ -72,7 +72,6 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     link: (url: string) => submit(target.id, { kind: 'link', url }, { done: `Linked ${target.name}`, name: target.name }),
     remove: () => submit(target.id, { kind: 'remove' }, { after: () => setOpenId(current => current === target.id ? null : current) }),
   });
-  const pending = adapter.snapshot().pendingLibraries;
   const unconfirmed = sheets.filter(sheet => unclearIds.has(sheet.id) && pending.includes(sheet.id));
   return { menu, unconfirmed, recheck: (id: string) => void recheck(id), tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
     dialog: !readOnly && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target), onClose: () => setDialog(current => current === dialog ? undefined : current) } };
