@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
@@ -89,4 +91,12 @@ it("moves with the arrow keys, opens with Right and closes with Left", async () 
   assert.equal(document.activeElement === view.buttons()[0], true);
   await view.press("ArrowLeft");
   assert.equal(view.buttons().length, 1);
+});
+
+it("keeps the age of a focused row readable by assistive technology while Erase covers it", () => {
+  const css = readFileSync(resolve(import.meta.dirname, "../../../../src/dashboard/surfaces/notifications/notifications-popover.css"), "utf8");
+  const covered = css.split("\n").find(line => line.startsWith(".notice-line[data-clearable]:is(:hover, :focus-within) .notice-age"));
+  assert(covered);
+  assert.match(covered, /\{ opacity: 0; \}$/u);
+  assert.doesNotMatch(css, /visibility:|display: none/u);
 });
