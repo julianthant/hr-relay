@@ -55,6 +55,7 @@ const REASONED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", 
 
 function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
   if (batch !== undefined || view.line === "") return false;
+  if (surface.cardLine !== undefined) return true;
   const { status } = view.badge;
   if (outcome !== undefined && outcome.tone !== "success" && ["done", "partial"].includes(surface.status)) return true;
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");

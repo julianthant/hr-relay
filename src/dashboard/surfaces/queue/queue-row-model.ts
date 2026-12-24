@@ -129,17 +129,24 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
   if (isNeedsDuo(surface)) return [{ card: DUO_TEXT, full: NEEDS_DUO_MEANING }];
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
   if (need !== undefined) return needLine(surface, status, need, outcome);
-  if (status === "verifiedDone" || status === "doneWarnings") return [...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
-  if (status === "running" || status === "queued" || status === "cancelling") return workingLine(status, message);
-  const { cancelledBy = "operator", cardLine } = surface;
-  const card = status === "cancelled" && cancelledBy !== "operator" ? CANCELLED_TEXT[cancelledBy]
-    : status === "cancelled" || status === "interrupted" ? STATE_TEXT[status] : cardLine;
+  if (status === "verifiedDone" || status === "doneWarnings") {
+    return [...stated(surface.cardLine ?? outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
+  }
+  return plainLine(surface, status, message);
+}
+
+const WORKING: ReadonlySet<ProposedStatus> = new Set(["queued", "running", "cancelling"]);
+
+function plainLine(surface: QueueSurfaceWire, status: ProposedStatus, message: string | undefined): readonly CardText[] {
+  const word = stateText(surface, status);
+  if (surface.cardLine === undefined && message !== undefined && WORKING.has(status)) return [said(message, word ?? "")];
+  const card = surface.cardLine ?? word;
   return card === undefined ? [] : [{ card, full: message ?? card }];
 }
 
-function workingLine(status: "running" | "queued" | "cancelling", message: string | undefined): readonly CardText[] {
-  const word = status === "cancelling" ? STATE_TEXT.cancelling : undefined;
-  return message === undefined ? stated(word) : [said(message, word ?? "")];
+function stateText({ cancelledBy = "operator" }: QueueSurfaceWire, status: ProposedStatus): string | undefined {
+  if (status === "cancelled" && cancelledBy !== "operator") return CANCELLED_TEXT[cancelledBy];
+  return status === "cancelled" || status === "interrupted" || status === "cancelling" ? STATE_TEXT[status] : undefined;
 }
 
 function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly CardText[] {

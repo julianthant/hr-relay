@@ -4,6 +4,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
+import { parseRoute } from "../../../src/dashboard/app/navigation/url-state.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
@@ -52,10 +53,7 @@ async function openQueue(queueGroup: string, day: DashboardDayWire = FIXTURE_DAY
   await vi.waitFor(() => assert(headings().length > 0));
 }
 
-const storedGrouping = () => {
-  const view: unknown = JSON.parse(new URLSearchParams(window.location.search).get("view") ?? "{}");
-  return Reflect.get(Object(view), "queueGroup");
-};
+const storedGrouping = () => parseRoute(window.location.search).view?.queueGroup;
 
 it("opens the Queue with the grouping remembered in the address", async () => {
   await openQueue("started-by");

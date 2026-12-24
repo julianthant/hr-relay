@@ -145,6 +145,12 @@ it.each([
   assert.equal(rowPresentation(surfaceWith({ status, liveMessage: live })).line, '');
 });
 
+it('says what the server says for a cancelled run too, and keeps it under Cancelled', () => {
+  const view = rowPresentation(surfaceWith({ status: 'cancelled', cancelledBy: 'operator', cardLine: 'Save unclear', liveMessage: absent }));
+  assert.equal(view.line, 'Save unclear');
+  assert.equal(bandOf(view.badge.status), 'cancelled');
+});
+
 it('always has a second line on a running card, and none on a queued or finished card without anything to say', () => {
   const drawnLine = (overrides: Record<string, unknown>) => draw(surfaceWith({ liveMessage: absent, ...overrides })).querySelector('[data-queue-line]')?.textContent;
   const step = (state: string) => ({ id: 'search', label: 'Search', state });
