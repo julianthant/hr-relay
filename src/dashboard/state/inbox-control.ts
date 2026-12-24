@@ -1,9 +1,8 @@
 import type { NotificationTarget } from "../../models/notifications/notification-target.js";
-import type { NotificationCollectionTarget } from "../../models/notifications/notifications.js";
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
-import { executeNotification, heldAttempt, notificationCommand, ownsInbox, publishRead, usableInbox, type InboxSession } from "./inbox-commands.js";
+import { durableRows, executeNotification, heldAttempt, listedCommand, notificationCommand, ownsInbox, publishRead, usableInbox, type InboxSession } from "./inbox-commands.js";
 import { foldRows, inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows, type ListedRow } from "./inbox-rows.js";
 
 type RowRevision = Readonly<{ notificationId: string; revision: number }>;
@@ -66,24 +65,19 @@ async function readNotice(session: InboxSession, id: string): Promise<void> {
 }
 
 export async function readAllNotices(session: InboxSession): Promise<void> {
-  const { request: { client, scope }, live } = session;
-  if (!usableInbox(session) || scope.readOnlyReason !== undefined || client.notificationCollection === undefined) return;
-  const owner = live.current.binding;
+  if (!usableInbox(session) || session.request.scope.readOnlyReason !== undefined) return;
+  const owner = session.live.current.binding;
   if (heldAttempt(session) !== undefined) {
     session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
     return;
   }
-  let target: NotificationCollectionTarget;
-  try {
-    target = await client.notificationCollection("read");
-  } catch {
-    if (ownsInbox(session)) session.notify(inboxMessage("NOTIFICATION_SOURCE_UNAVAILABLE"));
-    return;
-  }
-  if (!usableInbox(session) || heldAttempt(session) !== undefined || target.actorId !== scope.actorId) return;
-  const command = notificationCommand(session, owner, "notification-read-all", target);
+  const entries = session.groups.flat().filter(row => row.readState !== "read" && row.readOnlyHistory !== true).flatMap(durableRows);
+  if (entries.length === 0) return;
   session.notify(inboxMessage("NOTIFICATION_COMMAND_PENDING"));
-  await executeNotification(session, owner, command, outcome => publishRead(session, owner, outcome));
+  await executeNotification(session, owner, listedCommand(session, owner, "notification-read-listed", entries), outcome => {
+    publishRead(session, owner, outcome);
+    if (outcome.kind === "conflict") session.refresh();
+  });
 }
 
 export interface NoticeNavigation {

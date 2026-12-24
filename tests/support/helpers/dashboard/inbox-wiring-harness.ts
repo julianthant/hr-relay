@@ -117,6 +117,21 @@ function readRow(item: ListedNotification): NotificationWire {
   return NotificationWireSchema.parse({ ...item, revision: item.revision + 1, readState: "read", state: "read", ...(item.kind === "command" ? { priority: false } : {}) });
 }
 
+function readListedReply(server: FixtureServer, command: NotificationCommand, target: MembersTarget): Response {
+  const expected = new Map(target.members.map(member => [String(member.notificationId), Number(member.expectedVersion)]));
+  const affected = server.rows.flatMap(item => item.kind !== "backfill-gap" && expected.get(item.notificationId) === Number(item.revision) ? [item] : []);
+  if (affected.length !== expected.size) {
+    return Response.json({ state: "rejected", commandId: command.commandId, code: "invalid-state", message: "This notice changed." });
+  }
+  server.rows = server.rows.map(item => item.kind !== "backfill-gap" && affected.includes(item) ? readRow(item) : item);
+  if (server.lose) {
+    server.lose = false;
+    throw new Error("response lost after commit");
+  }
+  return Response.json({ state: "applied", commandId: command.commandId, affectedTargets: affected.map(item => ({ family: "notification", notificationId: item.notificationId })),
+    notificationReceipt: { actorId: target.actorId, changes: affected.map(item => ({ notificationId: item.notificationId, revision: item.revision + 1 })) } });
+}
+
 function readReply(server: FixtureServer, command: NotificationCommand): Response {
   assert(command.type === "notification-read" || command.type === "notification-read-all", command.type);
   const target = command.target;
@@ -136,6 +151,7 @@ async function commandReply(server: FixtureServer, init: RequestInit | undefined
   await server.postWait;
   const target = command.target;
   if (command.type === "notification-clear" && "members" in target) return clearReply(server, command, target);
+  if (command.type === "notification-read-listed" && "members" in target) return readListedReply(server, command, target);
   return readReply(server, command);
 }
 

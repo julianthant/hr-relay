@@ -227,7 +227,7 @@ it("keeps mock mode disconnected from inbox reads, writes and publications", asy
   assert.equal(h.requests.length, 0);
 });
 
-it("read-all binds the complete inbox in one command without counting a stream replay gap as unread", async () => {
+it("read-all names every listed unread notice in one command without counting a stream replay gap as unread", async () => {
   const h = await harness();
   const second = "00000000-0000-4000-8000-000000000112";
   const extra = Array.from({ length: 23 }, (_, index) => row("storage-degraded", { notificationId: `00000000-0000-4000-8000-${String(200 + index).padStart(12, "0")}` }));
@@ -237,8 +237,8 @@ it("read-all binds the complete inbox in one command without counting a stream r
   assert.equal(h.commands.length, 1);
   const command = h.commands[0]; assert.equal(command.family, "notification");
   if (command.family !== "notification" || !("members" in command.target)) throw new Error("collection command required");
-  assert.equal(command.type, "notification-read-all"); assert.equal(command.target.matchingCount, 25);
-  assert.deepEqual(command.target.members.map(row => [row.notificationId, row.expectedVersion]), [[id, 1], [second, 1], ["00000000-0000-4000-8000-000000000113", 1], ...extra.map(row => [row.notificationId, 1])]);
+  assert.equal(command.type, "notification-read-listed"); assert.equal(command.target.matchingCount, 25);
+  assert.deepEqual(command.target.members.map(row => [row.notificationId, row.expectedVersion]), [[id, 1], [second, 1], ...extra.map(row => [row.notificationId, 1])]);
   assert.equal(h.value.state.state, "ready"); if (h.value.state.state === "ready") assert(h.value.state.items.every(item => item.read));
   assert.equal(h.value.notice, "");
 });

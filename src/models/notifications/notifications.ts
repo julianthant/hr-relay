@@ -143,8 +143,8 @@ export const NotificationCollectionTargetSchema = z.strictObject({
   }
 });
 export type NotificationCollectionTarget = z.infer<typeof NotificationCollectionTargetSchema>;
-export const NotificationClearTargetSchema = NotificationCollectionTargetSchema.refine(
-  target => target.members.length > 0 && target.matchingCount === target.members.length, "notification-clear-members-invalid");
+export const NotificationListedTargetSchema = NotificationCollectionTargetSchema.refine(
+  target => target.members.length > 0 && target.matchingCount === target.members.length, "notification-listed-members-invalid");
 
 export type NotificationPark = Readonly<{ trigger: "gate-waiting" | "write-parked"; id: string }>;
 export type NotificationStandingSources = Readonly<{

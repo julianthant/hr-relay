@@ -116,11 +116,15 @@ export function publishRead(session: InboxSession, owner: DashboardCommandBindin
   owner.feedback(outcome);
 }
 
+export function listedCommand(session: InboxSession, owner: DashboardCommandBinding, type: "notification-clear" | "notification-read-listed", entries: readonly ClearEntry[]) {
+  const members = [...new Map(entries)].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([notificationId, expectedVersion]) => ({ notificationId, expectedVersion }));
+  return notificationCommand(session, owner, type, { actorId: session.request.scope.actorId, members, matchingCount: members.length });
+}
+
 async function sendClear(session: InboxSession, entries: readonly ClearEntry[]): Promise<boolean> {
   const owner = session.live.current.binding;
   hide(session, entries);
-  const members = [...new Map(entries)].sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0).map(([notificationId, expectedVersion]) => ({ notificationId, expectedVersion }));
-  const command = notificationCommand(session, owner, "notification-clear", { actorId: session.request.scope.actorId, members, matchingCount: members.length });
+  const command = listedCommand(session, owner, "notification-clear", entries);
   const outcome = await executeNotification(session, owner, command, outcome => {
     if (outcome.kind === "confirmed") {
       hide(session, NotificationCommandReceiptSchema.parse(outcome.readback).changes.map(change => [change.notificationId, change.revision]));
@@ -134,7 +138,7 @@ async function sendClear(session: InboxSession, entries: readonly ClearEntry[]):
   return false;
 }
 
-const durableRows = (row: ListedRow): readonly ClearEntry[] => row.kind === "notification" && row.group !== undefined
+export const durableRows = (row: ListedRow): readonly ClearEntry[] => row.kind === "notification" && row.group !== undefined
   ? row.group.members.map(member => [member.notificationId, member.revision] as const) : [[row.notificationId, row.revision] as const];
 const clearable = (row: ListedRow) => row.readOnlyHistory !== true && !(row.kind === "command" && row.standing === true);
 const sweepable = (row: ListedRow) => clearable(row) && row.standing !== true;

@@ -4,7 +4,7 @@ import { act } from "react";
 import { afterEach, it } from "vitest";
 import { CommandResultSchema, NotificationCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { CommandIdSchema } from "../../../src/rules/identity/ids.js";
-import { commandId, commandRow, firstItem, harness, id, now, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
+import { commandId, commandRow, firstItem, harness, id, now, row, tick, unmountInboxHarness } from "../../support/helpers/dashboard/inbox-wiring-harness.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(unmountInboxHarness);
@@ -33,4 +33,15 @@ it("marks a served command notice read once its result has opened", async () => 
   assert.deepEqual(steps, ["command-result", "opened"]);
   assert.deepEqual(h.commands.map(command => command.type), ["notification-read"]);
   assert.equal(firstItem(h.value).read, true);
+});
+
+it("leaves a notice that arrived after the list was drawn unread when Mark all read is pressed", async () => {
+  const h = await harness();
+  const shown = h.value, late = "00000000-0000-4000-8000-000000000119";
+  h.setRows([row(), row("verified-done", { notificationId: late })]);
+  await act(async () => shown.readAll());
+  assert.deepEqual(h.commands.map(command => "members" in command.target ? command.target.members : []), [[{ notificationId: id, expectedVersion: 1 }]]);
+  await h.render();
+  assert(h.value.state.state === "ready");
+  assert.deepEqual(new Map(h.value.state.items.map(item => [item.id, item.read])), new Map([[id, true], [late, false]]));
 });
