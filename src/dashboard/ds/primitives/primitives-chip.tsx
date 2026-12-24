@@ -74,7 +74,7 @@ export function Chip({
           dsFocus,
           dsMotion.fast,
           "hover:bg-[var(--ds-surface-3)]",
-          "active:bg-[color-mix(in_srgb,var(--ds-fg)_14%,transparent)]",
+          "active:bg-[var(--ds-press)]",
         )}
       >
         {body}

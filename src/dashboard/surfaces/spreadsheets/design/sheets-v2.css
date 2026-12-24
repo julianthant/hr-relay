@@ -18,7 +18,7 @@
 .sv2-grid :is(th, td) + :is(th, td) { border-left: 1px solid var(--ui-stroke); }
 .sv2-grid thead th { box-shadow: inset 0 -1px 0 var(--ui-stroke); }
 .sv2-grid tbody tr:first-child, .sv2-grid tbody tr:first-child > td { border-top-color: transparent; }
-.sv2-grid thead th[data-marked] { box-shadow: inset 0 2px 0 var(--ds-accent), inset 0 -1px 0 var(--ui-stroke); color: var(--ui-primary); background: color-mix(in srgb, var(--ds-accent) 12%, var(--ui-panel)); }
+.sv2-grid thead th[data-marked] { box-shadow: inset 0 2px 0 var(--ds-accent), inset 0 -1px 0 var(--ui-stroke); color: var(--ui-primary); background: var(--ui-tint-info); }
 .sv2-grid tbody td[data-marked] { background: var(--ds-accent-quiet); }
 .sv2-grid tbody tr:hover > td { background: var(--ui-fill); }
 .sv2-grid tbody tr > td[data-selected] { background: var(--ui-selected); }
