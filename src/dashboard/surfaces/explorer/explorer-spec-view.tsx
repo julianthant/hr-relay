@@ -63,7 +63,7 @@ function Pick({ pick }: { pick: Extract<SpecBlock, { kind: "pick" }> }) {
   const [chosen, setChosen] = useState<string>();
   const [typed, setTyped] = useState("");
   return <QuestionCard title={pick.title}><PickTableView title={pick.title} columns={pick.columns.map((label, index) => ({ id: `column-${index}`, label }))}
-    rows={pick.rows.map((row, index) => ({ id: `row-${index}`, label: row.cells[0], cells: row.cells.map((value, cell) => ({ value, attention: row.warning === true && cell > 0 })) }))}
+    rows={pick.rows.map((row, index) => ({ id: `row-${index}`, label: row.cells[0], cells: row.cells.map((value, cell) => ({ value, attention: cell === row.warningCell })) }))}
     typed={pick.other === undefined ? undefined : { id: "typed", label: pick.other.label, placeholder: pick.other.placeholder, value: typed }}
     chosen={chosen} onChoose={setChosen} onText={value => { setTyped(value); setChosen("typed"); }} /></QuestionCard>;
 }

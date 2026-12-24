@@ -15,6 +15,7 @@ import { settingsSearchIndex } from "./navigation/settings-search-model.js";
 import { SettingsSearchTargetContext } from "./navigation/settings-search-target-model.js";
 import { useExitGuard, useSectionArrival, useAccessNoticeId } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
+import type { AccountDeletionControl } from "./general/delete-account-model.js";
 import { SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
 import { type StorageHealthSummary } from "./storage/storage-settings-model.js";
@@ -35,7 +36,7 @@ type SettingsProfile = Readonly<{
   profileName: string;
   descriptorFingerprint: string;
   accountPage?: AccountPage;
-  deleteAccount?: ReactNode;
+  deleteAccount?: AccountDeletionControl | undefined;
 }>;
 
 type SettingsSaveControls = Readonly<{

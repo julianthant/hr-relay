@@ -13,6 +13,9 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-facts dt{color:var(--ui-secondary)}
 #hub-panel-assistant :is(.reply-facts,.ds-table td) :is(strong,.reply-value,.reply-link){font-weight:400}
 .reply-heading{font-weight:500}
+.reply-table{position:relative;timeline-scope:--ds-table-scroll}
+#hub-panel-assistant .reply-table::after{content:"";position:absolute;inset:0 -8px 0 auto;z-index:2;width:32px;background:linear-gradient(to left,var(--ui-panel),transparent);pointer-events:none;opacity:0;animation:reply-table-more linear both!important;animation-timeline:--ds-table-scroll!important}
+@keyframes reply-table-more{0%,90%{opacity:1}100%{opacity:0}}
 .reply-list .ds-table-scroll:focus-visible{border-radius:6px}
 .reply-list .ds-table{width:max-content;min-width:100%}
 .reply-list .ds-table-cell{max-width:240px}
