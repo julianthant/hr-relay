@@ -11,8 +11,8 @@ const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object
 
 export const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch.js").then(module => module.RunLaunchHost));
 export const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
-export const signInPage = preloadable(() => import("../surfaces/shell/onboarding.js").then(module => module.Onboarding));
-export const duoSetupPage = preloadable(() => import("../surfaces/shell/onboarding-setup.js").then(module => module.OnboardingSetup));
+export const signInPage = preloadable(() => import("../surfaces/shell/setup-screens.js").then(module => module.Onboarding));
+export const duoSetupPage = preloadable(() => import("../surfaces/shell/setup-screens.js").then(module => module.OnboardingSetup));
 
 export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflowLabel: string | undefined): string {
   if (takeover === "settings") {
