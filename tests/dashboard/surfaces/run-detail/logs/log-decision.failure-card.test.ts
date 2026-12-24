@@ -59,7 +59,7 @@ it("offers no Retry step, no disabled Confirm, no Note box and no Add note when 
 });
 
 it("shows the earlier save, links its run and offers no Retry step when none is served", async () => {
-  const context = "An earlier run may already have saved this record. Check and finish it in UCPath.";
+  const context = "An earlier run may already have saved this record. Check and finish it in UCPath. Relay cannot save this record again.";
   const served = RunDecisionWireSchema.parse({ ...noRetry, context, earlierRun: { runId: "00000000-0000-4000-8000-000000000001", day: "2026-11-07" } });
   const { host, done } = await mount({ ...base, message: context, served });
   try {
