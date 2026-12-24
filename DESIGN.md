@@ -319,8 +319,8 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - It sits below its control, above when there is no room. The sidebar and rows in a list to pick from use `side="right"`,
   so the label does not cover the next row.
 - Three things get a label: an icon without words (`IconButton` does it from `label`), a text that is cut off (`whenCut`, only
-  while it is), and a reason that shows nowhere else (`variant="wrap"`). Close, Dismiss, Clear search and previous and next
-  arrows get none: pass `title=""`; the accessible name stays.
+  while it is), and a reason that shows nowhere else (`variant="wrap"`). Dismiss, Clear search, previous and next
+  arrows and Close get none: pass `title=""`; the accessible name stays. Close in the Assistant header does get a label.
 
 ### Dialogs
 

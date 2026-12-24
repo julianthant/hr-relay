@@ -13,15 +13,18 @@ function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number],
   return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
-export async function createChat(store: HistoryStore, changes?: AssistantChanges): Promise<string> {
+type ServedChanges = () => AssistantChanges | undefined;
+
+export async function createChat(store: HistoryStore, served?: ServedChanges): Promise<string> {
   const id = crypto.randomUUID();
   await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  const changes = served?.();
   await reload(store);
   store.fresh.set(id, { changes });
   return id;
 }
 
-export function historyChats(store: HistoryStore): HubChatsPort {
+export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
   const target = (id: string) => {
     const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
     return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
@@ -47,7 +50,7 @@ export function historyChats(store: HistoryStore): HubChatsPort {
       changed(store);
     },
     async create() {
-      const id = await createChat(store);
+      const id = await createChat(store, served);
       const created = store.view.chats.find(chat => chat.id === id);
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());

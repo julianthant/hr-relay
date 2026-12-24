@@ -29,7 +29,7 @@ export function useQueueEdit(chat: string, items: readonly Item[], { save, send 
     },
     change: (text: string) => {
       written.current = text;
-      if (open !== undefined && open.changed !== (text !== open.item.message)) setLast({ ...open, changed: !open.changed });
+      setLast(current => !current || current.changed === (text !== current.item.message) ? current : { ...current, changed: !current.changed });
     },
     submit: async ({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> => {
       if (edit === undefined) return false;

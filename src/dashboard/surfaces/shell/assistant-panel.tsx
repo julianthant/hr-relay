@@ -96,7 +96,7 @@ const returnToRun = (onReturn: (() => void) | undefined) => onReturn && <div cla
 </div>;
 
 const headerAction = (label: string, glyph: ReactNode, onClick: (() => void) | undefined, disabled = !onClick) =>
-  <button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button>;
+  <Tooltip content={label}><button type="button" className="hub-icon" aria-label={label} onClick={onClick} disabled={disabled}>{glyph}</button></Tooltip>;
 
 type AssistantPanelHistory = { loading?: boolean; notice?: string; onRetry?: () => void; modelPreference?: AssistantModelPreferenceView['preference'] };
 type AssistantPanelControls = {
@@ -172,7 +172,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     <div className="hub-panel-content">
       <div className="hub-thread-wrap"><div className="hub-transcript" ref={transcript} role="log" aria-label="Assistant conversation" onScroll={model.onScroll}>
         {loading ? <TranscriptSkeleton /> : thread()}
-      </div>{model.showLatest ? <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button> : null}</div>
+      </div>{model.showLatest && <Tooltip content="Scroll to latest message">
+        <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button></Tooltip>}</div>
       {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}
       {notice && <ChatNotice notice={notice} />}

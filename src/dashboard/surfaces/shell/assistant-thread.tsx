@@ -28,6 +28,9 @@ type FileTileProps = {
   disabled?: boolean | undefined; onRetry?: (() => void) | undefined; onRemove?: () => void;
 };
 
+const stop = (event: React.SyntheticEvent) => event.stopPropagation();
+const OWN_LABEL = { onPointerMove: stop, onFocus: stop };
+
 export function FileTile({ name, preview, reading = false, problem, note, disabled, onRetry, onRemove }: FileTileProps) {
   const picture = isPicture(name) && problem === undefined && (reading || preview?.thumbnail !== undefined);
   const [start, end] = nameParts(name);
@@ -38,8 +41,9 @@ export function FileTile({ name, preview, reading = false, problem, note, disabl
       <TileNote problem={problem} reading={reading} detail={preview?.detail} />
       {note && <span className="sr-only">{note}</span>}
     </span>
-    {onRetry && <Tooltip content="Retry"><button className="hub-icon" type="button" aria-label={`Retry ${name}`} onClick={onRetry}><RotateCw aria-hidden /></button></Tooltip>}
-    {onRemove && <button className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button>}
+    {onRetry && <Tooltip content="Retry"><button {...OWN_LABEL} className="hub-icon" type="button" aria-label={`Retry ${name}`} onClick={onRetry}><RotateCw aria-hidden /></button></Tooltip>}
+    {onRemove && <Tooltip content="Remove">
+      <button {...OWN_LABEL} className="hub-file-remove" type="button" aria-label={`Remove attachment ${name}`} disabled={disabled} onClick={onRemove}><X aria-hidden /></button></Tooltip>}
   </li></Tooltip>;
 }
 

@@ -13,7 +13,7 @@ const OLD_KEY = 'relay-assistant-history:';
 
 type OldStorage = Pick<Storage, 'getItem' | 'removeItem'>;
 
-async function openHistory(store: HistoryStore, storage: OldStorage, changes?: AssistantChanges) {
+async function openHistory(store: HistoryStore, storage: OldStorage, served?: () => AssistantChanges | undefined) {
   const { profileId, signal } = store, key = OLD_KEY + z.uuid().parse(profileId);
   const raw = storage.getItem(key);
   if (raw !== null) await convertOldHistory(store, raw, () => {
@@ -21,13 +21,14 @@ async function openHistory(store: HistoryStore, storage: OldStorage, changes?: A
     storage.removeItem(key);
   });
   if (!store.blocked) {
+    const changes = served?.();
     await reload(store);
     const open = store.view.selectedId ?? store.view.chats[0]?.id;
-    if (open === undefined) await createChat(store, changes);
+    if (open === undefined) await createChat(store, served);
     else store.fresh.set(open, { changes });
     store.fresh.set(LIST_READ, { changes });
   }
-  return { ...historyApi(store), chats: historyChats(store) };
+  return { ...historyApi(store), chats: historyChats(store, served) };
 }
 export const createAssistantHistory = (client: HistoryClient, storage: OldStorage, profileId: string, signal: AbortSignal) =>
   openHistory(createHistoryStore(client, profileId, signal), storage);
@@ -39,7 +40,7 @@ type HistoryResource =
 const noSubscribe = () => () => {};
 const noNotice = () => '';
 
-type LoadContext = Readonly<{ reason: string | undefined; changes: AssistantChanges | undefined }>;
+type LoadContext = Readonly<{ reason: string | undefined; changes: () => AssistantChanges | undefined }>;
 
 async function loadHistory(client: AssistantQueries, signal: AbortSignal, { reason, changes }: LoadContext) {
   if (client.assistantModelPreference === undefined || client.assistantHistory === undefined || client.assistantConversation === undefined || client.assistantHistoryWrite === undefined) throw Error('ASSISTANT_HISTORY_UNAVAILABLE');
@@ -71,7 +72,7 @@ function useHistoryResource(client: AssistantQueries, enabled: boolean, authorit
   useLayoutEffect(() => {
     if (!scope.enabled) return;
     const abort = new AbortController();
-    loadHistory(scope.client, abort.signal, { reason: scope.readOnlyReason, changes: served.current?.assistantChanges() }).then(
+    loadHistory(scope.client, abort.signal, { reason: scope.readOnlyReason, changes: () => served.current?.assistantChanges() }).then(
       ({ store, preference }) => { if (!abort.signal.aborted) setResource({ scope, state: 'ready', attempt, store, preference }); },
       () => { if (!abort.signal.aborted) setResource({ scope, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
     return () => abort.abort();

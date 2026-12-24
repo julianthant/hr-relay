@@ -10,6 +10,7 @@ import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { assistantOpen } from "../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../src/dashboard/surfaces/shell/hub-shell.js";
+import { AssistantHistoryOperationSchema } from "../../../../src/models/dashboard/assistant.js";
 import { assistantHistoryServer } from "../../../support/helpers/dashboard/assistant-history-server.js";
 import { createFixtureBff } from "../../../support/helpers/dashboard/fixture-bff.js";
 import { commandBindingFixture } from "../../../support/helpers/dashboard/run-wiring-logs-harness.js";
@@ -45,6 +46,9 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
   if (!openAtOnce) opened.resolve();
   const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => {
     const path = new URL(String(url)).pathname.replace("/api/v1/assistant/", "");
+    if (path === "history" && init?.method === "POST") {
+      return Response.json(await server.client.assistantHistoryWrite(AssistantHistoryOperationSchema.parse(JSON.parse(String(init.body)))));
+    }
     if ((init?.method ?? "GET") !== "GET" || path.startsWith("/")) return app.request(url, init);
     paths.push(path);
     await opened.promise;
@@ -65,18 +69,16 @@ async function shell(openAtOnce: boolean, commands?: DashboardCommandBinding) {
     paths = [];
     return read;
   };
-  return { reads, all: () => [...paths], settle, close: async () => {
+  const created = () => server.repository.list(server.now()).selectedId ?? assert.fail();
+  return { reads, created, all: () => [...paths], settle, close: async () => {
     await act(async () => root.unmount());
     host.remove();
     server.close();
   } };
 }
 
-it.each([
-  ["without a change feed", undefined],
-  ["with a change feed that is already served", servedRows],
-])("reads the chat list and the open chat once while the panel is closed, and once more on opening, %s", async (_, commands) => {
-  const view = await shell(false, commands?.());
+async function readsClosedThenOpened(commands?: DashboardCommandBinding) {
+  const view = await shell(false, commands);
   try {
     expect(view.all()).not.toContain("models");
     expect(view.all()).not.toContain("activity");
@@ -84,6 +86,23 @@ it.each([
     await act(async () => assistantOpen.set(true));
     await view.settle();
     expect(view.reads()).toEqual([`conversations/${CHAT}`, "history"]);
+  } finally { await view.close(); }
+}
+
+it("reads the chat list and the open chat once while the panel is closed, and once more on opening, with a change feed that is already served", () =>
+  readsClosedThenOpened(servedRows()));
+
+it("reads the chat list and the open chat once while the panel is closed, and once more on opening, without a change feed", () =>
+  readsClosedThenOpened());
+
+it("reads a new chat once when the change feed is already served", async () => {
+  const view = await shell(true, servedRows());
+  try {
+    view.reads();
+    await act(async () => document.querySelector<HTMLButtonElement>('#hub-panel-assistant [aria-label="New chat"]')?.click());
+    await view.settle();
+    const created = view.created();
+    expect(view.reads()).toEqual([`conversations/${created}`, "history"]);
   } finally { await view.close(); }
 });
 

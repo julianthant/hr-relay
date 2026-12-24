@@ -1,9 +1,18 @@
-import { useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 
 export function useTranscript() {
   const transcript = useRef<HTMLDivElement>(null);
   const atLatest = useRef(true);
   const [showLatest, setShowLatest] = useState(false);
+  useLayoutEffect(() => {
+    const element = transcript.current;
+    if (!element) return;
+    const observer = new ResizeObserver(() => {
+      if (atLatest.current) element.scrollTop = element.scrollHeight;
+    });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   function latest() {
     atLatest.current = true;
     const element = transcript.current;
