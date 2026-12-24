@@ -31,6 +31,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   assert.match(text, /UCPath search failed\. No changes were made\./u);
   assert.doesNotMatch(text, /While trying to|Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);
+  assert.ok(buttonsIn(document.querySelector('[aria-label="Selected run logs"] header') ?? document).every(button => button.textContent !== "Retry step"), "the card owns the answer, not the header");
   assert.ok(card.querySelector("a") === null, "no link to an earlier run");
   assert.equal(relay.stored.writeIntents(), 0);
 
