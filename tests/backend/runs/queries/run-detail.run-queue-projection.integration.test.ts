@@ -117,14 +117,14 @@ describe("THE run/queue projection", () => {
       const rows = createRowStore();
       rows.open(runId);
       rows.apply([StreamRowSchema.parse({ model: "run-panel", key: runId, value: { state: "available", detail,
-        logsPosition: 8, sections: [], logs: { runId, rows: [], notes: [], nextCursor: { state: "absent", reason: "end-of-page" } },
+        logsPosition: 8, sections: [], logs: { runId, rows: [], nextCursor: { state: "absent", reason: "end-of-page" } },
       } })]);
       const update = DashboardStreamEnvelopeSchema.parse({ type: "run-notes", runId, projectionGeneration: 7, notes });
       assert.equal(update.type, "run-notes");
       rows.applyRunNotes(update);
       const panel = rows.runPanel(runId);
       assert.ok(panel?.state === "available");
-      assert.deepEqual(panel.logs.notes.map(entry => entry.native?.nodeId), owner === undefined ? [] : [source, comparison, gate]);
+      assert.deepEqual(panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note.native?.nodeId] : []), owner === undefined ? [] : [source, comparison, gate]);
 
       const [event] = detail.timeline.events;
       assert.ok(event?.native);

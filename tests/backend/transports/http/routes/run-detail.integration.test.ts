@@ -203,7 +203,12 @@ it("serves run routes and the stream panel through the composed read model and n
       const body = await latest.text();
       const panels = RunPanelBatchSchema.parse(JSON.parse(body));
       assert.deepEqual(panels.map(panel => panel.detail.runId), [canary.envelope.runId, runId]);
-      assert.deepEqual(panels[0]?.logs.notes, canaryLogs.payload.notes);
+      const [panel] = panels;
+      assert.deepEqual(panel.logs.rows, canaryLogs.payload.rows);
+      assert.deepEqual(panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note] : []), canaryLogs.payload.notes);
+      assert.equal(body.split(authored).length - 1, 1);
+      assert.equal(Object.hasOwn(panel.logs, "notes"), false);
+      assert.equal(RunPanelBatchSchema.safeParse([{ ...panel, logs: canaryLogs.payload }]).success, false);
       assert.doesNotMatch(body, /saffrin/iu);
       const superseded = await first;
       assert.equal(superseded.status, 409);
