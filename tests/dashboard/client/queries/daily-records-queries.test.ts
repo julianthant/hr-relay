@@ -38,7 +38,7 @@ describe("daily records client", () => {
     const [url, options] = fetchImpl.mock.calls[0] ?? [];
     expect(url).toBe("http://fixture.test/api/v1/records/daily/search");
     expect(options?.method).toBe("POST");
-    expect(options?.body).toBe(JSON.stringify({ ...query, search: "synthetic" }));
+    expect(await new Response(options?.body).json()).toEqual({ ...query, search: "synthetic" });
   });
 
   it.each(["scope", "digest", "offset", "month", "rows", "totals", "people", "extra"] as const)("rejects a mismatched %s response", async kind => {
