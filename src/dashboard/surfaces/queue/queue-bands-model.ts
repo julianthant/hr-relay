@@ -1,10 +1,8 @@
-import { formatDay, formatDayTime, formatTime } from "../../lib/date-format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { QueueSurfaceWire } from "./queue-model.js";
 
 export type QueueSortKey = "attention" | "newest" | "oldest" | "longest";
 export type QueueOrder = Exclude<QueueSortKey, "attention">;
-export type QueueGrouping = "status" | "time";
 export type QueueBandKey = "attention" | "active" | "queued" | "failed" | "finished" | "cancelled";
 export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt"> & Partial<Pick<QueueSurfaceWire, "pauseControl">>
   & Readonly<{ band?: QueueBandKey }>;
@@ -67,7 +65,7 @@ export function sortQueueBand<Row extends QueueSortRow>(
   });
 }
 
-export type QueueHeadingKey = QueueBandKey | `hour:${number}` | null;
+export type QueueHeadingKey = QueueBandKey | `value:${string}` | "mixed" | "absent" | null;
 type DisplayGroup<Row> = { key: QueueHeadingKey; label: string; rows: readonly Row[] };
 
 export function queueDisplayGroups<Row extends QueueSortRow>(
@@ -81,16 +79,4 @@ export function placedGroups<Row extends QueueSortRow>(
   rows: readonly Row[], order: QueueOrder, nowIso: string, placeOf: (row: Row) => QueueBandKey,
 ): readonly DisplayGroup<Row>[] {
   return BAND_ORDER.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => placeOf(row) === key), order, nowIso) }));
-}
-
-export function hourGroups<Row extends QueueSortRow>(
-  rows: readonly Row[], order: QueueOrder, nowIso: string, needsYou: (row: Row) => boolean,
-): readonly DisplayGroup<Row>[] {
-  const hours = Map.groupBy(sortQueueBand(rows.filter(row => !needsYou(row)), order, nowIso), row => new Date(row.startedAt).setMinutes(0, 0, 0));
-  const now = new Date(nowIso);
-  const label = (hour: Date) => formatDay(hour) === formatDay(now) ? formatTime(hour) : formatDayTime(hour, undefined, now);
-  return [
-    { key: "attention", label: BAND_LABEL.attention, rows: sortQueueBand(rows.filter(needsYou), order, nowIso) },
-    ...[...hours].map(([hour, started]) => ({ key: `hour:${hour}` as const, label: label(new Date(hour)).replace(":00", ""), rows: started })),
-  ];
 }

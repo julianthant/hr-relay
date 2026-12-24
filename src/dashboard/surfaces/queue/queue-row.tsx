@@ -1,7 +1,7 @@
 import type { ComponentPropsWithoutRef } from "react";
 import { cn } from "../../lib/class-names.js";
 import type { BareButton } from "../../ds/ui.js";
-import { dsBorder, dsFocus, dsMotion, dsRadius, dsSurface } from "../../ds/theme/tokens.js";
+import { dsBorder, dsFocus, dsMotion, dsRadius } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -11,9 +11,8 @@ import {
 } from "./queue-members-model.js";
 import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import { CutTitleButton } from "./queue-focus.js";
-import { RowLinks, RowMembers, RowProgress } from "./queue-row-details.js";
-import { QueueRowFooter } from "./queue-row-footer.js";
-import { RowFacts, RowHeading } from "./queue-row-header.js";
+import { RowMembers, RowProgress, RowText } from "./queue-row-details.js";
+import { RowHeading } from "./queue-row-header.js";
 import { rollupLine, rowFacts, rowPresentation, type RowView } from "./queue-row-model.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
@@ -79,7 +78,7 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
-  const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.pauseControl?.state === "paused";
+  const keeps = view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
   return { line: keeps ? view.line : "", rollup: { done, rest: reasoned ? [...rest, view.line] : rest } };
@@ -93,7 +92,6 @@ function deriveRow(row: QueueRowProps): RowDerived {
   const workflowLabel = row.workflowLabelOf(surface.workflowId);
   const solo = batch === undefined && surface.surfaceKind === "operation" ? soloMember(surface, members, row.membersOf) : undefined;
   const view = rowPresentation(surface, {
-    actions,
     batch,
     facts: batch === undefined ? rowFacts(surface, solo?.kind === "run" ? solo.item.representative : undefined) : [],
     ...(row.outcome === undefined ? {} : { outcome: row.outcome }),
@@ -156,7 +154,6 @@ export function QueueRow(row: QueueRowProps) {
           "queue-row group relative flex min-w-0 cursor-pointer flex-col overflow-hidden border",
           dsRadius.lg,
           dsMotion.base,
-          dsSurface.card,
           selected ? dsBorder.loud : cn(dsBorder.base, "hover:border-[color:var(--ds-border-strong)]"),
           announcing && cn(dsMotion.move, "-translate-y-[var(--ds-travel-sm)]"),
         )}
@@ -169,16 +166,12 @@ export function QueueRow(row: QueueRowProps) {
             openRow(row, solo);
           }}
           className={cn("pointer-events-none absolute inset-0 rounded-[inherit] [--ds-focus-ring-offset:-2px]", dsFocus)} />}
-        <div data-queue-body className="flex min-w-0 flex-col gap-[var(--ds-space-base)] p-[var(--ds-space-cozy)]">
-          <div className="flex min-w-0 flex-col gap-[var(--ds-space-hair)]">
-            <RowHeading row={row} derived={derived} />
-            <RowFacts facts={derived.view.facts} />
-          </div>
-          <RowProgress row={row} derived={derived} />
-          <RowLinks row={row} derived={derived} />
+        <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
+          <RowHeading row={row} derived={derived} />
+          <RowText row={row} derived={derived} />
           <RowMembers row={row} derived={derived} />
         </div>
-        <QueueRowFooter row={row} derived={derived} />
+        <RowProgress steps={derived.group === undefined ? derived.view.steps : undefined} />
       </QueueRowGroup>
     </div>
   );

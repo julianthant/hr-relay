@@ -44,7 +44,7 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   }
   const host = document.createElement("div");
   const root = createRoot(host);
-  const footers = (): string => [...host.querySelectorAll("[data-queue-row-footer]")].map(footer => footer.textContent).join("\n");
+  const durations = (): string => [...host.querySelectorAll("[data-queue-time]")].map(time => time.getAttribute("data-hover-label")).join("\n");
   const gateNames = (): string => [...host.querySelectorAll("[data-queue-open]")].map(open => open.getAttribute("aria-label")).filter(name => name !== null && /\d+s/.test(name)).join("\n");
   try {
     await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Queue))));
@@ -53,11 +53,11 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
     assert.ok(drawn > 0);
     const named = [gateNames()];
     assert.notEqual(named[0], "", "the fixture day needs a row whose name carries a gate age");
-    const seen = [footers()];
+    const seen = [durations()];
     for (let tick = 0; tick < 10; tick += 1) {
       monotonic += 1000;
       await act(async () => { vi.advanceTimersByTime(1000); });
-      seen.push(footers()); named.push(gateNames());
+      seen.push(durations()); named.push(gateNames());
     }
     assert.equal(parentRenders - parentDrawn, 10);
     assert.equal(rowRenders, drawn, "a tick re-rendered a queue row whose data did not change");

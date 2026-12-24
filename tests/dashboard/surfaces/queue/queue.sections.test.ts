@@ -78,7 +78,7 @@ it("keeps the count of a one-person group beside why the person failed", async (
   const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
   assert.ok(parent && person);
   await render([parent, QueueSurfaceWireSchema.parse({ ...person, liveMessage: { state: "present", value: "The page did not load." } })]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · The page did not load.");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · The page did not load");
   await render(group(10, "Contact form", "running", [["Avery", "blocked"]]));
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 person to check · 0 of 1 done");
 });
@@ -188,20 +188,20 @@ it("shows the outcome handed to a run and opens its linked run without selecting
 });
 
 const shape = () => [...host.querySelectorAll("[data-queue-body]")].map(body => [...body.children].map(line => line.children.length > 0));
-const footers = () => host.querySelectorAll("[data-queue-row-footer]").length;
+const footers = () => host.querySelectorAll("[data-queue-text]").length;
 
 it.each([
-  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "Sample" }] } }, /EID: Sample/u],
+  ["its result", { facts: { state: "present", value: [{ label: "EID", value: "10234567" }] } }, /EID 10234567/u],
   ["who started it", { startedBy: { kind: "assistant", readOnly: true } }, /Started by the assistant/u],
   ["its parent run", { parent: parentRun(90, "August", "running", "Review") }, /Review · running/u],
-] as const)("puts %s on the line a run already has when it is selected", async (_name, extra, text) => {
+] as const)("shows %s on the card, and selecting the run changes no line of it", async (_name, extra, text) => {
   const surfaces = [run(1, "Ann", "queued", extra), run(2, "Ben", "running")];
   await render(surfaces);
-  const [before, lines] = [shape(), footers()];
-  assert.doesNotMatch(host.textContent ?? "", text);
+  const [before, lines, words] = [shape(), footers(), host.textContent];
+  assert.match(host.querySelector(`[data-demo-row-id="${uuid(1)}"]`)?.textContent ?? "", text);
   await render(surfaces, { selectedRunId: uuid(1) });
-  assert.match(host.querySelector("[data-selected] [data-queue-row-footer]")?.textContent ?? "", text);
-  assert.deepEqual([shape(), footers()], [before, lines]);
+  assert.ok(host.querySelector("[data-selected]"));
+  assert.deepEqual([shape(), footers(), host.textContent], [before, lines, words]);
 });
 
 const press = (selector: string) => act(async () => {
@@ -260,7 +260,7 @@ it("states a one-person group with a failed OnBase filing once and never as done
   await renderFiling(filingGroup("done", [{ title: "Avery", filing: "failed" }]));
   assert.deepEqual(sections(), ["# failed", "Avery"]);
   assert.equal(markOf(), "failed");
-  assert.equal(host.querySelector("[data-queue-row-footer]")?.firstElementChild?.textContent, "Failed");
+  assert.equal(host.querySelector("[data-queue-text]")?.firstElementChild?.textContent, "Failed");
   assert.doesNotMatch(host.textContent ?? "", /OnBase|Saved/u);
   assert.match(host.querySelector("[data-queue-open]")?.getAttribute("aria-label") ?? "", / — failed$/u);
   await act(async () => host.querySelector<HTMLButtonElement>("[data-queue-open]")?.click());
@@ -385,7 +385,7 @@ it("shows every person who waits for the operator, folded and open, behind any n
 it("keeps the reason and the warnings of a group beside its count", async () => {
   const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
   await render([QueueSurfaceWireSchema.parse({ ...failed, liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · The page did not load.");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · The page did not load");
   const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
   await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");

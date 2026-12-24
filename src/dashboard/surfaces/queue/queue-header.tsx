@@ -9,7 +9,8 @@ import {
   DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
-import { QUEUE_SORTS, type QueueGrouping, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import type { GroupChoice, QueueGrouping } from "./queue-grouping-model.js";
+import { QUEUE_SORTS, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { needsYouCount, statusCount, totalCount, type StatusBucket, type StatusCountWire } from "../shell/shell-model.js";
 import { nonDefaultOptionCount, QUEUE_STATUS_FILTER_GROUPS, queueStatusFilterLabel, shownStatuses, statusFilterValue, toggleQueueFilter } from "./queue-filter-model.js";
 import { formatMonthDay } from "../../lib/date-format.js";
@@ -46,14 +47,12 @@ function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; 
   </DropdownMenuSub>;
 }
 
-const GROUPINGS: Readonly<Record<QueueGrouping, string>> = { status: "Status", time: "Time" };
-
-function GroupMenu({ group, onGroup }: Readonly<{ group: QueueGrouping; onGroup: (next: QueueGrouping) => void }>) {
+function GroupMenu({ group, groups, onGroup }: Readonly<{ group: QueueGrouping; groups: readonly GroupChoice[]; onGroup: (next: QueueGrouping) => void }>) {
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><Rows3 aria-hidden />Group by<span className="queue-options-value">{GROUPINGS[group]}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubTrigger><Rows3 aria-hidden />Group by<span className="queue-options-value">{groups.find(entry => entry.key === group)?.label}</span></DropdownMenuSubTrigger>
     <DropdownMenuSubContent aria-label="Group by" className="queue-options-sub">
       <DropdownMenuRadioGroup value={group} onValueChange={value => onGroup(value as QueueGrouping)}>
-        {Object.entries(GROUPINGS).map(([key, label]) => <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>)}
+        {groups.map(({ key, label }) => <DropdownMenuRadioItem key={key} value={key}>{label}</DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
@@ -103,11 +102,11 @@ export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day
 
 export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
-  group: QueueGrouping; onGroup: (next: QueueGrouping) => void;
+  group: QueueGrouping; groups: readonly GroupChoice[]; onGroup: (next: QueueGrouping) => void;
   active: readonly StatusBucket[]; counts: readonly StatusCountWire[]; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: chosen, onSort, group, onGroup, active, counts, onFilter } }: Readonly<{
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: chosen, onSort, group, groups, onGroup, active, counts, onFilter } }: Readonly<{
   title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
@@ -128,7 +127,7 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">
           <DateMenu day={day} today={today} onDay={onDay} />
-          <GroupMenu group={group} onGroup={onGroup} />
+          <GroupMenu group={group} groups={groups} onGroup={onGroup} />
           <SortMenu sort={sort} order={order} onSort={onSort} />
           <StatusMenu active={active} counts={counts} onFilter={onFilter} />
           <DropdownMenuSeparator />

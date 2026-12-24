@@ -1,7 +1,8 @@
 import type { QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
-import { bandOf, type QueueGrouping, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import type { QueueGrouping } from "./queue-grouping-model.js";
+import { bandOf, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueBands } from "./queue-lines-model.js";
 import { memberLineStatus, queueMemberLines } from "./queue-members-model.js";

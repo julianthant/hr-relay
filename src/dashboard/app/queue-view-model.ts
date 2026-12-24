@@ -1,5 +1,6 @@
 import { useCallback, useMemo } from "react";
-import type { QueueGrouping, QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
+import type { QueueOrder, QueueSortKey } from "../surfaces/queue/queue-bands-model.js";
+import type { QueueGrouping } from "../surfaces/queue/queue-grouping-model.js";
 import type { StatusBucket } from "../surfaces/shell/shell-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
 import type { RouteSetter } from "./navigation/view-route-model.js";

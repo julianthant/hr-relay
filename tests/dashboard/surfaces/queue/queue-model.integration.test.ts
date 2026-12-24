@@ -278,15 +278,15 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent?.trim(), "3 of 3 done");
     assert_m1.equal(group.querySelectorAll('tr[data-demo-row-id]').length, 3);
     assert_m1.equal(group.querySelectorAll('[data-queue-member-word]').length, 2);
-    const footer = group.querySelector('[data-queue-row-footer]'); assert_m1.ok(footer);
-    for (const row of rows) assert_m1.ok(!footer.textContent?.includes(row.traceId));
-    assert_m1.equal(footer.querySelectorAll('button').length, 0);
+    const heading = group.querySelector('.queue-row-lines'); assert_m1.ok(heading);
+    for (const row of rows) assert_m1.ok(!group.textContent?.includes(row.traceId));
+    assert_m1.equal(heading.querySelectorAll('button:not([data-queue-chevron])').length, 0);
     for (const label of ["Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[0].runId}"] button`)?.getAttribute("aria-label") ?? "", /, active$/u);
     const failed = lookupRow(2, { status: "failed" });
     assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "failed"), [rows[0], failed, rows[2]]);
     await render([lookupRow(1, { status: "done" }), rows[1], rows[2]]);
-    assert_m1.match(document.querySelector('[data-queue-row-footer]')?.textContent ?? "", /duration unknown/u);
+    assert_m1.match(document.querySelector('[data-queue-time]')?.getAttribute('data-hover-label') ?? "", /duration unknown/u);
   });
 
   it_m1("selects actual member runs from the full line or name, keeps old attempts reachable, and preserves the group across refresh", async () => {
@@ -340,7 +340,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const sent: unknown[] = [], selected: string[] = [];
     const handlers: QueueHandlers_m1 = { onSelect: id => { selected.push(id); }, onAction: (action, target) => { sent.push([action, target]); } };
     await render(rows, handlers);
-    const identity = document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent;
+    const identity = document.querySelector('[data-queue-batch-id] [data-queue-text]')?.textContent;
     assert_m1.match(identity ?? "", /\d of \d done/u);
     for (const [index, row] of rows.entries()) {
       await render(rows, handlers, row.runId);
@@ -352,7 +352,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
       assert_m1.equal(button.getAttribute("aria-label"), actions[index]?.label);
       await act_m1(async () => button.click());
       assert_m1.deepEqual(sent.at(-1), [row.actions[0], { runId: row.runId, expectedVersion: row.rowRevision }]);
-      assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-row-footer]')?.textContent, identity);
+      assert_m1.equal(document.querySelector('[data-queue-batch-id] [data-queue-text]')?.textContent, identity);
     }
     assert_m1.equal(sent.length, 5);
     assert_m1.deepEqual(selected, []);

@@ -9,7 +9,7 @@ import { plural } from "../shared/status/format.js";
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
-import { allMembersKey, groupPhase, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, groupPhase, memberFactLabel, memberRun, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
   canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
@@ -42,7 +42,7 @@ function MemberLine({ line, run, factColumn, groupWaits, workflowLabel, selected
     onClick={onSelect === undefined ? undefined : event => { event.stopPropagation(); onSelect(); }}
     className={cn(dsText.meta, dsMotion.fast, "queue-member h-[var(--ds-h-member-line)] cursor-pointer hover:bg-[var(--ds-surface-3)]", selected && "bg-[var(--ds-surface-selected)]")}
   >
-    <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-[var(--ds-space-cozy)] pr-[var(--ds-space-tight)]">
+    <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-9 pr-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
         <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
@@ -95,13 +95,6 @@ type ItemLine = Exclude<QueueMemberLine, { kind: "record" }>;
 type RecordLine = Extract<QueueMemberLine, { kind: "record" }>;
 type RowsProps = Readonly<{ runs: ReadonlyMap<string, QueueSurfaceWire>; actionsOf: QueueActionsOf; factColumn: boolean; groupWaits: boolean; workflowLabel: string; state: QueueViewState; handlers: QueueHandlers }>;
 
-function memberRun(line: QueueMemberLine, runs: ReadonlyMap<string, QueueSurfaceWire>, selectedRunId?: string): QueueSurfaceWire | undefined {
-  if (line.kind === "run") return line.item.attempts.find(attempt => String(attempt.runId) === selectedRunId) ?? line.item.representative;
-  const { member } = line;
-  const owner = member.kind === "record" ? member.record.runId : member.ownerRunId;
-  return member.target.runId === owner ? undefined : runs.get(member.target.runId);
-}
-
 function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workflowLabel, state, handlers }: RowsProps & Readonly<{ line: RecordLine }>) {
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   return <MemberLine line={line} run={memberRun(line, runs)} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selected={selected} onSelectRun={handlers.onSelect}
@@ -117,7 +110,7 @@ function ItemMemberLine({ line, actionsOf, factColumn, groupWaits, workflowLabel
     <MemberLine line={line} run={visible} factColumn={factColumn} groupWaits={groupWaits} workflowLabel={workflowLabel} selectedRunId={state.selectedRunId} selected={selected}
       onSelect={() => handlers.onSelect(String(visible.runId))}
       onSelectRun={handlers.onSelect} actionsOf={actionsOf} onAction={handlers.onAction} />
-    {visible.linkedRuns.length > 0 && <tr><td colSpan={3}><div className="flex flex-wrap gap-x-3 gap-y-1 px-[var(--ds-space-cozy)] pb-[var(--ds-space-tight)]">
+    {visible.linkedRuns.length > 0 && <tr><td colSpan={3}><div className="flex flex-wrap gap-x-3 gap-y-1 pl-9 pr-[var(--ds-space-cozy)] pb-[var(--ds-space-tight)]">
       {visible.linkedRuns.map(link => <LinkedRunChip key={link.runId} view={linkedRunPresentation(link)} onOpen={() => handlers.onOpenLinked?.(link)} />)}
     </div></td></tr>}
   </>;
@@ -136,7 +129,7 @@ function MembersFooter({ surface, group, hidden, canOpenRoster, handlers }: Read
   const { onToggleWell, onOpenRoster } = handlers;
   const canToggle = onToggleWell !== undefined && (hidden > 0 || group.fold === "all");
   if (group.fold === "folded" || (!canToggle && !canOpenRoster)) return null;
-  return <div className="flex h-[var(--ds-h-member-line)] items-center gap-[var(--ds-space-loose)] px-[var(--ds-space-cozy)]">
+  return <div className="flex h-[var(--ds-h-member-line)] items-center gap-[var(--ds-space-loose)] pl-9 pr-[var(--ds-space-cozy)]">
     {canToggle && <BareButton type="button" aria-expanded={group.fold === "all"} className={disclosureLink} onClick={event => {
       event.stopPropagation();
       onToggleWell(allMembersKey(group.key));
@@ -184,15 +177,14 @@ export function GroupMemberList({
   const ordered = queueMemberLines(surface, members, membersOf);
   const rollup = queueMemberRollup(surface, members, membersOf);
   const batch = "kind" in surface;
-  const { works, waits } = groupPhase(dsStatusOf(surface.status), status);
-  const shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
+  const { works, waits } = groupPhase(dsStatusOf(surface.status), status), shown = shownMembers(ordered, group.fold, works, line => memberSelected(line, state));
   if (group.fold === "folded" && shown.length === 0) return null;
   const runs = new Map([members, ...membersOf?.values() ?? []].flat().map(row => [String(row.runId), row] as const));
-  const factLabel = shown.map(line => rowFacts(memberRun(line, runs, state.selectedRunId))[0]?.label).find(label => label !== undefined);
+  const factLabel = memberFactLabel(shown, runs, state.selectedRunId);
   const title = batch ? "Person Lookup" : queueRowTitle(surface);
   const canOpenRoster = !batch && canViewAllMembers(rollup.total) && handlers.onOpenRoster !== undefined;
-  return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-[var(--ds-space-base)] flex min-w-0 flex-col">
-    {group.fold !== "folded" && ordered.length > 0 && ordered.length < rollup.total && <span className={cn(dsText.meta, "px-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>
+  return <div data-queue-members={group.fold} className="-mx-[var(--ds-space-cozy)] -mb-1.5 flex min-w-0 flex-col">
+    {group.fold !== "folded" && ordered.length > 0 && ordered.length < rollup.total && <span className={cn(dsText.meta, "pl-9 pr-[var(--ds-space-cozy)] text-[color:var(--ds-fg-muted)]")}>
       {ordered.length} of {plural(rollup.total, "member")} loaded
     </span>}
     <div className={cn("overflow-y-auto", group.fold === "all" && "max-h-[var(--ds-h-member-well-open)]")}>

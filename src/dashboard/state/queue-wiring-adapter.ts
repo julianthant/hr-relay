@@ -91,14 +91,14 @@ function scopeSurface(surface: QueueSurfaceWire, timing: AttemptTiming | undefin
   return { ...surface, ...(timing === undefined ? {} : { startedAt: timing.startedAt, endedAt: timing.endedAt }), actions };
 }
 
-function useQueueSurfaces({ allRows, attemptHistory, rows, activeWorkflowId, kept = false, filter }: QueueWiringInput): readonly QueueSurfaceWire[] {
+function useDayRuns({ allRows, attemptHistory, rows, activeWorkflowId, kept = false }: QueueWiringInput): readonly QueueSurfaceWire[] {
   return useMemo(() => {
     if (allRows === undefined) return [];
     const metadata = attemptHistory === undefined ? undefined : new Map(attemptHistory.map(entry => [entry.runId, entry]));
     const scope = scopeCandidates(allRows, { rows, activeWorkflowId, metadata });
     const included = includedRuns(scope);
-    return filterQueueSurfaces(scope.candidates.filter(surface => included.has(surface.runId)).map(surface => scopedSurface(surface, metadata, kept)), filter);
-  }, [allRows, attemptHistory, rows, activeWorkflowId, kept, filter]);
+    return scope.candidates.filter(surface => included.has(surface.runId)).map(surface => scopedSurface(surface, metadata, kept));
+  }, [allRows, attemptHistory, rows, activeWorkflowId, kept]);
 }
 
 function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
@@ -124,7 +124,8 @@ function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
 
 export function useQueueWiring(input: QueueWiringInput) {
   const { activeWorkflowId, selectedRunId, selectedMember, openWells, now, sort } = input;
-  const surfaces = useQueueSurfaces(input);
+  const dayRuns = useDayRuns(input);
+  const surfaces = useMemo(() => filterQueueSurfaces(dayRuns, input.filter), [dayRuns, input.filter]);
   const queueHandlers = useQueueHandlers(input);
 
   const outcomes = useMemo((): ReadonlyMap<string, QueueBusinessOutcome> => new Map(
@@ -147,5 +148,5 @@ export function useQueueWiring(input: QueueWiringInput) {
   );
 
   const actionsOf = useCallback((surface: QueueSurfaceWire): readonly ActionDescriptorWire[] => surface.actions, []);
-  return { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
+  return { dayRuns, surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
 }

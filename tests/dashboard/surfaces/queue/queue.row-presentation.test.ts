@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { it } from 'vitest';
 import { rowPresentation } from '../../../../src/dashboard/surfaces/queue/queue-row-model.js';
+import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, STATE_TEXT } from '../../../../src/dashboard/surfaces/queue/queue-row-text.js';
 import { bandOf } from '../../../../src/dashboard/surfaces/queue/queue-bands-model.js';
 import { QueueRow } from '../../../../src/dashboard/surfaces/queue/queue-row.js';
 import { isTerminalQueueStatus, QueueSurfaceWireSchema, type QueueSurfaceWire } from '../../../../src/models/dashboard/projection.js';
@@ -17,7 +18,6 @@ const base = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
 const absent = { state: 'absent', reason: 'fixture' } as const;
 const live = { state: 'present', value: 'Served live message' } as const;
 const paused = { state: 'paused', expectedVersion: 1 } as const;
-const PARKED_NOTE = 'Open the run to check the write.';
 const RESUME_AWAITS_RETRIES = 'Retried members are still running. Resume when they finish.';
 
 const surfaceWith = (overrides: Record<string, unknown>): QueueSurfaceWire => QueueSurfaceWireSchema.parse({
@@ -45,7 +45,7 @@ const ROWS: readonly { name: string; row: Record<string, unknown>; label: string
   { name: 'waiting', row: { status: 'awaiting-approval' }, label: 'Review', tone: 'text-[color:var(--ds-info-fg)]', line: live.value },
   { name: 'failed', row: { status: 'failed' }, label: 'Failed', tone: statusFg('failed'), line: live.value },
   { name: 'parked', row: { status: 'blocked' }, label: 'Write parked', tone: statusFg('parked'), line: live.value },
-  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', tone: statusFg('parked'), line: `Interrupted · ${live.value}` },
+  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', tone: statusFg('parked'), line: live.value },
   { name: 'running', row: { status: 'running' }, label: 'Running', tone: statusFg('running'), line: live.value },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', tone: statusFg('running'), line: live.value },
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', tone: statusFg('queued'), line: `Paused · ${live.value}` },
@@ -67,6 +67,7 @@ it('projects the lifecycle mark status and second line', () => {
   assert.equal(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.label, undefined);
   assert.equal(rowPresentation(surfaceWith({ status: 'queued', pauseControl: paused })).badge.paused, true);
   assert.equal(rowPresentation(surfaceWith({ status: 'running', liveMessage: absent })).line, '');
+  assert.equal(rowPresentation(surfaceWith({ status: 'interrupted', liveMessage: absent })).line, 'Interrupted');
 });
 
 it('renders the lifecycle labels and tones on the one state mark', () => {
@@ -77,10 +78,14 @@ it('renders the lifecycle labels and tones on the one state mark', () => {
   }
 });
 
-it('counts the current step on the second line of a working run', () => {
+it('counts the current step of a working run and names it until a message says more', () => {
   const states = ['done', 'active', 'pending', 'failed', 'blocked', 'skipped', 'cancelled'] as const;
   const pipeline = states.map(state => ({ id: `step-${state}`, label: `Step ${state}`, state }));
-  assert.equal(rowPresentation(surfaceWith({ status: 'running', pipeline })).line, `Step 2 of 7 · ${live.value}`);
+  const working = surfaceWith({ status: 'running', pipeline });
+  assert.equal(rowPresentation(working).line, live.value);
+  assert.deepEqual(rowPresentation(working).steps, { count: '2 of 7', share: 1.5 / 7, current: 'Step active' });
+  assert.equal(draw(surfaceWith({ status: 'running', pipeline, liveMessage: absent })).querySelector('[data-queue-line]')?.textContent, 'Person Lookup · Step active');
+  assert.equal(rowPresentation(surfaceWith({ status: 'done', pipeline })).steps, undefined);
   assert.equal(rowPresentation(surfaceWith({ status: 'running', pauseControl: paused, pipeline })).line, `Paused · ${live.value}`);
 });
 
@@ -103,7 +108,7 @@ it('renders the projected tag and line on the row', () => {
   assert.equal(tags[0]?.getAttribute('data-hover-label'), rowPresentation(headerSurface).tag?.title);
   assert.ok(tags[0]?.querySelector('svg') === null);
   assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · 2 warnings: Check the record');
-  assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('data-hover-label'), '2 warnings: Check the record');
+  assert.equal(host.querySelector('[data-queue-line]')?.getAttribute('data-hover-label'), 'Person Lookup · 2 warnings: Check the record');
 });
 
 it('names the delegated run each linked panel kind waits on', () => {
@@ -120,12 +125,29 @@ it('says Waiting on only while the linked run is unfinished', () => {
   assert.deepEqual(view.linkedRuns.map(link => link.title), [undefined]);
 });
 
-it('withholds the parked note only while a withheld action is still served', () => {
-  const note = (key?: string) => rowPresentation(surfaceWith({ status: 'blocked', liveMessage: absent }), { actions: key === undefined ? []
-    : [{ key }] }).line;
-  assert.equal(note(), PARKED_NOTE);
-  for (const key of ['rerun', 'delete', 'cancel', 'cancel-tree']) assert.equal(note(key), 'Check whether the write landed.', key);
-  for (const key of ['rename', 'bump', 'check-parked-write', 'recheck-write', 'fail-read-back', 'retry-failed-step']) assert.equal(note(key), PARKED_NOTE, key);
+it('keeps every text of a card to one short line without a full stop, and the whole text on hover', () => {
+  const own = [...Object.values(STATE_TEXT), ...Object.values(CANCELLED_TEXT), DUO_TEXT, RETRIES_TEXT];
+  for (const text of own) assert.match(text, /^[^.!?]{1,42}$/u, text);
+  const line = (value: string) => {
+    const { line: card, full } = rowPresentation(surfaceWith({ status: 'failed', liveMessage: { state: 'present', value } }));
+    return [card, full];
+  };
+  assert.deepEqual(line('The page did not load.'), ['The page did not load', 'The page did not load.']);
+  for (const long of ['The page did not load. Rerun the lookup.', 'UCPath did not open the person page after three tries.']) assert.deepEqual(line(long), ['Stopped on an error', long]);
+  const warned = (first: string) => rowPresentation(surfaceWith({ status: 'partial', warnings: { state: 'present', count: 2, first } }));
+  assert.equal(warned('Dates differ').line, '2 warnings: Dates differ');
+  assert.deepEqual([warned('The dates were not checked in the CRM record.').line, warned('The dates were not checked in the CRM record.').full],
+    ['2 warnings', '2 warnings: The dates were not checked in the CRM record.']);
+});
+
+it.each([
+  ['operator', 'Stopped by you'], ['logout', 'Cancelled at log out'], ['stale-queue', 'Not started on its day'], ['sign-in-hold', 'Not started, sign-in failed'],
+])('says who or what cancelled a run: %s', (cancelledBy, text) => {
+  assert.equal(rowPresentation(surfaceWith({ status: 'cancelled', cancelledBy, liveMessage: absent })).line, text);
+});
+
+it('says that a save is not confirmed whatever actions are served', () => {
+  assert.equal(rowPresentation(surfaceWith({ status: 'blocked', liveMessage: absent })).line, 'Save not confirmed');
 });
 
 it('renders the wait reason on an operation with inline members while Resume is withheld, then restores Resume', () => {
@@ -146,10 +168,10 @@ it('renders the wait reason on an operation with inline members while Resume is 
     return { text: host.textContent ?? '', resumeButton };
   };
   const held = render(true);
-  assert.ok(held.text.includes(RESUME_AWAITS_RETRIES));
+  assert.ok(held.text.includes(RETRIES_TEXT));
   assert.equal(held.resumeButton, false);
   const restored = render(false);
-  assert.ok(!restored.text.includes(RESUME_AWAITS_RETRIES));
+  assert.ok(!restored.text.includes(RETRIES_TEXT));
   assert.equal(restored.resumeButton, true);
 });
 
@@ -167,7 +189,7 @@ it('shows an interrupted run as Interrupted in the Failed band, apart from a par
   assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'interrupted' })).badge.status), 'failed');
   assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'blocked' })).badge.status), 'attention');
   assert.notEqual(mark(draw(surfaceWith({ status: 'interrupted' })))?.textContent, mark(draw(surfaceWith({ status: 'blocked' })))?.textContent);
-  assert.ok(!rowPresentation(surfaceWith({ status: 'interrupted', liveMessage: absent })).line.includes(PARKED_NOTE));
+  assert.ok(!rowPresentation(surfaceWith({ status: 'interrupted', liveMessage: absent })).line.includes(STATE_TEXT.parked));
 });
 
 it('badges a selected attempt with the status of the band the row sits in', () => {

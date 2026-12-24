@@ -162,13 +162,14 @@ describe_m1("approved mixed queue presentation", () => {
     const row = single("running");
     const host = render(row);
     const current = row.pipeline.filter(step => step.state === "done").length + 1;
-    assert_m1.ok(host.querySelector("[data-queue-line]")?.textContent?.startsWith(`Step ${current} of ${row.pipeline.length}`));
+    assert_m1.equal(host.querySelector("[data-queue-step-count]")?.textContent, `${current} of ${row.pipeline.length}`);
+    assert_m1.equal(host.querySelector("[data-queue-progress]")?.getAttribute("aria-label"), `Step ${current} of ${row.pipeline.length}`);
     assert_m1.ok(!host.textContent?.includes("nodes"));
     assert_m1.equal(host.querySelectorAll(".animate-spin").length, 1);
     assert_m1.ok(host.querySelector(".animate-spin")?.closest("[data-queue-mark]"));
     const absent = QueueSurfaceWireSchema_m1.parse({ ...row, pipeline: [], liveMessage: { state: "absent", reason: "No active step was recorded" } });
     const empty = render(absent);
-    assert_m1.doesNotMatch(empty.textContent ?? "", /Step \d/u);
+    assert_m1.equal(empty.querySelector("[data-queue-step-count], [data-queue-progress]"), null);
   });
   it_m1("spins the mark only while a run works", () => {
     const row = single("running");

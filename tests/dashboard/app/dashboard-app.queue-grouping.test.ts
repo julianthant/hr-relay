@@ -38,13 +38,13 @@ it("opens the Queue with the grouping remembered in the address", async () => {
     });
     return { select() {}, close: () => undefined };
   } };
-  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}&view=${encodeURIComponent(JSON.stringify({ queueGroup: "time" }))}`);
+  window.history.replaceState(null, "", `/?day=${FIXTURE_DAY_WIRE.day}&view=${encodeURIComponent(JSON.stringify({ queueGroup: "started-by" }))}`);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const children = createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") });
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children })));
-  await vi.waitFor(() => assert(headings().some(key => key.startsWith("hour:"))));
-  assert(headings().every(key => key === "attention" || key.startsWith("hour:")));
+  await vi.waitFor(() => assert(headings().some(key => key.startsWith("value:"))));
+  assert(headings().every(key => key === "attention" || key.startsWith("value:")));
 
   await act(async () => { optionsButton()?.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
-  assert.equal(menuItem("Group by")?.querySelector(".queue-options-value")?.textContent, "Time");
+  assert.equal(menuItem("Group by")?.querySelector(".queue-options-value")?.textContent, "Started by");
 });

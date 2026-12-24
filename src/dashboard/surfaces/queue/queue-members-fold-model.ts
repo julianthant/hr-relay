@@ -3,6 +3,7 @@ import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.j
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
 import { memberLineStatus, queueMemberLines, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
+import { rowFacts } from "./queue-row-model.js";
 import type { OperationSurfaceWire, QueueSurfaceWire } from "./queue-model.js";
 
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
@@ -23,6 +24,17 @@ export function memberTarget(member: QueueRecordMember): QueueRecordMember {
   if (member.kind !== "record" || member.filing === undefined || STOPPED_STATUSES.includes(member.status)) return member;
   if (!STOPPED_STATUSES.includes(queueMemberStatus(member).status)) return member;
   return { ...member, target: member.filing.current };
+}
+
+export function memberRun(line: QueueMemberLine, runs: ReadonlyMap<string, QueueSurfaceWire>, selectedRunId?: string): QueueSurfaceWire | undefined {
+  if (line.kind === "run") return line.item.attempts.find(attempt => String(attempt.runId) === selectedRunId) ?? line.item.representative;
+  const { member } = line;
+  const owner = member.kind === "record" ? member.record.runId : member.ownerRunId;
+  return member.target.runId === owner ? undefined : runs.get(member.target.runId);
+}
+
+export function memberFactLabel(lines: readonly QueueMemberLine[], runs: ReadonlyMap<string, QueueSurfaceWire>, selectedRunId?: string): string | undefined {
+  return lines.map(line => rowFacts(memberRun(line, runs, selectedRunId))[0]?.label).find(label => label !== undefined);
 }
 
 export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {

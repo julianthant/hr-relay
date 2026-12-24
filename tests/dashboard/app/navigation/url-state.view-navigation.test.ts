@@ -59,6 +59,15 @@ afterEach(resetNavigationHarness);
     assert.equal(parseRoute(savedLink({ ...retiredView, unknown: true })).viewInvalid, true);
   });
 
+  it("groups the Queue by default when the address names a grouping it does not know", () => {
+    assert.deepEqual(parseViewRoute('{"queueGroup":"none","workflow":"person-lookup"}'), { queueGroup: "none", workflow: "person-lookup" });
+    for (const group of ["time", "unknown", 7]) {
+      const view = parseViewRoute(JSON.stringify({ queueGroup: group, workflow: "person-lookup" }));
+      assert.equal(view?.queueGroup, undefined);
+      assert.equal(view?.workflow, "person-lookup");
+    }
+  });
+
   it("round-trips only bounded navigation metadata and refuses corrupt/private payloads", () => {
     const route = { start: true, settings: "spreadsheets", view: ViewRouteSchema.parse({ spreadsheetTab: "types", launchStage: "Start", search: true, reviewPages: { "record-1": 1 }, launchRerun: { runId: "00000000-0000-4000-8000-000000000001", expectedVersion: 1 }, queueOpen: ["batch-1"] }) };
     assert.deepEqual(parseRoute(routeToSearch(route)), route);

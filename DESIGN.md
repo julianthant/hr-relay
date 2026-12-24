@@ -307,9 +307,11 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 - Grouped by status, the queue sections are Needs you, Running, Waiting to run, Failed, Done and Cancelled, in that order.
   An empty section has no heading. Waiting runs, reviews and unclear saves sit under Needs you, and a
   group with such a person sits there even after it ended (`surfaces/queue/queue-bands-model.ts`).
-- Grouped by time, each section is the hour in which its runs started ("7 AM"), with its count, in the order Sort by gives.
-  An hour of any day but today names its day ("Aug 2, 7 AM").
-  Needs you stays on top while Attention first is on. Group by is in the Queue options, Status is its default, and Reset to defaults sets it again.
+- Group by offers None, Status, Run type (Dry run, Live) and Started by (You, Assistant), in that order (`surfaces/queue/queue-grouping-model.ts`).
+  Status is the default, and Reset to defaults sets it again. An option shows only while a run of the day has such a value, or while it is chosen.
+- Grouped by a value, the sections are its values in alphabetical order, then Mixed, then "No run type". Needs you stays on top while Attention first is on.
+  A batch is one card: it stands under the value its people share, else under Mixed. When no run has the value, the list has no headings.
+- Grouped by None, the list has no headings and follows Sort by; Attention first puts the runs that need the operator at the start.
 
 ### Pointer and hover labels
 
