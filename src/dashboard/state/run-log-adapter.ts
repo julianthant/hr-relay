@@ -6,9 +6,9 @@ import { appendLogPage, logRowsOf, type NotePage } from "../surfaces/run-detail/
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
 import { createKeptResults } from "./async-resource.js";
 import { RunLogIdentityError, validateRunLogSnapshot, type RunLogSection, type RunLogSnapshot } from "./run-log-identity.js";
-import type { RunWiringState } from "./run-wiring-adapter.js";
+import type { RunLogProjection } from "./run-log-projection.js";
 
-export { projectRunLogs } from "./run-log-projection.js";
+export { projectRunLogs, type RunLogProjection } from "./run-log-projection.js";
 export type { RunLogSnapshot } from "./run-log-identity.js";
 
 class RunLogSelectionBehindError extends RunLogIdentityError {
@@ -78,6 +78,7 @@ export async function readRunLogs(client: RunReads, selection: LogSelection, sig
   signal.throwIfAborted();
   const sections = await Promise.all(panelSections(detail).map(name => client.runSection(row.runId, name, { signal })));
   const snapshot = checkRunPanelSections(row, { detail, logs, sections, unavailableEvidence: [] });
+  validateRunLogSnapshot(snapshot);
   if (detail.rowRevision > row.rowRevision) throw new RunLogSelectionBehindError(snapshot);
   return snapshot;
 }
@@ -132,23 +133,23 @@ function checkRunPanelSections(row: RowIdentity, panel: RunLogSnapshot): RunLogS
   for (const section of sections) checkPanelSection(row, detail, section);
   const unjoined = sections.some(section => section.section === "identity-gate" && section.payload.state === "available")
     && detail.gate.state === "open" && detail.gate.nodeId === undefined;
-  const snapshot = unjoined ? { ...panel, unavailableEvidence: [...panel.unavailableEvidence, "Decision details unavailable"] } : panel;
-  validateRunLogSnapshot(snapshot);
-  return snapshot;
+  return unjoined ? { ...panel, unavailableEvidence: [...panel.unavailableEvidence, "Decision details unavailable"] } : panel;
 }
 
 export const KEPT_RUN_LOGS_LIMIT = 20;
 
 export interface RunLogAuthority { readonly epoch: object | undefined; readonly actorId: string | undefined }
-const keptRunLogs = createKeptResults<RunLogSnapshot>(KEPT_RUN_LOGS_LIMIT);
+export type ShownRunLogs = Readonly<{ snapshot: RunLogSnapshot; projection: RunLogProjection }>;
+const keptRunLogs = createKeptResults<ShownRunLogs>(KEPT_RUN_LOGS_LIMIT);
 
-export function keepRunLogs(client: object, authority: RunLogAuthority, snapshot: RunLogSnapshot): void {
-  keptRunLogs.keep(client, [authority.epoch, authority.actorId], snapshot.detail.runId, { value: snapshot, at: snapshot.detail.rowRevision });
+export function keepRunLogs(client: object, authority: RunLogAuthority, shown: ShownRunLogs): void {
+  const { runId, rowRevision } = shown.snapshot.detail;
+  keptRunLogs.keep(client, [authority.epoch, authority.actorId], runId, { value: shown, at: rowRevision });
 }
 
-export function keptRunLogsState(client: object, authority: RunLogAuthority, row: RowIdentity): RunWiringState | undefined {
-  const snapshot = keptRunLogs.get(client, [authority.epoch, authority.actorId], row.runId)?.value;
-  return snapshot !== undefined && sameRun(row, snapshot.detail) ? { state: "loading", snapshot } : undefined;
+export function keptRunLogsState(client: object, authority: RunLogAuthority, row: RowIdentity): ShownRunLogs | undefined {
+  const shown = keptRunLogs.get(client, [authority.epoch, authority.actorId], row.runId)?.value;
+  return shown !== undefined && sameRun(row, shown.snapshot.detail) ? shown : undefined;
 }
 
 function sectionRunId({ payload }: RunDetailSectionResponse): string | undefined {

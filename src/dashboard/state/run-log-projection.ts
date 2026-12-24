@@ -133,9 +133,9 @@ function ucpathFindingsOf({ sections }: RunLogSnapshot): UcpathFindings | undefi
   return undefined;
 }
 
-export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): Readonly<{
-  steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings;
-}> {
+export type RunLogProjection = Readonly<{ steps: readonly LogStep[]; timeline: readonly LogTimelineStage[]; ucpathFindings?: UcpathFindings }>;
+
+export function projectRunLogs(snapshot: RunLogSnapshot, client: Pick<DashboardClient, "artifactUrl">): RunLogProjection {
   const { categories, categoryOf } = validateRunLogSnapshot(snapshot);
   const { detail, sections } = snapshot;
   const grouped = groupSteps([...rowSteps(snapshot, client), ...decisionSteps(detail, sections), ...eventSteps(snapshot)], categoryOf);

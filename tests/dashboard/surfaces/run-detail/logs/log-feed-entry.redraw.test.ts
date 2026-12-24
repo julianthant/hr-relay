@@ -10,8 +10,7 @@ import { LogSample } from "../../../../../src/dashboard/surfaces/run-detail/logs
 import { ActionDescriptorWireSchema } from "../../../../../src/models/dashboard/actions.js";
 import { RowRevisionSchema } from "../../../../../src/models/dashboard/primitives.js";
 import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
-import { NotePageSchema } from "../../../../../src/models/dashboard/run-detail.js";
-import { AT, RUN, clientFor, detail, nativeOf, selection } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
+import { RUN, clientFor, detail, longPage, selection } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { mountRunWiring } from "../../../../support/helpers/dashboard/run-wiring-harness.js";
 import { TipClient, commandBindingFixture, serveRows, unreadable } from "../../../../support/helpers/dashboard/run-wiring-logs-harness.js";
 
@@ -26,15 +25,6 @@ vi.mock("../../../../../src/dashboard/surfaces/shared/steps/note-line.js", async
 
 const mount = mountRunWiring();
 
-function logOf(length: number) {
-  const notes = Array.from({ length }, (_, sequence) => {
-    const native = nativeOf(RUN, sequence + 1);
-    return { native, noteId: native.eventId, runId: RUN, sequence, at: AT, level: "info", message: `Entry ${sequence}` };
-  });
-  return NotePageSchema.parse({ runId: RUN, notes, nextCursor: { state: "absent", reason: "end-of-page" },
-    rows: notes.map(note => ({ kind: "note", native: note.native, logId: note.noteId, sequence: note.sequence, note })) });
-}
-
 it("draws one entry when one line arrives in a log of 200 entries", async () => {
   const { binding } = commandBindingFixture();
   const { client, reads } = unreadable();
@@ -45,7 +35,7 @@ it("draws one entry when one line arrives in a log of 200 entries", async () => 
     return { row: { ...row, actions: [cancel], rowRevision: RowRevisionSchema.parse(rowRevision) }, workflowLabel };
   };
   const serve = (rowRevision: number, length: number) => serveRows(binding.authority.dayState.rows,
-    clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: logOf(length) } : detail(revision(rowRevision))), RUN);
+    clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: longPage(length) } : detail(revision(rowRevision))), RUN);
   const panel = (rowRevision: number) => createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding,
     children: createElement(LogSample, { selection: revision(rowRevision), onAction: () => undefined }) }) });
   await serve(1, 200);

@@ -29,6 +29,14 @@ export function page(runId = RUN, sequence = 0, cursor?: string) {
   return NotePageSchema.parse({ runId, rows: [{ kind: "note", native, logId: noteId, sequence, note }], notes: [note],
     nextCursor: cursor === undefined ? { state: "absent", reason: "end-of-page" } : { state: "present", value: cursor } });
 }
+export function longPage(length: number) {
+  const notes = Array.from({ length }, (_, sequence) => {
+    const native = nativeOf(RUN, sequence + 1);
+    return { native, noteId: native.eventId, runId: RUN, sequence, at: AT, level: "info", message: `Entry ${sequence}` };
+  });
+  return NotePageSchema.parse({ runId: RUN, notes, nextCursor: { state: "absent", reason: "end-of-page" },
+    rows: notes.map(note => ({ kind: "note", native: note.native, logId: note.noteId, sequence: note.sequence, note })) });
+}
 export function nativeOf(runId = RUN, order = 1, nodeId = "first") {
   return NativeRunEventWireSchema.parse({ eventId: `10000000-0000-4000-8000-${String(order).padStart(12, "0")}`,
     order, runId: RunIdSchema.parse(runId), attempt: 1, traceId: selection(runId).row.traceId,
