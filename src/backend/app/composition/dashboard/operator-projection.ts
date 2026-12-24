@@ -13,7 +13,7 @@ import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
 export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run =>
-  run.lifecycle.state === "parked-write" || run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
+  run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
 function assistantRunLookup(database: AuthorityDatabase) {
   const commandsHint = database.changes.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.changes.trackAuthorityTables(["commands"]);
@@ -31,11 +31,10 @@ function assistantRunLookup(database: AuthorityDatabase) {
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
   "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
-  const writeUnresolved = (runId: string) => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId));
   return {
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
-    writeUnresolved,
-    requiresDaySnapshot: run => queueDaySnapshotRun(run) || run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done" && writeUnresolved(run.envelope.runId),
+    writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
+    requiresDaySnapshot: queueDaySnapshotRun,
     earlierSave: failure => {
       const earlier = earlierSaveOf(input, failure);
       return { runId: earlier?.run?.runId, blocksRetry: earlierSaveBlocksRetry(earlier) };
