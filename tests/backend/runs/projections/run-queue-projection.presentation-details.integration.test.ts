@@ -34,11 +34,11 @@ it.each([
   expect(checkpoints).not.toHaveBeenCalled();
 });
 
-it("reads the same queries for 28 rows with facts as for 28 rows without them", async () => {
+it("reads the same queries for 28 rows whose finished step stored facts as for 28 whose step stored none", async () => {
   async function readsOf(withFacts: boolean) {
     const w = await lookupWorld();
     const rows = Array.from({ length: 28 }, (_row, index) => seedPersonLookupPresentation(w, { seed: 100 + index }));
-    if (withFacts) for (const { run } of rows) recordQueueFacts(w, run.envelope.runId, [EID, DEPARTMENT]);
+    for (const { run } of rows) recordQueueFacts(w, run.envelope.runId, withFacts ? [EID, DEPARTMENT] : []);
     const all = vi.spyOn(StatementSync.prototype, "all");
     const get = vi.spyOn(StatementSync.prototype, "get");
     const list = vi.spyOn(w.authority.runStateFacts, "list");
