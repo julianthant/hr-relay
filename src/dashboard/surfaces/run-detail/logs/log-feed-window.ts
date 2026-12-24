@@ -1,3 +1,5 @@
+import type { KeyboardEvent } from "react";
+
 export type Near = readonly [from: number, to: number, held: number];
 export const EVERY_BLOCK: Near = [0, Infinity, -1];
 export const NO_BLOCK: Near = [0, 0, -1];
@@ -45,4 +47,19 @@ export function placeViewport(root: HTMLElement, target: Element): void {
 export function centreViewport(root: HTMLElement, target: Element): void {
   const box = target.getBoundingClientRect();
   root.scrollTop += box.top - root.getBoundingClientRect().top - (root.clientHeight - box.height) / 2;
+}
+
+export type LogEdge = "start" | "end";
+
+function edgeOfKey({ key, metaKey, shiftKey }: KeyboardEvent): LogEdge | undefined {
+  if (shiftKey) return undefined;
+  if (key === "Home" || metaKey && key === "ArrowUp") return "start";
+  return key === "End" || metaKey && key === "ArrowDown" ? "end" : undefined;
+}
+
+export function goToEdgeOnKey(event: KeyboardEvent<HTMLElement>, goTo: (edge: LogEdge) => void): void {
+  const { target, currentTarget, defaultPrevented } = event, edge = edgeOfKey(event);
+  if (edge === undefined || defaultPrevented || !(target instanceof Element) || !currentTarget.contains(target) || target.closest("input, textarea, select")) return;
+  event.preventDefault();
+  goTo(edge);
 }

@@ -6,13 +6,20 @@ import { captureKindLabel, FULL_FORM_HINT, submitPresentation } from "./log-scre
 export const BLOCK_ENTRIES = 20;
 const LINE_HEIGHT = 41;
 const LINE_GAP = 12;
+const CAPTURE_ROW_HEIGHT = 232;
 
 export const onlyScreenshots = (decision: LogDecision): boolean => decision.title === "Screenshot" && decision.state === "recorded" && decision.screenshots !== undefined;
 
 export const alwaysDrawn = (entries: readonly LogEntry[]): boolean => entries.some(entry => entry.kind === "decision"
   ? !onlyScreenshots(entry.decision) : entry.kind === "note" && (entry.captureFailure !== undefined || entry.announce === true));
 
-export const gapHeight = (entries: readonly LogEntry[]): number => entries.reduce((lines, entry) => lines + (entry.kind === "fields" ? entry.fields.length : 1), 0) * LINE_HEIGHT - LINE_GAP;
+function entryHeight(entry: LogEntry): number {
+  const screenshots = entry.kind === "decision" ? entry.decision.screenshots : entry.kind === "note" ? undefined : entry.screenshots;
+  const lines = entry.kind === "fields" ? entry.fields.length + [entry.title, entry.result].filter(line => line !== undefined).length : 1;
+  return lines * LINE_HEIGHT + Math.ceil((screenshots?.length ?? 0) / 2) * CAPTURE_ROW_HEIGHT;
+}
+
+export const gapHeight = (entries: readonly LogEntry[]): number => entries.reduce((height, entry) => height + entryHeight(entry), -LINE_GAP);
 
 function screenshotTexts(screenshots: readonly LogScreenshot[] = []): string[] {
   const submit = submitPresentation(screenshots) !== undefined;

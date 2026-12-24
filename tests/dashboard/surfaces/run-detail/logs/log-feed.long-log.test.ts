@@ -61,7 +61,7 @@ beforeEach(() => {
     const top = all.slice(0, at).reduce((sum, cell) => sum + heightOf(cell), 0) - region().scrollTop;
     return new DOMRect(0, top, 800, own === null ? 0 : heightOf(own));
   });
-  Reflect.set(HTMLElement.prototype, "scrollTo", function (this: HTMLElement, { top }: { top: number }) { this.scrollTop = top; });
+  Reflect.set(HTMLElement.prototype, "scrollTo", function (this: HTMLElement, { top }: { top: number }) { this.scrollTop = Math.min(top, this.scrollHeight - this.clientHeight); });
   Object.defineProperty(HTMLElement.prototype, "scrollHeight", { configurable: true, get: () => cells().reduce((sum, cell) => sum + heightOf(cell), 0) });
   Object.defineProperty(HTMLElement.prototype, "clientHeight", { configurable: true, get: () => VIEW });
   return () => {
@@ -174,6 +174,27 @@ it("names the entries of every block that is not drawn, in order and without a m
       assert.equal(cell.getAttribute("aria-label"), drawn ? null : `Entries ${index * 20 + 1} to ${index * 20 + 20} of 400`);
     });
   }
+});
+
+it("goes to the last and the first entry with End and Home, but leaves those keys to a field", async () => {
+  const card: LogStep = { id: "ask", time, title: "Ask", entries: [{ kind: "decision", id: "card", time, decision: { title: "Enter the EID", state: "failed", served } }] };
+  await mount(feed([...longLog(400), card]));
+  await scrollTo(9_000);
+  const press = async (key: string, target: Element = region()) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    await act(async () => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  assert.equal(await press("End"), true);
+  assert.equal(region().scrollTop, region().scrollHeight - VIEW);
+  assert.ok(cells().filter(inView).every(cell => cell.firstChild !== null), "nothing in view is blank");
+  const input = region().querySelector("input");
+  assert.ok(input);
+  assert.equal(await press("Home", input), false);
+  assert.equal(region().scrollTop, region().scrollHeight - VIEW);
+  assert.equal(await press("Home"), true);
+  assert.equal(region().scrollTop, 0);
+  assert.match(cells()[0].textContent ?? "", /Entry 0 0 marker/u);
 });
 
 it("copies the whole log, drawn or not", async () => {

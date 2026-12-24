@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import type { VirtuosoHandle } from "react-virtuoso";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES } from "./log-feed-text.js";
-import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, holdPlace, keepHeights, NO_BLOCK, placeViewport, type Near } from "./log-feed-window.js";
+import { blockCells, blocksInReach, centreViewport, EVERY_BLOCK, goToEdgeOnKey, holdPlace, keepHeights, NO_BLOCK, placeViewport, type LogEdge, type Near } from "./log-feed-window.js";
 
 const JUMP_FRAMES = 10;
 const AT_END_SLACK = 48;
@@ -168,12 +168,12 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initia
       if (root && match) centreViewport(root, match);
     });
   };
-  const goLatest = () => {
+  const goTo = (edge: LogEdge) => {
     opening.skip();
     cancelJump(jumpFrame);
     jumpFrame.current = undefined;
-    list.current?.scrollToIndex({ index: "LAST", align: "end" });
-    place(() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: "instant" }));
+    list.current?.scrollToIndex(edge === "end" ? { index: "LAST", align: "end" } : { index: 0, align: "start" });
+    place(() => scroller.current?.scrollTo({ top: edge === "end" ? scroller.current.scrollHeight : 0, behavior: "instant" }));
   };
   const jump = (stepId: string, entryId?: string) => {
     opening.skip();
@@ -188,5 +188,7 @@ export function useLogScroll(visual: readonly LogStep[], reach: LogReach, initia
     opening.heightChanged(height);
     measureEnd();
   };
-  return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, listHeightChanged, skipOpening: opening.skip, reveal, goLatest, jump };
+  const onKeyDown = reach === "every" ? undefined : (event: KeyboardEvent<HTMLElement>) => goToEdgeOnKey(event, goTo);
+  return { scroller, list, headings, entryTargets, near, heights, viewport, atEnd, attachScroller, onScroll, onKeyDown, listHeightChanged,
+    skipOpening: opening.skip, reveal, goLatest: () => goTo("end"), jump };
 }
