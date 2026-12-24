@@ -9,7 +9,7 @@ import { approvalView, type ApprovalBlock } from "./assistant-approval-model.js"
 import { startedRunIds } from "./assistant-chat-reads-model.js";
 import type { AssistantMessage } from "./assistant-model.js";
 import { originLabel, type AssistantOrigin } from "./assistant-origin-model.js";
-import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SaidPart, type SplitProposal } from "./assistant-reply-parts-model.js";
+import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SplitProposal } from "./assistant-reply-parts-model.js";
 import { replyFacts, replyTable, startedTables, type ReplyFact, type ReplyTable, type Sessions } from "./assistant-table-model.js";
 import { lastAnswer, turnTime, turnViews } from "./assistant-turns-model.js";
 import "./assistant-reply-parts.css";

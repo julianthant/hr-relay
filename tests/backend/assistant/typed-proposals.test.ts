@@ -273,11 +273,12 @@ it("marks a rendered proposal from its own first part through answered and super
   w.settle(w.accept(), [prose]);
   assert.deepEqual(w.f.owner.marks(messages()), []);
   const first = await issue();
-  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "open" }]);
+  const plan = { steps: [{ at: 1, label: first.snapshot.label, dryRun: false, facts: first.snapshot.facts }], ask: "Reply yes to start." };
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, plan, state: "open" }]);
   const second = await issue(), attempt = w.yes(second);
   await w.answer(attempt);
-  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, state: "superseded" },
-    { messageId: second.snapshot.renderedMessageId, from: 1, state: "answered", answer: { messageId: attempt.acceptedTurn.messageId, at: attempt.acceptedTurn.acceptedAt } }]);
+  assert.deepEqual(w.f.owner.marks(messages()), [{ messageId: first.snapshot.renderedMessageId, from: 1, plan, state: "superseded" },
+    { messageId: second.snapshot.renderedMessageId, from: 1, plan, state: "answered", answer: { messageId: attempt.acceptedTurn.messageId, at: attempt.acceptedTurn.acceptedAt } }]);
 });
 
 it("names dry-run and read-only confirmation actions without promising a filing", async () => {

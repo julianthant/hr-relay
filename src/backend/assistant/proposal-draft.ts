@@ -81,7 +81,7 @@ function draftDetails(request: StartRequest, review: Review) {
   const { skipped, skippedMatches } = review;
   const excluded = [...skipped, ...(pdf?.excluded ?? [])];
   return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
-    ...(pdf === undefined ? {} : { pdfReview: [rosterFact(pdf.roster), filingFact(pdf, dryRun)] }),
+    ...(pdf === undefined ? {} : { pdfReview: [filingFact(pdf, dryRun), rosterFact(pdf.roster)] }),
     ...(excluded.length === 0 ? {} : { skipped: excluded }),
     ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
       nextCheck();
