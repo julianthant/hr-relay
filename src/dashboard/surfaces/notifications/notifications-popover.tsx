@@ -6,9 +6,9 @@ import { cn } from "../../lib/class-names.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { useServedView } from "../../state/served-clock.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
-import { entriesAround, entryAfterClear, moveBetweenNotices, type FocusMove } from "./notice-focus-model.js";
+import { entriesAround, entryAfterClear, entryOfNotice, moveBetweenNotices, noticeIdOf, type FocusMove } from "./notice-focus-model.js";
 import { mixedWorkflows, noticeSections, personDetail, personName, rowClearable, type NoticeRowView, type NoticeSection } from "./notice-rows-model.js";
-import { itemClearable, itemSweepable, noticeTime, notificationAge, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
+import { itemClearable, itemSweepable, listedItems, noticeTime, notificationAge, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { NotificationOpenError } from "./notification-rail-model.js";
 import "./notifications-popover.css";
 
@@ -18,6 +18,7 @@ function HeadAction({ label, icon, onClick, disabled }: { label: string; icon: R
 
 type RowHandlers = Readonly<{ onOpen: (item: NotificationItem) => void; onErase: (key: string, items: readonly NotificationItem[]) => void;
   canAct: (id: string) => boolean; canClear: (id: string) => boolean }>;
+type RowDisclosure = Readonly<{ opened: ReadonlySet<string>; onToggle: (items: readonly NotificationItem[], open: boolean) => void }>;
 
 function NoticeAge({ item }: { item: NotificationItem }) {
   const at = item.at;
@@ -58,15 +59,15 @@ function NoticePerson({ item, mixed, handlers }: { item: NotificationItem; mixed
   </div></li>;
 }
 
-function NoticeRow({ row, handlers }: { row: NoticeRowView; handlers: RowHandlers }) {
-  const [open, setOpen] = useState(false);
+function NoticeRow({ row, handlers, disclosure: { opened, onToggle } }: { row: NoticeRowView; handlers: RowHandlers; disclosure: RowDisclosure }) {
+  const open = row.items.some(item => opened.has(item.id));
   const listId = useId();
   const { items: [item], items, key } = row, several = items.length > 1, clearable = rowClearable(items) || undefined;
   const text = <NoticeText item={item} text={row.text} detail={row.detail} />;
   return <li className="notice-row" data-key={key} data-id={item.id} data-unread={!item.read || undefined} data-gone={item.gone || undefined}
     data-clearable={clearable} data-read-only-history={item.readOnlyHistory}>
     <div className="notice-line" data-clearable={clearable}>
-      {several ? <button type="button" className={cn("notice-main", dsFocus)} aria-expanded={open} {...(open ? { "aria-controls": listId } : {})} onClick={() => setOpen(!open)}>{text}</button>
+      {several ? <button type="button" className={cn("notice-main", dsFocus)} aria-expanded={open} {...(open ? { "aria-controls": listId } : {})} onClick={() => onToggle(items, !open)}>{text}</button>
         : <NoticeTarget item={item} handlers={handlers}>{text}</NoticeTarget>}
       <EraseAction id={key} items={items} handlers={handlers} />
     </div>
@@ -76,23 +77,32 @@ function NoticeRow({ row, handlers }: { row: NoticeRowView; handlers: RowHandler
   </li>;
 }
 
-function NoticeGroup({ section: { label, rows }, handlers }: { section: NoticeSection; handlers: RowHandlers }) {
+function NoticeGroup({ section: { label, rows }, handlers, disclosure }: { section: NoticeSection; handlers: RowHandlers; disclosure: RowDisclosure }) {
   return <section aria-label={label} className="notice-group"><h3 className="notice-group-label">{label}</h3>
-    <ul className="notice-list">{rows.map(row => <NoticeRow key={row.key} row={row} handlers={handlers} />)}</ul></section>;
+    <ul className="notice-list">{rows.map(row => <NoticeRow key={row.key} row={row} handlers={handlers} disclosure={disclosure} />)}</ul></section>;
 }
 
 export type NotificationsShow = "all" | "unread";
 const SHOW_OPTIONS = [{ value: "all", label: "All" }, { value: "unread", label: "Unread" }] as const;
 
-function NoticeList({ state, all, items, show, handlers }: Readonly<{
-  state: NotificationsState; all: readonly NotificationItem[]; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers;
-}>) {
+function NoticeListState({ state, filtered, empty }: Readonly<{ state: NotificationsState; filtered: boolean; empty: boolean }>) {
   if (state.state === "loading") return <LoadingRegion label="Loading notifications"><div aria-hidden className="notice-loading">{[0, 1, 2, 3].map(index => <Skeleton key={index} className="h-14" />)}</div></LoadingRegion>;
   if (state.state === "unavailable") return <EmptyState className="notice-empty" icon={<TriangleAlert aria-hidden />}
     title={<span role="alert">Could not load notifications</span>} description={state.reason} />;
-  const filtered = show === "unread" && all.length > 0;
-  if (items.length === 0) return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"} />;
-  return noticeSections(items).map(section => <NoticeGroup key={section.label} section={section} handlers={handlers} />);
+  if (!empty) return null;
+  return <EmptyState className="notice-empty" icon={<Bell aria-hidden className={dsIcon.lg} />} title={filtered ? "No unread notifications" : "No notifications"} />;
+}
+
+function NoticeList({ state, items, show, handlers }: Readonly<{ state: NotificationsState; items: readonly NotificationItem[]; show: NotificationsShow; handlers: RowHandlers }>) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
+  const onToggle: RowDisclosure["onToggle"] = (toggled, open) => {
+    const ids = new Set(toggled.map(item => item.id));
+    setOpened(previous => new Set([...[...previous].filter(id => !ids.has(id)), ...(open ? ids : [])]));
+  };
+  return <>
+    {noticeSections(items).map(section => <NoticeGroup key={section.label} section={section} handlers={handlers} disclosure={{ opened, onToggle }} />)}
+    <NoticeListState state={state} filtered={show === "unread" && listedItems(state).length > 0} empty={items.length === 0} />
+  </>;
 }
 
 const OPEN_BELL: IconNode = [
@@ -112,16 +122,16 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
   state: NotificationsState; view: NotificationsView; actions: NotificationsActions; notice?: string; openError?: NotificationOpenError | undefined;
 }>) {
   const reason = useDashboardReadOnlyReason();
-  const all = state.state === "ready" ? state.items : [];
+  const all = listedItems(state);
   const unread = all.filter(item => !item.read).length;
   const items = show === "unread" ? all.filter(item => !item.read) : all;
   const clearable = items.filter(item => itemSweepable(item) && handlers.canClear(item.id));
   const headRef = useRef<HTMLElement>(null), scrollRef = useRef<HTMLDivElement>(null);
-  const focusedRow = useRef<HTMLElement | null>(null);
+  const focusedRow = useRef<HTMLElement | null>(null), focusedId = useRef<string | undefined>(undefined);
   const [moveFocus, setMoveFocus] = useState<FocusMove>();
   useLayoutEffect(() => {
     if (focusedRow.current !== null && !focusedRow.current.isConnected && document.activeElement === document.body) {
-      headRef.current?.focus();
+      (entryOfNotice(scrollRef.current, focusedId.current, items) ?? headRef.current)?.focus();
     }
     if (moveFocus === undefined || items.some(item => moveFocus.cleared.includes(item.id))) return;
     (entryAfterClear(moveFocus, scrollRef.current) ?? headRef.current)?.focus();
@@ -133,7 +143,7 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
     onClear(...ids);
   };
   const rowHandlers = { ...handlers, onErase: erase };
-  const label = state.state === "loading" ? "Notifications loading" : state.state === "unavailable" ? "Notifications unavailable" : `Notifications, ${unread} unread`;
+  const label = state.state === "ready" || all.length > 0 ? `Notifications, ${unread} unread` : `Notifications ${state.state}`;
   return <Popover modal open={open} onOpenChange={onOpenChange}>
     <Tooltip side="bottom" content="Notifications" {...(open ? { open: false as const } : {})}><PopoverTrigger asChild>
       <IconButton variant="ghost" size="sm" className="notice-bell" label={label} title="" icon={<BellIcon unread={unread} />} />
@@ -152,9 +162,11 @@ export function NotificationsPopover({ state, view: { open, onOpenChange, show, 
         </span>
       </header>
       <div ref={scrollRef} className="notice-popover-scroll" onKeyDown={moveBetweenNotices} onFocusCapture={event => {
-        if (event.target instanceof HTMLElement) focusedRow.current = event.target;
+        if (!(event.target instanceof HTMLElement)) return;
+        focusedRow.current = event.target;
+        focusedId.current = noticeIdOf(event.target);
       }}>
-        <NoticeList state={state} all={all} items={items} show={show} handlers={rowHandlers} />
+        <NoticeList state={state} items={items} show={show} handlers={rowHandlers} />
       </div>
       {notice !== "" && <p role="status" className="notice-status">{notice}</p>}
       <p role="status" className={openError === undefined ? "sr-only" : "notice-status"}>{openError !== undefined && <span key={openError.revision}>{openError.message}</span>}</p>

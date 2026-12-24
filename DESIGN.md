@@ -739,7 +739,8 @@ Built in `surfaces/spreadsheets/`, `surfaces/activity/` and `surfaces/notificati
   and sign-in stand first under Needs you. An unknown kind keeps its own title. A row of a dry run says Dry run
   after who and where. Erase, a small bin, takes the time's place on hover and focus. A row with several people
   names it Erase all and how many, and erases exactly those people. When its notices still wait on you, the
-  row has no bin and keeps its time; each one is erased on its own in the opened row.
+  row has no bin and keeps its time; each one is erased on its own in the opened row. A list that cannot be read keeps
+  its rows for one more try, then shows only "Could not load notifications"; Relay reads again by itself.
 
 ### Motion
 

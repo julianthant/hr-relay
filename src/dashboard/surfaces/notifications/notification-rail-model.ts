@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import type { NotificationItem, NotificationsState } from "./notifications-view-model.js";
+import { listedItems, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -35,15 +35,14 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
   return false;
 }
 
-const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
+const unreadCount = (state: NotificationsState) => state.state === "ready" || state.local !== undefined ? listedItems(state).filter(item => !item.read).length : undefined;
 
 export type NotificationOpenError = Readonly<{ message: string; revision: number }>;
 type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
 
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
-  const { state } = served;
-  if (attempt.scope !== scope || state.state !== "ready") return false;
-  const row = state.items.find(item => item.id === attempt.item.id);
+  if (attempt.scope !== scope) return false;
+  const row = listedItems(served.state).find(item => item.id === attempt.item.id);
   if (row === undefined || row.gone || row.targetKey !== attempt.item.targetKey) return false;
   return row.targetKey !== undefined || JSON.stringify(row.destination) === JSON.stringify(attempt.item.destination);
 }

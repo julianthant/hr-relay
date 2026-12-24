@@ -8,6 +8,7 @@ import { RunDecisionWireSchema } from "../../../../../src/models/dashboard/run-d
 import { LogFeed } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
 
 const served = RunDecisionWireSchema.parse({ type: "correct-value", title: "Enter the EID", options: [{ id: "retry-with-value", label: "Enter EID", hint: "Start again.",
   send: { via: "start-plan" }, input: { kind: "text", label: "Employee ID", pattern: "^10\\d{6}$" } }] });

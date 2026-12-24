@@ -44,6 +44,15 @@ function statements(w: World, read: () => unknown): number {
   return count;
 }
 
+it("lists the newest chat first and opens it when several are created in one millisecond", () => {
+  const w = world();
+  const ids = ["1", "2", "3"].map(digit => `00000000-0000-4000-8000-00000000000${digit}`);
+  for (const conversationId of ids) w.history.apply({ operation: "create", conversationId, title: "Chat" }, NOW);
+  const listed = w.history.list(NOW);
+  assert.deepEqual(listed.chats.map(({ id }) => id), [...ids].reverse());
+  assert.equal(listed.selectedId, ids[2]);
+});
+
 it("opens a chat of 100 answered turns with as many reads as a chat of one", () => {
   const w = world(), short = w.create(), long = w.create();
   ask(w, short);

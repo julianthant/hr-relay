@@ -28,7 +28,7 @@ export function executeNotification(
   if (request.target.actorId !== request.requestedBy) {
     reject(request, "invalid-state", "notification target actor does not match the admitted command actor");
   }
-  if (request.type === "notification-clear") return clearNotifications(repositories, request, now);
+  if (request.type === "notification-clear" || request.type === "notification-read-listed") return changeListedNotifications(repositories, request, now);
   if ("members" in request.target) {
     const operation: NotificationCollectionOperation = request.type === "notification-read-all" ? "read" : request.type === "notification-unread-all" ? "unread"
       : request.type === "notification-snooze-all" ? "snooze" : "unsnooze";
@@ -41,24 +41,36 @@ export function executeNotification(
   return updateNotification(repositories, request, request.target, now);
 }
 
-function clearNotifications(repositories: AuthorityRepositories, request: Extract<NotificationCommand, { type: "notification-clear" }>, now: string) {
-  const sources = notificationStandingSources(repositories);
-  const rows = request.target.members.map(member => {
+type ListedCommand = Extract<NotificationCommand, { type: "notification-clear" | "notification-read-listed" }>;
+
+function listedNotifications(repositories: AuthorityRepositories, request: ListedCommand): readonly NotificationRecord[] {
+  return request.target.members.map(member => {
     const current = repositories.notifications.get(member.notificationId);
     if (current === undefined) reject(request, "target-not-found", `notification ${member.notificationId} does not exist`);
     if (current.actorId !== request.target.actorId) reject(request, "invalid-state", `notification ${member.notificationId} belongs to another person`);
-    if (current.trigger === "backfill-gap") reject(request, "policy-refused", "a pinned backfill gap cannot be cleared");
+    if (current.trigger === "backfill-gap") reject(request, "policy-refused", "a pinned backfill gap cannot be cleared or marked read");
     if (current.clearedAt !== undefined || current.version !== member.expectedVersion) {
       reject(request, "invalid-state", `notification ${member.notificationId} changed; reload the inbox`);
     }
+    return current;
+  });
+}
+
+function assertClearable(repositories: AuthorityRepositories, request: ListedCommand, rows: readonly NotificationRecord[]): void {
+  const sources = notificationStandingSources(repositories);
+  for (const current of rows) {
     if (current.trigger === "storage" && sources.storageConcern(current.notificationId) === undefined
       && repositories.notificationPublications.latest(current.notificationId) !== undefined) {
       reject(request, "policy-refused", "the latest storage warning is awaiting a health observation");
     }
     if (current.trigger === "command" && notificationStanding(current, sources)) reject(request, "policy-refused", "the result of this command is still unknown; check it before clearing this notice");
-    return current;
-  });
-  const changes = rows.map(row => applyNotificationState(repositories, row, "clear", now));
+  }
+}
+
+function changeListedNotifications(repositories: AuthorityRepositories, request: ListedCommand, now: string) {
+  const rows = listedNotifications(repositories, request), clears = request.type === "notification-clear";
+  if (clears) assertClearable(repositories, request, rows);
+  const changes = rows.map(row => applyNotificationState(repositories, row, clears ? "clear" : "read", now));
   return applied(request, changes.map(change => change.target), changes.map(change => change.version));
 }
 

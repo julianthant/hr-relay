@@ -66,6 +66,7 @@ export const COMMAND_EFFECT_BY_ACTION = {
   "notification-unsnooze": "local-write",
   "notification-read-all": "local-write", "notification-unread-all": "local-write", "notification-snooze-all": "local-write", "notification-unsnooze-all": "local-write",
   "notification-clear": "local-write",
+  "notification-read-listed": "local-write",
 } as const satisfies Record<z.infer<typeof CommandActionSchema>, CommandEffectClass>;
 
 export const COMMAND_ASSISTANT_METADATA = {
@@ -117,6 +118,7 @@ export const COMMAND_ASSISTANT_METADATA = {
   "notification-snooze-all": "Snooze current notifications",
   "notification-unsnooze-all": "Unsnooze current notifications",
   "notification-clear": "Clear notifications",
+  "notification-read-listed": "Mark listed notifications read",
 } as const satisfies Record<z.infer<typeof CommandActionSchema>, string>;
 export function commandEffectClass(command: CommandRequest): CommandEffectClass {
   const declared = COMMAND_EFFECT_BY_ACTION[command.type];

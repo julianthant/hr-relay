@@ -2,7 +2,7 @@ import { useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import { useMemo, useState } from "react";
 import type { FrontendBootstrapWire } from "../../models/dashboard/bootstrap.js";
 import { inboxMessage, useInboxWiring, type InboxWiring } from "../state/inbox-wiring-adapter.js";
-import { withCommandNotices, type NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
+import { listedItems, withCommandNotices, type NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
 import { bulkResultNotice } from "../surfaces/queue/queue-toolbar-model.js";
 import { commandResultDetail, commandResultTitle, type CommandResultFeedEntry } from "../surfaces/shared/actions/actions-model.js";
 import { recoveryDetail, recoveryTitle, type CommandRecoveryEntry } from "../surfaces/shared/actions/command-recovery-model.js";
@@ -84,5 +84,5 @@ export function useWorkspaceInbox(input: InboxInput, recovery: readonly CommandR
 }
 
 export function priorityUnread({ state }: InboxWiring): number {
-  return state.state === "ready" ? state.items.filter(item => !item.read && item.priority === true).length : 0;
+  return listedItems(state).filter(item => !item.read && item.priority === true).length;
 }
