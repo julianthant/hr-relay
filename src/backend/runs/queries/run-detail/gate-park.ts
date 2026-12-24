@@ -10,7 +10,7 @@ import type { WriteIntentRecord } from "../../../../rules/write-safety/write-saf
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { requireTrustRun } from "../../trust/run-reader.js";
-import { availableSections, cancelledQuestion, runWorkflowAvailable } from "./availability.js";
+import { availableSections, cancelledLogsIntent, cancelledQuestion, runWorkflowAvailable } from "./availability.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
 import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT, savedRecordSystem } from "../../decisions/decision-catalog.js";
@@ -287,7 +287,7 @@ export function buildGateParkSection(
   section: GateParkSection,
 ): RunDetailSectionResponse {
   const authority = requireTrustRun(deps.runReader, runId);
-  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust, { cancelled: cancelledQuestion(deps, authority) !== undefined });
+  const served = availableSections(runWorkflowAvailable(deps, authority), authority, deps.trust, { cancelled: cancelledLogsIntent(deps, authority) !== undefined });
   if (!served.includes(section)) {
     throw new SectionUnavailableError(
       `section ${section} is not available for run ${runId}; served sections are ${served.join(", ")}`,

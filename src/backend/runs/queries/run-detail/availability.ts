@@ -11,9 +11,24 @@ export function runWorkflowAvailable(deps: Pick<RunDetailQueryDeps, "canonical" 
   return readStoredRunWorkflow(deps, run).state === "registered";
 }
 
+function cancelledParked(deps: RunDetailQueryDeps, run: RunRecord) {
+  if (run.lifecycle.state !== "terminal" || run.lifecycle.outcome !== "cancelled") return;
+  const repositories = deps.canonical?.database?.authority;
+  if (repositories === undefined) return;
+  return repositories.writeIntents.listByRun(run.envelope.runId).filter(intent => intent.status === "parked" || intent.status === "attempting");
+}
+
 export function cancelledQuestion(deps: RunDetailQueryDeps, run: RunRecord) {
-  const repositories = deps.canonical?.database.authority;
+  if (cancelledParked(deps, run)?.length !== 1) return;
+  const repositories = deps.canonical?.database?.authority;
   return repositories === undefined ? undefined : cancelledSave(repositories, run)?.intent;
+}
+
+export function cancelledLogsIntent(deps: RunDetailQueryDeps, run: RunRecord) {
+  const parked = cancelledParked(deps, run);
+  if (parked === undefined || parked.length === 0) return;
+  if (parked.length === 1) return cancelledQuestion(deps, run);
+  return parked.find(intent => intent.status === "parked");
 }
 
 export function availableSections(
