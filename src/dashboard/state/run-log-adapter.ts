@@ -168,7 +168,8 @@ function checkCarriedSections(detail: RunDetailWire, sections: readonly RunDetai
 }
 
 export function runPanelSnapshot(row: RowIdentity, panel: Extract<RunPanel, { state: "available" }>): RunLogSnapshot {
-  const { detail, logs, sections } = panel;
+  const { detail, sections } = panel;
+  const logs = { ...panel.logs, notes: panel.logs.rows.flatMap(row => row.kind === "note" ? [row.note] : []) };
   if (detail.runId !== row.runId || !sameRun(row, detail)) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
   if (!detail.availableSections.includes("logs")) throw new RunLogIdentityError("RUN_LOGS_UNAVAILABLE");
   if (logs.runId !== row.runId) throw new RunLogIdentityError("RUN_SECTION_IDENTITY_MISMATCH");

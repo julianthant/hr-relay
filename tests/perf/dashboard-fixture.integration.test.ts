@@ -9,7 +9,6 @@ import {
   type PerfFixture,
 } from "./dashboard-fixture.js";
 
-// The fixture uses host-local dates; align its instants with the measurement timezone.
 process.env.TZ = "UTC";
 
 let fixture: PerfFixture;
@@ -59,7 +58,7 @@ describe("the §7.4 dashboard perf fixture", () => {
     );
   });
 
-  it("carries a realistic terminal mix — settled rows with and without a derived receipt", () => {
+  it("carries a realistic terminal mix — settled rows with and without a finished step fact", () => {
     const wire = fixture.projection.buildDashboardDayWire(PERF_FIXTURE_PROFILE.day);
     const statuses = new Set(wire.queueSurfaces.map((surface) => surface.status));
     for (const expected of ["done", "failed", "cancelled", "running", "awaiting-approval", "queued"]) {
@@ -67,10 +66,12 @@ describe("the §7.4 dashboard perf fixture", () => {
     }
     assert.equal(fixture.seeded.receiptCount, PERF_FIXTURE_PROFILE.receiptRunCount);
 
-
     const done = wire.queueSurfaces.filter((surface) => surface.status === "done");
-    assert.ok(done.some((surface) => surface.facts.state === "present"));
-    assert.ok(done.some((surface) => surface.facts.state === "absent"));
+    const present = done.filter(surface => surface.facts.state === "present");
+    const absent = done.filter(surface => surface.facts.state === "absent");
+    assert.ok(present.length > 0 && absent.length > 0);
+    assert.equal(present.length, PERF_FIXTURE_PROFILE.factRunCount);
+    assert.equal(absent.length, PERF_FIXTURE_PROFILE.daySingles.done - PERF_FIXTURE_PROFILE.factRunCount);
   });
 
   it("names a measured run that can actually serve a logs page", () => {
