@@ -5,7 +5,7 @@ import type { CommandResult, RunWorkerStartupFailure } from "../../../rules/comm
 import type { CommandOutcome } from "../../app/commands/command-executor.js";
 import type { CommandAttemptView } from "../../app/commands/command-outcome.js";
 import type { StartPlanResponse } from "../../client/commands/start-commands.js";
-import type { LaunchFinalCommand, LaunchVerificationPlan } from "./run-launch-recovery.js";
+import type { LaunchFinalCommand } from "./run-launch-readback.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
 
 export type RunStartStage = "Input" | "Steps" | "Start";
@@ -14,15 +14,17 @@ export type RunDialogState = Readonly<{
   nextRequest: number;
   stage: RunStartStage;
   source: LaunchSource;
-  recovery: LaunchRecovery;
   shown?: Planned;
   problem?: string;
   warningsFor?: string;
   prepared?: LaunchFinalCommand;
+  sent?: readonly SentStart[];
   unattended?: "waiting" | "started";
   detached: readonly DetachedRequest[];
   activity: LaunchActivity;
 }>;
+
+export type SentStart = Readonly<{ command: LaunchFinalCommand; items: readonly string[] }>;
 
 export type LaunchSource =
   | { readonly kind: "start" }
@@ -34,20 +36,13 @@ export type RerunLoad =
       readonly warning?: RerunWarningWire;
       readonly warningFor?: string; readonly acknowledgment?: string };
 
-type LaunchAnswer = Exclude<CommandResult, { state: "pending" }>;
-export type LaunchRecovery =
-  | { readonly state: "none" }
-  | { readonly state: "unreadable"; readonly message: string }
-  | { readonly state: "retained"; readonly command: LaunchFinalCommand;
-      readonly answer?: Readonly<{ reply: LaunchAnswer; for: string }> };
-
 export type LaunchActivity =
   | { readonly kind: "idle" }
   | { readonly kind: "planning"; readonly request: number; readonly for: string }
   | { readonly kind: "checking-warnings"; readonly request: number; readonly for: string;
       readonly acknowledgmentAtDispatch?: string }
   | { readonly kind: "submitting"; readonly request: number; readonly for: string; readonly command: LaunchFinalCommand;
-      readonly expiryRequest?: StartPlanRequest; readonly plannedCount?: number }
+      readonly expiryRequest: StartPlanRequest; readonly plannedCount: number; readonly unanswered?: boolean }
   | { readonly kind: "replanning"; readonly request: number; readonly for: string; readonly planRequest: StartPlanRequest };
 
 export type DetachedRequest = Exclude<LaunchActivity, { kind: "idle" }>;
@@ -75,7 +70,7 @@ export type LaunchGates = Readonly<{
 
 export type AuthorityCheck = { readonly state: "ok" } | { readonly state: "replaced" };
 export type RunDialogEvent =
-  | { type: "open"; recovery: LaunchRecovery; rerun?: RerunLaunchSource; unattended?: boolean }
+  | { type: "open"; rerun?: RerunLaunchSource; unattended?: boolean }
   | { type: "attend" }
   | { type: "source-loaded"; request: number; snapshot: RerunValuesSnapshot }
   | { type: "source-failed"; request: number; message: string; retryable: boolean }
@@ -90,11 +85,10 @@ export type RunDialogEvent =
   | { type: "warnings-failed"; request: number; message: string }
   | { type: "start"; gates: LaunchGates; authority: AuthorityCheck; planRequest: () => StartPlanRequest;
       prepare: (plan: StartPlanResponse) => LaunchFinalCommand }
-  | { type: "replay"; authority: AuthorityCheck }
-  | { type: "retained"; request: number }
   | { type: "submit-settled"; request: number; view: CommandAttemptView; reply?: CommandResult }
+  | { type: "submit-unanswered"; request: number; waiting: boolean }
   | { type: "submit-threw"; request: number; message: string }
-  | { type: "binding-changed" }
+  | { type: "binding-changed"; sameOperator: boolean }
   | { type: "close" };
 
 export type RunDialogRefusal = "superseded" | "busy" | "blocked" | "not-here";
@@ -104,10 +98,9 @@ export type RunDialogStep =
 export type RunDialogEffect =
   | { kind: "load-source"; request: number }
   | { kind: "request-plan"; request: number; planRequest: StartPlanRequest }
-  | { kind: "retain-and-submit"; request: number; command: LaunchFinalCommand; plan?: StartPlanResponse }
-  | { kind: "dismiss-recovery"; command: LaunchFinalCommand }
+  | { kind: "submit"; request: number; command: LaunchFinalCommand; plan: StartPlanResponse; earlier?: readonly LaunchFinalCommand[] }
   | { kind: "feedback" }
-  | { kind: "applied"; workflowId: string; count?: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
+  | { kind: "applied"; workflowId: string; count: number; runId?: string; workerStartup?: RunWorkerStartupFailure }
   | { kind: "close-dialog" } | { kind: "refusal-toast" }
   | { kind: "check-warnings"; request: number }
   | { kind: "auto-start" };
@@ -116,11 +109,9 @@ export type RunDialogEffects = Readonly<{
   loadSource: (source: RerunLaunchSource) => Promise<RerunValuesSnapshot>;
   restoreSource: (snapshot: RerunValuesSnapshot) => void;
   requestPlan: (planRequest: StartPlanRequest) => Promise<StartPlanResponse>;
-  retain: (command: LaunchFinalCommand, plan: StartPlanResponse | undefined) => LaunchVerificationPlan | undefined;
-  submit: (command: LaunchFinalCommand, verification: LaunchVerificationPlan | undefined) => Promise<CommandOutcome>;
-  dismissRecovery: (command: LaunchFinalCommand) => void;
+  submit: (start: Extract<RunDialogEffect, { kind: "submit" }>, wanted: () => boolean, unanswered: (waiting: boolean) => void) => Promise<CommandOutcome>;
   feedback: (outcome: CommandOutcome) => void;
-  applied: (workflowId: string, count?: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
+  applied: (workflowId: string, count: number, workerStartup?: RunWorkerStartupFailure, runId?: string) => void;
   closeDialog: () => void;
   refusalToast: () => void;
   checkWarnings: () => Promise<RerunWarningWire>;

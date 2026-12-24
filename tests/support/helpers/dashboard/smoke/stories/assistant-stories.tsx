@@ -50,7 +50,7 @@ const PLAN = {
 const TURN = {
   idle: scene("A new chat waiting for a request"),
   waiting: after("A reply being prepared", { client: { reply: "never" } }, 'text="Preparing a reply…"'),
-  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable."'),
+  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable"'),
 
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
@@ -64,19 +64,19 @@ const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "und
 const REPLY = {
   answer: after("A short answer", {}, 'text="10101010"'),
   "answer-long": after("A long answer", reply("answer-long"), 'text=/works full time as a Residence Hall Coordinator/'),
-  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start, or tell me what to change."'),
-  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3, or tell/'),
+  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text=/Saves nothing\\. Reply yes to start\\.$/'),
+  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/for 3 people.* Saves nothing\\. Reply yes to start\\.$/'),
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
   "undo-edit": edit("A spreadsheet edit undone", "undo-edit", "Undo the tracker change."),
-  "answered-yes": after("A typed yes that started a session", reply("answered-yes"), '.reply-session'),
+  "answered-yes": after("A typed yes that started a run", reply("answered-yes"), '.reply-list'),
   "full-access-dry-run": scene("A dry run started with Full access", { ...approvalProps, ...reply("full-access-dry-run") },
-    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-session' }),
+    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-list' }),
 } satisfies Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: unknown }>, Story>;
 
 const REFUSAL = {
-  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, `text=${JSON.stringify(ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED)}`),
-  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, `text=${JSON.stringify(ASSISTANT_FAILURES.CHATGPT_RATE_LIMITED)}`),
+  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, 'text="Your ChatGPT plan cannot be used here"'),
+  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, 'text="ChatGPT is limiting requests"'),
 };
 
 const HISTORY = {
@@ -91,9 +91,9 @@ const attach = (name: string, mediaType: string) => async (page: Page): Promise<
 };
 const attached = (title: string, file: Parameters<typeof attach>, ready: string, props: AssistantHostProps = {}): Story => scene(title, props, { play: attach(...file), ready });
 const ATTACHMENT = {
-  ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-attachment[data-stage="ready"]'),
-  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-attachment[data-stage="spreadsheet"]'),
-  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], ".hub-composer-error"),
+  ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-file:not([aria-busy])'),
+  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-file:not([aria-busy])'),
+  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], 'text="Type not supported"'),
 } satisfies Record<AssistantFileStage["state"] | "unsupported", Story>;
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
@@ -118,13 +118,9 @@ const APPROVAL = {
 
 const AUDIT_FIXES = "#532";
 const BREAK_SETS = {
-
-  COMPOSER: ["no-dead-disabled-control", "primary-button-accent"],
-  MODEL_COMPOSER: ["named-and-focusable", "primary-button-accent"],
-
-  COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
-
-  COMPOSER_FOCUS_SKELETON: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent", "skeleton-only-while-fetching"],
+  COMPOSER: ["no-dead-disabled-control"],
+  COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control"],
+  COMPOSER_FOCUS_ACCENT: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
 } as const;
 
 const KNOWN_BREAKS = {
@@ -140,12 +136,12 @@ const KNOWN_BREAKS = {
   "attachment/ready": BREAK_SETS.COMPOSER_FOCUS,
   "attachment/spreadsheet": BREAK_SETS.COMPOSER_FOCUS,
   "attachment/unsupported": BREAK_SETS.COMPOSER_FOCUS,
-  "approval/off": ["named-and-focusable", "primary-button-accent"],
-  "approval/on": ["named-and-focusable", "primary-button-accent"],
+  "approval/off": ["named-and-focusable"],
+  "approval/on": ["named-and-focusable"],
   "history/failed": BREAK_SETS.COMPOSER_FOCUS,
   "history/notice": BREAK_SETS.COMPOSER_FOCUS,
   "history/ready": BREAK_SETS.COMPOSER_FOCUS,
-  "menu/model": BREAK_SETS.MODEL_COMPOSER,
+  "menu/model": ["named-and-focusable"],
   "plan/enabled": BREAK_SETS.COMPOSER_FOCUS,
   "refusal/plan-off": BREAK_SETS.COMPOSER_FOCUS,
   "refusal/rate-limited": BREAK_SETS.COMPOSER_FOCUS,
@@ -154,14 +150,14 @@ const KNOWN_BREAKS = {
   "reply/proposal": BREAK_SETS.COMPOSER_FOCUS,
   "reply/proposal-many": BREAK_SETS.COMPOSER_FOCUS,
   "reply/answered-yes": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/spreadsheet-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/settings-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/undo-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/full-access-dry-run": ["named-and-focusable", "primary-button-accent"],
-  "turn/failed": BREAK_SETS.COMPOSER_FOCUS,
+  "reply/spreadsheet-edit": ["named-and-focusable"],
+  "reply/settings-edit": ["named-and-focusable"],
+  "reply/undo-edit": ["named-and-focusable"],
+  "reply/full-access-dry-run": ["named-and-focusable"],
+  "turn/failed": BREAK_SETS.COMPOSER_FOCUS_ACCENT,
   "turn/idle": BREAK_SETS.COMPOSER_FOCUS,
-  "turn/waiting": BREAK_SETS.COMPOSER,
-  "history/loading": BREAK_SETS.COMPOSER_FOCUS_SKELETON,
+  "turn/waiting": ["no-dead-disabled-control", "primary-button-accent"],
+  "history/loading": [...BREAK_SETS.COMPOSER_FOCUS, "skeleton-only-while-fetching"],
 } as const;
 
 export const ASSISTANT_STORIES = withKnownBreaks(

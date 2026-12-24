@@ -5,7 +5,7 @@ export { PageBreadcrumbs } from "./primitives/page-breadcrumbs.js";
 
 export type { DemoTheme } from "./theme/theme.js";
 
-export { FailureNotice, NoticeLine } from "./primitives/failure-notice.js";
+export { FailureNotice } from "./primitives/failure-notice.js";
 
 export {
   Button,

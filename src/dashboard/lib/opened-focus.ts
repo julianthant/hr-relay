@@ -17,5 +17,7 @@ export function focusOpened(target: HTMLElement | null | undefined): void {
     target.addEventListener("blur", clear);
     target.addEventListener("keydown", clear);
   }
+  target.dataset.openedFocus = "";
   target.focus({ preventScroll: true });
+  delete target.dataset.openedFocus;
 }

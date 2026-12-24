@@ -8,6 +8,7 @@ import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { composeQueueSummaries } from "../../../src/backend/app/composition/dashboard/queue-summaries.js";
 import { serverLocalDay } from "../../../src/dashboard/surfaces/shell/date-navigation-model.js";
 import { createItemAttemptHistoryQuery } from "../../../src/backend/runs/queries/item-attempt-history.js";
+import { createStartCommandResultQuery } from "../../../src/backend/runs/queries/start-command-result.js";
 import { ItemAttemptHistoryRequestSchema } from "../../../src/models/dashboard/item-attempt-history.js";
 import { dirname } from "node:path";
 import { createOperatorProjection } from "../../../src/backend/app/composition/dashboard/queue.js";
@@ -109,10 +110,10 @@ export async function launchHarness(enqueue: EnqueuePolicy = "reject-active", in
     steps: projectStartSteps(descriptor).map((step) => ({ ...step, control: startStepWireControl(step.control) })) };
   }
   const app = launchApp(h);
-  const { client, submissions, finalCommands, loseResponse } = launchClient(app);
+  const { client, submissions, finalCommands, loseResponse, loseRequest } = launchClient(app);
   const { launch, binding } = launchBinding(h, client, descriptor);
   return { ...h, get queueRoots() { return h.queueRoots; }, get descriptor() { return h.descriptor; },
-    get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse,
+    get workflow() { return currentWorkflow(); }, app, client, launch, binding, submissions, finalCommands, loseResponse, loseRequest,
     async completeSource(dryRun = false) {
       await h.planner.prepare?.({ workflowId: h.descriptor.id, submissions: [{ eid: "10812345" }], dryRun }, new AbortController().signal);
       const run = h.start(h.proposal(undefined, undefined, dryRun)); h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
@@ -164,6 +165,8 @@ function launchApp(h: LaunchRuntime) {
       ...(limit === undefined ? {} : { limit: Number(limit) }), ...(cursor === undefined ? {} : { cursor }),
     })));
   });
+  const startCommandResult = createStartCommandResultQuery(h.database, { resolve: () => h.descriptor }, () => undefined);
+  app.get("/api/v1/start-commands/:commandId", c => c.json(startCommandResult(c.req.param("commandId"))));
   app.post("/api/v1/commands", async (c) => {
     const request = CommandRequestSchema.parse(await c.req.json());
     return c.json(request.family === "start" ? await h.kernel.executeStart(request) : h.kernel.execute(request));
@@ -173,17 +176,20 @@ function launchApp(h: LaunchRuntime) {
 
 function launchClient(app: DashboardApp) {
   const submissions: unknown[] = []; const finalCommands: unknown[] = [];
-  let loseResponse = false;
+  let lost: "request" | "response" | undefined;
   const client = createDashboardClient({ baseUrl: "http://localhost", fetchImpl: async (url, init) => {
     const request = new Request(url, init);
     request.headers.set("host", "localhost"); request.headers.set("origin", "http://localhost");
     if (new URL(url).pathname === "/api/v1/start-plans") submissions.push(JSON.parse(await request.clone().text()));
     if (new URL(url).pathname === "/api/v1/commands") finalCommands.push(JSON.parse(await request.clone().text()));
+    const losing = new URL(url).pathname === "/api/v1/commands" ? lost : undefined;
+    if (losing !== undefined) lost = undefined;
+    if (losing === "request") throw new Error("lost request before it arrived");
     const result = await app.fetch(request);
-    if (loseResponse && new URL(url).pathname === "/api/v1/commands") { loseResponse = false; throw new Error("lost response after commit"); }
+    if (losing === "response") throw new Error("lost response after commit");
     return result;
   } });
-  return { client, submissions, finalCommands, loseResponse: () => { loseResponse = true; } };
+  return { client, submissions, finalCommands, loseResponse: () => { lost = "response"; }, loseRequest: () => { lost = "request"; } };
 }
 
 function launchBinding(h: LaunchRuntime, client: ReturnType<typeof createDashboardClient>, descriptor: LaunchRuntime["descriptor"]) {

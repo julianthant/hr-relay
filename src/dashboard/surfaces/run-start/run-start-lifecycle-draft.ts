@@ -27,7 +27,7 @@ export type RunStartLifecycleOptions = {
   catalog: readonly WorkflowCatalogEntry[];
   panelWorkflowId: string;
   actorId: string;
-  onApplied: ((workflowId: string, count?: number, runId?: string) => void) | undefined;
+  onApplied: ((workflowId: string, count: number, runId?: string) => void) | undefined;
   rerunSource: RerunLaunchSource | undefined;
   rerunInputText: string | undefined;
   rerunInOneClick: boolean;

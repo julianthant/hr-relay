@@ -52,19 +52,14 @@ function renderChain(ports: ChainPorts, runIds: (step: Step) => string[], chain:
     state: step.state === "stopped" ? step.id === failed?.id ? "failed" : "skipped"
       : halted && (step.state === "pending" || step.state === "waiting-for-yes") ? "skipped" : step.state,
   }));
-  const started: AssistantReplyPart[] = [];
-  const fileStop = stoppedForFiles(failed?.events.at(-1));
-  for (const step of chain.steps.filter(step => step.state === "running" || fileStop && (step.state === "done" || step.id === failed?.id))) {
-    for (const id of runIds(step)) {
-      const record = ports.runs.read(id);
-      if (record.state === "present") started.push({ ...assistantSessionPart(record.run, caption(step.operation)),
-        meta: `Step ${String(step.ordinal)} of ${String(steps.length)}` });
-    }
-  }
+  const started = chain.state === "waiting-for-yes" ? [] : chain.steps.flatMap(step => runIds(step).flatMap(id => {
+    const record = ports.runs.read(id);
+    return record.state === "present" ? [assistantSessionPart(record.run, caption(step.operation))] : [];
+  }));
   const parts: AssistantReplyPart[] = [{ kind: "plan", steps }, ...started.slice(0, ASSISTANT_START_ROWS_MAX)];
   const more = started.length - ASSISTANT_START_ROWS_MAX;
   if (more > 0) parts.push(plain(more === 1 ? "1 more run is in Queue." : `${String(more)} more runs are in Queue.`));
-  if (includeNotice && failed !== undefined) parts.push(plain(fileStop ? FILE_STOP : failed.failureReason ?? "Stopped."));
+  if (includeNotice && failed !== undefined) parts.push(plain(stoppedForFiles(failed.events.at(-1)) ? FILE_STOP : failed.failureReason ?? "Stopped."));
   return parts;
 }
 

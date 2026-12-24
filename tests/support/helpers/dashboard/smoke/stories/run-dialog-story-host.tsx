@@ -20,11 +20,10 @@ function useSettingsOpen(): boolean {
   return open;
 }
 
-type DialogSceneProps = { client: DashboardClient; rerun?: boolean; before?: () => void; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string };
+type DialogSceneProps = { client: DashboardClient; rerun?: boolean; catalog?: typeof RUN_DIALOG_CATALOG; workflowId?: string };
 
-export function DialogScene({ client, rerun, before, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: DialogSceneProps) {
+export function DialogScene({ client, rerun, catalog = RUN_DIALOG_CATALOG, workflowId = RUN_DIALOG_WORKFLOW }: DialogSceneProps) {
   const settingsOpen = useSettingsOpen();
-  before?.();
   return <StoryFrame><DashboardClientProvider client={client}><SceneBinding>
     <RunStartDialog open hidden={settingsOpen} onOpenChange={noop} catalog={catalog} panelWorkflowId={workflowId} actorId={RUN_DIALOG_ACTOR}
       settingsFix={{ open: noop, duoNotSetUp: true }} {...(rerun === true ? { rerun: { source: RUN_DIALOG_RERUN_SOURCE } } : {})} />
