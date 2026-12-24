@@ -1,6 +1,7 @@
-import { useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
+import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 import { ChevronDown, Link2, Plus, Upload, type LucideIcon } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
+import { Banner, ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -40,6 +41,7 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
     if (draft.edited) setAsking(true);
     else onDiscard();
   };
+  const unusable = useMemo(() => document === undefined ? 0 : spreadsheetRowsWithoutEid(document), [document]);
   const edit = (next: EditableWorkbook) => onChange({ ...draft, document: next });
   return <div className="min-w-0">
     <LibraryLink disabled={adding} onClick={discard} />
@@ -50,6 +52,8 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
         <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
+    {draft.pendingNote !== undefined && <FailureNotice form="row" className="mb-3" sentence={draft.pendingNote} />}
+    {unusable > 0 && <Banner form="row" tone="warning" title={`${unusable} ${unusable === 1 ? 'row has' : 'rows have'} no usable employee ID and will be read as missing`} />}
     {document ? <WorkbookGrid document={document} fields={fields}
       onMap={(worksheet, patch) => edit(withSheetMapping(document, worksheet, patch))}
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
@@ -66,11 +70,12 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
 
 export function SharePointImport({ onClose, onAdd }: {
   onClose: () => void;
-  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<boolean>;
+  onAdd: (request: { url: string; name: string }, current: () => boolean) => Promise<'added' | 'failed' | 'unclear'>;
 }) {
   const [link, setLink] = useState('');
   const [name, setName] = useState('');
   const [working, setWorking] = useState(false);
+  const [unclearName, setUnclearName] = useState<string>();
   const active = useRef<HTMLDivElement>(null);
   const close = () => {
     active.current = null;
@@ -79,15 +84,21 @@ export function SharePointImport({ onClose, onAdd }: {
   const add = async () => {
     const current = () => active.current !== null;
     setWorking(true);
-    const added = await onAdd({ url: link.trim(), name: name.trim() }, current);
+    setUnclearName(undefined);
+    const outcome = await onAdd({ url: link.trim(), name: name.trim() }, current);
     if (!current()) return;
-    if (added) close();
-    else setWorking(false);
+    if (outcome === 'added') {
+      close();
+      return;
+    }
+    setWorking(false);
+    if (outcome === 'unclear') setUnclearName(name.trim());
   };
   const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
   return <SpreadsheetDialog title="Add a SharePoint link" sharePoint onClose={close} footer={footer}>
     <div ref={active} className="grid gap-3">
+      {unclearName !== undefined && <FailureNotice form="row" sentence={`${unclearName} may already be added; check the list first`} />}
       <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div>

@@ -1,6 +1,6 @@
 import { Search } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
-import { ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
+import { Banner, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import { TagFilter } from './sheets-v2-tagfilter.js';
 import { mappingSetup, useOpenSheetActions, useSheetCatalog, useSheetImport, useSheetToasts } from './sheets-v2-library-model.js';
@@ -26,6 +26,11 @@ function columnSavePresentation(phase: SpreadsheetDraft['phase'] | undefined, re
       action={readOnly ? undefined : discard ? { label: 'Discard edits and open saved version', onClick: () => discard.setOpen(true) }
         : { label: 'Reload saved columns', onClick: onReload }} /></div>,
   };
+}
+
+function UnconfirmedChanges({ sheets, readOnly, onRecheck }: { sheets: readonly Sheet[]; readOnly: boolean; onRecheck: (id: string) => void }) {
+  return sheets.map(sheet => <FailureNotice key={sheet.id} form="row" className="mb-3" sentence={`Change to ${sheet.name} is not confirmed yet`}
+    {...(readOnly ? {} : { action: { label: 'Retry', onClick: () => onRecheck(sheet.id) } })} />);
 }
 
 function renderDiscardConfirmation(open: Sheet | undefined, discard: Discard, restoreFocus: () => void) {
@@ -73,10 +78,10 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
   const toasts = useSheetToasts();
   const { importDraft, importFile, importMenu: menuProps, sharePoint } = useSheetImport(adapter, toasts, access);
-  const { back, resetBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
+  const { back, resetBack, discardOnBack, mapping, repair } = useOpenSheetActions(adapter, openId, { setOpenId, access }, toasts);
   const recovery = useMappingReload(adapter, openId, access.canEdit, toasts);
   const { discard } = recovery;
-  const { menu, tags, dialog } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
+  const { menu, tags, dialog, unconfirmed, recheck } = useLibraryActions(adapter, sheets, { setOpenId, access }, toasts);
   const filter = useSheetFilter(sheets, openId, catalogSettled);
   const setup = mappingSetup(wiring, repair);
   const bank = filter.tagFilter.groups.tags;
@@ -103,11 +108,13 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" actions={libraryAction(status)} /></PageTop>}
     <ImportFile {...importFile} />
+    <UnconfirmedChanges sheets={unconfirmed} readOnly={readOnly} onRecheck={recheck} />
     {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
       focus.leave();
       recovery.leave();
       back();
     }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly}>
+      {recovery.unproven && <Banner form="row" tone="warning" title="Earlier column save not confirmed" />}
       {columnSave.notice}
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
@@ -122,6 +129,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     </SheetDetail>) : importDraft
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}><SheetLibrary status={status} filter={filter} actions={rows} /></div>}
+    <ConfirmDialog open={discardOnBack.open} onOpenChange={open => { if (!open) discardOnBack.close(); }} title="Discard unsaved column edits?"
+      description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm} />
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}

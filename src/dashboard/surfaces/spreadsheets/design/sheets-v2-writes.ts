@@ -8,7 +8,6 @@ import { WorkbookLocalImportRequestSchema, type WorkbookLibraryAction } from '..
 import { encodeEditableWorkbook } from '../../../../models/dashboard/workbooks.js';
 import { initializeMissingColumnBindings } from '../../../../rules/spreadsheets/column-mapping.js';
 import { mappingHeadersOf, withSheetMapping } from './sheets-v2-dataset-model.js';
-import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 
 type Adapter = ReturnType<typeof createSpreadsheetWiringAdapter>;
 type Held = { importId: string; document: EditableWorkbook; tags: readonly string[]; running?: Promise<ImportOutcome> };
@@ -17,14 +16,14 @@ type Writes = { held?: Held; queue: Promise<unknown>; edits: number; library: Ma
 const sessions = new WeakMap<Adapter, Writes>();
 const writesOf = (adapter: Adapter): Writes => { let writes = sessions.get(adapter); if (!writes) { writes = { queue: Promise.resolve(), edits: 0, library: new Map(), tags: new Map(), listeners: new Set() }; sessions.set(adapter, writes); } return writes; };
 
-export type ImportOutcome = { state: 'added'; name: string; rowsWithoutEid: number } | { state: 'pending' | 'failed'; reason: string };
+export type ImportOutcome = { state: 'added'; name: string } | { state: 'pending' | 'failed'; reason: string };
 
 function localImportRefusal(importId: string, document: EditableWorkbook, tags: readonly string[]): string | undefined {
   try {
     WorkbookLocalImportRequestSchema.parse({ importId, workbook: encodeEditableWorkbook(document), tags });
   } catch (error) {
     if (!(error instanceof ZodError)) throw error;
-    return 'Review the spreadsheet name, column mappings and tags before trying again.';
+    return 'Check the name, columns and tags.';
   }
   return undefined;
 }
@@ -43,7 +42,7 @@ export function importWorkbook(adapter: Adapter, importId: string, document: Edi
     const result = await adapter.importLocal(held.importId, held.document, held.tags);
     if (result.state === 'uncertain') return { state: 'pending', reason: result.message };
     writes.held = undefined;
-    if (result.state === 'confirmed') return { state: 'added', name: held.document.name, rowsWithoutEid: spreadsheetRowsWithoutEid(held.document) };
+    if (result.state === 'confirmed') return { state: 'added', name: held.document.name };
     return { state: 'failed', reason: result.message };
   })().finally(() => { held.running = undefined; });
   held.running = running;

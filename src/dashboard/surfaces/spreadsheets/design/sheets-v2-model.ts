@@ -19,7 +19,7 @@ export interface Sheet {
 }
 export interface ImportDraft {
   readonly id: string; readonly name: string; readonly tags: readonly string[];
-  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean;
+  readonly document?: EditableWorkbook; readonly adding?: boolean; readonly edited?: boolean; readonly pendingNote?: string;
 }
 
 function createImportDraftStore() {
@@ -64,6 +64,17 @@ export function syncFailureWhy(sheet: Sheet): string | undefined {
   return ERROR_CATALOG[code].text;
 }
 
+const SYNC_SENTENCES: Partial<Record<string, (name: string) => string>> = {
+  WORKBOOK_SYNC_IMPORT_FAILED: name => `${name} is not a supported workbook`,
+  WORKBOOK_METADATA_UNSUPPORTED: name => `${name} has content Relay cannot keep`,
+  WORKBOOK_VERSION_CONFLICT: name => `${name} changed before it was synced`,
+  WORKBOOK_SYNC_LAYOUT_CHANGED: name => `${name} no longer matches its spreadsheet type`,
+  WORKBOOK_SYNC_LINK_REQUIRED: name => `Link ${name} to SharePoint before syncing`,
+  WORKBOOK_SYNC_NOT_APPLIED: name => `Could not apply the synced rows of ${name}`,
+};
+export const syncFailureSentence = (name: string, code: string | null | undefined): string =>
+  SYNC_SENTENCES[code ?? '']?.(name) ?? `Could not sync ${name}`;
+
 export const tableOf = (sheet: Sheet): 'Pinned' | 'Spreadsheets' => sheet.pinned ? 'Pinned' : 'Spreadsheets';
 export const newestFirst = (sheets: readonly Sheet[]): readonly Sheet[] => sheets.toSorted((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 export const tagsOf = (sheet: Sheet): readonly string[] => sheet.workflow ? [sheet.workflow, ...sheet.tags] : sheet.tags;
@@ -93,6 +104,8 @@ function clearMappingReload(
 }
 
 export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, { added, failed }: SheetToasts) {
+  const [unprovenId, setUnprovenId] = useState<string>();
+  if (unprovenId !== undefined && unprovenId !== openId) setUnprovenId(undefined);
   const selection = useMemo(() => ({ adapter, openId }), [adapter, openId]);
   const selected = useRef(selection);
   selected.current = selection;
@@ -111,10 +124,12 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
     void reloadSavedMapping(adapter, openId, current).then(result => {
       if (!result || !current()) return;
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
-      else if (result.state === 'uncertain') failed('Column save unconfirmed', result.reason, receipt);
-      else if (result.state === 'draft-retained') failed('Earlier column save confirmed', 'Your later column changes are still unsaved.', receipt);
-      else if (result.state === 'confirmed') added('Column save confirmed', undefined, receipt);
-      else added(`Opened library version ${result.version}`, 'The earlier save remains unconfirmed.', receipt);
+      else if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key: receipt });
+      else if (result.state === 'confirmed') added('Column save confirmed', { key: receipt });
+      else if (result.state === 'reloaded') {
+        setUnprovenId(openId);
+        added(`Opened library version ${result.version}`, { key: receipt });
+      }
     });
   };
   const discard = active && {
@@ -133,10 +148,11 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         pending.current = undefined;
         if (selected.current !== selection || !canEdit()) return;
         setOffer(undefined);
-        if (discarded) added('Opened saved columns', 'The earlier save remains unconfirmed.', receipt);
-        else failed('Column save unconfirmed', 'Could not verify the offered version. Your edits are still pending. Reload the saved columns again.', receipt);
+        if (!discarded) return;
+        setUnprovenId(openId ?? undefined);
+        added('Opened saved columns', { key: receipt });
       });
     },
   };
-  return { reload, discard, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
+  return { reload, discard, unproven: unprovenId !== undefined, leave: () => clearMappingReload(reloadRequest, pending, setOffer) };
 }
