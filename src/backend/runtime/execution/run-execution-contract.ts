@@ -124,6 +124,8 @@ export interface RunExecutionContext {
   readonly retainTaskStep: (step: PendingTaskStep) => void;
   readonly taskStepPending: () => boolean;
   readonly finishTaskStep: (outcome: TaskStepOutcome) => void;
+  readonly bindQueueRecords: (records: ReadonlyMap<string, RunCheckpointRecord>) => void;
+  readonly finishWithRecord: (record: RunCheckpointRecord, finish: () => void) => void;
   readonly recordSteps: (...facts: readonly RunStepFact[]) => void;
   readonly runningLifecycle: (currentNodeId?: NodeId) => RunLifecycle;
   readonly runSpanIdentity: Readonly<{

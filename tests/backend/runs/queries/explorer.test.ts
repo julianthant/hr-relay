@@ -27,6 +27,12 @@ function separationsExplorerEntry() {
 }
 
 describe("compiled Explorer declaration binding", () => {
+  it("keeps the full Separations detail list when Queue selects three fields", () => {
+    const keys = separationsExplorerEntry().nodes.flatMap(node => node.details.map(detail => detail.key));
+    assert.deepEqual(keys.sort(), ["approval-status", "department", "effective-date", "employee-id", "last-day-worked",
+      "reason-code", "separation-date", "template", "transaction-id", "ucpath-name"]);
+  });
+
   it("links newly readable I-9 Check and OnBase contracts to their task-owned source files", () => {
     const tasks = allTasks();
     for (const name of ["read-match-outcome", "read-retention-row"]) {

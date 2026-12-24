@@ -51,6 +51,12 @@ export interface DetailProjectionSpec<S> {
   readonly source: Readonly<{ nodeId: keyof S & string; fieldPath: string }>
     | Readonly<{ kind: "result"; fieldPath: string }> | Readonly<{ kind: "input-title" }>;
   readonly when?: DetailCondition;
+  readonly queue?: Readonly<{
+    order: 1 | 2 | 3;
+    from?: readonly Readonly<{ nodeId: keyof S & string; fieldPath: string; only?: string; provenWhen?: Readonly<{ fieldPath: string; equals: string }> }>[];
+    words?: Readonly<Record<string, string>>;
+    groupable?: true;
+  }>;
   readonly display: "text" | "eid" | "date" | "count" | "badge" | "person-name";
 }
 

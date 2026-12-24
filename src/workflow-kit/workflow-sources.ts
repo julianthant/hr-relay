@@ -9,7 +9,8 @@ import {
   ResultTitleProjectionSchema,
   ResultSubtitleProjectionSchema,
 } from "../models/workflow/presentation.js";
-import { contractSchemaLeaves, assertSchemaOffersPath, assertSchemaOwnsPath } from "../models/validation/contract-boundary.js";
+import { queueSourcesOf } from "../models/workflow/presentation-projections.js";
+import { contractSchemaLeaves, assertSchemaOffersCollectionPath, assertSchemaOffersPath, assertSchemaOwnsPath } from "../models/validation/contract-boundary.js";
 import { assertUnique, isPreviewBoundary, nodeByIdOrThrow, outputSchemaOf } from "./workflow-projections.js";
 import type { WorkflowDryRunSupport } from "./workflow.js";
 import type { Declaration } from "./workflow-validation.js";
@@ -24,15 +25,15 @@ function assertNodeFieldPath(
   { id, nodes }: Graph,
   [nodeId, fieldPath]: readonly [string, string],
   owner: string,
-  unionRule: "owns" | "offers" = "owns",
+  unionRule: "owns" | "offers" | "lists" = "owns",
 ): void {
   const node = nodeByIdOrThrow(id, nodes, nodeId, owner);
   const schema = outputSchemaOf(node);
   if (schema === undefined) {
     throw new Error(`${id}: ${owner} reads ${node.kind} node ${nodeId}, which owns no output schema`);
   }
-  if (unionRule === "offers") assertSchemaOffersPath(schema, fieldPath, `${id}: ${owner}`);
-  else assertSchemaOwnsPath(schema, fieldPath, `${id}: ${owner}`);
+  const check = { owns: assertSchemaOwnsPath, offers: assertSchemaOffersPath, lists: assertSchemaOffersCollectionPath }[unionRule];
+  check(schema, fieldPath, `${id}: ${owner}`);
 }
 
 export function assertProjectionSources<I extends z.ZodType>(
@@ -86,15 +87,30 @@ function assertConditions<I extends z.ZodType>(graph: Graph, spec: Declaration<I
   }
 }
 
+function assertQueueFact<I extends z.ZodType>(graph: Graph, detail: Declaration<I>["details"][number]): void {
+  const { queue, display, when, key } = detail;
+  if (queue === undefined) return;
+  const { id } = graph;
+  if (queueSourcesOf(detail).length === 0) throw new Error(`${id}: Queue fact "${key}" names no step that proves it`);
+  if (when !== undefined || display === "badge" || display === "person-name") throw new Error(`${id}: Queue fact "${key}" must be a plain value`);
+  if (queue.groupable === true && (display === "eid" || display === "date")) throw new Error(`${id}: Queue fact "${key}" cannot group people`);
+  for (const { nodeId, fieldPath, only, provenWhen } of queue.from ?? []) {
+    if (only !== undefined) assertNodeFieldPath(graph, [nodeId, `${fieldPath}.${only}`], `Queue fact "${key}"`, "lists");
+    for (const path of provenWhen === undefined ? [fieldPath] : [fieldPath, provenWhen.fieldPath]) assertNodeFieldPath(graph, [nodeId, path], `Queue fact "${key}"`, "offers");
+  }
+}
+
 function assertDetails<I extends z.ZodType>(graph: Graph, spec: Declaration<I>): void {
   const { id } = graph;
   for (const detail of spec.details) {
     DetailProjectionSpecRuntimeSchema.parse(detail);
+    assertQueueFact(graph, detail);
     if ("nodeId" in detail.source) assertNodeFieldPath(graph, [detail.source.nodeId, detail.source.fieldPath], `detail "${detail.key}"`);
     else if (detail.source.kind === "result") assertSchemaOwnsPath(spec.flow.result.schema, detail.source.fieldPath, `${id}: detail "${detail.key}" result`);
     if (detail.when !== undefined) assertSchemaOwnsPath(detail.when.source.kind === "input" ? spec.canonicalInput : spec.flow.result.schema,
       detail.when.source.fieldPath, `${id}: detail "${detail.key}" condition`);
   }
+  assertUnique(id, "Queue fact positions", spec.details.flatMap(({ queue }) => queue === undefined ? [] : [String(queue.order)]));
   assertUnique(id, "detail keys", spec.details.map((detail) => detail.key));
 }
 

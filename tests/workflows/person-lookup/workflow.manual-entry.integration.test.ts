@@ -39,6 +39,11 @@ function typedLeaves(row: ReturnType<Awaited<ReturnType<typeof typedRun>>["check
   return { step: row.assertion?.step, operator: row.provenance.filter(point => point.source === "operator").map(point => String(point.path)) };
 }
 
+function queueFactHistory(f: Fixture, runId: string) {
+  return f.database.authority.runStateFacts.list(runId).flatMap(({ fact }) => fact.kind === "step-finished" && fact.queueFacts !== undefined
+    ? [Object.fromEntries(fact.queueFacts.map(({ key, value }) => [key, value]))] : []);
+}
+
 function served(f: Fixture, runId: string) {
   using logs = bindFixtureLogFiles(f.database, f.harness.authority.profile);
   const timeline = { ...f.database.authority.timelineEvents, ...logs.reader };
@@ -119,6 +124,27 @@ describe("Person Lookup Read employment status typed by hand", () => {
     const typed = await typedRun(f, ["active-status"], [{ step: "active-status", facts: { ...STATUS, state: "active", hrStatus: null, startDate: null, endDate: null, terminationReason: null } }]);
     const { details } = typed.result.activeStatus;
     assert.deepEqual([typed.result.activeStatus.state, details.hrStatus, details.startDate, details.endDate, details.terminationReason], ["active", null, null, null, null]);
+  });
+});
+
+describe("Person Lookup Queue facts", () => {
+  const FOUND = { "detail-eid": REFERENCE_PERSON.emplId, department: REFERENCE_PERSON.department };
+
+  it("drops the HR status UCPath showed as soon as the operator's typed status is stored", async () => {
+    const f = await world.fixture();
+    const { run } = await typedRun(f, ["active-status"], [{ step: "active-status",
+      facts: { state: "inactive", hrStatus: "Inactive", startDate: null, endDate: null, terminationReason: null, ucpath: "Found" } }]);
+    const typedStep = f.database.authority.runStateFacts.list(run.envelope.runId).find(({ fact }) => fact.kind === "step-finished" && fact.notRunReason === "operator-asserted");
+    assert.ok(typedStep?.fact.kind === "step-finished");
+    assert.deepEqual(typedStep.fact.queueFacts?.map(({ key }) => key), ["detail-eid", "department"]);
+    assert.deepEqual(queueFactHistory(f, run.envelope.runId), [{ ...FOUND, "hr-status": "Active" }, FOUND]);
+  });
+
+  it("stores the EID of the one person a Match run confirmed", async () => {
+    const f = await world.fixture();
+    const { run } = await f.run({ mode: "match", lastName: "Example", firstName: "Avery", dob: "01/15/2000", crmCheck: false, includeCrmDates: false }, [], except("cross-verify", "crm-dates"));
+    assert.deepEqual(f.database.authority.failures.listByRun(run.envelope.runId).map(failure => failure.summary), []);
+    assert.deepEqual(queueFactHistory(f, run.envelope.runId), [{ "detail-eid": REFERENCE_PERSON.emplId }]);
   });
 });
 

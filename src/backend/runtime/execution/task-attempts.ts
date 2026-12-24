@@ -74,7 +74,7 @@ export type Attempt = { node: TaskRuntimeNode; scope: RuntimeScope; task: AnyTas
   declaredProjections: ReturnType<ReturnType<typeof projectionTools>["projectionsFor"]>;
   refreshedMember: boolean; refreshedRetained: boolean; need: SessionNeed | undefined; attempts: number; backoffMs: number };
 async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
-  const { deps, runId, instant, taskStepPending, finishTaskStep } = env.context;
+  const { deps, runId, instant, taskStepPending, finishTaskStep, finishWithRecord } = env.context;
   const { node, declaredProjections } = attempt;
   const withTransaction = deps.authority.withAuthorityTransaction?.bind(deps.authority);
   const projector = deps.artifactProjector;
@@ -103,12 +103,12 @@ async function project(env: TaskEnvironment, attempt: Attempt, record: RunCheckp
 
   commitGeneratedCheckpoint({withTransaction, checkpoint:record, updates:outboxRows,
     ...(deps.publishCheckpoint === undefined ? {} : { publish: deps.publishCheckpoint })});
-  await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => finishTaskStep("done"));
+  await projector.projectOutbox(outboxRows.map(row => row.outboxId), () => finishWithRecord(record, () => finishTaskStep("done")));
   if (taskStepPending()) throw new Error("artifact-step-completion-unsettled");
 }
 
 async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunCheckpointRecord) {
-  const { deps, pauseAtBoundary, finishTaskStep } = env.context;
+  const { deps, pauseAtBoundary, finishTaskStep, finishWithRecord } = env.context;
   const { accounting, assertAccounting, outputs, checkpointRecords } = env.state;
   const { memberRetry } = env.preparedPlan;
   const { node, declaredProjections, refreshedMember, refreshedRetained } = attempt;
@@ -127,7 +127,7 @@ async function commitTask(env: TaskEnvironment, attempt: Attempt, record: RunChe
       }
       repositories.runCheckpoints.insert(record);
       deps.publishCheckpoint?.(repositories, record);
-      finishTaskStep("done");
+      finishWithRecord(record, () => finishTaskStep("done"));
     });
   } else {
     await project(env, attempt, record);

@@ -23,6 +23,7 @@ describe("a run that has not finished", () => {
     await relay.show(runId);
     await relay.waitFor(() => step("In progress"), "the search to be in progress");
     assert.doesNotMatch(logs()?.textContent ?? "", /Paused|will restart/u);
+    assert.equal((await relay.queueRow(runId)).facts.state, "absent");
 
     await relay.press(() => queueRow(runId), /^Pause$/u);
     await relay.waitFor(() => step("Paused"), "the search to show as paused");
@@ -33,6 +34,10 @@ describe("a run that has not finished", () => {
     await relay.ends(runId, "done");
     await relay.waitFor(() => step("Done"), "the search to show as done");
     assert.doesNotMatch(logs()?.textContent ?? "", /Paused/u);
+    const { facts } = await relay.queueRow(runId);
+    assert.ok(facts.state === "present");
+    assert.deepEqual(facts.value[0], { label: "EID", value: EXECUTOR_EID });
+    assert.deepEqual(facts.value[1], { label: "HR status", value: "Active", groupable: true });
     assert.equal(relay.stored.runs().length, 1, "Resume continues the same run");
     assert.deepEqual(relay.stored.failures(), []);
     assert.equal(relay.stored.writeIntents(), 0);
