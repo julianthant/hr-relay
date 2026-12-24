@@ -35,7 +35,10 @@ function WorkspaceFeedback({ workspace: { recovery, commands, bulk, navigation, 
     }
     const day = bulk.opened.days?.get(runId);
     const refuse = () => toast({ tone: "danger", key: "run-unavailable", title: "Could not open this run" });
-    if (day === undefined) { refuse(); return; }
+    if (day === undefined) {
+      refuse();
+      return;
+    }
     openNotification({ kind: "run", runId: RunIdSchema.parse(runId), day }, () => undefined, refuse);
   };
   return <>

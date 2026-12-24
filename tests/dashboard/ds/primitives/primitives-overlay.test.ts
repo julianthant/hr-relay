@@ -68,7 +68,6 @@ it("leaves toasts reachable while a focused Select stays closed and makes them i
     await act(async () => [...document.querySelectorAll("button")].find(node => node.textContent === "Notify")?.click());
     const trigger = document.querySelector<HTMLElement>('[aria-label="Sound"]');
     assert.ok(trigger);
-    // Base UI mounts the closed list a tick after the trigger takes focus.
     await act(async () => { trigger.focus(); await new Promise(done => setTimeout(done, 10)); });
     assert.ok(document.querySelector('[data-slot="select-content"]'), "the closed list is mounted");
     assert.equal(inert(), false);

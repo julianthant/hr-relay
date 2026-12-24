@@ -46,7 +46,10 @@ export function useAssistantTargetOpening({ commandScope, navigation, activeWork
       openPerson(target.identityRef.runId);
       return;
     }
-    if (target.kind === "day" && target.day > today) { toast({ tone: "danger", title: "Choose a day through today" }); return; }
+    if (target.kind === "day" && target.day > today) {
+      toast({ tone: "danger", title: "Choose a day through today" });
+      return;
+    }
     leaveSettings(() => setRoute(current => routeForPage(current, target, activeWorkflowId)));
   }, [activeWorkflowId, openPerson, openRunAt, leaveSettings, setRoute, toast, today]);
 }

@@ -1,4 +1,3 @@
-/** The open Sessions panel is one row of equal cards that scrolls sideways and is as tall as one card, however many workers there are. */
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import type { Page } from "@playwright/test";
 import { STATE_RULES } from "../support/helpers/dashboard/smoke/state-rules.js";
@@ -30,7 +29,6 @@ for (const width of [1280, 1024]) {
       expect(seen.overflow, "the row scrolls sideways").toBeGreaterThan(0);
       expect(seen.bodyHeight - seen.cardHeight, "the panel is its one card and the panel's padding").toBe(31);
     }
-    // Two cards exactly fill the row at 1024, so there the third starts past its edge.
     if (width === 1280) expect(all.peeking, "the next card shows at the right edge").toBe(true);
 
     const strip = page.getByRole("group", { name: "Workers", exact: true });
@@ -59,7 +57,6 @@ test("a 340px-high window (680px at 200% zoom) keeps the open panel's worker con
   await expect(retry).toBeInViewport({ ratio: 1 });
 });
 
-// Title only, title and one line, and a line that wraps: the panel's top follows whatever the expanded stack's bottom is.
 for (const [id, retry] of [["sessions/toast/stack", false], ["sessions/toast/stack-named", true]] as const) {
   test(`at 340px high the expanded three-toast stack and the open panel do not cover each other: ${id}`, async ({ mount, page, diagnostics }) => {
     await page.setViewportSize({ width: 1280, height: 340 });
