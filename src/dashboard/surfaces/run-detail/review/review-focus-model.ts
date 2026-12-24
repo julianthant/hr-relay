@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { focusOpened } from "../../../lib/opened-focus.js";
 import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
 
@@ -18,7 +19,7 @@ export function focusFirstProblem(card: HTMLElement | null | undefined, problem 
 function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, keepScroll = false): void {
   const card = reviewCard(body, id);
   const target = card?.querySelector<HTMLElement>(selector);
-  target?.focus({ preventScroll: true });
+  focusOpened(target);
   if (body !== null && card !== undefined && target && !keepScroll) body.scrollTop = card.offsetTop;
 }
 
