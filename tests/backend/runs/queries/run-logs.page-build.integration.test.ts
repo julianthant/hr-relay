@@ -32,7 +32,7 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
       points: [{ direction: "read", field: "record", values: [{ key: "record", state: "allowed", classification: "safe-diagnostic",
         transform: "allow", value: { status, internalKey: "undeclared value" } }] }] });
   }
-  statuses.forEach(emit);
+  statuses.forEach(status => emit(status));
   w.projection.ingestFromTimeline();
   let projections = 0;
   const statusField = {
