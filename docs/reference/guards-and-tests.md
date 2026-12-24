@@ -203,15 +203,22 @@ three architecture shards and up to two affected integration shards, with no smo
 is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
 `development` commit. It selects two unit shards, two architecture shards and up to six affected
 integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
-Path filters determine which suites run, and the plan omits empty shards. The coder integration
-shards keep every eligible changed integration test and every test the selector explicitly requires
-for the changed sources, even when their estimated total exceeds 300 seconds. Other affected files
-fill the remaining time in dependency order. A file that does not fit leaves room for a smaller
-one. Landing runs use the 300-second target to choose up to six shards. They assign every eligible
-file, longest first, to the lightest shard. Files without a time count as the positive median
-of integration times, or one second if none exist. Each shard gets at most its rounded-up share
-of those files. The run summary lists coder omissions and native or serial exclusions.
-The job deadline is 20 minutes.
+Path filters determine which suites run, and the plan omits empty shards. Both plans keep every
+eligible changed integration test and every test the selector explicitly requires for the changed
+sources, even over budget. Other affected files fill the remaining time in order of import distance,
+nearest first. A file that does not fit leaves room for a smaller one. The run summary lists files
+past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
+
+Coder jobs budget 300 seconds each. Landing jobs budget 1,800 seconds of file time each
+(`landingJobSeconds`). Three workers took about 17.5 minutes to run 45 minutes of file time
+in [a wide dashboard run](https://github.com/julianthant/hr-relay/actions/runs/51488766069).
+At that rate, 30 minutes of file time takes about 12 minutes, leaving room for setup and
+variation within the 20-minute job deadline. A missing landing time counts as the mean of
+positive integration times, or one second if none exist.
+
+Landing runs use the 300-second target to choose up to six shards for the files that fit.
+They assign those files longest first to the lightest shard. Each shard gets at most its
+rounded-up share of files without a time.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on

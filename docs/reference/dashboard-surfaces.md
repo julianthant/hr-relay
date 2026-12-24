@@ -263,8 +263,9 @@ On a failed standalone run, Retry step in Logs opens the same Rerun review as Qu
 failure shows no write attempt and both actions match the current run revision. Opening the
 review sends no command. Child retries, batch retries and value corrections keep their own controls.
 When another run's unresolved save stopped the run, the failure links that run if it still exists. While
-the save waits for an answer there, Retry step stays. Once that run has ended with the save unresolved,
-Retry step is not served and the failure names the system in which to finish the record. If another
+the save waits for an answer there, eligible retries stay available. If that run ends with the save
+unresolved, the failure card, Queue and Logs header stop offering Retry, including for batch and OCR
+members already on screen. The failure names the system in which to finish the record. If another
 change was already saved, the failure says so separately.
 Deletion clears the deleted run's Logs and Records selection after acknowledgment.
 
