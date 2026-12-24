@@ -1,94 +1,126 @@
 import type { RunRecord } from "../../../models/run/record.js";
-import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
-  runs: Pick<AuthorityRepositories["runs"], "get">;
+  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem">;
   deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved">;
 }>;
-export type UnresolvedSave = Extract<WriteIntentRecord, { status: "attempting" | "parked" }>;
-export type EarlierSaveCheck = Readonly<{ state: "clear" | "source-deleted" | "chain-unavailable" } | { state: "unresolved"; save: UnresolvedSave }>;
+type UnresolvedSave = ReturnType<EarlierSaveRepositories["writeIntents"]["listUnresolved"]>[number];
+type BrokenChain = "source-deleted" | "chain-unavailable";
+type EarlierSaveCheck = Readonly<{ state: "clear" | BrokenChain } | { state: "unresolved"; save: UnresolvedSave }>;
 
-type ReadRun = (runId: string) => RunRecord | undefined;
-type Family = Readonly<{ lineage: ReadonlySet<string>; items: ReadonlyMap<string, string> }>;
+type Item = Readonly<{ workflow: string; itemId: string }>;
+type Family = Readonly<{ lineage: ReadonlySet<string>; items: ReadonlyMap<string, Item> }>;
+type StoredRuns = ReturnType<typeof storedRuns>;
 
-const itemKey = ({ workflow, itemId }: Readonly<{ workflow: string; itemId: string }>) => JSON.stringify([workflow, itemId]);
+const itemKey = ({ workflow, itemId }: Item) => JSON.stringify([workflow, itemId]);
 const sourceIdOf = ({ envelope }: RunRecord) => envelope.sourceBound?.source.runId ?? envelope.retryOf;
+const linksOf = (run: RunRecord) => [run.envelope.parent?.runId, sourceIdOf(run)].filter(runId => runId !== undefined);
 
-function runReader({ runs }: EarlierSaveRepositories): ReadRun {
-  const read = new Map<string, RunRecord | undefined>();
-  return runId => {
+function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunRecord) {
+  const read = new Map<string, RunRecord | undefined>([[own.envelope.runId, own]]);
+  const deleted = new Map<string, Item | undefined>();
+  const items = new Map<string, readonly RunRecord[]>();
+  const get = (runId: string) => {
     if (!read.has(runId)) read.set(runId, runs.get(runId));
     return read.get(runId);
   };
+  const deletedItem = (runId: string) => {
+    if (!deleted.has(runId)) deleted.set(runId, deletedRuns.get(runId));
+    return deleted.get(runId);
+  };
+  const ofItem = (item: Item) => {
+    const stored = items.get(itemKey(item)) ?? runs.listByItem({ workflow: item.workflow, itemId: item.itemId });
+    items.set(itemKey(item), stored);
+    for (const run of stored) {
+      if (!read.has(run.envelope.runId)) read.set(run.envelope.runId, run);
+    }
+    return stored;
+  };
+  return { get, deletedItem, ofItem, itemOf: (runId: string): Item | undefined => get(runId)?.envelope ?? deletedItem(runId) };
 }
 
-function parentLineage(read: ReadRun, run: RunRecord): ReadonlySet<string> | undefined {
-  const lineage = new Set<string>([run.envelope.runId]);
-  for (let parentId = run.envelope.parent?.runId; parentId !== undefined;) {
-    const parent = read(parentId);
-    if (parent === undefined || lineage.has(parentId)) return undefined;
-    lineage.add(parentId);
-    parentId = parent.envelope.parent?.runId;
+function parentLineage(stored: StoredRuns, runId: string): ReadonlySet<string> {
+  const lineage = new Set<string>([runId]);
+  for (const id of lineage) {
+    const parentId = stored.get(id)?.envelope.parent?.runId;
+    if (parentId !== undefined) lineage.add(parentId);
   }
   return lineage;
 }
 
-function ownFamily(repositories: EarlierSaveRepositories, read: ReadRun, own: RunRecord): Family | "source-deleted" | "chain-unavailable" {
-  const lineage = parentLineage(read, own);
-  if (lineage === undefined) return "chain-unavailable";
-  const items = new Map<string, string>([[own.envelope.runId, itemKey(own.envelope)]]);
+function brokenLink(stored: StoredRuns, run: RunRecord, runId: string): BrokenChain | undefined {
+  const linked = stored.get(runId);
+  const isSource = runId === sourceIdOf(run);
+  if (linked === undefined) return isSource && stored.deletedItem(runId) !== undefined ? "source-deleted" : "chain-unavailable";
+  return isSource && linked.envelope.workflow !== run.envelope.workflow ? "chain-unavailable" : undefined;
+}
+
+function ownFamily(stored: StoredRuns, own: RunRecord): Family & Readonly<{ broken: BrokenChain | undefined }> {
+  let broken: BrokenChain | undefined;
+  const items = new Map<string, Item>([[own.envelope.runId, own.envelope]]);
   const pending: { run: RunRecord; path: readonly string[] }[] = [{ run: own, path: [own.envelope.runId] }];
   for (const { run, path } of pending) {
-    const sourceId = sourceIdOf(run);
-    for (const runId of [run.envelope.parent?.runId, sourceId]) {
-      if (runId === undefined) continue;
-      if (path.includes(runId)) return "chain-unavailable";
-      if (items.has(runId)) continue;
-      const linked = read(runId);
-      if (linked === undefined) return runId === sourceId && repositories.deletedRuns.get(runId) !== undefined ? "source-deleted" : "chain-unavailable";
-      if (runId === sourceId && linked.envelope.workflow !== run.envelope.workflow) return "chain-unavailable";
-      items.set(runId, itemKey(linked.envelope));
+    for (const runId of linksOf(run)) {
+      const circular = path.includes(runId);
+      if (items.has(runId) && !circular) continue;
+      const linked = stored.get(runId);
+      const fault = circular ? "chain-unavailable" : brokenLink(stored, run, runId);
+      broken ??= fault;
+      if (linked === undefined || fault !== undefined) continue;
+      items.set(runId, linked.envelope);
       pending.push({ run: linked, path: [...path, runId] });
     }
   }
-  return { lineage, items };
+  return { lineage: parentLineage(stored, own.envelope.runId), items, broken };
 }
 
-function saveFamily(repositories: EarlierSaveRepositories, read: ReadRun, save: UnresolvedSave): Family {
-  const items = new Map<string, string>([[save.runId, itemKey({ workflow: save.workflowId, itemId: save.itemId })]]);
-  const lineage = new Set<string>([save.runId]);
-  const pending = new Set<string>([save.runId]);
-  for (const runId of pending) {
-    const run = read(runId);
-    const known = run?.envelope ?? repositories.deletedRuns.get(runId);
-    if (known !== undefined) items.set(runId, itemKey(known));
-    if (run === undefined) continue;
-    const parentId = run.envelope.parent?.runId;
-    const sourceId = sourceIdOf(run);
-    if (parentId !== undefined) {
-      pending.add(parentId);
-      if (lineage.has(runId)) lineage.add(parentId);
+function saveFamily(stored: StoredRuns, save: UnresolvedSave): Family {
+  const items = new Map<string, Item>([[save.runId, stored.itemOf(save.runId) ?? { workflow: save.workflowId, itemId: save.itemId }]]);
+  for (const runId of items.keys()) {
+    const run = stored.get(runId);
+    for (const linkedId of run === undefined ? [] : linksOf(run)) {
+      const item = stored.itemOf(linkedId);
+      if (item !== undefined) items.set(linkedId, item);
     }
-    if (sourceId !== undefined) pending.add(sourceId);
   }
-  return { lineage, items };
+  return { lineage: parentLineage(stored, save.runId), items };
 }
 
-function blocks(own: Family, saved: Family): boolean {
-  const ownItems = new Set(own.items.values());
-  const sameRoot = [...saved.lineage].some(runId => own.lineage.has(runId));
-  return [...saved.items].some(([runId, item]) => {
-    if (sameRoot && (!saved.lineage.has(runId) || own.lineage.has(runId))) return false;
-    return own.items.has(runId) || ownItems.has(item);
+function itemsThroughSources(stored: StoredRuns, family: Family): ReadonlySet<string> {
+  const found = new Set<string>();
+  const pending = [...family.items.values()];
+  for (const item of pending) {
+    if (found.has(itemKey(item))) continue;
+    found.add(itemKey(item));
+    for (const run of stored.ofItem(item)) {
+      const sourceId = sourceIdOf(run);
+      const source = sourceId === undefined ? undefined : stored.itemOf(sourceId);
+      if (source !== undefined) pending.push(source);
+    }
+  }
+  return found;
+}
+
+function sharesItemUnderOneRoot(own: Family, saved: Family): boolean {
+  const ownItems = new Set([...own.items.values()].map(itemKey));
+  return [...saved.items].some(([runId, item]) => saved.lineage.has(runId) && !own.lineage.has(runId) && ownItems.has(itemKey(item)));
+}
+
+function findSave(stored: StoredRuns, own: Family, unresolved: readonly UnresolvedSave[]): UnresolvedSave | undefined {
+  if (unresolved.length === 0) return undefined;
+  const ownItems = itemsThroughSources(stored, own);
+  return unresolved.find(save => {
+    const saved = saveFamily(stored, save);
+    if ([...saved.lineage].some(runId => own.lineage.has(runId))) return sharesItemUnderOneRoot(own, saved);
+    return [...itemsThroughSources(stored, saved)].some(item => ownItems.has(item));
   });
 }
 
 export function checkEarlierSaves(repositories: EarlierSaveRepositories, run: RunRecord): EarlierSaveCheck {
-  const read = runReader(repositories);
-  const own = ownFamily(repositories, read, run);
-  if (typeof own === "string") return { state: own };
-  const save = repositories.writeIntents.listUnresolved().find(candidate => blocks(own, saveFamily(repositories, read, candidate)));
-  return save === undefined ? { state: "clear" } : { state: "unresolved", save };
+  const stored = storedRuns(repositories, run);
+  const own = ownFamily(stored, run);
+  const save = findSave(stored, own, repositories.writeIntents.listUnresolved());
+  return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save };
 }

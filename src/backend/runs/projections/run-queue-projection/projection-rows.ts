@@ -164,7 +164,7 @@ function failureFacts({ run, read, deps }: QueueRowInput) {
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true };
+  return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED" };
 }
 
 function prepareRow(input: QueueRowInput) {

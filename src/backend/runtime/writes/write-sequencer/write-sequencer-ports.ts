@@ -78,11 +78,12 @@ export interface WriteSequencerDependencies {
 
 export function requireEarlierSavesSettled(repositories: EarlierSaveRepositories, { run, node }: Pick<WriteSequencerContext, "run" | "node">): void {
   const check = checkEarlierSaves(repositories, run);
-  if (check.state === "clear") return;
-  if (check.state === "chain-unavailable") throw new RunContinuationRefusedError("run-continuation-source-unavailable");
   const taskId = node.commit.uses.id;
+  if (check.state === "unresolved") {
+    throw new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId: check.save.writeIntentId });
+  }
+  if (check.state === "chain-unavailable") throw new RunContinuationRefusedError("run-continuation-source-unavailable");
   if (check.state === "source-deleted") throw new TaskError(taskId, "EARLIER_RUN_DELETED", ERROR_CATALOG.EARLIER_RUN_DELETED.text);
-  throw new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", "An earlier save is still unresolved.", { earlierWriteIntentId: check.save.writeIntentId });
 }
 
 export type ProvedAbsence = Readonly<{

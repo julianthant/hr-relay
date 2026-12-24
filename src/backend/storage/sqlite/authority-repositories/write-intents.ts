@@ -221,8 +221,7 @@ function listWriteIntents(connection: WriteIntentConnection, where: string, valu
 }
 
 function listUnresolved(connection: WriteIntentConnection) {
-  return connection.prepare("SELECT * FROM write_intents WHERE status IN ('attempting','parked') ORDER BY created_at, id").all().map(row => {
-    const intent = connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema);
+  return listWriteIntents(connection, "status IN ('attempting', ?)", "parked").map(intent => {
     if (intent.status !== "attempting" && intent.status !== "parked") throw new Error("unresolved intent index disagrees with its record");
     return intent;
   });
