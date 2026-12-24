@@ -6,6 +6,7 @@ import { readStoredNotificationSummary } from "../queries/stored-notification.js
 
 type NotificationProjectionDependencies = {
   display(record: NotificationRecord): NotificationDisplayContext;
+  person(record: NotificationRecord): string | undefined;
   source(id: string): Parameters<typeof notificationSourceEventOf>[1];
   standing: NotificationStandingSources;
   descriptors: { resolve(workflowId: string): unknown };
@@ -22,7 +23,8 @@ export function notificationProjection(record: ServedNotificationRecord, nowMs: 
   const standing = record.readOnlyHistory !== true && notificationStanding(record, deps.standing) ? true : undefined;
   const workflowId = event !== undefined && "workflowId" in event ? event.workflowId : undefined;
   const served = { ...record, summary: readStoredNotificationSummary(record.summary, id => deps.descriptors.resolve(id), workflowId, context) };
-  return notificationWireOf(served, nowMs, { context, sourceEvent, readOnlyHistory: record.readOnlyHistory, standing });
+  return notificationWireOf(served, nowMs, { context, sourceEvent, readOnlyHistory: record.readOnlyHistory, standing,
+    personKey: context.state === "available" ? deps.person(record) : undefined });
 }
 
 export function compareNotificationRows(a: NotificationWire, b: NotificationWire): number {

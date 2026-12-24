@@ -9,7 +9,7 @@ import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, 
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
 import type { NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
-import { createNotificationDisplayContext, notificationDisplayRunId } from "../../../runs/queries/notification-display.js";
+import { createNotificationDisplayContext, notificationDisplayRunId, notificationPersonKey } from "../../../runs/queries/notification-display.js";
 import { createNotificationTargetQuery } from "../../../runs/queries/notifications.js";
 import { ocrHostRun } from "../../../runs/queries/ocr-record-members.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -88,7 +88,8 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       return commands.get(id);
     };
     const revision = runEvidence(interrupt) ?? (() => undefined);
-    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command), source, descriptors,
+    return { display: (record: ServedNotificationRecord) => display(record, revision, read, command),
+      person: (record: ServedNotificationRecord) => notificationPersonKey(record, read), source, descriptors,
       linkedRunId: (record: ServedNotificationRecord) => notificationDisplayRunId(record, command), revision, standing: notificationStandingSources({
       runs: { get: id => database.authority.runs.get(id) },
       notificationPublications: { latest: source },
@@ -117,7 +118,8 @@ export function composeModelPublications(input: Pick<DashboardRuntimeResources, 
     const workflowId = "workflowId" in event ? event.workflowId : undefined;
     const summary = readStoredNotificationSummary(record.summary, notificationDescriptors.resolve, workflowId, context);
     const source = notificationSourceEventOf(record, { actorId, notificationId, adopted: false, event });
-    const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), { context, sourceEvent: source, standing });
+    const notification = notificationWireOf({ ...record, summary }, input.clock.nowMs(), { context, sourceEvent: source, standing,
+      personKey: listed.kind === "notification" ? listed.personKey : undefined });
     return { publication: { sourceId: FingerprintSchema.parse(sourceId), actorId, durable, notification }, listed, target, position };
   } };
 }

@@ -12,15 +12,18 @@ import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/proj
 import { queueParentFixture } from "../../../../support/helpers/dashboard/queue-parent-fixture.js";
 import { DryRunPreviewWireSchema } from '../../../../../src/models/dashboard/run-detail.js';
 
-const { useRunWiring, projectRunLogs } = vi.hoisted(() => ({ useRunWiring: vi.fn(), projectRunLogs: vi.fn() }));
+const { useRunWiring } = vi.hoisted(() => ({ useRunWiring: vi.fn() }));
 vi.mock('../../../../../src/dashboard/state/client-context-model.js', async importOriginal => ({
   ...await importOriginal<typeof import('../../../../../src/dashboard/state/client-context-model.js')>(),
   useDashboardClient: () => ({}), useDashboardCommandBinding: () => undefined,
 }));
-vi.mock('../../../../../src/dashboard/state/run-wiring-adapter.js', () => ({ projectRunLogs, useRunWiring }));
+vi.mock('../../../../../src/dashboard/state/run-wiring-adapter.js', () => ({ useRunWiring }));
 vi.mock('../../../../../src/dashboard/surfaces/run-detail/review/review.js', () => ({ RunReview: () => null }));
 
 const sample = (props: ComponentProps<typeof LogSample>) => createElement(TooltipProvider, null, createElement(LogSample, props));
+
+const NO_STEPS = { steps: [], timeline: [] };
+const loadedWithoutSteps = (detail: object, logs: object = {}) => ({ state: 'loaded', snapshot: { detail, logs, unavailableEvidence: [] }, projection: NO_STEPS });
 
 type PreviewState = 'available' | 'unavailable';
 
@@ -58,7 +61,6 @@ beforeEach(() => {
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
   vi.stubGlobal('cancelAnimationFrame', (id: ReturnType<typeof setTimeout>) => clearTimeout(id));
   useRunWiring.mockReset();
-  projectRunLogs.mockReset();
 });
 afterEach(() => vi.unstubAllGlobals());
 
@@ -77,9 +79,9 @@ describe('compact run headers', () => {
         decision: served, retry: { key: send.actionKey, expectedVersion: state === 'stale retry' ? 2 : 3 } };
       const onAction = vi.fn(), onDecision = vi.fn();
       useRunWiring.mockReturnValue({ state: 'loaded', failure, onDecision: state === 'held' ? undefined : onDecision,
-        snapshot: { detail: { header: { title: 'Lookup' }, availableSections: ['logs', 'failure'] }, logs: {}, unavailableEvidence: [] } });
-      projectRunLogs.mockReturnValue({ timeline: [], steps: [{ id: 'failed', time: '09:00', title: 'Lookup', entries: [
-        { kind: 'decision', id: 'failed', time: '09:00', decision: { title: 'Lookup', state: 'failed', served } }] }] });
+        snapshot: { detail: { header: { title: 'Lookup' }, availableSections: ['logs', 'failure'] }, logs: {}, unavailableEvidence: [] },
+        projection: { timeline: [], steps: [{ id: 'failed', time: '09:00', title: 'Lookup', entries: [
+          { kind: 'decision', id: 'failed', time: '09:00', decision: { title: 'Lookup', state: 'failed', served } }] }] } });
       const host = document.createElement('div');
       document.body.append(host);
       const root = createRoot(host);
@@ -131,8 +133,7 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Failed lookup' }, availableSections: ['logs'], childRetry: { label: 'Retry' } },
-      logs: {}, unavailableEvidence: [] }, ...(available ? { onChildRetry: vi.fn() } : {}) });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+      logs: {}, unavailableEvidence: [] }, projection: NO_STEPS, ...(available ? { onChildRetry: vi.fn() } : {}) });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const header = markup.slice(markup.indexOf('<header'), markup.indexOf('</header>'));
     assert.match(header, /aria-label="Retry"/);
@@ -152,8 +153,7 @@ describe('compact run headers', () => {
     const onAction = vi.fn();
     const effects: string[] = [];
     const snapshot = { detail: { header: { title: 'Failed lookup' }, availableSections: ['logs'], childRetry: { label: 'Retry' } }, logs: {}, unavailableEvidence: [] };
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot, ...(available ? { onChildRetry: () => effects.push('retry') } : {}) });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue({ state: 'loaded', snapshot, projection: NO_STEPS, ...(available ? { onChildRetry: () => effects.push('retry') } : {}) });
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
@@ -161,7 +161,7 @@ describe('compact run headers', () => {
       assert.equal(host.querySelectorAll('button[aria-label="Retry"]').length, 1);
       act(() => button.click());
       assert.deepEqual(effects, available ? ['retry'] : []);
-      useRunWiring.mockReturnValue({ state: 'loaded', snapshot, onChildRetry: () => effects.push('updated') });
+      useRunWiring.mockReturnValue({ state: 'loaded', snapshot, projection: NO_STEPS, onChildRetry: () => effects.push('updated') });
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
       const refreshed = host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]'); assert.ok(refreshed);
       act(() => refreshed.click());
@@ -175,8 +175,7 @@ describe('compact run headers', () => {
     const parent = queueParentFixture('00000000-0000-4000-8000-000000000a01', { title: 'Spring onboarding' });
     const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), parent });
     const onOpenLinked = vi.fn<NonNullable<Parameters<typeof LogSample>[0]["onOpenLinked"]>>();
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Jordan' }, availableSections: ['logs'] }, logs: {}, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Jordan' }, availableSections: ['logs'] }));
     const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
     try {
       act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onOpenLinked })));
@@ -190,9 +189,7 @@ describe('compact run headers', () => {
   it('shows the source page and revision when earlier review changes no longer apply', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'OCR' }, availableSections: ['logs'], ocrReviewChanges: [{ sourcePage: 2, revision: 4 }] },
-      logs: {}, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'OCR' }, availableSections: ['logs'], ocrReviewChanges: [{ sourcePage: 2, revision: 4 }] }));
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'OCR' } }));
     assert.match(markup, /Earlier review changes no longer apply/);
     assert.match(markup, /Earlier review changes no longer apply/);
@@ -201,8 +198,7 @@ describe('compact run headers', () => {
   it('opens Review records as a dialog over the Logs panel and closes back to Logs', async () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Native OCR' }, availableSections: ['logs', 'review'], ocrRecordCount: 2 }, logs: {}, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Native OCR' }, availableSections: ['logs', 'review'], ocrRecordCount: 2 }));
     const onReview = vi.fn(), onLogs = vi.fn();
     vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
     const sample = (open?: boolean) => createElement(TooltipProvider, null, createElement(LogSample, { selection: { row, workflowLabel: 'OCR' }, reviewOpen: open, onReview, onLogs }));
@@ -227,14 +223,14 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
-      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn() });
-    projectRunLogs.mockReturnValue({ steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
+      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn(),
+      projection: { steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
       entries: [{ kind: 'note', id: 'parked-note', time: '13:02:03', message: 'Uncertain' }] },
       { id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
         entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }], timeline: [],
       ucpathFindings: { stepId: 'parked-submit', attemptLabel: 'Attempt 1', presentation: { state: 'found', complete: true, authoritative: false,
         rows: [{ transactionNumber: 'T123456', person: 'Fixture, Jordan', employeeId: '10800000', transactionType: 'Terminatn',
-          effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } });
+          effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const container = document.createElement('div'); container.innerHTML = markup;
     assertFoundTransactions(container);
@@ -244,9 +240,9 @@ describe('compact run headers', () => {
   it('says inline why a completed dry run has no preview', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: { ...initialMockDraft('person-lookup'), dryRun: true }, approved: true, seeded: true };
     const row = { ...mockQueueSurface(run, '2026-08-03T16:10:00.000Z'), dryRun: true, status: 'done' as const };
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
     for (const [reason, text] of [['preview-result-unreadable', /The result could not be read/], ['preview-authority-unavailable', /Preview is unavailable/]] as const) {
-      useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Dry run' }, availableSections: ['logs'] }, logs: { dryRunPreview: DryRunPreviewWireSchema.parse({ state: 'unavailable', reason }) }, unavailableEvidence: [] } });
+      useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Dry run' }, availableSections: ['logs'] },
+        { dryRunPreview: DryRunPreviewWireSchema.parse({ state: 'unavailable', reason }) }));
       const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
       assert.match(markup, /Dry-run preview unavailable/); assert.match(markup, text);
     }
@@ -256,8 +252,7 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     const dryRunPreview = DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [{ id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Retained run' }, availableSections: ['logs'] }, { dryRunPreview }));
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, 1);
@@ -270,8 +265,7 @@ describe('compact run headers', () => {
       { id: 'ucpath-save', label: 'Save contacts', state: 'exercised', detail: 'Already in UCPath; the form was not staged.' },
       { id: 'onbase-import', label: 'File in OnBase', state: 'exercised', detail: 'Already filed in OnBase; the import was not staged.' },
       { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
-    useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] }, logs: { dryRunPreview }, unavailableEvidence: [] } });
-    projectRunLogs.mockReturnValue({ steps: [], timeline: [] });
+    useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Retained run' }, availableSections: ['logs'] }, { dryRunPreview }));
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     const text = container.querySelector('[aria-label="Full dry-run preview"]')?.textContent ?? '';

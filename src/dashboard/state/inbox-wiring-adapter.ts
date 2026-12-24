@@ -75,7 +75,8 @@ function statusNotice({ list, status }: InboxRows): string {
 
 function inboxNotice(served: InboxRows, enabled: boolean, notices: readonly (string | undefined)[]): string {
   const pending = enabled && served.rows !== undefined && served.status === undefined ? inboxMessage("NOTIFICATION_REFRESH_PENDING") : "";
-  return [pending, enabled ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
+  const covered = served.rows === undefined && served.list?.unavailable === true;
+  return [pending, enabled && !covered ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
 }
 
 function useInboxState({ list, rows }: InboxRows, { authority: { now, dayState } }: DashboardCommandBinding, { groups, modes }: InboxGroups, gone?: ReadonlySet<string>): NotificationsState {
