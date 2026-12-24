@@ -9,7 +9,7 @@ import { createDashboardClient, type DashboardClient } from "../../../src/dashbo
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
 import { createPersonPreferences } from "../../../src/dashboard/state/person-preferences-model.js";
 import { ActionDescriptorWireSchema } from "../../../src/models/dashboard/actions.js";
-import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
+import { DashboardDayWireSchema, type DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
 import { movePointer } from "../../support/helpers/dashboard/queue-sections-fixtures.js";
@@ -86,8 +86,9 @@ it("keeps the list as it is under the pointer when the first run gets the rememb
   const before = drawn();
   const facts = { state: "present" as const, value: [{ label: "Department", value: "Library", groupable: true as const }] };
   const queueSurfaces = FIXTURE_DAY_WIRE.queueSurfaces.map(row => ({ ...row, facts, rowRevision: row.rowRevision + 1 }));
+  const next = DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, projectionGeneration: FIXTURE_DAY_WIRE.projectionGeneration + 1, queueSurfaces });
   await movePointer(document, "pointerover");
-  await act(async () => push?.({ ...FIXTURE_DAY_WIRE, projectionGeneration: FIXTURE_DAY_WIRE.projectionGeneration + 1, queueSurfaces }));
+  await act(async () => push?.(next));
   await vi.waitFor(() => assert.ok(document.querySelector("[data-queue-fact-value]")));
   assert.deepEqual(drawn(), before);
   await movePointer(document, "pointerout");
