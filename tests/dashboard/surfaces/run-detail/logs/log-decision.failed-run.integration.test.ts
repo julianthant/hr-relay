@@ -73,24 +73,25 @@ it("withdraws batch Retry while the failed member stays open when the earlier sa
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
   await relay.waitingOnAnswer(earlier, "parked-write");
-  const save = relay.stored.parkedSave(earlier);
+  const [save] = relay.stored.parkedWrites();
+  assert.ok(save);
+  const writes = relay.stored.writes();
   const clicks = relay.ucpath.clicks();
-  relay.breakUcpath(save.target.writeIntentId);
-  const [member, sibling] = await relay.startBatch("person-lookup",
-    [EXECUTOR_EID, "10800001"].map(emplId => ({ ...START_DIALOG_DEFAULTS, emplId })));
+  relay.breakUcpath(save.writeIntentId);
+  const member = await relay.start("person-lookup", { ...START_DIALOG_DEFAULTS, emplId: EXECUTOR_EID });
   await relay.ends(member, "failed");
-  await relay.ends(sibling, "failed");
+  await relay.groupBatch(relay.stored.batch(member));
   await relay.show(member);
   await relay.waitFor(() => batchRetry()?.disabled === false ? true : undefined, "Retry in the header");
   await relay.waitFor(() => failureCard()?.querySelector("a"), "the link to the earlier run");
   assert.match(failureCard()?.textContent ?? "", /Retry step/u);
 
-  await relay.failReadBack(save);
+  await act(async () => relay.markFailed(earlier));
   await relay.ends(earlier, "failed");
   await relay.waitFor(() => runActions() && !batchRetry() && failureCard()?.textContent?.includes("Check and finish it") ? true : undefined,
     "the open member to lose Retry and show how to finish the save");
   assert.doesNotMatch(failureCard()?.textContent ?? "", /Retry step/u);
-  assert.equal(relay.stored.parkedSave(earlier).target.writeIntentId, save.target.writeIntentId);
+  assert.deepEqual(relay.stored.writes(), writes);
   assert.deepEqual(relay.ucpath.clicks(), clicks);
-  assert.equal(relay.stored.runs().length, 3);
+  assert.equal(relay.stored.runs().length, 2);
 }, 180_000);

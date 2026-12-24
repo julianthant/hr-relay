@@ -42,17 +42,14 @@ function storedRows(path: string) {
       .map(row => ({ runId: String(row.run_id), code: String(row.code), nodeId: String(row.node), summary: String(row.summary) })),
     gateAnswers: (runId: string) => read("SELECT gate_id, payload_json FROM gate_results WHERE run_id = ? ORDER BY rowid", runId)
       .map(row => ({ gateId: String(row.gate_id), answer: GateResultRecordSchema.parse(JSON.parse(String(row.payload_json))).result.value })),
-    parkedSave(runId: string) {
-      const [save] = read(`SELECT r.version, w.id, w.generation, w.idempotency_key_digest,
-        json_extract(w.payload_json, '$.currentAttemptId') AS attempt, json_extract(w.payload_json, '$.bindingProofDigest') AS proof
-        FROM write_intents w JOIN runs r ON r.id = w.run_id WHERE w.run_id = ? AND w.status = 'parked'`, runId);
-      assert.ok(save);
-      return { target: { runId, expectedVersion: Number(save.version), writeIntentId: String(save.id), intentGeneration: Number(save.generation),
-        writeAttemptId: String(save.attempt), bindingProofDigest: String(save.proof) }, payload: { occurrenceKeyDigest: String(save.idempotency_key_digest) } };
+    batch(runId: string) {
+      const [batch] = read("SELECT b.id, b.version FROM run_batches b JOIN runs r ON r.batch_id = b.id WHERE r.id = ?", runId);
+      assert.ok(batch);
+      return { batchId: String(batch.id), expectedVersion: Number(batch.version) };
     },
-    parkedWrites: () => read(`SELECT json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
+    parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
-      .map(row => ({ task: String(row.task), message: String(row.message), reason: String(row.reason) })),
+      .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
     writeIntents: () => read("SELECT id FROM write_intents").length,
     writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
       .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
