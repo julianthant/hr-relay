@@ -459,9 +459,13 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
 - another run of an item found in that chain
 - another Rerun of a source in that chain, even with a different item
 - a batch member whose batch, or a source of it, is in that chain
+- a run linked through another run of one of these items: Relay follows that run's sources, and the
+  sources of every run of each item it finds, for the new run and for the run with the save
 
-Runs under the same batch parent stop each other only for the same item. A changed item, a
-corrected date or consent to repeat a completed step cannot bypass the check.
+The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
+people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
+other only for the same item. A changed item, a corrected date or consent to repeat a completed step cannot
+bypass the check.
 
 The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
 the write fence, so the later of two saves that start together stops. It also runs after a Not saved
@@ -470,13 +474,19 @@ outstanding save has settled, the usual submission rules still apply, including 
 
 If a source in the new run's chain was deleted, Relay stops with `EARLIER_RUN_DELETED` and the operator
 starts a new run. If a source is missing without a deletion record, Relay stops with `RUN_CONTINUATION_REFUSED`.
+A linked unresolved save takes precedence and is named instead.
+
+Relay refuses to delete a run with `unresolved-write` while the same check links that run, or a run
+below it, to an unresolved save. The deletion and the check share one transaction.
 
 The check compares runs and items, not people or documents:
 
-- An ordinary Start with another item for the same person is not stopped, for example a hire or
-  termination with another effective date.
-- If a deleted run was the only link between an unresolved save and the new run's chain, the save is
-  not found.
+- An ordinary Start with another item for the same person is not stopped if no stored run links the
+  two items, for example a hire or termination started again with another effective date.
+- Two items are not linked when their only connection is a third item that was started from both, or
+  the batch of another run of a found item.
+- If a run deleted before Relay refused such deletions was the only link between an unresolved save and
+  the new run, the save is not found.
 
 An UNKNOWN submission keeps its fence until typed positive or permitted negative evidence
 settles that exact generation. Starting a run grants no permission to repeat the save.
