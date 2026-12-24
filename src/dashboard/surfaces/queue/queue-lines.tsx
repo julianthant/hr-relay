@@ -5,7 +5,7 @@ import { cn } from "../../lib/class-names.js";
 import { BareButton } from "../../ds/ui.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
 import { NO_MEMBERS, type QueueActionsOf } from "./queue-members-model.js";
-import { queueLineKey, queueRowPropsEqual, useSteadyHandlers, warnedCount, type QueueLine } from "./queue-lines-model.js";
+import { queueLineKey, queueRowPropsEqual, warnedCount, type QueueLine } from "./queue-lines-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import { QueueRow } from "./queue-row.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
@@ -83,13 +83,12 @@ function queueItemContent(_: number, line: QueueLine, ctx: QueueLineContext) {
   return <div className="flow-root">{queueLineView(line, ctx)}</div>;
 }
 
-export function QueueLineList({ lines, ctx: { handlers, ...shown }, scroller, listRef }: {
+export function QueueLineList({ lines, ctx, scroller, listRef }: {
   lines: readonly QueueLine[];
   ctx: QueueLineContext;
   scroller: HTMLDivElement | null;
   listRef: Ref<VirtuosoHandle>;
 }) {
-  const ctx = { ...shown, handlers: useSteadyHandlers(handlers) };
   if (lines.length <= QUEUE_WINDOW_FROM) return <>{lines.map(line => <Fragment key={queueLineKey(line, ctx.itemByRunId)}>{queueLineView(line, ctx)}</Fragment>)}</>;
   if (scroller === null) return null;
   return <Virtuoso ref={listRef} customScrollParent={scroller} data={lines} context={ctx} increaseViewportBy={400}

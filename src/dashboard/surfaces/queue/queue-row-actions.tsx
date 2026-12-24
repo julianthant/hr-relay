@@ -1,6 +1,6 @@
 import { RotateCcw } from "lucide-react";
-import type { ReactNode } from "react";
-import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { Children, type ReactNode } from "react";
+import { actionsAt, type ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { FooterActions } from "../shared/actions/actions.js";
@@ -13,6 +13,7 @@ import type { QueueHandlers } from "./queue.js";
 export function QueueButtons({ name, surface, actions, onAction, children }: {
   name: string; surface: QueueSurfaceWire; actions: readonly ActionDescriptorWire[]; onAction: QueueHandlers["onAction"]; children?: ReactNode;
 }) {
+  if (actionsAt(actions, "footer").length === 0 && Children.toArray(children).length === 0) return null;
   return <span data-queue-row-actions role="group" aria-label={`Actions for ${name}`} className="queue-row-buttons" onClick={event => event.stopPropagation()}>
     {children}
     <FooterActions actions={actions} target={{ runId: surface.runId, expectedVersion: surface.rowRevision }}

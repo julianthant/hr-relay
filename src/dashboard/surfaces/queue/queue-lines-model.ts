@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { hourGroups, placedGroups, queueDisplayGroups, rowBand, type QueueGrouping, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -7,7 +7,6 @@ import { memberNeed } from "./queue-members-fold-model.js";
 import { NO_MEMBERS } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 import type { QueueRowProps } from "./queue-row.js";
-import type { QueueHandlers } from "./queue.js";
 
 type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
@@ -88,25 +87,6 @@ export function useHeldPlaces(listing: string) {
   };
 }
 
-export function useSteadyHandlers(handlers: QueueHandlers): QueueHandlers {
-  const latest = useRef(handlers);
-  latest.current = handlers;
-  const names = Object.entries(handlers).flatMap(([name, handler]) => handler === undefined ? [] : [name]).join(" ");
-  return useMemo((): QueueHandlers => {
-    const served = new Set(names.split(" "));
-    return {
-      onSelect: runId => latest.current.onSelect(runId),
-      onOpenMember: served.has("onOpenMember") ? member => latest.current.onOpenMember?.(member) : undefined,
-      onAction: served.has("onAction") ? (action, target) => latest.current.onAction?.(action, target) : undefined,
-      onToggleWell: served.has("onToggleWell") ? key => latest.current.onToggleWell?.(key) : undefined,
-      onOpenRoster: served.has("onOpenRoster") ? runId => latest.current.onOpenRoster?.(runId) : undefined,
-      onOpenParent: served.has("onOpenParent") ? parent => latest.current.onOpenParent?.(parent) : undefined,
-      onOpenLinked: served.has("onOpenLinked") ? link => latest.current.onOpenLinked?.(link) : undefined,
-      onRenameTitle: served.has("onRenameTitle") ? (runId, name) => latest.current.onRenameTitle?.(runId, name) : undefined,
-    };
-  }, [names]);
-}
-
 export type KeptSelection = ReadonlySet<string> | undefined;
 
 export function keptSelection(before: KeptSelection, selection: readonly string[], folding: boolean): KeptSelection {
@@ -182,8 +162,8 @@ function samePeople(before: QueueRowProps, after: QueueRowProps): boolean {
 export function queueRowPropsEqual(before: QueueRowProps, after: QueueRowProps): boolean {
   const { state: beforeState, handlers: beforeHandlers, batch: beforeBatch, itemGroup: beforeItem, members: _beforeMembers, membersOf: _beforeOf, ...beforeProps } = before;
   const { state: afterState, handlers: afterHandlers, batch: afterBatch, itemGroup: afterItem, members: _afterMembers, membersOf: _afterOf, ...afterProps } = after;
-  const { selectedRunId: beforeSelected, kept: beforeKept, nowIso: _beforeNow, ...beforeView } = beforeState;
-  const { selectedRunId: afterSelected, kept: afterKept, nowIso: _afterNow, ...afterView } = afterState;
+  const { selectedRunId: beforeSelected, kept: beforeKept, ...beforeView } = beforeState;
+  const { selectedRunId: afterSelected, kept: afterKept, ...afterView } = afterState;
   if (!shallowEqual(beforeProps, afterProps) || !shallowEqual(beforeHandlers, afterHandlers) || !shallowEqual(beforeView, afterView)) return false;
   if (!sameBatch(beforeBatch, afterBatch) || !sameRows(beforeItem?.attempts, afterItem?.attempts) || !samePeople(before, after)) return false;
   if (beforeKept !== afterKept && (after.batch !== undefined || after.surface.surfaceKind === "operation")) return false;

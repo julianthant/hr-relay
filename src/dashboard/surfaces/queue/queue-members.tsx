@@ -11,7 +11,7 @@ import { CutTitleButton } from "./queue-focus.js";
 import { LinkedRunChip, QueueAttemptSelector } from "./queue-chips.js";
 import { allMembersKey, groupPhase, memberTarget, memberWord, recordOf, shownMembers, type MembersFold } from "./queue-members-fold-model.js";
 import {
-  canViewAllMembers, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
+  canViewAllMembers, NO_ACTIONS, queueMemberKey, queueMemberLines, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
 import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
@@ -155,7 +155,7 @@ export function GroupMemberList({
   group,
   members,
   membersOf,
-  actionsOf,
+  actionsOf = NO_ACTIONS,
   state,
   handlers,
   workflowLabelOf,
@@ -165,7 +165,7 @@ export function GroupMemberList({
   status?: ProposedStatus;
   group: MemberGroup;
   members: readonly QueueSurfaceWire[];
-  actionsOf: QueueActionsOf;
+  actionsOf?: QueueActionsOf;
   membersOf?: ReadonlyMap<string, readonly QueueSurfaceWire[]>;
   state: QueueViewState;
   handlers: QueueHandlers;

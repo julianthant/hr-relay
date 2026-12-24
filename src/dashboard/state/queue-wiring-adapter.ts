@@ -131,8 +131,7 @@ export function useQueueWiring(input: QueueWiringInput) {
     surfaces.flatMap(surface => surface.outcome === undefined ? [] : [[surface.runId, surface.outcome] as const]),
   ), [surfaces]);
 
-  // eslint-disable-next-line react-hooks/exhaustive-deps -- surfaces only decides when to re-read the instant
-  const nowIso = useMemo(() => now(), [surfaces, now]);
+  const nowIso = useMemo(() => now(), [now]);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- these inputs only decide when to re-read the instant
   const sortNowIso = useMemo(() => now(), [surfaces, sort, selectedRunId, selectedMember, openWells, activeWorkflowId, now]);
 

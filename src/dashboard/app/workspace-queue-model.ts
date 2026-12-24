@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { attentionQueueKeys, queueKeyboardEntries, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
 import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
@@ -14,15 +14,32 @@ import { queueFilterScope } from "./workspace-workflow-model.js";
 
 type QueueBase = Readonly<{ route: AppRouteState; dayView: WorkspaceDay; rows: WorkspaceRows; navigation: WorkspaceNavigation; launch: WorkspaceLaunch }>;
 
+type QueueCalls = Pick<Parameters<typeof useQueueWiring>[0], "selectRun" | "openRelatedRun" | "openMember" | "onWells" | "setBatchGrouping" | "runQueueAction" | "renameTitle">;
+
+function useSteadyCalls(calls: QueueCalls): QueueCalls {
+  const latest = useRef(calls);
+  latest.current = calls;
+  const renames = calls.renameTitle !== undefined;
+  return useMemo((): QueueCalls => ({
+    selectRun: (runId, partitionDay) => latest.current.selectRun(runId, partitionDay),
+    openRelatedRun: link => latest.current.openRelatedRun(link),
+    openMember: member => latest.current.openMember?.(member),
+    onWells: next => latest.current.onWells(next),
+    setBatchGrouping: (batch, grouped) => latest.current.setBatchGrouping(batch, grouped),
+    runQueueAction: (action, target) => latest.current.runQueueAction(action, target),
+    renameTitle: renames ? (runId, name) => latest.current.renameTitle?.(runId, name) : undefined,
+  }), [renames]);
+}
+
 export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: QueueBase, actions: ReturnType<typeof useRunActions>,
   openRelatedRun: ReturnType<typeof useRelatedRunOpening>, queueView: QueueView) {
   const { selectRun, openQueueMember } = navigation, { filter, openWells, onWells, sort, order, group } = queueView;
   const queueMember = route.view?.queueMember;
+  const calls = useSteadyCalls({ selectRun, openRelatedRun, openMember: openQueueMember, onWells, setBatchGrouping: actions.setBatchGrouping,
+    runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle });
   const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
     allRows: rows.runRows, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId: rows.activeWorkflowId,
-    kept: dayView.served === undefined, filter, selectedRunId: route.run, openWells, now: dayView.clock.now, sort, selectRun, openRelatedRun,
-    selectedMember: queueMember, openMember: openQueueMember, onWells, setBatchGrouping: actions.setBatchGrouping,
-    runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle,
+    kept: dayView.served === undefined, filter, selectedRunId: route.run, openWells, now: dayView.clock.now, sort, selectedMember: queueMember, ...calls,
   });
   const entries = useMemo(() => new Map(queueKeyboardEntries(surfaces, sort, sortNowIso, { order, group }).map(entry => [entry.key, entry])), [surfaces, sort, sortNowIso, order, group]);
   const [keyMoves, setKeyMoves] = useState(0);
