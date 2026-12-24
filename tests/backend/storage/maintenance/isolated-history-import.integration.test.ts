@@ -161,7 +161,7 @@ it("serves archived notices as read alongside actionable copy notices", async ()
   copy.database.authority.notifications.create({ ...NOTIFICATION, notificationId: localId });
   copy.closeDatabase();
   const archivePath = join(copy.stateRoot, "files", "imported-history.sqlite"), archive = readFileSync(archivePath);
-  const { client } = await openCopyDashboard(copy, clock), day = searchPartitionDay(clock.now());
+  const { client, baseUrl } = await openCopyDashboard(copy, clock), day = searchPartitionDay(clock.now());
   const archived = { notificationId: archivedId, readState: "read", state: "read", readOnlyHistory: true };
   const streamRows = createRowStore(), ready = Promise.withResolvers<void>();
   let live = false;
@@ -182,7 +182,7 @@ it("serves archived notices as read alongside actionable copy notices", async ()
     expect(local).not.toHaveProperty("readOnlyHistory");
   }
   const command = { requestedAt: now, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "notification" };
-  const target = await client.notificationCollection?.("read");
+  const target: unknown = await (await fetch(`${baseUrl}/api/v1/notifications/collection?operation=read`)).json();
   expect(target).toEqual({ actorId: LOCAL_OPERATOR_ACTOR_ID, members: [{ notificationId: localId, expectedVersion: 1 }], matchingCount: 1 });
   const readAll = NotificationCommandRequestSchema.parse({ ...command, commandId: randomUUID(), type: "notification-read-all", target });
   const applied = await client.executeCommand(readAll);

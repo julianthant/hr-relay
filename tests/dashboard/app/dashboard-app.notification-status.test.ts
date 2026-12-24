@@ -44,10 +44,6 @@ async function mount(day: string = FIXTURE_DAY_WIRE.day, bulkOutcome?: BulkBatch
     requested.push(path);
     if (path === "/api/v1/notifications") return Response.json(listedByServer());
     if (path === `/api/v1/notifications/${NOTIFICATION.notificationId}/target`) return Response.json({ kind: "run", runId: FIXTURE_DAY_WIRE.queueSurfaces[0].runId, day: FIXTURE_DAY_WIRE.day });
-    if (path === "/api/v1/notifications/collection") {
-      const members = listedByServer().flatMap(row => row.kind === "backfill-gap" || row.readState === "read" ? [] : [{ notificationId: row.notificationId, expectedVersion: row.revision }]);
-      return Response.json({ actorId: "local-operator", members, matchingCount: members.length });
-    }
     if (path === "/api/v1/commands") {
       const body = init?.body; if (typeof body !== "string") throw new Error("command body must be JSON text");
       const command = NotificationCommandRequestSchema.parse(JSON.parse(body)); commands.push(command.type);
