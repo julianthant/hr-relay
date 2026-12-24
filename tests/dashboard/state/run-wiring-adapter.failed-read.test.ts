@@ -27,7 +27,7 @@ async function openLogs() {
   };
 }
 
-async function openGate(mode: "ONE_CLICK" | "CHOOSE", executeCommand: (envelope: unknown) => Promise<CommandResult>) {
+async function openGate(mode: "ONE_CLICK" | "NAME_MISMATCH", executeCommand: (envelope: unknown) => Promise<CommandResult>) {
   const { gate, selected, bind } = prepareGate(mode);
   const { client, binding, serve, panel } = bind({ executeCommand });
   const { rows } = binding.authority.dayState;
@@ -80,23 +80,19 @@ describe("logs whose read fails after a good one", () => {
     assert.deepEqual([...document.querySelectorAll("[role=alert]")].map(alert => alert.textContent), said);
   });
 
-  it("brings back the picked row, its card and the reading position", async () => {
-    const h = await openGate("CHOOSE", () => Promise.reject(new Error("nothing is sent")));
-    const picks = () => [...document.querySelectorAll<HTMLButtonElement>("button[role=radio]")];
+  it("brings back the open card and the reading position", async () => {
+    const h = await openGate("NAME_MISMATCH", () => Promise.reject(new Error("nothing is sent")));
+    const approve = () => button(h.gate.decision!.options[0].label);
     const lines = region();
     assert.ok(lines);
-    const chosen = picks().find(pick => pick.getAttribute("aria-checked") === "false");
-    assert.ok(chosen);
-    await act(async () => chosen.click());
-    const checked = picks().map(pick => pick.getAttribute("aria-checked"));
-    assert.equal(chosen.getAttribute("aria-checked"), "true");
+    const served = approve();
+    assert.ok(served);
     lines.scrollTop = 90;
     await h.failTwice();
-    assert.deepEqual([message(), hidden(chosen)], ["Could not load logs", true]);
+    assert.deepEqual([message(), hidden(served)], ["Could not load logs", true]);
     await h.good();
-    assert.deepEqual([message(), hidden(chosen), lines.scrollTop], [undefined, false, 90]);
-    assert.deepEqual(picks().map(pick => pick.getAttribute("aria-checked")), checked);
-    assert.ok(picks().includes(chosen));
+    assert.deepEqual([message(), hidden(served), lines.scrollTop], [undefined, false, 90]);
+    assert.ok(approve() === served);
   });
 
   it("neither resends nor drops an answer that is on its way", async () => {

@@ -42,19 +42,15 @@ export const recommendedOption = (decision: RunDecisionWire): DecisionOptionWire
   return recommendation ?? choices[0];
 };
 
-export function typedPickRow(table: CandidateTableWire, typed: string): CandidateTableWire["rows"][number] | undefined {
+function typedPickRow(table: CandidateTableWire, typed: string): CandidateTableWire["rows"][number] | undefined {
   const value = typed.trim();
   if (table.typed === undefined || !new RegExp(table.typed.pattern, "u").test(value)) return undefined;
   return table.rows.find(row => row.eid === value || row.rowNumber === Number(value));
 }
-export function lookupTyped(table: CandidateTableWire, typed: string): string | undefined {
-  const value = typed.trim();
-  return table.typed?.lookup === true && new RegExp(table.typed.pattern, "u").test(value) ? value : undefined;
-}
 function candidateAnswerValid(table: CandidateTableWire, answer: LogDecisionAnswer): boolean {
   const picked = answer.candidate !== undefined && table.rows.some(row => row.id === answer.candidate);
   const typed = answer.typed !== undefined && answer.typed.trim() !== ""
-    && (typedPickRow(table, answer.typed) !== undefined || lookupTyped(table, answer.typed) !== undefined);
+    && typedPickRow(table, answer.typed) !== undefined;
   return picked !== typed;
 }
 function dateAnswerValid(value: string | undefined): boolean {
