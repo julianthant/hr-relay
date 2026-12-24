@@ -53,13 +53,13 @@ export function createQueueFactRecorder({ descriptor, initial, nodes, afterCommi
   let finishing: RunCheckpointRecord | undefined;
   let recorded = "[]";
   return {
-    bindQueueRecords(next: Records): void { records = next; },
-    finishWithRecord(record: RunCheckpointRecord, finish: () => void): void {
+    bindQueueRecords: (next: Records): void => { records = next; },
+    finishWithRecord: (record: RunCheckpointRecord, finish: () => void): void => {
       finishing = record;
       try { finish(); }
       finally { finishing = undefined; }
     },
-    withQueueFacts(fact: RunStepFact): RunStepFact {
+    withQueueFacts: (fact: RunStepFact): RunStepFact => {
       if (fact.kind !== "step-finished" || withheld) return fact;
       const proven = finishing === undefined ? records : new Map(records).set(String(finishing.nodeId), finishing);
       const facts = queueFacts(descriptor, proven, taskIds);

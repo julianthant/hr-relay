@@ -24,10 +24,21 @@ async function seen<T>(read: () => T | undefined | null, what: string, diagnosti
   }
 }
 
+async function servedRow(client: DashboardClient, runId: string) {
+  const day = await client.dashboardDay(systemClock.todayLocal());
+  return day.queueSurfaces.find(candidate => candidate.runId === runId);
+}
+
+async function openQueueRow(client: DashboardClient | undefined, runId: string) {
+  assert.ok(client);
+  const row = await servedRow(client, runId);
+  assert.ok(row);
+  return row;
+}
+
 async function rereadLogs(client: DashboardClient, runId: string): Promise<string> {
   try {
-    const day = await client.dashboardDay(systemClock.todayLocal());
-    const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
+    const row = await servedRow(client, runId);
     if (row === undefined) return "the run has no Queue row";
     const snapshot = await readRunLogs(client, { row, workflowLabel: "" }, AbortSignal.timeout(scaledMs(10_000)));
     projectRunLogs(snapshot, client);
@@ -108,13 +119,7 @@ export function createRunJourneyWorld() {
         const run = await waitFor(() => dashboard.stored.runs().find(stored => stored.runId === runId && stored.state === "terminal"), `run ${runId} to end`);
         assert.equal(run.outcome, outcome, diagnostics());
       },
-      async queueRow(runId: string) {
-        assert.ok(shown);
-        const day = await shown.client.dashboardDay(systemClock.todayLocal());
-        const row = day.queueSurfaces.find(candidate => candidate.runId === runId);
-        assert.ok(row);
-        return row;
-      },
+      queueRow: (runId: string) => openQueueRow(shown?.client, runId),
       async show(runId: string) {
         await screen.dispose();
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);

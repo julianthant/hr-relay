@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
+import { READABLE_WORKFLOW_MODULES } from "../../../../src/backend/app/registries/workflow-bindings.js";
 import { createQueueFactRecorder } from "../../../../src/backend/runtime/execution/queue-facts.js";
 import { RunStateFactSchema, type RunStepFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { keepsEvidenceLeaf } from "../../../../src/models/trust/evidence-classification.js";
 import { RunCheckpointRecordSchema } from "../../../../src/models/workflow/checkpoint.js";
 import { queueSourcesOf } from "../../../../src/models/workflow/presentation-projections.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
-import { WORKFLOW_REGISTRATIONS } from "../../../../src/workflows/registry.js";
 import { instantOffsetOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { personLookupDescriptor } from "../../../support/helpers/registered-workflows.js";
 
@@ -69,7 +69,7 @@ describe("Queue facts on a finished step", () => {
 });
 
 it("declares only task outputs the evidence rules keep", () => {
-  const faults = WORKFLOW_REGISTRATIONS.flatMap(({ descriptor }) => {
+  const faults = READABLE_WORKFLOW_MODULES.flatMap(({ descriptor }) => {
     const nodes = descriptorRuntimeNodes(descriptor);
     return descriptor.details.flatMap(detail => queueSourcesOf(detail).flatMap(({ nodeId, fieldPath }) => {
       const node = nodes.find(candidate => String(candidate.id) === String(nodeId));
