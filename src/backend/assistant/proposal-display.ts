@@ -34,7 +34,7 @@ export function plannedRowDisplay(workflowId: string, input: unknown, fileName: 
   const person = z.object({ emplId: z.string().min(1) }).safeParse(bound.data.value);
   return person.success ? { kind: "person", employeeId: person.data.emplId } : { kind: "request" };
 }
-export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | undefined {
+function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | undefined {
   const support = workflowDryRunSupport(descriptor);
   if (support.state !== "supported") return undefined;
   const boundary = "firstTransactionNodeId" in support ? support.firstTransactionNodeId

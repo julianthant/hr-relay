@@ -47,7 +47,7 @@ export function changesFiles(message: ChatMessage | { attachments?: readonly str
   return recording.kind === "accepted-turn" && recording.acceptedTurn.attachmentsLeftOut === true;
 }
 
-export const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum(["awaiting-yes", "blocked", "all-skipped"]), count: z.number().int().min(0).max(ASSISTANT_START_ROWS_MAX) });
+const AssistantProposalToolOutputSchema = z.strictObject({ status: z.enum(["awaiting-yes", "blocked", "all-skipped"]), count: z.number().int().min(0).max(ASSISTANT_START_ROWS_MAX) });
 export const canAnswerProposal = (draft: AssistantProposalDraft): boolean => draft.failure === undefined && draft.rows.length > 0;
 
 export interface AssistantTypedProposalPorts {
@@ -88,7 +88,7 @@ export function latestAssistantPdfBatch(messages: AssistantM1ConversationView["m
   return { attachments: attached.map(file => file.id), operatorText };
 }
 
-export { assistantProposalParts, chainRequest, plannedRowDisplay } from "./proposal-display.js";
+export { assistantProposalParts, chainRequest, plannedRowDisplay, proposalStep, startEffect } from "./proposal-display.js";
 type Custody = ReturnType<typeof createRowCustody>;
 function answerReply(ports: AssistantTypedProposalPorts, turn: AssistantAcceptedTurn, record: AssistantProposalRecord, skipped: ReadonlyMap<string, SkippedStart>) {
   const { snapshot } = record, [first] = snapshot.rows;
