@@ -95,3 +95,14 @@ it.each<{ problem?: string; unconfirmed?: string; approvalError?: string; expect
   assert.equal(document.activeElement === second(expected), true);
   assert.equal(second(HEADING).closest<HTMLElement>('[aria-label="Record review cards"]')?.scrollTop, 640);
 });
+
+it.each([
+  { input: "the mouse", event: "pointerdown", quiet: true },
+  { input: "a key", event: "keydown", quiet: false },
+])("shows the ring round a requested name only after a key, here after $input", async ({ event, quiet }) => {
+  const second = await mount(false);
+  document.dispatchEvent(new Event(event, { bubbles: true }));
+  await show(false, "second");
+  assert.equal(document.activeElement === second(HEADING), true);
+  assert.equal(second(HEADING).hasAttribute("data-quiet-focus"), quiet);
+});
