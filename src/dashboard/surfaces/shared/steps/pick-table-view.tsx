@@ -9,7 +9,7 @@ export type PickCell = Readonly<{ value: string; attention?: boolean }>;
 export type PickRow = Readonly<{ id: string; label: string; cells: readonly PickCell[] }>;
 export type PickTyped = Readonly<{ id: string; label: string; placeholder?: string; value: string }>;
 
-const NAME = "block w-max max-w-28 whitespace-normal font-medium @sm:max-w-44";
+const NAME = "block w-max max-w-25 whitespace-normal font-medium @sm:max-w-44";
 const VALUE = "block w-max max-w-29 whitespace-normal @sm:max-w-none";
 
 function moveChoice(event: KeyboardEvent<HTMLButtonElement>) {
