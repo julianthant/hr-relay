@@ -82,13 +82,13 @@ it("keeps the toggle, Back, Forward and the one bell, with its focus, when the s
   await openDashboard(MAC);
   assert.equal(document.querySelectorAll("[data-app-root][data-mac-window]").length, 1);
   const row = () => labels(".window-controls").map(label => label?.replace(/^Notifications.*$/u, "Notifications"));
-  assert.deepEqual(row(), ["Collapse sidebar", "Back", "Forward", "Notifications"]);
+  assert.deepEqual(row(), ["Collapse sidebar", "Notifications", "Back", "Forward"]);
   assert.equal(labels(".workspace-rail-header").includes("Collapse sidebar"), false);
   const bell = document.querySelector<HTMLElement>(".notice-bell");
   bell?.focus();
   assert.ok(bell !== null && document.activeElement === bell);
   await act(async () => button("Collapse sidebar").click());
-  assert.deepEqual(row(), ["Expand sidebar", "Back", "Forward", "Notifications"]);
+  assert.deepEqual(row(), ["Expand sidebar", "Notifications", "Back", "Forward"]);
   assert.ok(document.activeElement === bell);
   assert.equal(document.querySelectorAll(".notice-bell").length, 1);
   assert.equal(document.querySelector(".window-sidebar")?.hasAttribute("data-hidden"), true);

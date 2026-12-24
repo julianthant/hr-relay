@@ -287,7 +287,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const failed = lookupRow(2, { status: "failed" });
     assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "failed"), [rows[0], failed, rows[2]]);
     await render([lookupRow(1, { status: "done" }), rows[1], rows[2]]);
-    assert_m1.match(document.querySelector('[data-queue-time]')?.getAttribute('data-hover-label') ?? "", /duration unknown/u);
+    assert_m1.match(document.querySelector('[data-queue-mark]')?.getAttribute('data-hover-label') ?? "", /^Done, duration unknown$/u);
   });
 
   it_m1("selects actual member runs from the full line or name, keeps old attempts reachable, and preserves the group across refresh", async () => {

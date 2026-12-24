@@ -5,7 +5,7 @@ import { plural } from "../shared/status/format.js";
 import { isNeedsDuo, isStarting, NEEDS_DUO_LABEL, NEEDS_DUO_MEANING, queuePauseLabel, STARTING_LABEL, type LinkedRunWire, type QueueSurfaceWire } from "./queue-model.js";
 import { rowStatus, type MemberNeed } from "./queue-bands-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardText } from "./queue-row-text.js";
+import { CANCELLED_TEXT, DUO_TEXT, RETRIES_TEXT, said, STATE_TEXT, stated, type CardRollup, type CardText } from "./queue-row-text.js";
 
 const FACTS_SHOWN = 3;
 
@@ -16,10 +16,12 @@ export function rowFacts(...surfaces: readonly (QueueSurfaceWire | undefined)[])
   return [];
 }
 
-const SHORT_LABEL: Partial<Record<string, string>> = { "Employee ID": "EID", "Start date": "Starts" };
+export function factsText(facts: readonly RowFact[]): string {
+  return facts.map(({ label, value }) => `${label}: ${value}`).join(" · ");
+}
 
 export function factLead({ label, value }: RowFact): string | undefined {
-  return /\p{L}/u.test(value) ? undefined : SHORT_LABEL[label] ?? label.replace(/ date$/u, "");
+  return /\p{L}/u.test(value) ? undefined : label === "Start date" ? "Starts" : label.replace(/ date$/u, "");
 }
 
 export function queueWarningTitle(surface: QueueSurfaceWire): string | undefined {
@@ -75,6 +77,15 @@ function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batc
   };
 }
 
+const ENDED_TIMING: Partial<Record<ProposedStatus, string>> = { verifiedDone: "in", doneWarnings: "in", failed: "after", interrupted: "after", cancelled: "after" };
+
+export function markTiming({ status, paused }: ReturnType<typeof markPresentation>, ended: boolean, duration: string | undefined): string | undefined {
+  const word = ENDED_TIMING[status];
+  if (duration === undefined || ended !== (word !== undefined)) return undefined;
+  if (word !== undefined) return ` ${word} ${duration}`;
+  return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
+}
+
 function stepsPresentation({ pipeline }: QueueSurfaceWire) {
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
@@ -119,9 +130,16 @@ function statusLine(surface: QueueSurfaceWire, status: ProposedStatus, { need, o
   if (queuePauseLabel(surface) !== undefined) return pausedLine(surface, message);
   if (need !== undefined) return needLine(surface, status, need, outcome);
   if (status === "verifiedDone" || status === "doneWarnings") return [...stated(outcome?.label), ...warningLine(warningChip(surface, status, undefined))];
-  if (status === "running" || status === "queued") return message === undefined ? [] : [said(message, STATE_TEXT[status])];
-  const { cancelledBy } = surface;
-  return [said(message, cancelledBy === undefined || cancelledBy === "operator" ? STATE_TEXT[status] : CANCELLED_TEXT[cancelledBy])];
+  if (status === "running" || status === "queued" || status === "cancelling") return workingLine(status, message);
+  const { cancelledBy = "operator", cardLine } = surface;
+  const card = status === "cancelled" && cancelledBy !== "operator" ? CANCELLED_TEXT[cancelledBy]
+    : status === "cancelled" || status === "interrupted" ? STATE_TEXT[status] : cardLine;
+  return card === undefined ? [] : [{ card, full: message ?? card }];
+}
+
+function workingLine(status: "running" | "queued" | "cancelling", message: string | undefined): readonly CardText[] {
+  const word = status === "cancelling" ? STATE_TEXT.cancelling : undefined;
+  return message === undefined ? stated(word) : [said(message, word ?? "")];
 }
 
 function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: MemberNeed, outcome: QueueBusinessOutcome | undefined): readonly CardText[] {
@@ -132,7 +150,7 @@ function needLine(surface: QueueSurfaceWire, status: ProposedStatus, need: Membe
 
 type Rollup = Readonly<{ total: number; terminal: number; failed: number; interrupted?: number; cancelled?: number }>;
 
-export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): { done: string; rest: readonly string[] } {
+export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"]] as const;
   return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} finished` : `${String(terminal - failed - interrupted - cancelled)} of ${String(total)} done`,
     rest: rest.flatMap(([count, word]) => count > 0 ? [`${String(count)} ${word}`] : []) };

@@ -1,6 +1,6 @@
 import { ChevronRight } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { formatTime } from "../../lib/date-format.js";
+import { formatTime, formatTimeWithSeconds } from "../../lib/date-format.js";
 import { useServedView } from "../../state/served-clock.js";
 import { isTerminalQueueStatus } from "../../../models/dashboard/projection.js";
 import { runTiming } from "../shared/status/format.js";
@@ -11,7 +11,7 @@ import { RunLinks, TitleIconButton } from "./queue-chips.js";
 import { QueueMark } from "./queue-mark.js";
 import { QueueRowActions } from "./queue-row-actions.js";
 import { queueRowTitle, queueRowTitleTooltip } from "./queue-model.js";
-import { factLead, linkedRunLinks, openRunName, type RowFact, type RowTag, type RunLink } from "./queue-row-model.js";
+import { factLead, factsText, linkedRunLinks, markTiming, openRunName, type RowFact, type RowTag, type RunLink } from "./queue-row-model.js";
 import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 function QueueTag({ tag }: { tag: RowTag }) {
@@ -72,7 +72,7 @@ function hideWhenCut(fact: HTMLElement | null) {
   const line = fact?.parentElement;
   if (!fact || !line) return undefined;
   const observer = new ResizeObserver(() => {
-    fact.toggleAttribute("data-cut", fact.getBoundingClientRect().top + 1 > line.getBoundingClientRect().bottom);
+    fact.toggleAttribute("data-cut", fact.scrollWidth > fact.clientWidth + 1 || fact.getBoundingClientRect().top + 1 > line.getBoundingClientRect().bottom);
   });
   observer.observe(line);
   observer.observe(fact);
@@ -82,7 +82,7 @@ function hideWhenCut(fact: HTMLElement | null) {
 function Fact({ fact, index }: { fact: RowFact; index: number }) {
   const copied = COPIED.test(fact.value);
   const lead = factLead(fact);
-  return <span data-queue-fact ref={index > 0 ? hideWhenCut : undefined} className="max-w-full truncate data-cut:invisible" onClick={copied ? event => event.stopPropagation() : undefined}>
+  return <span data-queue-fact ref={hideWhenCut} className="max-w-full overflow-hidden whitespace-nowrap data-cut:invisible" onClick={copied ? event => event.stopPropagation() : undefined}>
     <span className="select-none whitespace-pre text-[color:var(--ds-fg-muted)]">
       {index > 0 && <span aria-hidden> · </span>}
       {lead === undefined ? <span className="sr-only">{fact.label}: </span> : `${lead} `}
@@ -93,7 +93,7 @@ function Fact({ fact, index }: { fact: RowFact; index: number }) {
 
 export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   if (facts.length === 0) return null;
-  const all = facts.map(({ label, value }) => `${label}: ${value}`).join(" · ");
+  const all = factsText(facts);
   return <Tooltip content={all} variant="wrap">
     <div data-queue-facts className={cn(dsText.meta, "flex h-[1lh] min-w-0 flex-wrap overflow-hidden tabular-nums text-[color:var(--ds-fg-secondary)]")}>
       {facts.map((fact, index) => <Fact key={`${fact.label} in ${all}`} fact={fact} index={index} />)}
@@ -101,11 +101,21 @@ export function RowFacts({ facts }: { facts: readonly RowFact[] }) {
   </Tooltip>;
 }
 
-function StartTime({ row: { surface, batch, state: { nowIso } } }: { row: QueueRowProps }) {
+function StateMark({ row: { surface, batch, state: { nowIso } }, badge }: { row: QueueRowProps; badge: RowDerived["view"]["badge"] }) {
   const run = batch ?? surface;
-  const untimed = batch === undefined && isTerminalQueueStatus(run.status) && run.endedAt.state === "absent";
-  const duration = useServedView(nowIso, now => untimed ? undefined : runTiming(run, now, isTerminalQueueStatus)?.text);
-  return <Tooltip content={duration}><time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
+  const ended = run.endedAt.state === "present";
+  const unmeasured = !ended && isTerminalQueueStatus(run.status);
+  const timing = useServedView(nowIso, now => {
+    const duration = runTiming(run, now, isTerminalQueueStatus)?.text;
+    if (unmeasured) return batch === undefined || duration === undefined ? undefined : `, ${duration}`;
+    return markTiming(badge, ended, duration);
+  });
+  return <QueueMark status={badge.status} paused={badge.paused} label={badge.label} timing={timing} />;
+}
+
+function StartTime({ row: { surface, batch } }: { row: QueueRowProps }) {
+  const run = batch ?? surface;
+  return <Tooltip content={`${run.status === "queued" ? "Added" : "Started"} ${formatTimeWithSeconds(run.startedAt)}`}><time data-queue-time className={cn(dsText.meta, "whitespace-nowrap tabular-nums text-[color:var(--ds-fg-muted)]")}>
     {formatTime(run.startedAt)}
   </time></Tooltip>;
 }
@@ -113,7 +123,7 @@ function StartTime({ row: { surface, batch, state: { nowIso } } }: { row: QueueR
 export function RowHeading({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { badge, tag } = derived.view;
   return <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
-    <QueueMark status={badge.status} paused={badge.paused} label={badge.label} />
+    <StateMark row={row} badge={badge} />
     <RowTitle row={row} derived={derived} />
     <RunLinks links={rowLinks(row, derived.solo)} />
     {derived.group !== undefined && <GroupChevron group={derived.group} title={derived.title} onToggle={row.handlers.onToggleWell} />}

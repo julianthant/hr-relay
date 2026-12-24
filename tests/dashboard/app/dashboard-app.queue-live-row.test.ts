@@ -71,6 +71,11 @@ it("draws only the row of the run a live update changed, and no row while the po
   assert.deepEqual([...new Set(drawn)], [target]);
 
   drawn.length = 0;
+  const facts = { state: "present" as const, value: [{ label: "Department", value: "Library", groupable: true as const }] };
+  await deliver({ ...DAY, queueSurfaces: DAY.queueSurfaces.map(row => String(row.runId) === target ? { ...row, facts } : row) });
+  assert.deepEqual([...new Set(drawn)], [target]);
+
+  drawn.length = 0;
   await movePointer(document, "pointerover");
   for (const row of document.querySelectorAll("[data-queue-body]")) await act(async () => {
     row.dispatchEvent(new MouseEvent("pointermove", { bubbles: true }));

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { groupChoices, valueGroups } from "../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
+import { groupChoices, shownGrouping } from "../../../../src/dashboard/surfaces/queue/queue-grouping-model.js";
 import { visibleQueueKeys } from "../../../../src/dashboard/surfaces/queue/queue-keyboard-model.js";
 import type { QueueSurfaceWire } from "../../../../src/models/dashboard/projection.js";
 import { group, NOW, queueSectionsHost, run, uuid } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
@@ -77,31 +77,38 @@ it("puts a batch under the value its people share, and under Mixed when they dif
   assert.deepEqual(drawn().filter(text => text?.startsWith("#")), ["# You 1", "# Mixed 1"]);
 });
 
-const department = (values: Readonly<Record<string, string>>) => ({ key: "department", label: "Department", valueOf: (surface: QueueSurfaceWire) => values[surface.title] });
-const placing = { order: "oldest", nowIso: NOW, needsYou: () => false } as const;
+const department = (value?: string) => value === undefined ? {} : { facts: { state: "present", value: [{ label: "EID", value: "10000001" }, { label: "Department", value, groupable: true }] } };
+const byDepartment = { listing: { sort: "attention", order: "oldest", group: "fact:Department" } } as const;
+const headings = () => drawn().filter(text => text?.startsWith("#"));
 
-it("orders the values by name and puts the runs without one last", () => {
-  const rows = ["Ann", "Ben", "Cam", "Dan"].map((title, index) => run(index + 1, title, "done"));
-  const labels = (values: Readonly<Record<string, string>>) => valueGroups(rows, department(values), new Map(), placing)
-    .filter(entry => entry.rows.length > 0).map(entry => [entry.label, entry.rows.length]);
-  assert.deepEqual(labels({ Ann: "Library", Ben: "Dining", Cam: "Library" }), [["Dining", 1], ["Library", 2], ["No department", 1]]);
-  assert.deepEqual(labels({}), [["", 4]]);
+it("groups by a fact of the runs, its values by name and the runs without one last", async () => {
+  await render([["Ann", "Library"], ["Ben", "Dining"], ["Cam", "Library"], ["Dan"]].map(([title, value], index) => run(index + 1, title ?? "", "done", department(value))), byDepartment);
+  assert.deepEqual(drawn(), ["# Dining 1", "Ben", "# Library 2", "Cam", "Ann", "# No department 1", "Dan"]);
 });
 
-it("reads the value of a group from its people when it has none of its own", () => {
+it.each([
+  [["Library", "Library"], "# Library 1"],
+  [["Library", "Dining"], "# Mixed 1"],
+  [["Library", undefined], "# Mixed 1"],
+  [[undefined, undefined], "# No department 1"],
+])("puts a group whose people have %j under %s", async (values, expected) => {
   const [parent, ...people] = group(60, "August", "done", [["Ann", "done"], ["Ben", "done"]]);
   assert.ok(parent);
-  const label = (values: Readonly<Record<string, string>>) => valueGroups([parent], department(values), new Map([[uuid(60), people]]), placing).find(entry => entry.rows.length > 0)?.label;
-  assert.equal(label({ Ann: "Library", Ben: "Library" }), "Library");
-  assert.equal(label({ Ann: "Library", Ben: "Dining" }), "Mixed");
-  assert.equal(label({ Ann: "Library" }), "Mixed");
+  await render([parent, ...people.map((person, index) => run(61 + index, person.title, "done", { parent: person.parent, ...department(values[index]) }))], byDepartment);
+  assert.deepEqual(headings(), [expected]);
 });
 
-it("offers a value only while a run has it, and keeps the chosen one", () => {
-  const labels = (...input: Parameters<typeof groupChoices>) => groupChoices(...input).map(choice => choice.label);
-  assert.deepEqual(labels(RUNS, "status"), ["None", "Status", "Run type", "Started by"]);
-  assert.deepEqual(labels([], "status"), ["None", "Status"]);
-  assert.deepEqual(labels([], "started-by"), ["None", "Status", "Started by"]);
+it("offers a fact by its label only while a run on screen has a value to group by", () => {
+  const labels = (runs: readonly QueueSurfaceWire[]) => groupChoices(runs).map(choice => choice.label);
+  const fixed = ["None", "Status", "Run type", "Started by"];
+  assert.deepEqual(labels(RUNS), fixed);
+  assert.deepEqual(labels([...RUNS, run(6, "Ann", "done", department("Library")), run(7, "Ben", "done", department("Dining"))]), [...fixed, "Department"]);
+});
+
+it("shows Status for a fact that no run on screen has", () => {
+  assert.equal(shownGrouping("fact:Department", groupChoices(RUNS)), "status");
+  assert.equal(shownGrouping("started-by", groupChoices([])), "started-by");
+  assert.equal(shownGrouping("fact:Department", groupChoices([run(6, "Ann", "done", department("Library"))])), "fact:Department");
 });
 
 it.each([

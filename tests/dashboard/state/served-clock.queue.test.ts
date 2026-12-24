@@ -44,7 +44,7 @@ it("ten ticks re-render no queue row while the running rows' elapsed text advanc
   }
   const host = document.createElement("div");
   const root = createRoot(host);
-  const durations = (): string => [...host.querySelectorAll("[data-queue-time]")].map(time => time.getAttribute("data-hover-label")).join("\n");
+  const durations = (): string => [...host.querySelectorAll("[data-queue-mark]")].map(mark => mark.getAttribute("data-hover-label")).join("\n");
   const gateNames = (): string => [...host.querySelectorAll("[data-queue-open]")].map(open => open.getAttribute("aria-label")).filter(name => name !== null && /\d+s/.test(name)).join("\n");
   try {
     await act(async () => root.render(createElement(ServedClockContext.Provider, { value: clock }, createElement(Queue))));

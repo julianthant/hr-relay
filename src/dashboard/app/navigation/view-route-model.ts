@@ -19,7 +19,7 @@ export const ViewRouteCoordinatesSchema = z.object({
   reviewPages: z.record(identity, z.number().int().min(0).max(10000)).refine(value => Object.keys(value).length <= 200).optional(),
   queueOpen: z.array(identity).max(200).optional(),
   queueFilter: z.array(AssistantQueueFilterSchema).max(12).optional(), queueSort: z.enum(["attention", "newest", "oldest", "longest"]).optional(), queueOrder: z.enum(["newest", "oldest", "longest"]).optional(),
-  queueGroup: z.enum(["none", "status", "run-type", "started-by"]).optional().catch(undefined),
+  queueGroup: z.union([z.enum(["none", "status", "run-type", "started-by"]), z.templateLiteral(["fact:", z.string().min(1).max(200)])]).optional(),
 
   workerWorkflow: identity.optional(), sessions: z.boolean().optional(), addWorkers: z.boolean().optional(),
   search: z.boolean().optional(), searchQuery: z.string().max(500).optional(), settingsQuery: z.string().max(500).optional(),

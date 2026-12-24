@@ -42,17 +42,17 @@ const mark = (host: Element) => host.querySelector('[data-queue-mark]');
 const statusFg = (name: string) => `text-[color:var(--ds-status-${name}-fg)]`;
 
 const ROWS: readonly { name: string; row: Record<string, unknown>; label: string; tone: string; line: string }[] = [
-  { name: 'waiting', row: { status: 'awaiting-approval' }, label: 'Review', tone: 'text-[color:var(--ds-info-fg)]', line: live.value },
-  { name: 'failed', row: { status: 'failed' }, label: 'Failed', tone: statusFg('failed'), line: live.value },
-  { name: 'parked', row: { status: 'blocked' }, label: 'Write parked', tone: statusFg('parked'), line: live.value },
-  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', tone: statusFg('parked'), line: live.value },
+  { name: 'waiting', row: { status: 'awaiting-approval', cardLine: 'Review the hire' }, label: 'Review', tone: 'text-[color:var(--ds-info-fg)]', line: 'Review the hire' },
+  { name: 'failed', row: { status: 'failed', cardLine: 'Person not found' }, label: 'Failed', tone: statusFg('failed'), line: 'Person not found' },
+  { name: 'parked', row: { status: 'blocked', cardLine: 'Confirm the save' }, label: 'Write parked', tone: statusFg('parked'), line: 'Confirm the save' },
+  { name: 'interrupted', row: { status: 'interrupted' }, label: 'Interrupted', tone: statusFg('parked'), line: 'Interrupted' },
   { name: 'running', row: { status: 'running' }, label: 'Running', tone: statusFg('running'), line: live.value },
   { name: 'cancelling', row: { status: 'cancelling' }, label: 'Cancelling', tone: statusFg('running'), line: live.value },
   { name: 'queued and paused', row: { status: 'queued', pauseControl: paused }, label: 'Paused', tone: statusFg('queued'), line: `Paused · ${live.value}` },
   { name: 'starting', row: { status: 'queued' }, label: 'Starting', tone: statusFg('queued'), line: live.value },
   { name: 'verified done', row: { status: 'done' }, label: 'Done', tone: statusFg('verified-done'), line: '' },
   { name: 'done with warnings', row: { status: 'partial' }, label: 'Done with warnings', tone: statusFg('done-warnings'), line: '1 warning: Done with warnings' },
-  { name: 'cancelled', row: { status: 'cancelled' }, label: 'Cancelled', tone: statusFg('cancelled'), line: live.value },
+  { name: 'cancelled', row: { status: 'cancelled' }, label: 'Cancelled', tone: statusFg('cancelled'), line: 'Stopped by you' },
 ];
 
 const BADGES = ['waiting', 'failed', 'parked', 'interrupted', 'running', 'cancelling', 'queued', 'queued', 'verifiedDone', 'doneWarnings', 'cancelled'];
@@ -122,12 +122,9 @@ it('names the linked run each panel kind opens', () => {
 it('keeps every text of a card to one short line without a full stop, and the whole text on hover', () => {
   const own = [...Object.values(STATE_TEXT), ...Object.values(CANCELLED_TEXT), DUO_TEXT, RETRIES_TEXT];
   for (const text of own) assert.match(text, /^[^.!?]{1,42}$/u, text);
-  const line = (value: string) => {
-    const { line: card, full } = rowPresentation(surfaceWith({ status: 'failed', liveMessage: { state: 'present', value } }));
-    return [card, full];
-  };
-  assert.deepEqual(line('The page did not load.'), ['The page did not load', 'The page did not load.']);
-  for (const long of ['The page did not load. Rerun the lookup.', 'UCPath did not open the person page after three tries.']) assert.deepEqual(line(long), ['Stopped on an error', long]);
+  const whole = 'UCPath did not open the person page after three tries.';
+  const failed = rowPresentation(surfaceWith({ status: 'failed', cardLine: 'Person page not opened', liveMessage: { state: 'present', value: whole } }));
+  assert.deepEqual([failed.line, failed.full], ['Person page not opened', whole]);
   const warned = (first: string) => rowPresentation(surfaceWith({ status: 'partial', warnings: { state: 'present', count: 2, first } }));
   assert.equal(warned('Dates differ').line, '2 warnings: Dates differ');
   assert.deepEqual([warned('The dates were not checked in the CRM record.').line, warned('The dates were not checked in the CRM record.').full],
@@ -140,8 +137,33 @@ it.each([
   assert.equal(rowPresentation(surfaceWith({ status: 'cancelled', cancelledBy, liveMessage: absent })).line, text);
 });
 
-it('says that a save is not confirmed whatever actions are served', () => {
-  assert.equal(rowPresentation(surfaceWith({ status: 'blocked', liveMessage: absent })).line, 'Save not confirmed');
+it.each([
+  ['blocked', 'Confirm the save'], ['awaiting-approval', 'Review the hire'], ['failed', 'Open Logs for the cause'],
+])('says for a %s run what the server says', (status, cardLine) => {
+  const view = rowPresentation(surfaceWith({ status, cardLine, liveMessage: absent }));
+  assert.deepEqual([view.line, view.full], [cardLine, cardLine]);
+  assert.equal(rowPresentation(surfaceWith({ status, liveMessage: live })).line, '');
+});
+
+it('always has a second line on a running card, and none on a queued or finished card without anything to say', () => {
+  const drawnLine = (overrides: Record<string, unknown>) => draw(surfaceWith({ liveMessage: absent, ...overrides })).querySelector('[data-queue-line]')?.textContent;
+  const step = (state: string) => ({ id: 'search', label: 'Search', state });
+  assert.equal(drawnLine({ status: 'running', pipeline: [step('active')] }), 'Person Lookup · Search');
+  assert.equal(drawnLine({ status: 'running', pipeline: [step('done'), { ...step('pending'), id: 'check' }] }), 'Person Lookup · Running');
+  assert.equal(drawnLine({ status: 'running' }), 'Person Lookup · Running');
+  for (const status of ['queued', 'done']) assert.equal(drawnLine({ status, outcome: undefined }), 'Person Lookup');
+});
+
+it.each([
+  [{ status: 'done' }, 'Done in 10m 00s'],
+  [{ status: 'failed' }, 'Failed after 10m 00s'],
+  [{ status: 'running', endedAt: absent }, 'Running for 1h 00m'],
+  [{ status: 'running', endedAt: absent, pauseControl: paused }, 'Paused, open for 1h 00m'],
+  [{ status: 'queued', endedAt: absent, liveMessage: absent }, undefined],
+])('gives the duration in the label of the state mark: %o', (overrides, expected) => {
+  const label = mark(draw(surfaceWith({ startedAt: '2026-08-03T19:00:00.000Z', endedAt: { state: 'present', value: '2026-08-03T19:10:00.000Z' }, ...overrides })))?.getAttribute('data-hover-label') ?? '';
+  if (expected === undefined) assert.doesNotMatch(label, /\d/u);
+  else assert.equal(label, expected);
 });
 
 it('renders the wait reason on an operation with inline members while Resume is withheld, then restores Resume', () => {
@@ -182,7 +204,7 @@ it('shows an interrupted run as Interrupted in the Failed band, apart from a par
   assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'interrupted' })).badge.status), 'failed');
   assert.equal(bandOf(rowPresentation(surfaceWith({ status: 'blocked' })).badge.status), 'attention');
   assert.notEqual(mark(draw(surfaceWith({ status: 'interrupted' })))?.textContent, mark(draw(surfaceWith({ status: 'blocked' })))?.textContent);
-  assert.ok(!rowPresentation(surfaceWith({ status: 'interrupted', liveMessage: absent })).line.includes(STATE_TEXT.parked));
+  assert.equal(rowPresentation(surfaceWith({ status: 'interrupted', cardLine: undefined })).full, live.value);
 });
 
 it('badges a selected attempt with the status of the band the row sits in', () => {

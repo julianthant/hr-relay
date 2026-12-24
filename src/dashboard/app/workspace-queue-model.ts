@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
-import { groupChoices } from "../surfaces/queue/queue-grouping-model.js";
+import { groupChoices, shownGrouping } from "../surfaces/queue/queue-grouping-model.js";
 import { attentionQueueKeys, queueKeyboardEntries, visibleQueueKeys } from "../surfaces/queue/queue-keyboard-model.js";
 import { memberTarget } from "../surfaces/queue/queue-members-fold-model.js";
 import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
@@ -35,16 +35,17 @@ function useSteadyCalls(calls: QueueCalls): QueueCalls {
 
 export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: QueueBase, actions: ReturnType<typeof useRunActions>,
   openRelatedRun: ReturnType<typeof useRelatedRunOpening>, queueView: QueueView) {
-  const { selectRun, openQueueMember } = navigation, { filter, openWells, onWells, sort, order, group } = queueView;
+  const { selectRun, openQueueMember } = navigation, { filter, openWells, onWells, sort, order } = queueView;
   const queueMember = route.view?.queueMember;
   const calls = useSteadyCalls({ selectRun, openRelatedRun, openMember: openQueueMember, onWells, setBatchGrouping: actions.setBatchGrouping,
     runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle });
-  const { dayRuns, surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
+  const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
     allRows: rows.runRows, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId: rows.activeWorkflowId,
     kept: dayView.served === undefined, filter, selectedRunId: route.run, openWells, now: dayView.clock.now, sort, selectedMember: queueMember, ...calls,
   });
+  const groups = useMemo(() => groupChoices(surfaces), [surfaces]);
+  const group = shownGrouping(queueView.group, groups);
   const entries = useMemo(() => new Map(queueKeyboardEntries(surfaces, sort, sortNowIso, { order, group }).map(entry => [entry.key, entry])), [surfaces, sort, sortNowIso, order, group]);
-  const groups = useMemo(() => groupChoices(dayRuns, group), [dayRuns, group]);
   const [keyMoves, setKeyMoves] = useState(0);
   const onSelectQueueKey = useCallback((key: string) => {
     setKeyMoves(count => count + 1);
@@ -62,5 +63,5 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   });
   const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, keyMoves]);
   const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, group, sortNowIso, filter, scope]);
-  return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing, groups };
+  return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
 }

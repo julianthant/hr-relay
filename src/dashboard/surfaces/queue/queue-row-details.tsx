@@ -1,7 +1,6 @@
 import { cn } from "../../lib/class-names.js";
 import { dsText } from "../../ds/theme/tokens.js";
 import { Tooltip } from "../../ds/ui.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { StartedByLine } from "../run-detail/run-state-chips.js";
 import { OutcomeActionButton } from "../shared/actions/actions.js";
 import { GroupMemberList, SoloWord } from "./queue-members.js";
@@ -11,11 +10,6 @@ import type { QueueRowProps, RowDerived } from "./queue-row.js";
 
 const OMIT_KEYS: Partial<Record<string, string[]>> = { failed: ["open-failure", "reupload"], parked: ["open-park"], waiting: ["open-gate"] };
 
-function elsewhereLabel({ surface, batch, state }: QueueRowProps, workflowLabel: string): string | undefined {
-  if (surface.workflowUnavailable === true) return UNAVAILABLE_WORKFLOW_LABEL;
-  return surface.workflowId === state.panelWorkflowId || batch !== undefined ? undefined : workflowLabel;
-}
-
 export function RowProgress({ steps }: { steps: RowView["steps"] }) {
   if (steps === undefined) return null;
   return <div data-queue-progress role="img" aria-label={`Step ${steps.count}`} className="absolute inset-x-0 bottom-0 h-0.5 bg-[var(--ds-border)]">
@@ -23,17 +17,11 @@ export function RowProgress({ steps }: { steps: RowView["steps"] }) {
   </div>;
 }
 
-function Sentence({ row, derived, steps }: { row: QueueRowProps; derived: RowDerived; steps: RowView["steps"] }) {
-  const { rollup } = derived;
-  const text = derived.line === "" ? steps?.current : derived.line;
-  const lead = [elsewhereLabel(row, derived.workflowLabel), text].filter(part => part !== undefined && part !== "");
-  const parts = [...lead, ...(rollup === undefined ? [] : [rollup.done, ...rollup.rest])];
-  if (parts.length === 0) return null;
-  const { line, full } = derived.view;
-  const shortened = line !== full && parts.includes(line);
-  return <Tooltip content={parts.map(part => part === line ? full : part).join(" · ")} whenCut={!shortened} variant="wrap">
-    <span data-queue-line className="min-w-0 flex-1 truncate">
-      {rollup === undefined ? parts.join(" · ") : <>
+function Sentence({ sentence: { lead, rollup, text, full } }: { sentence: RowDerived["sentence"] }) {
+  if (text === "") return null;
+  return <Tooltip content={full} whenCut={text === full} variant="wrap">
+    <span data-queue-line data-shortened={text === full ? undefined : ""} className="min-w-0 flex-1 truncate">
+      {rollup === undefined ? text : <>
         {lead.map(part => `${part} · `)}<span data-queue-member-count>{rollup.done}</span>{rollup.rest.map(part => ` · ${part}`)}
       </>}
     </span>
@@ -45,7 +33,7 @@ function StatusLine({ row, derived }: { row: QueueRowProps; derived: RowDerived 
   const steps = derived.group === undefined ? derived.view.steps : undefined;
   return <div data-queue-text className={cn(dsText.meta, "flex min-w-0 items-center gap-[var(--ds-space-base)] text-[color:var(--ds-fg-secondary)] empty:hidden")}>
     <SoloWord line={derived.solo} />
-    <Sentence row={row} derived={derived} steps={steps} />
+    <Sentence sentence={derived.sentence} />
     {steps !== undefined && <span data-queue-step-count className="ml-auto shrink-0 tabular-nums text-[color:var(--ds-fg-muted)]">{steps.count}</span>}
     <OutcomeActionButton
       actions={derived.actions}

@@ -185,10 +185,11 @@ describe_m1("approved mixed queue presentation", () => {
   it_m1("omits an unmeasured terminal duration and preserves measured zero", () => {
     const done = single("done");
     const unknown = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "absent", reason: "Historical end not retained" } }));
-    const duration = (row: Element) => row.querySelector("[data-queue-time]")?.getAttribute("data-hover-label");
-    assert_m1.equal(duration(unknown), null);
+    const duration = (row: Element) => row.querySelector("[data-queue-mark]")?.getAttribute("data-hover-label");
+    assert_m1.equal(duration(unknown), "Done");
     const zero = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "present", value: done.startedAt } }));
-    assert_m1.equal(duration(zero), "<1s");
+    assert_m1.equal(duration(zero), "Done in <1s");
+    assert_m1.match(zero.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Started \d/u);
   });
   it_m1("shows the served group counter and ordered member statuses in Name/Status columns", () => {
     const operation = FIXTURE_DAY_WIRE_m1.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);

@@ -4,16 +4,18 @@ import type { BareButton } from "../../ds/ui.js";
 import { dsBorder, dsFocus, dsMotion, dsRadius } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
+import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { allMembersKey, memberNeed, memberTarget, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, cardTitle, memberNeed, memberTarget, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
 import {
-  NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberPresentation, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
+  NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
-import { queueRowTitle, useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
+import { useAttentionAnnounce, useQueueRowName, type QueueItemGroup, type QueueSurfaceWire } from "./queue-model.js";
 import { CutTitleButton } from "./queue-focus.js";
 import { RowMembers, RowProgress, RowText } from "./queue-row-details.js";
 import { RowHeading } from "./queue-row-header.js";
-import { rollupLine, rowFacts, rowPresentation, type RowView } from "./queue-row-model.js";
+import { factsText, rollupLine, rowFacts, rowPresentation, type RowView } from "./queue-row-model.js";
+import { cardSentence, STATE_TEXT, type CardRollup, type CardSentence } from "./queue-row-text.js";
 import type { QueueHandlers, QueueViewState } from "./queue.js";
 
 export interface QueueRowProps {
@@ -33,11 +35,9 @@ export interface RowDerived {
   readonly members: readonly QueueSurfaceWire[];
   readonly actionsOf: QueueActionsOf;
   readonly actions: readonly ActionDescriptorWire[];
-  readonly workflowLabel: string;
   readonly selected: boolean;
   readonly solo?: QueueMemberLine;
-  readonly line: string;
-  readonly rollup?: ReturnType<typeof rollupLine>;
+  readonly sentence: CardSentence;
   readonly group?: Readonly<{ key: string; fold: MembersFold }>;
   readonly title: string;
   readonly view: RowView;
@@ -60,9 +60,11 @@ function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowPr
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
 }
 
+type RowLine = Readonly<{ line: string; rollup?: CardRollup }>;
+
 const COUNTED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "parked"]);
 
-function soloLine({ surface, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine, view: RowView): Pick<RowDerived, "line" | "rollup"> {
+function soloLine({ surface, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine, view: RowView): RowLine {
   const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
   const line = stated ? "" : view.line;
   if (surface.surfaceKind !== "operation" || !COUNTED.has(view.status)) return { line };
@@ -71,7 +73,7 @@ function soloLine({ surface, membersOf }: QueueRowProps, members: readonly Queue
   return { line: "", rollup: { done, rest: [line] } };
 }
 
-function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): Pick<RowDerived, "line" | "rollup"> {
+function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine | undefined, view: RowView): RowLine {
   const { surface, batch, membersOf } = row;
   const group = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   if (solo !== undefined) return soloLine(row, members, solo, view);
@@ -82,6 +84,16 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
   return { line: keeps ? view.line : "", rollup: { done, rest: reasoned ? [...rest, view.line] : rest } };
+}
+
+function elsewhereLabel({ surface, batch, state }: QueueRowProps, workflowLabel: string): string | undefined {
+  if (surface.workflowUnavailable === true) return UNAVAILABLE_WORKFLOW_LABEL;
+  return surface.workflowId === state.panelWorkflowId || batch !== undefined ? undefined : workflowLabel;
+}
+
+function rowSentence(row: QueueRowProps, view: RowView, { line, rollup }: RowLine, workflowLabel: string): CardSentence {
+  const working = view.status === "running" && rollup === undefined ? view.steps?.current ?? STATE_TEXT.running : "";
+  return cardSentence({ lead: [elsewhereLabel(row, workflowLabel), line === "" ? working : line], line: view.line, full: view.full, ...(rollup === undefined ? {} : { rollup }) });
 }
 
 function deriveRow(row: QueueRowProps): RowDerived {
@@ -98,8 +110,9 @@ function deriveRow(row: QueueRowProps): RowDerived {
     ...(batch === undefined ? { need: memberNeed(surface, members, row.membersOf) } : {}),
     ...(itemGroup === undefined ? {} : { bandStatus: itemGroup.representative.status }),
   });
-  const title = solo !== undefined ? queueMemberPresentation(solo, row.state.selectedRunId, workflowLabel).title : batch === undefined ? queueRowTitle(surface) : workflowLabel;
-  return { members, actionsOf, actions, workflowLabel, view, title, solo, selected: rowSelected(row, solo), ...rowLine(row, members, solo, view), group: rowGroup(row, solo) };
+  const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
+  const sentence = rowSentence(row, view, rowLine(row, members, solo, view), workflowLabel);
+  return { members, actionsOf, actions, view, title, solo, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
 }
 
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {
@@ -121,8 +134,8 @@ function QueueRowGroup({ surface, nowIso, status, shownTitle, ...props }: Compon
   return <div aria-label={name} {...props} />;
 }
 
-function QueueRowOpen({ surface, nowIso, status, shownTitle, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName) {
-  return <CutTitleButton {...props} fullTitle={shownTitle} aria-label={useQueueRowName(surface, nowIso, status, shownTitle)} />;
+function QueueRowOpen({ surface, nowIso, status, shownTitle, details, ...props }: ComponentPropsWithoutRef<typeof BareButton> & RowName & { details: readonly string[] }) {
+  return <CutTitleButton {...props} fullTitle={shownTitle} details={details} aria-label={useQueueRowName(surface, nowIso, status, shownTitle)} />;
 }
 
 function selectsText(card: HTMLElement): boolean {
@@ -160,6 +173,7 @@ export function QueueRow(row: QueueRowProps) {
       >
         {batch === undefined && <QueueRowOpen type="button" data-queue-open
           surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={derived.title}
+          details={[derived.sentence.full, factsText(derived.view.facts)].filter(text => text !== "")}
           aria-pressed={selected}
           onClick={event => {
             event.stopPropagation();

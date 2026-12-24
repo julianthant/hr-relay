@@ -222,7 +222,7 @@ person selected it exposes no run action; it never chooses a representative or c
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
-There is no grouping toggle. Queue section headings count drawn
+Group by in Options sets the sections: Status, Run type, Started by or a fact marked groupable. Section headings count drawn
 rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 

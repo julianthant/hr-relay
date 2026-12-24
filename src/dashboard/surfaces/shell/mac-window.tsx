@@ -38,8 +38,8 @@ export function MacSidebar({ hidden, onHide, bell, children }: { hidden: boolean
   return <>
     <div role="group" aria-label="Window" className="window-controls" data-sidebar-hidden={hidden || undefined} data-peek={hidden && peeking || undefined}>
       <RailButton id={SIDEBAR_TOGGLE_ID} side="bottom" label={hidden ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!hidden} onClick={pin} icon={PanelLeft} />
-      <MacWindowHistory />
       <MacWindowBell bell={bell} onLeave={onPointerLeave} />
+      <MacWindowHistory />
     </div>
     <div className="window-sidebar" data-hidden={hidden || undefined} data-peek={hidden && peeking || undefined}
       onPointerEnter={() => peek(hidden)} onPointerLeave={event => { if (!holdsPeek(event.relatedTarget)) onPointerLeave(); }}

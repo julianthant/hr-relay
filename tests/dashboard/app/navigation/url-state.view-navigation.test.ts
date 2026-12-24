@@ -59,13 +59,11 @@ afterEach(resetNavigationHarness);
     assert.equal(parseRoute(savedLink({ ...retiredView, unknown: true })).viewInvalid, true);
   });
 
-  it("groups the Queue by default when the address names a grouping it does not know", () => {
-    assert.deepEqual(parseViewRoute('{"queueGroup":"none","workflow":"person-lookup"}'), { queueGroup: "none", workflow: "person-lookup" });
-    for (const group of ["time", "unknown", 7]) {
-      const view = parseViewRoute(JSON.stringify({ queueGroup: group, workflow: "person-lookup" }));
-      assert.equal(view?.queueGroup, undefined);
-      assert.equal(view?.workflow, "person-lookup");
-    }
+  it("keeps a grouping it knows and refuses any other, like a bad sort", () => {
+    for (const queueGroup of ["none", "started-by", "fact:Department"]) assert.deepEqual(parseViewRoute(JSON.stringify({ queueGroup })), { queueGroup });
+    for (const queueGroup of ["time", "unknown", "fact:", 7]) assert.equal(parseViewRoute(JSON.stringify({ queueGroup, workflow: "person-lookup" })), null);
+    assert.equal(parseViewRoute('{"queueSort":"unknown"}'), null);
+    assert.equal(parseRoute(`?${new URLSearchParams({ view: JSON.stringify({ queueGroup: "time" }) })}`).viewInvalid, true);
   });
 
   it("round-trips only bounded navigation metadata and refuses corrupt/private payloads", () => {

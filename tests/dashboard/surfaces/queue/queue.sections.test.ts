@@ -77,8 +77,8 @@ it.each([
 it("keeps the count of a one-person group beside why the person failed", async () => {
   const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
   assert.ok(parent && person);
-  await render([parent, QueueSurfaceWireSchema.parse({ ...person, liveMessage: { state: "present", value: "The page did not load." } })]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · The page did not load");
+  await render([parent, QueueSurfaceWireSchema.parse({ ...person, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } })]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · Expected page not shown");
   await render(group(10, "Contact form", "running", [["Avery", "blocked"]]));
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 person to check · 0 of 1 done");
 });
@@ -386,8 +386,8 @@ it("shows every person who waits for the operator, folded and open, behind any n
 
 it("keeps the reason and the warnings of a group beside its count", async () => {
   const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
-  await render([QueueSurfaceWireSchema.parse({ ...failed, liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · The page did not load");
+  await render([QueueSurfaceWireSchema.parse({ ...failed, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 2 done · 1 failed · Expected page not shown");
   const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
   await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");

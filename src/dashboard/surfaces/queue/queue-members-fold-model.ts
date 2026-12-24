@@ -2,9 +2,9 @@ import { isTerminalQueueStatus, type QueueRecordMember } from "../../../models/d
 import { dsStatusOf, type ProposedStatus } from "../shared/status/status-model.js";
 import type { MemberNeed } from "./queue-bands-model.js";
 import { MEMBER_WELL_LINES } from "./layout-metrics.js";
-import { memberLineStatus, queueMemberLines, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
+import { memberLineStatus, queueMemberLines, queueMemberPresentation, queueMemberRollup, queueMemberStatus, type QueueMemberLine, type RecordMember } from "./queue-members-model.js";
 import { rowFacts } from "./queue-row-model.js";
-import type { OperationSurfaceWire, QueueSurfaceWire } from "./queue-model.js";
+import { queueRowTitle, type OperationSurfaceWire, type QueueSurfaceWire } from "./queue-model.js";
 
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 
@@ -41,6 +41,10 @@ export function soloMember(surface: OperationSurfaceWire, members: readonly Queu
   const [line, ...others] = queueMemberLines(surface, members, membersOf);
   if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
   return line.kind === "run" || line.member.kind === "record" ? line : undefined;
+}
+
+export function cardTitle(surface: QueueSurfaceWire, solo: QueueMemberLine | undefined, selectedRunId?: string): string {
+  return solo === undefined ? queueRowTitle(surface) : queueMemberPresentation(solo, selectedRunId).title;
 }
 
 function unclearSave(line: QueueMemberLine): boolean {

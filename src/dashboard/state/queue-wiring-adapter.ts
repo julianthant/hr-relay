@@ -148,5 +148,5 @@ export function useQueueWiring(input: QueueWiringInput) {
   );
 
   const actionsOf = useCallback((surface: QueueSurfaceWire): readonly ActionDescriptorWire[] => surface.actions, []);
-  return { dayRuns, surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
+  return { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
 }
