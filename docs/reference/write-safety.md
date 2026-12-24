@@ -421,8 +421,9 @@ Relay returns the save to its waiting state for another answer.
 unchanged. Logs show **Run cancelled** and **Save unclear**. **Mark as failed** ends the run
 with a permanent hold. Only Cancelled runs keep the save question after they end.
 
-A worker checks one answer against the original run version, command, audit, attempt, node and
-generation. It can only read. **Saved** requires the operator's confirmation and a fresh matching
+A worker checks one answer against the run, attempt, generation, intent and digest recorded with
+the answer, and against the command, audit and node. A later rename does not change that claim.
+It can only read. **Saved** requires the operator's confirmation and a fresh matching
 read. **Not saved** requires the same absence proof as on an open run. It makes the intent
 retryable without starting a submission. A lost worker or an inconclusive read leaves the question
 open. **Check again** alone cannot settle the save. The recovery event records the settlement

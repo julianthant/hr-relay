@@ -84,6 +84,7 @@ under stopped custody, before shared admission for
 the Person Lookup subject check. The [release procedure](../../scripts/release/README.md) owns approval.
 
 `src/backend/runtime/writes/recovery-activity.ts` owns retained-run recovery read activity, action notes and required captures. `src/models/run/recovery-activity.ts` owns its exact operation identity and task-compatible note path.
+`src/models/events/timeline-recovery.ts` defines the checkpoint reference and recovery settlement evidence.
 For a cancelled run, `src/backend/runtime/writes/cancelled-save-read.ts` checks the answer and
 `src/backend/runtime/writes/cancelled-save-inputs.ts` checks the original inputs.
 `src/backend/storage/sqlite/cancelled-save.ts` authenticates the claim.
@@ -378,7 +379,7 @@ Paths in this table are relative to `src/backend/`.
 | `src/models/workflow/review-spec.ts` | Strict step-owned Explorer page, line, field-source and branch-label declarations. `src/models/dashboard/explorer-review-spec.ts` owns their generated wire shape. |
 | `src/models/workflow/dry-run.ts` | Browser-safe preview stage accounting, typed sample provenance and reserved sample detection. |
 | `src/workflow-kit/fingerprints.ts` | Pure, browser-safe workflow contract and task implementation fingerprints, and `WORKFLOW_KIT_VERSION`. `backend/runtime/build-id.ts` owns the worker-scoped app build id. |
-| `src/models/events/` | `timeline.ts` combines `timeline-diagnostics.ts` and `span-wire.ts` with confirmation and checkpoint records. `span-fields.ts` shares identity fields with `note-wire.ts`. |
+| `src/models/events/` | `timeline.ts` combines `timeline-diagnostics.ts` and `span-wire.ts` with confirmation records. `timeline-recovery.ts` holds checkpoint and recovery settlement records. `span-fields.ts` shares identity fields with `note-wire.ts`. |
 | `src/models/failures/error-catalog-task.ts` | Combines task messages with the workflow, runtime, session and dashboard catalogues in declaration order. |
 | `src/models/dashboard/assistant-usage.ts` | Pure per-call and turn token accounting shared by assistant replies, account transport and numeric debug events. |
 | `src/models/trust/` | Import `evidence.ts` for receipt evidence, `failure.ts` for failures, and `scenario.ts` for scenarios. `evidence-field.ts` defines the scope, path and classification schemas used by the dashboard and registry. `evidence-classification.ts` owns lookups and is the sole importer of the frozen domain row lists in `evidence-classification/`. `evidence-leaf.ts` names and sorts leaves. `observed-ocr.ts` masks SSNs in observations. `evidence-classification/support/contact-leaves.ts` classifies emergency contact fields. Shared builders live in `evidence-classification/support/` and use `ucpath-read-evidence.ts` for Person Org and Check in UCPath. `failure.ts` uses `sign-in-registry.ts` for sign-in pages and messages. `gate-decisions.ts` parses the declarations in `gate-decision-entries.ts`. |

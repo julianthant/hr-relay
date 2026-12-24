@@ -143,10 +143,14 @@ The [workflow declaration](workflow-model.md) selects the fields. `groupable: tr
 Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
 facts from the run state already loaded for the row.
 
-`QueueSurfaceWire.cardLine` is an optional short line for failed and waiting runs, at most 42 characters. A failed run
-carries its failure's short title. A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire". A failure without a
-short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs". It is absent for Duo and for a
-paused run, because the card shows Needs Duo or Paused itself. `liveMessage` keeps the full sentence.
+`QueueSurfaceWire.cardLine` is an optional short line of at most 42 characters.
+It covers failed runs, waiting runs, and cancelled runs with an unclear save.
+A cancelled run carries “Save unclear” until the save is resolved.
+A failed run carries its failure's short title.
+A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire".
+A failure without a short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs".
+It is absent for Duo and for a paused run, because the card shows Needs Duo or Paused itself.
+`liveMessage` keeps the full sentence.
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
