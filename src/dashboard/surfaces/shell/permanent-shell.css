@@ -108,8 +108,7 @@
 :is(.queue-row-lines, .queue-member):has(.queue-row-buttons > button + button, .queue-row-buttons > button + span > button:nth-child(3)) .queue-row-end { min-width: 126px; }
 .queue-member:has(.queue-row-buttons > span > button:nth-child(2)) .queue-row-end:has([data-queue-member-word]) { min-width: 72px; }
 .queue-member:has(.queue-row-buttons > span > button:nth-child(3)) .queue-row-end:has([data-queue-member-word]) { min-width: 98px; }
-.queue-row-end:has([data-queue-member-word]) { justify-content: flex-start; }
-.queue-member:not(:has(.queue-row-buttons)) .queue-row-end { min-width: 0; }
+.queue-member .queue-row-end { display: flex; justify-content: flex-start; }
 .queue-member .queue-row-buttons { right: 4px; --ds-focus-ring-offset: -2px; }
 .queue-row:has(> [data-queue-open]:focus-visible) > .queue-row-body > .queue-row-lines,
 .queue-row-lines:is(:has(:focus-visible), :has(> .queue-row-buttons [aria-expanded="true"])),

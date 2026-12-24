@@ -11,6 +11,9 @@ const shownButtons = (page: Page) => page.locator("[data-queue-row-actions]")
 const rowOf = (page: Page, title: string) =>
   page.locator('[role="group"]:has(> [data-queue-open])', { has: page.locator("[data-demo-row-title]", { hasText: title }) });
 
+const markColumns = (page: Page) => page.locator("[data-queue-members] table")
+  .evaluateAll(tables => tables.map(table => new Set([...table.querySelectorAll("[data-queue-member-word]")].map(word => word.getBoundingClientRect().x)).size));
+
 const recordTaps = (page: Page) => page.evaluate(() => {
   document.addEventListener("click", event => {
     const button = event.target instanceof Element ? event.target.closest("button") : null;
@@ -32,6 +35,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     await expect(row(RUNNING)).toBeVisible();
     const resting = await boxes(page);
     expect(await shownButtons(page)).toEqual([]);
+    expect(await markColumns(page), "the state marks of a group start in one column").toEqual([1]);
 
     await row(RUNNING).hover();
     expect(await shownButtons(page)).toEqual(["Pause", "Cancel run"]);
