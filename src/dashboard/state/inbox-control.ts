@@ -2,7 +2,7 @@ import type { NotificationTarget } from "../../models/notifications/notification
 import type { CommandOutcome } from "../app/commands/command-executor.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { NotificationDestination, NotificationItem } from "../surfaces/notifications/notifications-view-model.js";
-import { durableRows, executeNotification, heldAttempt, listedCommand, notificationCommand, ownsInbox, publishRead, usableInbox, type InboxSession } from "./inbox-commands.js";
+import { durableRows, executeNotification, heldAttempt, listedCommand, notificationCommand, publishRead, usableInbox, type InboxSession } from "./inbox-commands.js";
 import { inboxMessage, noticeTargetKey, notificationTargetMatches, shownRows } from "./inbox-rows.js";
 
 type RowRevision = Readonly<{ notificationId: string; revision: number }>;
