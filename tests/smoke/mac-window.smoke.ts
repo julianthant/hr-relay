@@ -48,11 +48,19 @@ for (const viewport of VIEWPORTS) {
       const expand = await openHidden({ page, dashboard, address: `${seeded.baseUrl}/?day=${seeded.day}` });
       await expect.poll(() => top(page, ".dashboard-queue-column")).toBe(56);
       expect(await top(page, ".dashboard-log-column")).toBe(12);
-      expect(await rowCentres(page)).toEqual([34, 34]);
+      expect(await rowCentres(page)).toEqual([34, 34, 34, 34]);
+      const forward = await control(page, "Forward").boundingBox();
+      const toggle = await expand.boundingBox();
       const bell = await page.locator(".window-controls .notice-bell").boundingBox();
+      expect(bell?.x).toBe((toggle?.x ?? 0) + 36);
       const start = await page.locator(".queue-header").getByRole("button", { name: "Start run" }).boundingBox();
-      expect(bell?.x).toBe(start?.x);
+      expect(forward?.x).toBe(start?.x);
       for (const button of await page.locator(".window-controls button:visible").all()) await expect(button).toHaveCSS("-webkit-app-region", "no-drag");
+
+      await page.locator(".window-controls .notice-bell").click();
+      await expect(page.locator(".notice-popover")).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+      await expect(page.locator(".notice-popover")).toHaveCount(0);
 
       await floatSidebar(page, "Settings");
       expect(await top(page, ".dashboard-queue-column")).toBe(56);

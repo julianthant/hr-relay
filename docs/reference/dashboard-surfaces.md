@@ -47,10 +47,10 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
-In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, Back and Forward beside the window buttons at the
+In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, the bell, Back and Forward beside the window buttons at the
 top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
-window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the bell moves into the row above the Queue panel.
+window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the same row stands above the Queue panel.
 The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 

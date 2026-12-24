@@ -78,14 +78,15 @@ async function render(element: ReactElement) {
   await act(async () => root?.render(createElement(TooltipProvider, { children: element })));
 }
 
-it("hides the whole sidebar from the row and brings the bell into it", async () => {
+it("keeps the toggle, the bell, Back and Forward in the row with the sidebar shown and hidden", async () => {
   await openDashboard(MAC);
   assert.equal(document.querySelectorAll("[data-app-root][data-mac-window]").length, 1);
-  assert.deepEqual(labels(".window-controls"), ["Collapse sidebar", "Back", "Forward"]);
+  const row = () => labels(".window-controls").map(label => label?.replace(/^Notifications.*$/u, "Notifications"));
+  assert.deepEqual(row(), ["Collapse sidebar", "Notifications", "Back", "Forward"]);
   assert.equal(labels(".workspace-rail-header").includes("Collapse sidebar"), false);
-  assert.equal(document.querySelectorAll(".workspace-rail .notice-bell").length, 1);
+  assert.equal(document.querySelectorAll(".workspace-rail .notice-bell").length, 0);
   await act(async () => button("Collapse sidebar").click());
-  assert.deepEqual(labels(".window-controls").slice(0, 3), ["Expand sidebar", "Back", "Forward"]);
+  assert.deepEqual(row(), ["Expand sidebar", "Notifications", "Back", "Forward"]);
   assert.equal(document.querySelectorAll(".window-controls .notice-bell").length, 1);
   assert.equal(document.querySelectorAll(".notice-bell").length, 1);
   assert.equal(document.querySelector(".window-sidebar")?.hasAttribute("data-hidden"), true);
