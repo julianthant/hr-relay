@@ -7,6 +7,7 @@ import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
 import { OcrFormTypeSchema } from "../../ocr/form-registry.js";
 import { StartPlanRequestSchema, StartPlanWireSchema } from "../start-plan.js";
 import { AssistantAcceptedTurnSchema, AssistantApprovalModeSchema } from "./edits.js";
+import { ReplyTextSchema } from "./reply-parts.js";
 import { ReplyLabelSchema } from "./vocabulary.js";
 
 import { AssistantRunActionSchema } from "../../run/lifecycle-command.js";
@@ -59,12 +60,20 @@ const AssistantProposalOptionsSchema = z.strictObject({
   priority: StartPlanWireSchema.shape.priority,
 });
 export type AssistantProposalOptions = z.infer<typeof AssistantProposalOptionsSchema>;
+export const AssistantProposalFactSchema = z.strictObject({
+  label: z.string().min(1).max(40), value: ReplyTextSchema, line: ReplyTextSchema, saves: z.literal(true).optional(),
+});
+export type AssistantProposalFact = z.infer<typeof AssistantProposalFactSchema>;
+export const AssistantProposalStepSchema = z.strictObject({
+  label: ReplyLabelSchema, dryRun: z.boolean(), facts: z.array(AssistantProposalFactSchema).min(1).max(8).optional(),
+});
+export type AssistantProposalStep = z.infer<typeof AssistantProposalStepSchema>;
 const AssistantProposalShape = z.strictObject({
   id: z.uuid(), profileId: z.uuid(), conversationId: z.uuid(), revision: PositiveIntSchema, renderedMessageId: z.uuid(), renderedDigest: FingerprintSchema,
-  sourceMessageId: z.uuid(), label: ReplyLabelSchema, dryRun: z.boolean(), options: AssistantProposalOptionsSchema.nullable(), createdAt: IsoInstantSchema,
+  sourceMessageId: z.uuid(), ...AssistantProposalStepSchema.shape, options: AssistantProposalOptionsSchema.nullable(), createdAt: IsoInstantSchema,
   rows: z.array(AssistantProposalRowSchema).min(1).max(5 * ASSISTANT_START_ROWS_MAX),
   chainSteps: z.array(z.strictObject({
-    stepId: z.uuid(), label: ReplyLabelSchema, dryRun: z.boolean(), options: AssistantProposalOptionsSchema.nullable(),
+    stepId: z.uuid(), ...AssistantProposalStepSchema.shape, options: AssistantProposalOptionsSchema.nullable(),
     rowIds: z.array(z.uuid()).min(1).max(ASSISTANT_START_ROWS_MAX),
   })).min(1).max(5).optional(),
 });
@@ -81,7 +90,7 @@ export const AssistantProposalSnapshotSchema = AssistantProposalShape.refine(sna
       && (options === null) === (group[0]?.operation.kind === "run-action");
   if (chainSteps === undefined) return rows.length <= ASSISTANT_START_ROWS_MAX && valid(rows, snapshot.options);
   const covered = chainSteps.flatMap(step => step.rowIds);
-  return snapshot.options === null && !snapshot.dryRun && new Set(chainSteps.map(step => step.stepId)).size === chainSteps.length
+  return snapshot.options === null && !snapshot.dryRun && snapshot.facts === undefined && new Set(chainSteps.map(step => step.stepId)).size === chainSteps.length
     && covered.length === rows.length && covered.every((id, index) => rows[index]?.id === id)
     && chainSteps.every(step => valid(rows.filter(row => step.rowIds.includes(row.id)), step.options));
 }, "assistant-proposal-snapshot-invalid");

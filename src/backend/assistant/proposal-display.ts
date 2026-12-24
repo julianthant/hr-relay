@@ -1,5 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
-import type { AssistantInline, AssistantM1ConversationView, AssistantProposalMark, AssistantProposalRow, AssistantReplyPart } from "../../models/dashboard/assistant.js";
+import type {
+  AssistantInline, AssistantM1ConversationView, AssistantProposalFact, AssistantProposalMark, AssistantProposalOptions, AssistantProposalPlan, AssistantProposalRow,
+  AssistantProposalStep, AssistantReplyPart,
+} from "../../models/dashboard/assistant.js";
 import type { RenderedAssistantProposal } from "../storage/sqlite/assistant-proposals.js";
 import { descriptorRuntimeNodes, runtimeNodeLabel, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import { PersonLookupCanonicalInput } from "../../models/workflows/person-lookup/input.js";
@@ -38,12 +42,26 @@ export function dryRunStopStep(descriptor: AnyWorkflowDescriptor): string | unde
   const node = descriptorRuntimeNodes(descriptor).find(candidate => candidate.id === boundary);
   return node === undefined ? undefined : runtimeNodeLabel(node);
 }
-const READ_ONLY_EFFECT = "Reads data and saves nothing.";
-export const startEffect = (descriptor: AnyWorkflowDescriptor, dryRun: boolean) => {
-  if (!dryRun) return guardsStart(descriptor, false) ? "Runs for real and saves." : READ_ONLY_EFFECT;
+const SAVES_NOTHING = { label: "Saves", value: "Nothing" } as const;
+const READ_ONLY_EFFECT: AssistantProposalFact = { ...SAVES_NOTHING, line: "Reads data and saves nothing." };
+const REAL_EFFECT: AssistantProposalFact = { label: "Saves", value: "Yes", line: "Runs for real and saves.", saves: true };
+export function startEffect(descriptor: AnyWorkflowDescriptor, dryRun: boolean): AssistantProposalFact {
+  if (!dryRun) return guardsStart(descriptor, false) ? REAL_EFFECT : READ_ONLY_EFFECT;
   const step = dryRunStopStep(descriptor);
-  return step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.`;
-};
+  return { ...SAVES_NOTHING, line: step === undefined ? "Stops before the commit." : `Stops before the commit: ${step}.` };
+}
+
+function optionFacts(options: AssistantProposalOptions | null): AssistantProposalFact[] {
+  if (options === null) return [];
+  const visible = options.browserMode === "headed", screenshots = options.captureBrowserScreenshots;
+  const line = `Runs in a ${visible ? "visible" : "hidden"} browser, screenshots ${screenshots ? "on" : "off"}.`;
+  return [{ label: "Browser", value: visible ? "Visible" : "Hidden", line }, { label: "Screenshots", value: screenshots ? "On" : "Off", line }];
+}
+
+export function proposalStep(draft: AssistantProposalDraft): AssistantProposalStep {
+  const facts = [...(draft.effect === null ? [] : [draft.effect]), ...optionFacts(draft.options), ...(draft.pdfReview ?? [])];
+  return { label: draft.label, dryRun: draft.dryRun, ...(facts.length === 0 ? {} : { facts }) };
+}
 
 export function rowRuns(row: Pick<AssistantProposalRow, "title" | "subtitle" | "display">): AssistantInline[] {
   const { display } = row, value = (text: string): AssistantInline => ({ kind: "value", value: text });
@@ -61,9 +79,8 @@ export function skippedRuns(row: Parameters<typeof rowRuns>[0], match: ProposalD
 }
 
 const plain = (text: string): AssistantReplyPart => ({ kind: "text", runs: [{ kind: "plain", text }] });
-export type TypedProposalDraft = AssistantProposalDraft & Readonly<{ pdfReview?: readonly string[] }>;
 
-function confirmation(draft: TypedProposalDraft) {
+function confirmation(draft: AssistantProposalDraft) {
   const count = draft.rows.length;
   if (draft.dryRun) return count === 1 ? "Reply yes to start this dry run, or tell me what to change."
     : `Reply yes to start all ${String(count)} dry runs, or tell me which to skip or change.`;
@@ -74,29 +91,58 @@ function confirmation(draft: TypedProposalDraft) {
   return count === 1 ? "Reply yes to file it, or tell me what to change." : `Reply yes to save all ${String(count)}, or tell me which to skip or change.`;
 }
 
-function proposalDetails(draft: TypedProposalDraft, ask: boolean): AssistantReplyPart[] {
+function proposalDetails(draft: AssistantProposalDraft, ask: boolean): AssistantReplyPart[] {
   if (draft.failure !== undefined) return [draft.failure];
   if (draft.rows.length === 0) return [plain("Every row was skipped.")];
-  const options = draft.options === null ? [] : [plain(`Runs in a ${draft.options.browserMode === "headed" ? "visible" : "hidden"} browser, screenshots ${draft.options.captureBrowserScreenshots ? "on" : "off"}.`)];
-  return [...options, ...(draft.pdfReview?.map(plain) ?? []), plain(draft.effect),
+  const lines = new Set([...optionFacts(draft.options), ...(draft.pdfReview ?? []), ...(draft.effect === null ? [] : [draft.effect])].map(({ line }) => line));
+  return [...[...lines].map(plain),
     ...(ask ? [plain(confirmation(draft))] : [])];
 }
 
-export function assistantProposalParts(draft: TypedProposalDraft, ask = true): AssistantReplyPart[] {
+function proposalTitle({ label, dryRun }: Pick<AssistantProposalStep, "label" | "dryRun">): AssistantReplyPart {
+  return { kind: "text", runs: [...(dryRun ? [{ kind: "plain" as const, text: "Dry run, saves nothing. " }] : []), { kind: "bold", text: label }] };
+}
+
+export function assistantProposalParts(draft: AssistantProposalDraft, ask = true): AssistantReplyPart[] {
   if (draft.reply !== undefined) return ask || draft.reply.length === 1 ? [...draft.reply] : draft.reply.slice(0, -1);
   if (draft.label === "" && draft.failure !== undefined) return [draft.failure];
   const bullets = [...(draft.preview ?? draft.rows.map(rowRuns)), ...(draft.skipped ?? [])];
   return [
-    { kind: "text", runs: [...(draft.dryRun ? [{ kind: "plain" as const, text: "Dry run, saves nothing. " }] : []), { kind: "bold", text: draft.label }] },
+    proposalTitle(draft),
     ...(bullets.length === 0 ? [] : [{ kind: "bullets" as const, items: bullets.map(item => [...item]) }]),
     ...proposalDetails(draft, ask),
   ];
 }
 
-function proposalStart(parts: readonly AssistantReplyPart[], { label, chain, saveDecision }: RenderedAssistantProposal): number {
+function proposalStart(parts: readonly AssistantReplyPart[], { steps: [step], chain, saveDecision }: RenderedAssistantProposal): number {
   if (chain) return 0;
   if (saveDecision) return parts.findLastIndex(part => part.kind === "bullets");
-  return parts.findLastIndex(part => part.kind === "text" && part.runs.some(run => run.kind === "bold" && run.text === label));
+  return parts.findLastIndex(part => part.kind === "text" && part.runs.some(run => run.kind === "bold" && run.text === step?.label));
+}
+
+const isTitle = (part: AssistantReplyPart) => part.kind === "text" && part.runs.at(-1)?.kind === "bold";
+
+function saysEveryFact(parts: readonly AssistantReplyPart[], at: number, facts: readonly AssistantProposalFact[]): boolean {
+  const end = parts.findIndex((part, index) => index > at && isTitle(part)), own = parts.slice(at + 1, end === -1 ? undefined : end);
+  return facts.every(({ line }) => own.some(part => isDeepStrictEqual(part, plain(line))));
+}
+
+function planAsk(steps: readonly AssistantProposalStep[]): string {
+  const facts = steps.flatMap(step => step.facts ?? []);
+  if (facts.some(fact => fact.saves)) return "Reply yes to start and save.";
+  return steps.length > 1 || facts.some(fact => fact.label === SAVES_NOTHING.label) ? "Reply yes to start." : "Reply yes to make this change.";
+}
+
+function proposalPlan(parts: readonly AssistantReplyPart[], from: number, steps: readonly AssistantProposalStep[]): { plan?: AssistantProposalPlan } {
+  const placed: AssistantProposalPlan["steps"] = [];
+  for (const step of steps) {
+    const after = placed.at(-1)?.at ?? from - 1, title = proposalTitle(step);
+    const at = parts.findIndex((part, index) => index > after && isDeepStrictEqual(part, title) && saysEveryFact(parts, index, step.facts ?? []));
+    if (at !== -1) placed.push({ ...step, at });
+  }
+  if (placed.length === 0) return {};
+  const whole = placed.length === steps.length && steps.every(step => step.facts !== undefined);
+  return { plan: { steps: placed, ...(whole ? { ask: planAsk(steps) } : {}) } };
 }
 
 type ViewedMessage = AssistantM1ConversationView["messages"][number];
@@ -120,11 +166,11 @@ export function assistantProposalMarks(rendered: readonly RenderedAssistantPropo
   return messages.flatMap(message => {
     const proposal = rendered.find(candidate => candidate.messageId === message.id);
     const from = proposal === undefined ? -1 : proposalStart(message.payload.parts, proposal);
-    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...markLifecycle(proposal.lifecycle, messages) }];
+    return proposal === undefined || from < 0 ? [] : [{ messageId: message.id, from, ...proposalPlan(message.payload.parts, from, proposal.steps), ...markLifecycle(proposal.lifecycle, messages) }];
   });
 }
 export const PDF_START_WORKFLOWS = new Set(["emergency-contact"]);
 export const prompt = (text: string, dryRun: boolean): AssistantProposalDraft => ({
-  label: "", dryRun, options: null, rows: [], effect: "", failure: plain(text),
+  label: "", dryRun, options: null, rows: [], effect: null, failure: plain(text),
 });
 export const rosterMissing = (dryRun: boolean) => prompt("Choose a current reference spreadsheet in Start run.", dryRun);

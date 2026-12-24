@@ -1,12 +1,12 @@
 import type { z } from "zod";
-import type { AssistantInline, AssistantProposalOptions, AssistantProposalRow } from "../../models/dashboard/assistant.js";
+import type { AssistantInline, AssistantProposalFact, AssistantProposalOptions, AssistantProposalRow } from "../../models/dashboard/assistant.js";
 import type { AnyWorkflowDescriptor } from "../../workflow-kit/workflow.js";
 import type { EmergencyContactInputSchema } from "../../models/workflows/emergency-contact/input.js";
 import type { AssistantProposalDraft } from "./plugins/plugin.js";
 import { assistantFailurePart } from "./replies.js";
 import { activeProposalConflict, guardsStart, proposalDuplicates, proposalSubject, type ProposalDuplicate } from "./proposal-guard.js";
 import type { AssistantTypedProposalPorts } from "./typed-proposals.js";
-import { plannedRowDisplay, startEffect, rowRuns, skippedRuns, type TypedProposalDraft, rosterMissing } from "./proposal-display.js";
+import { plannedRowDisplay, startEffect, rowRuns, skippedRuns, rosterMissing } from "./proposal-display.js";
 import { refuse, same, type PdfRoster, type StartEntry, duplicateReview, unreviewedDuplicate, startBinding, ActiveStartRefusal, planOne } from "./proposal-planning.js";
 
 export type OnbaseFiling = z.infer<typeof EmergencyContactInputSchema.shape.onbaseFiling>;
@@ -64,15 +64,24 @@ function reviewEntries(ports: AssistantTypedProposalPorts, request: StartRequest
 }
 type Review = ReturnType<typeof reviewEntries>;
 
+function rosterFact({ names }: PdfRoster): AssistantProposalFact {
+  const value = names.join(", ");
+  return { label: "Roster", value, line: `Roster · ${value}` };
+}
+
+function filingFact({ onbaseFiling }: PdfReview, dryRun: boolean): AssistantProposalFact {
+  const label = "OnBase filing";
+  if (onbaseFiling !== "file") return { label, value: "Off", line: "Skip OnBase filing." };
+  return dryRun ? { label, value: "Not in a dry run", line: "OnBase filing selected. This dry run will not file to OnBase." } : { label, value: "On", line: "File to OnBase." };
+}
+
 function draftDetails(request: StartRequest, review: Review) {
   const { ports } = review;
   const { descriptor, title, dryRun, pdf, admitted = [] } = request;
   const { skipped, skippedMatches } = review;
   const excluded = [...skipped, ...(pdf?.excluded ?? [])];
-  const filingOption = pdf?.onbaseFiling !== "file" ? "Skip OnBase filing."
-    : dryRun ? "OnBase filing selected. This dry run will not file to OnBase." : "File to OnBase.";
   return { label: title, dryRun, effect: startEffect(descriptor, dryRun),
-    ...(pdf === undefined ? {} : { pdfReview: [`Roster · ${pdf.roster.names.join(", ")}`, filingOption] }),
+    ...(pdf === undefined ? {} : { pdfReview: [rosterFact(pdf.roster), filingFact(pdf, dryRun)] }),
     ...(excluded.length === 0 ? {} : { skipped: excluded }),
     ...(skipped.length === 0 ? {} : { include: async (nextSignal: AbortSignal, nextCheck: () => void) => {
       nextCheck();
@@ -110,7 +119,7 @@ function reviewedRows(descriptor: AnyWorkflowDescriptor, review: Review, planned
   return { rows, priorities };
 }
 
-export async function prepareStart(ports: AssistantTypedProposalPorts, request: StartRequest): Promise<TypedProposalDraft> {
+export async function prepareStart(ports: AssistantTypedProposalPorts, request: StartRequest): Promise<AssistantProposalDraft> {
   const { check, descriptor, signal, pdf, dryRun } = request;
   check();
   const review = reviewEntries(ports, request);
@@ -143,7 +152,7 @@ export async function prepareStart(ports: AssistantTypedProposalPorts, request: 
   return finishDraft(request, review, options, plannedEntries);
 }
 
-function finishDraft(request: StartRequest, review: Review, options: Omit<AssistantProposalOptions, "priority">, plannedEntries: PlannedEntry[]): TypedProposalDraft {
+function finishDraft(request: StartRequest, review: Review, options: Omit<AssistantProposalOptions, "priority">, plannedEntries: PlannedEntry[]): AssistantProposalDraft {
   const { descriptor } = request;
   const draft = () => draftDetails(request, review);
   if (plannedEntries.length === 0) return { ...draft(), options: null, rows: [] };

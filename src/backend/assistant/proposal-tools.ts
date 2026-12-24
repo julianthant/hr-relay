@@ -13,7 +13,7 @@ import { workflowWords } from "./workflow-selection.js";
 import { assistantFailurePart } from "./replies.js";
 import { prepareRunAction, runActionParameters } from "./run-action-proposals.js";
 import type { AssistantTypedProposalPorts } from "./typed-proposals.js";
-import { plannedRowDisplay, startEffect, type TypedProposalDraft, PDF_START_WORKFLOWS, prompt, rosterMissing } from "./proposal-display.js";
+import { plannedRowDisplay, startEffect, PDF_START_WORKFLOWS, prompt, rosterMissing } from "./proposal-display.js";
 import { refuse, type StartEntry, startable, rerunSource } from "./proposal-planning.js";
 import { type OnbaseFiling, prepareStart } from "./proposal-draft.js";
 
@@ -135,7 +135,7 @@ function batchFiles(ports: AssistantTypedProposalPorts, input: PdfStart, context
   });
 }
 
-async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfStart, context: AssistantToolContext): Promise<TypedProposalDraft> {
+async function preparePdfStart(ports: AssistantTypedProposalPorts, input: PdfStart, context: AssistantToolContext): Promise<AssistantProposalDraft> {
   const { descriptor, title, dryRun, onbaseFiling } = input;
   const files = batchFiles(ports, input, context);
   if (files.some(file => file.mediaType !== "application/pdf")) return prompt("Emergency Contact accepts PDF attachments only.", dryRun);

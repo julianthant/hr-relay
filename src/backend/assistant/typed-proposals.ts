@@ -21,7 +21,7 @@ import type { AssistantPluginDeps } from "./plugins/registry.js";
 import { assistantFailurePart, assistantSessionPart } from "./replies.js";
 import { saveDecisionAnswerReply, type ReadSaveDecision } from "./run-action-proposals.js";
 import { guardsStart, proposalDuplicates, proposalSubject, type AssistantProposalGuard } from "./proposal-guard.js";
-import { acceptedAnswer, assistantProposalMarks, rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
+import { acceptedAnswer, assistantProposalMarks, proposalStep, rowRuns, skippedRuns, PDF_START_WORKFLOWS, rosterMissing } from "./proposal-display.js";
 import { refuse, same, type PdfRoster, unreviewedDuplicate, startable } from "./proposal-planning.js";
 import { prepareStart } from "./proposal-draft.js";
 import { proposalPlugin } from "./proposal-tools.js";
@@ -317,7 +317,7 @@ function issueChain(ports: AssistantTypedProposalPorts, drafts: readonly ChainDr
     if (!canAnswerProposal(draft)) refuse();
     const members = draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: rows.length + index + 1 }));
     rows.push(...members);
-    return { stepId, label: draft.label, dryRun: draft.dryRun, options: draft.options, rowIds: members.map(row => row.id) };
+    return { stepId, ...proposalStep(draft), options: draft.options, rowIds: members.map(row => row.id) };
   });
   return recordReviewed(ports, { ...proposalIdentity(ports, at), label: "Chain", dryRun: false, options: null, rows, chainSteps });
 }
@@ -333,7 +333,7 @@ export function createAssistantTypedProposals(ports: AssistantTypedProposalPorts
     supersede: (conversationId: string) => { ports.store.supersede(conversationId); },
     issue(draft: AssistantProposalDraft, at: Rendering) {
       if (!canAnswerProposal(draft)) refuse();
-      return recordReviewed(ports, { ...proposalIdentity(ports, at), label: draft.label, dryRun: draft.dryRun, options: draft.options,
+      return recordReviewed(ports, { ...proposalIdentity(ports, at), ...proposalStep(draft), options: draft.options,
         rows: draft.rows.map((row, index) => ({ ...row, id: randomUUID(), ordinal: index + 1 })) });
     },
     issueChain: (drafts: readonly ChainDraft[], at: Rendering) => issueChain(ports, drafts, at),
