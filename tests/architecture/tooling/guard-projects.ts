@@ -241,6 +241,7 @@ export const SAFETY_CRITICAL_FILES = [
   "src/backend/runtime/gates/gate-source-runtime.ts",
   "src/backend/runtime/writes/receipt-derivation-binding.ts",
   "src/backend/runtime/gates/repeat-proof.ts",
+  "src/backend/storage/sqlite/earlier-save.ts",
   "src/backend/storage/sqlite/run-continuation.ts",
   "src/backend/runtime/execution/run-executor.ts",
   "src/backend/runtime/execution/run-execution-outcome.ts",
