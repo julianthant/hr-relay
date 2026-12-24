@@ -12,7 +12,7 @@ export interface RowActions {
   tags: (id: string, tags: readonly string[]) => void; bank: readonly string[]; readOnly?: boolean;
 }
 
-const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_150px_64px]';
+const COLS = 'grid items-center gap-x-4 grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_184px_64px]';
 const LINK = 'inline-flex max-w-full items-center gap-1 hover:text-ui-primary hover:underline';
 function SourceCell({ sheet, readOnly }: { sheet: Sheet; readOnly?: boolean }) {
   if (sheet.sharePoint) return <>

@@ -2,7 +2,7 @@ import { useRef, useState, type ReactNode } from 'react';
 import { ConfirmDialog, Dialog, DialogBody, DialogContent, DialogFooter, Field, Input } from '../../../ds/ui.js';
 import type { Sheet } from './sheets-v2-model.js';
 import './sheets-v2.css';
-import { Grey, V2Button } from './sheets-v2-ui.js';
+import { V2Button } from './sheets-v2-ui.js';
 
 export type DialogKind = 'rename' | 'link' | 'clone' | 'delete';
 
@@ -17,7 +17,7 @@ export function SpreadsheetDialog({ title, description, sharePoint, onClose, foo
   </DialogContent></Dialog>;
 }
 const Cancel = ({ onClose }: { onClose: () => void }) => <V2Button onClick={onClose}>Cancel</V2Button>;
-const Refusal = ({ text }: { text: string }) => <span role="alert" className="block">{text && <Grey className="mt-2 block text-ui-danger">{text}</Grey>}</span>;
+const Refusal = ({ text }: { text: string }) => <span role="alert" className="block">{text && <span className="mt-2 block ds-text-body text-ui-danger">{text}</span>}</span>;
 
 type Submit = Promise<string | undefined>;
 export interface DialogActions {

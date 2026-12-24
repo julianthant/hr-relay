@@ -74,7 +74,7 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
   </tr>;
 }
 function GridTable({ grid }: { grid: GridView }) {
-  const { dataset, windowed, rowCount, columnWidth, columns, rows } = grid;
+  const { dataset, windowed, rowCount, columnWidth, columns, rows, query } = grid;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
   return <table aria-label="Worksheet table"
@@ -88,7 +88,7 @@ function GridTable({ grid }: { grid: GridView }) {
     <GridHead grid={grid} headers={headers} />
     <tbody>
       {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
-        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>No rows match.</span>
+        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>{query ? 'No rows match.' : 'No rows yet.'}</span>
       </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {

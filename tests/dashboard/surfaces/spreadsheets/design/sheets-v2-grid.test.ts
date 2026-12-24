@@ -140,3 +140,26 @@ it('copies the selected filtered cells and clears their selection when the searc
     vi.unstubAllGlobals();
   }
 });
+
+it('says that a sheet has no rows yet, and that no rows match only after a search', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
+      fields: [], mapping: {}, onMap: vi.fn(), dataset: { headers: ['Name'], rows: [] },
+    }))));
+    expect(host.querySelector('tbody')?.textContent).toBe('No rows yet.');
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+    assert.ok(search);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Match');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('tbody')?.textContent).toBe('No rows match.');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
