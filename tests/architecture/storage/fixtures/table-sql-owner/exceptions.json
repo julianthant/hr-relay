@@ -414,7 +414,7 @@
     "tables": {
       "run_failures": 1,
       "run_receipts": 1,
-      "runs": 18,
+      "runs": 17,
       "write_intents": 1
     }
   },

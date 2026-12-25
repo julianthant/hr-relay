@@ -168,15 +168,6 @@ function listStartedFrom(connection: RunQueryConnection, workflow: string): Retu
   `).all(workflow).map(row => Object.freeze(StartedFromRunSchema.parse(row))));
 }
 
-function listCurrentByWorkflow(connection: RunQueryConnection, workflow: string): readonly RunRecord[] {
-  return records(connection.prepare(`
-    SELECT t.* FROM runs AS t
-    WHERE t.workflow = ?
-      AND 1=1
-    ORDER BY t.created_at, t.id
-  `).all(workflow));
-}
-
 function listByPauseState(connection: RunQueryConnection, state: "requested" | "paused"): readonly RunRecord[] {
   return records(connection.prepare(`
     SELECT * FROM runs WHERE pause_state = ? ORDER BY created_at, id
@@ -222,7 +213,7 @@ export function createRunQueryRepository(connection: RunQueryConnection): RunQue
     listByWorkflow: (workflow) => listByWorkflow(connection, workflow),
     listStartedFrom: (workflow) => listStartedFrom(connection, workflow),
     listActiveOwners: (workflow) => listActiveOwners(connection, workflow),
-    listCurrentByWorkflow: (workflow) => listCurrentByWorkflow(connection, workflow),
+    listCurrentByWorkflow: (workflow) => listByWorkflow(connection, workflow),
     listByPauseState: (state) => listByPauseState(connection, state),
     listWorkflows: () => Object.freeze(connection.runQueries.runSummaryWorkflows()),
     findByTrace: (traceId) => findByTrace(connection, traceId),
