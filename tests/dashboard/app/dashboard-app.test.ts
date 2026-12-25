@@ -226,6 +226,32 @@ describe("closing a route-backed takeover restores its toolbar door", () => {
       "the toolbar's Import spreadsheet door is retired — the Run Modal carries the handoff",
     );
   });
+
+  it("leaves the focus in the Quit dialog when the start dialog under it closes", async () => {
+    await mountDashboard("");
+    await press(buttonNamed("Start run"));
+    await settleHistory();
+    assert.ok(document.querySelector(".launch-dialog"), "the start dialog is open");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true }));
+    });
+    const keepWorking = buttonNamed("Keep working");
+    assert.equal(document.activeElement === keepWorking, true);
+    const errors: string[] = [];
+    const captureError = (event: ErrorEvent) => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", captureError);
+    try {
+      await moveHistory("back");
+    } finally {
+      window.removeEventListener("error", captureError);
+    }
+    assert.ok(document.querySelector(".launch-dialog") === null, "the start dialog closed");
+    assert.deepEqual(errors, []);
+    assert.equal(document.activeElement === keepWorking, true);
+  });
 });
 
 describe("Settings exits share the page-owned draft guard", () => {
