@@ -3,7 +3,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export type EarlierSaveRepositories = Readonly<{
-  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listByWorkflow">;
+  runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom">;
   deletedRuns: Pick<AuthorityRepositories["deletedRuns"], "get" | "listByItem">;
   writeIntents: Pick<AuthorityRepositories["writeIntents"], "listUnresolved">;
 }>;
@@ -26,21 +26,16 @@ function addSuccessor(successors: Map<string, Item[]>, sourceId: string | undefi
   successors.set(sourceId, found);
 }
 
-function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunRecord) {
-  const read = new Map<string, RunRecord | undefined>([[own.envelope.runId, own]]);
+function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories) {
+  const read = new Map<string, RunRecord | undefined>();
+  const remember = (run: RunRecord) => read.set(run.envelope.runId, read.get(run.envelope.runId) ?? run);
   const deleted = new Map<string, DeletedRunRecord | undefined>();
   const sources = new Map<string, readonly string[]>();
   const itemRuns = new Map<string, readonly StoredRun[]>();
   const successors = new Map<string, Item[]>();
   const loadedWorkflows = new Set<string>();
-  const get = (runId: string) => {
-    if (!read.has(runId)) read.set(runId, runs.get(runId));
-    return read.get(runId);
-  };
-  const deletedItem = (runId: string) => {
-    if (!deleted.has(runId)) deleted.set(runId, deletedRuns.get(runId));
-    return deleted.get(runId);
-  };
+  const get = (runId: string) => (read.has(runId) ? read : read.set(runId, runs.get(runId))).get(runId);
+  const deletedItem = (runId: string) => (deleted.has(runId) ? deleted : deleted.set(runId, deletedRuns.get(runId))).get(runId);
   const readSources = (item: Item) => {
     const query = { workflow: item.workflow, itemId: item.itemId };
     const stored = runs.listByItem(query);
@@ -63,7 +58,7 @@ function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunReco
   const loadWorkflow = (workflow: string) => {
     if (loadedWorkflows.has(workflow)) return;
     loadedWorkflows.add(workflow);
-    for (const run of runs.listByWorkflow(workflow)) addSuccessor(successors, sourceRunIdOf(run.envelope), run.envelope);
+    for (const run of runs.listStartedFrom(workflow)) addSuccessor(successors, run.sourceRunId, run);
   };
   const runsOfItem = (item: Item) => {
     sourcesOfItem(item);
@@ -73,7 +68,7 @@ function storedRuns({ runs, deletedRuns }: EarlierSaveRepositories, own: RunReco
     loadWorkflow(run.workflow);
     return successors.get(run.runId) ?? [];
   };
-  return { get, deletedItem, sourcesOfItem, runsOfItem, successorsOf, itemOf: (runId: string): Item | undefined => get(runId)?.envelope ?? deletedItem(runId) };
+  return { remember, get, deletedItem, sourcesOfItem, runsOfItem, successorsOf, itemOf: (runId: string): Item | undefined => get(runId)?.envelope ?? deletedItem(runId) };
 }
 
 function parentLineage(stored: StoredRuns, runId: string): ReadonlySet<string> {
@@ -155,9 +150,16 @@ function findSave(stored: StoredRuns, own: Family, unresolved: readonly Unresolv
   });
 }
 
+export function earlierSaveChecker(repositories: EarlierSaveRepositories) {
+  const stored = storedRuns(repositories);
+  return (run: RunRecord): EarlierSaveCheck => {
+    stored.remember(run);
+    const own = ownFamily(stored, run);
+    const save = findSave(stored, own, repositories.writeIntents.listUnresolved());
+    return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save };
+  };
+}
+
 export function checkEarlierSaves(repositories: EarlierSaveRepositories, run: RunRecord): EarlierSaveCheck {
-  const stored = storedRuns(repositories, run);
-  const own = ownFamily(stored, run);
-  const save = findSave(stored, own, repositories.writeIntents.listUnresolved());
-  return save === undefined ? { state: own.broken ?? "clear" } : { state: "unresolved", save };
+  return earlierSaveChecker(repositories)(run);
 }

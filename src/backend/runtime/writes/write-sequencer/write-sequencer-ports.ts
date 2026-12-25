@@ -18,7 +18,7 @@ import type { WriteSequencerContext } from "../../execution/run-execution-write.
 import type { MonotonicDeadlineScheduler } from "../../scheduling/deadline-scheduler.js";
 
 export type WriteSequencerRepositories = Omit<AuthorityRepositories, "runs"> & {
-  readonly runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listByWorkflow">;
+  readonly runs: Pick<AuthorityRepositories["runs"], "get" | "listByItem" | "listStartedFrom">;
 };
 
 export interface WriteSequencerAuthority {
