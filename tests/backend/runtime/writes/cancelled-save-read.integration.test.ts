@@ -3,7 +3,11 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import * as build from "../../../../src/backend/runtime/build-id.js";
+import * as binding from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
+import * as rebuildModule from "../../../../src/backend/runtime/writes/write-input-rebuild.js";
+import { WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
+import { buildRunDetail, buildRunSection } from "../../../../src/backend/runs/queries/run-detail.js";
 import { cancelledAnswerAudit } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { cancelledSaveHistory } from "../../../../src/backend/runs/trust/cancelled-save-receipt.js";
 import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
@@ -299,4 +303,101 @@ it("opens Logs and names the refusal when a cancelled run has two parked saves",
   const refused = h.kernel.execute(workers.resolutionCommand("resolve-write-absent", target, {}));
   assert.equal(refused.state, "rejected");
   assert.equal(h.database.authority.writeIntents.listByRun(run.envelope.runId).filter(row => row.status === "parked").length, 2);
+});
+
+it("leaves a cancelled-save answer that cannot be rebuilt and keeps the question open", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  const intent = workers.parkedIntent(h.database);
+  assert.ok(intent.status === "parked");
+  createReceiptService({ database: h.database, descriptors: [writeFixtureDescriptor], runReader: createTrustRunReader(h.database, h.clock) })
+    .ensureReceipt(run.envelope.runId);
+  const target = { runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  const command = workers.resolutionCommand("resolve-write-absent", target, {});
+  assert.equal(h.kernel.execute(command).state, "applied");
+  const pending = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
+  assert.ok(pending);
+  const stores = buildWriteFixtureRegistry(h.world);
+  const sessions = await writeFixtureSessionManager(writeFixtureSessions(h.world), stores, h.clock);
+  const worker = { database: h.database, descriptor: writeFixtureDescriptor, workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+    ids: systemIdFactory, assertCurrent: () => assert.ok(h.database.authority.workerSlots.get(WRITE_FIXTURE_WORKER_ID)), sessions,
+    signal: new AbortController().signal, probe: { stores, sessions, clock: h.clock, scheduler: h.scheduler, taskDeadlineMs: 60_000, log: recordingLogger().log } };
+  const failRebuild = (): never => {
+    throw new WriteCommitInputRebuildError("missing-evidence", "original-attempt-history");
+  };
+  const rebuild = vi.spyOn(rebuildModule, "rebuildCommitInput").mockImplementation(failRebuild);
+  const rebound = vi.spyOn(binding, "rebuildCommitInput").mockImplementation(failRebuild);
+  try {
+    await readCancelledAnswer(worker, pending);
+    assert.equal(h.database.authority.timelineEvents.get(answerActivityId(command.commandId)), undefined);
+    assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+    assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString())?.command.commandId, command.commandId);
+    const clicks = h.world.events.filter(event => event.startsWith("commit-click:"));
+    assert.equal(clicks.length, 0);
+  } finally {
+    rebuild.mockRestore();
+    rebound.mockRestore();
+  }
+  const probe = absentProbeEvidence(h.clock.now().toISOString());
+  h.world.probeResults.push({ ...probe, evidence: { ...probe.evidence, idempotencyKeyDigest: intent.idempotencyKeyDigest } });
+  await readCancelledAnswer(worker, pending);
+  assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "retryable");
+  assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString()), undefined);
+});
+
+function detailDeps(h: Harness): RunDetailQueryDeps {
+  const reader = createTrustRunReader(h.database, h.clock);
+  const descriptors = { resolve: (workflowId: string) => workflowId === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined };
+  const projection = createOperatorProjection({
+    database: h.database, stateRoot: h.profile.stateRoot, clock: h.clock, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(h.database.authority),
+    descriptors, reader,
+  });
+  projection.ingestFromTimeline();
+  return {
+    runReader: reader,
+    timeline: h.database.authority.timelineEvents,
+    stateRoot: h.profile.stateRoot,
+    projection,
+    clock: h.clock,
+    cancelledAnswerAudit,
+    operatorName: () => "Operator",
+    authority: {
+      getRun: id => h.database.authority.runs.get(id),
+      getWriteIntent: id => h.database.authority.writeIntents.get(id),
+      latestCheckpoint: () => undefined,
+      listCheckpoints: () => [],
+      listGateResults: () => [],
+    },
+    descriptors,
+    canonical: { reader, database: h.database, descriptors },
+  };
+}
+
+it("opens the cancelled run Logs after a later run took over the save and was deleted", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  await answer(h, run);
+  delete h.world.commitThrows;
+  const laterId = randomUUID();
+  h.enqueue(laterId, 2);
+  const held = workers.parkedIntent(h.database);
+  const probe = absentProbeEvidence(h.clock.now().toISOString());
+  h.world.probeResults.push({ ...probe, evidence: { ...probe.evidence, idempotencyKeyDigest: held.idempotencyKeyDigest } });
+  assert.equal((await h.resume()).outcomes[0]?.state, "done");
+  const later = h.database.authority.runs.get(laterId);
+  assert.ok(later);
+  assert.equal(later.lifecycle.state, "terminal");
+  const deleted = h.kernel.execute({ family: "run", type: "delete", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: WRITE_FIXTURE_NOW, commandId: randomUUID(), target: { runId: laterId, expectedVersion: later.version } });
+  assert.equal(deleted.state, "applied");
+  assert.equal(h.database.authority.runs.get(laterId), undefined);
+  assert.deepEqual(h.database.authority.runs.get(run.envelope.runId)?.lifecycle, run.lifecycle);
+  const deps = detailDeps(h);
+  const detail = buildRunDetail(deps, run.envelope.runId);
+  assert.ok(detail.availableSections.includes("logs"));
+  assert.equal(buildRunSection(deps, run.envelope.runId, "logs").section, "logs");
+  assert.equal(cancelledSaveHistory(h.database.authority, run, cancelledAnswerAudit)?.after.status, "retryable");
 });

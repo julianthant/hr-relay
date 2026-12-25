@@ -18,7 +18,7 @@ import { verifyCancelledInputs } from "./cancelled-save-inputs.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
 import { readRecoveryProbe, RecoveryActivityError, type RecoveryReadInput, type RuntimeProbeVerdict } from "./recovery-activity.js";
-import { rebuildCommitInput, rebuildPrepareInput, requireWriteResolutionBinding } from "./write-resolution-binding.js";
+import { rebuildCommitInput, rebuildPrepareInput, requireWriteResolutionBinding, WriteCommitInputRebuildError } from "./write-resolution-binding.js";
 import { cancelledSaveProof } from "./write-sequencer.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 
@@ -43,8 +43,13 @@ export function nextCancelledAnswer(database: AuthorityDatabase, workflow: strin
     const run = repositories.runs.get(intent.runId);
     if (run === undefined || cancelledSave(repositories, run) === undefined) continue;
     if (!authenticateDescendantHome(repositories, run, workflow)) continue;
-    const answer = liveAnswer(repositories, run, intent, now);
-    if (answer !== undefined && repositories.timelineEvents.get(answerActivityId(answer.command.commandId)) === undefined) return answer;
+    try {
+      const answer = liveAnswer(repositories, run, intent, now);
+      if (answer !== undefined && repositories.timelineEvents.get(answerActivityId(answer.command.commandId)) === undefined) return answer;
+    } catch (error) {
+      if (!(error instanceof Error) || !error.message.startsWith("cancelled-save-")
+        || error.message === "cancelled-save-duplicate-claim") throw error;
+    }
   }
 }
 
@@ -117,11 +122,24 @@ function anotherWorkerOpened(error: unknown) {
   return error.cause.message === "recovery-activity-already-opened" || error.cause.message === "timeline-event-identity-conflict";
 }
 
+function answerCannotBeRebuilt(error: unknown) {
+  if (error instanceof WriteCommitInputRebuildError) return true;
+  if (!(error instanceof Error)) return false;
+  return error.message === "cancelled-save-proof-unavailable" || error.message === "cancelled-save-sample"
+    || error.message.startsWith("refusing ")
+    || error.message.startsWith("cancelled-save-") && error.message !== "cancelled-save-duplicate-claim";
+}
+
 export async function readCancelledAnswer(input: Read, answer: Pending) {
   try {
     await checkAnswer(input, answer);
   } catch (error) {
     if (anotherWorkerOpened(error)) return;
+    const started = input.database.authority.timelineEvents.get(answerActivityId(answer.command.commandId)) !== undefined;
+    if (!started && answerCannotBeRebuilt(error)) {
+      input.probe.log.warn("The stored answer cannot be rebuilt. The cancelled run’s save remains unclear.");
+      return;
+    }
     if (error instanceof BrowserSessionClosureUnprovedError || error instanceof RecoveryActivityError
       || input.database.authority.timelineEvents.get(answerEndId(answer.command.commandId)) === undefined) throw error;
     input.signal.throwIfAborted();
