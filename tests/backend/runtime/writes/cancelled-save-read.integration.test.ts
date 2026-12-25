@@ -33,8 +33,8 @@ import { runDetailDecisions } from "../../../../src/backend/runs/decisions/decis
 import { answerCancelledAbsent, cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 
 const rebuildGate = vi.hoisted(() => ({ fail: (_runId: string): boolean => false }));
-vi.mock("../../../../src/backend/runtime/writes/write-input-rebuild.js", async importOriginal => {
-  const actual = await importOriginal<typeof import("../../../../src/backend/runtime/writes/write-input-rebuild.js")>();
+vi.mock("../../../../src/backend/runtime/writes/write-resolution-binding.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/runtime/writes/write-resolution-binding.js")>();
   return {
     ...actual,
     rebuildCommitInput: (...args: Parameters<typeof actual.rebuildCommitInput>) => {
