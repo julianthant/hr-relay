@@ -121,10 +121,10 @@ it('offers column setup only with installed access and keeps the selected previe
   await click(host.querySelector('li[aria-label="Roster.xlsx"]'));
   assert.doesNotMatch(host.textContent ?? '', /Sample dashboard is read-only/u);
   const columns = () => host.querySelector('aside[aria-label="Columns"]')?.textContent ?? '';
-  assert.match(columns(), /0 of 1/u);
+  assert.equal(columns(), 'Columns Not mapped');
   assert.doesNotMatch(columns(), /Email/u);
   await click(host.querySelector('aside[aria-label="Columns"] h3 button'));
-  assert.match(document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '', /Not mapped: Email/u);
+  assert.match(document.body.querySelector('[role="dialog"][aria-label="Columns"]')?.textContent ?? '', /Not mappedEmail/u);
   assert.equal(button('Set up columns') === undefined, true);
   await render(undefined, 'unavailable');
   assert.equal(button('Set up columns') === undefined, true);

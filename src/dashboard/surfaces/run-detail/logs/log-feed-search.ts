@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import type { RunLogSearchResponse } from "../../../../models/dashboard/run-detail.js";
+import { createPause } from "../../../state/row-wait.js";
+import { SEARCH_PAUSE_MS } from "../../../state/search-wiring-adapter.js";
 import type { LogStep } from "./log-feed-model.js";
 import { BLOCK_ENTRIES, matchRanges, undrawnMatches } from "./log-feed-text.js";
 import type { Near } from "./log-feed-window.js";
@@ -56,12 +58,18 @@ function useServedSearch(needle: string, steps: readonly LogStep[], searchNotes:
   useEffect(() => {
     if (!needle || needle.length > MAX_SEARCH_LENGTH || searchNotes === undefined) return;
     const controller = new AbortController();
-    void searchNotes(needle, controller.signal).then(result => {
-      if (!controller.signal.aborted) setServedSearch({ query: needle, result });
-    }, () => {
-      if (!controller.signal.aborted) setServedSearch({ query: needle });
+    const pause = createPause(SEARCH_PAUSE_MS);
+    pause.start(() => {
+      void searchNotes(needle, controller.signal).then(result => {
+        if (!controller.signal.aborted) setServedSearch({ query: needle, result });
+      }, () => {
+        if (!controller.signal.aborted) setServedSearch({ query: needle });
+      });
     });
-    return () => controller.abort();
+    return () => {
+      pause.stop();
+      controller.abort();
+    };
   }, [needle, searchNotes, noteIds]);
   return [servedSearch?.query === needle ? servedSearch : undefined, () => setServedSearch(undefined)] as const;
 }

@@ -180,7 +180,7 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
-      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">To launch from a worksheet, leave the input empty and choose a spreadsheet.</p>}
+      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">Or choose a spreadsheet</p>}
       <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
     </section>
   );

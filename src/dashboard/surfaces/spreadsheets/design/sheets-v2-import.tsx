@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 import { ChevronDown, Link2, Plus, TriangleAlert, Upload, type LucideIcon } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading } from '../../../ds/ui.js';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -35,10 +35,10 @@ function DraftNote({ pending, unusable }: { pending: string | undefined; unusabl
   if (pending === undefined && unusable === 0) return null;
   const sentence = pending ?? `${unusable} ${unusable === 1 ? 'row' : 'rows'} without a usable employee ID`;
   return <>
-    <span role={pending === undefined ? 'status' : 'alert'} title={sentence} className="flex min-h-6 min-w-0 items-center gap-2">
+    <Tooltip content={sentence}><span role={pending === undefined ? 'status' : 'alert'} className="flex min-h-6 min-w-0 items-center gap-2">
       <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
       <span className="truncate">{sentence}</span>
-    </span>
+    </span></Tooltip>
     <span aria-hidden>·</span>
   </>;
 }

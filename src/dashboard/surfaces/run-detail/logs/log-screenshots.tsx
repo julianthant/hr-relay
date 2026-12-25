@@ -8,23 +8,37 @@ import { captureGeometry, captureKindLabel, captureLoadProblem, captureSourceDim
 import { useCaptureViewer, type CaptureViewer } from "./log-capture-viewer-model.js";
 import "./log-presentation.css";
 
+const LOAD_FAILED = "Could not load screenshot";
+
 function CaptureImage({ screenshot, className, style, eager = false, onFailure, retryable = false }: { screenshot: LogScreenshot; className?: string; style?: CSSProperties; eager?: boolean; onFailure?: () => void; retryable?: boolean }) {
   const [problem, setProblem] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const image = useAuthenticatedImage(screenshot.src, attempt);
-  const failure = problem ?? (image.failed ? "Screenshot could not be loaded." : undefined);
+  const failure = problem ?? (image.failed ? LOAD_FAILED : undefined);
   useEffect(() => { if (image.failed) onFailure?.(); }, [image.failed, onFailure]);
-  if (failure) return <div role="alert" className="log-image-error"><ImageOff aria-hidden className="size-4" /><span>{failure}</span>{retryable && <Button size="sm" variant="secondary" onClick={() => { setProblem(undefined); setAttempt(value => value + 1); }}>Retry screenshot</Button>}</div>;
+  const fail = (reason: string) => {
+    setProblem(reason);
+    onFailure?.();
+  };
+  const retry = () => {
+    setProblem(undefined);
+    setAttempt(value => value + 1);
+  };
+  if (failure) return <div role="alert" className="log-image-error">
+    <ImageOff aria-hidden className="size-4 text-ui-muted" /><span>{failure}</span>
+    {retryable && <Button size="sm" variant="secondary" onClick={retry}>Retry</Button>}
+  </div>;
   if (image.src === undefined) return <div role="status" aria-label="Loading screenshot" className={className} style={{ ...style, aspectRatio: `${screenshot.width} / ${screenshot.height}` }} />;
   const loaded = image.src;
-  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={eager ? "eager" : "lazy"} className={className} style={style} onError={() => { setProblem("Screenshot could not be loaded."); onFailure?.(); }} onLoad={event => {
-    const element = event.currentTarget;
-    void captureSourceDimensions(loaded).then(actual => {
-      if (!element.isConnected) return;
-      const failure = captureLoadProblem(screenshot, actual);
-      if (failure) { setProblem(failure); onFailure?.(); }
-    }, () => { if (element.isConnected) { setProblem("Screenshot could not be loaded."); onFailure?.(); } });
-  }} />;
+  return <img key={attempt} src={loaded} alt={screenshot.alt} width={screenshot.width} height={screenshot.height} loading={eager ? "eager" : "lazy"}
+    className={className} style={style} onError={() => fail(LOAD_FAILED)} onLoad={event => {
+      const element = event.currentTarget;
+      void captureSourceDimensions(loaded).then(actual => {
+        if (!element.isConnected) return;
+        const failure = captureLoadProblem(screenshot, actual);
+        if (failure) fail(failure);
+      }, () => { if (element.isConnected) fail(LOAD_FAILED); });
+    }} />;
 }
 function CaptureThumb({ src }: { src: string }) {
   const image = useAuthenticatedImage(src);
@@ -34,6 +48,10 @@ function CapturePreview({ screenshot, onChoose, submit = false }: { screenshot: 
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const onFailure = useCallback(() => setFailed(true), []);
+  const retry = () => {
+    setFailed(false);
+    setAttempt(value => value + 1);
+  };
   return <figure className={cn("log-capture", submit && "log-capture--submit")} data-kind={screenshot.kind} data-log-capture-id={screenshot.logId}>
     {!submit && <div className="log-capture-header"><span><Monitor aria-hidden className="size-3.5" />{screenshot.system ?? "Capture"}</span><span>{captureKindLabel(screenshot.kind)}</span></div>}
     <DialogTrigger asChild><button type="button" onClick={event => onChoose(event.currentTarget)} className="log-capture-open" aria-label={`Enlarge screenshot captured at ${screenshot.time}`}>
@@ -41,7 +59,11 @@ function CapturePreview({ screenshot, onChoose, submit = false }: { screenshot: 
       {!failed && <span className="log-capture-expand"><Expand aria-hidden className="size-3.5" /></span>}
       {screenshot.kind === "form" && !failed && <span className="log-form-hint">{FULL_FORM_HINT}</span>}
     </button></DialogTrigger>
-    <figcaption><span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>{submit && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}{failed && <Button size="sm" variant="ghost" onClick={() => { setFailed(false); setAttempt(value => value + 1); }}>Retry screenshot</Button>}</figcaption>
+    <figcaption>
+      <span className={screenshot.label === "Failed action" ? "text-ui-danger" : undefined}>{screenshot.label ?? screenshot.time}</span>
+      {submit && !failed && <time className="tabular-nums text-ui-muted">{screenshot.time}</time>}
+      {failed && <Button size="sm" variant="ghost" onClick={retry}>Retry</Button>}
+    </figcaption>
   </figure>;
 }
 function ImagePane({ capture, viewer, pane }: { capture: LogScreenshot; viewer: CaptureViewer; pane: CaptureViewer["main"] }) {

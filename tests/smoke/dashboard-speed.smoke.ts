@@ -35,6 +35,17 @@ test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
   }), { message: "first contentful paint in ms" }).toBeLessThan(3_000);
 });
 
+test("an address change never asks for the page icon again", async ({ dashboard, page }) => {
+  const icons: string[] = [];
+  page.on("request", request => { if (request.url().startsWith("http") && request.url().includes("favicon")) icons.push(request.url()); });
+  await dashboard.open();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /^data:image\/svg\+xml/u);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search Relay" }).pressSequentially("person");
+  await expect(page).toHaveURL(/person/u);
+  expect(icons, "requests for the page icon").toEqual([]);
+});
+
 test("idle style writes stay within budget", async ({ dashboard, page }) => {
   await dashboard.open();
   await expect(dashboard.queue).toBeVisible();

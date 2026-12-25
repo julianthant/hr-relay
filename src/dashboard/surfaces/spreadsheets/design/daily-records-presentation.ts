@@ -39,8 +39,6 @@ const recordDatesProblem = (dates: DateRange, today: string) => customDatesProbl
 function datesLine({ day, ...finished }: FinishedDates, { query, snapshot }: DailyRecordsViewModel): string | undefined {
   if (finished.from === query.from && finished.to === query.to) return undefined;
   const problem = recordDatesProblem(finished, day);
-  const shown = snapshot.failure ? undefined : snapshot.value?.selection;
-  if (problem && shown) return `${problem}. Showing ${datesLabel(shown.from, shown.to)}.`;
   return snapshot.failure?.kind === "future" && problem?.endsWith("is after today") ? undefined : problem;
 }
 export function useRecordDates(model: DailyRecordsViewModel) {
@@ -50,13 +48,6 @@ export function useRecordDates(model: DailyRecordsViewModel) {
     shortcuts: dateShortcuts({ from, to }, today, metadata?.coverage.firstDay ?? FIRST_RECORD_DATE),
     onShortcut: ({ label, ...range }) => label === "Today" ? showToday() : select({ from: range.from, to: range.to }) });
   return { ...dates, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
-}
-function datesLabel(from: string, to: string): string {
-  if (from === to) return dayLabel(from);
-  const end = dayLabel(to);
-  if (from.slice(0, 4) !== to.slice(0, 4)) return `${dayLabel(from)} – ${end}`;
-  const start = dayLabel(from).split(",")[0];
-  return from.slice(0, 7) === to.slice(0, 7) ? `${start} – ${Number(to.slice(8))}, ${to.slice(0, 4)}` : `${start} – ${end}`;
 }
 
 export const NOTHING_KEPT = "No records yet";
@@ -99,7 +90,7 @@ export function exportGroups(query: DailyRecordsQuery, value: DailyRecordsWire |
 }
 
 export function recordEvidence(row: DailyRecord): { key: string; value: string }[] {
-  const time = (value: string) => `${formatDayTime(value, PACIFIC_TIME_ZONE)} Pacific`;
+  const time = (value: string) => formatDayTime(value, PACIFIC_TIME_ZONE);
   const { action, finishedAt } = row;
   const act = action ? `${SYSTEM_NAME[action.system]} · ${DAILY_RECORD_ACTION_LABELS[action.completion]} · ${time(action.at)}` : undefined;
   return [

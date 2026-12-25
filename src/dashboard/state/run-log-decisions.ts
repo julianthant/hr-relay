@@ -53,10 +53,18 @@ function failureDecision(failure: FailureDetailWire, title: string): LogDecision
     ...(failure.decision === undefined ? {} : { served: failure.decision }) };
 }
 
+const failureTitle = (failure: FailureDetailWire): string => failure.display?.title ?? projectFailureDisplay(failure).title;
+
+function failedEventId(failure: FailureDetailWire, { timeline }: RunDetailWire): string[] {
+  const { nodeId } = requireNative(failure.native), title = plainStepLabel(failureTitle(failure));
+  const named = timeline.events.findLast(event => event.state === "failed" && requireNative(event.native).nodeId === nodeId && plainStepLabel(event.label) === title);
+  return named === undefined ? [] : [requireNative(named.native).eventId];
+}
+
 function failureStep(failure: FailureDetailWire): PlacedStep {
   const { order, nodeId } = requireNative(failure.native);
   const id = failure.failureId, time = formatTimeWithSeconds(failure.occurredAt);
-  const title = failure.display?.title ?? projectFailureDisplay(failure).title;
+  const title = failureTitle(failure);
   return { step: { id, time, title, entries: [{ kind: "decision", id, time, decision: failureDecision(failure, title) }] }, order, nodeId };
 }
 
@@ -96,6 +104,7 @@ export function decisionSteps(detail: RunDetailWire, sections: readonly RunDetai
 export function decisionEventIds(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): ReadonlySet<string> {
   return new Set(sections.flatMap((section): string[] => {
     if (section.section === "workbook-writes") return (section.payload.referenceChoices ?? []).map(choice => choice.native.eventId);
+    if (section.section === "failure" && section.payload.state === "available") return failedEventId(section.payload.value, detail);
     const owner = section.section === "identity-gate" && section.payload.state === "available" ? gateTimelineOwner(detail, section.payload.value) : undefined;
     return owner?.native === undefined ? [] : [owner.native.eventId];
   }));

@@ -7,7 +7,6 @@ import { pressMouse, settleFocus } from "../../../../support/helpers/dashboard/m
 import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { alertText, datesStatus, recordDateValue, withServerDay } from "../../../../support/helpers/dashboard/records-server-day.js";
 
-const SHOWN = "Showing Dec 15 – 21, 2026.";
 const FUTURE = "Choose dates through today (Pacific)";
 
 async function openStartCalendarAndEscape(host: HTMLElement) {
@@ -23,10 +22,10 @@ async function openStartCalendarAndEscape(host: HTMLElement) {
 it.each([
   { title: "reads once when a typed Start day is finished", part: 1, keys: ["1", "8"], read: ["2026-12-18..2026-12-21"], line: undefined },
   { title: "reads once when a typed Start day is finished with Enter", part: 1, keys: ["1", "8", "Enter"], read: ["2026-12-18..2026-12-21"], line: undefined },
-  { title: "asks for a four-digit year without reading", part: 5, keys: ["2", "6"], read: [], line: `Enter a four-digit year. ${SHOWN}` },
-  { title: "asks for both dates without reading when one is cleared", part: 1, keys: ["Backspace", "Backspace"], read: [], line: `Choose both dates. ${SHOWN}` },
-  { title: "says End is after today without reading", part: 4, keys: ["2", "2"], read: [], line: `End is after today. ${SHOWN}` },
-  { title: "says Start is after today without reading", part: 1, keys: ["2", "2"], read: [], line: `Start is after today. ${SHOWN}` },
+  { title: "asks for a four-digit year without reading", part: 5, keys: ["2", "6"], read: [], line: "Enter a four-digit year" },
+  { title: "asks for both dates without reading when one is cleared", part: 1, keys: ["Backspace", "Backspace"], read: [], line: "Choose both dates" },
+  { title: "says End is after today without reading", part: 4, keys: ["2", "2"], read: [], line: "End is after today" },
+  { title: "says Start is after today without reading", part: 1, keys: ["2", "2"], read: [], line: "Start is after today" },
 ])("$title", ({ part, keys, read, line }) =>
   withServerDay("2026-12-21", "2026-12-21", async ({ host, reads }) => {
     await chooseRecordDates(host, "Last 7 days");
@@ -62,7 +61,7 @@ it.each([
     await typeRecordDate(host, 4, keys, keys.at(-1) !== "Enter");
     assert.deepEqual(reads().slice(2), []);
     assert.equal(recordDateValue(host, "to"), "");
-    assert.equal(datesStatus(host), "Choose both dates. Showing Nov 22 – Dec 21, 2026.");
+    assert.equal(datesStatus(host), "Choose both dates");
   }));
 
 it("keeps a half-cleared date while the window is not focused and asks for it after the field is left", () =>
@@ -76,7 +75,7 @@ it("keeps a half-cleared date while the window is not focused and asks for it af
     assert.deepEqual([...host.querySelectorAll('[role="spinbutton"]')].slice(0, 3).map(part => part.getAttribute("data-placeholder") === "true"), [false, true, false]);
     focused.mockReturnValue(true);
     await typeRecordDate(host, 1, []);
-    assert.equal(datesStatus(host), `Choose both dates. ${SHOWN}`);
+    assert.equal(datesStatus(host), "Choose both dates");
     assert.deepEqual(reads().slice(2), []);
   }));
 
@@ -87,7 +86,7 @@ it("empties Start and asks for both dates when its year is typed as 0", () =>
     await typeRecordDate(host, 2, ["0"]);
     assert.deepEqual([...host.querySelectorAll('[role="spinbutton"]')].slice(0, 3).map(part => part.getAttribute("data-placeholder") === "true"), [true, true, true]);
     assert.equal(recordDateValue(host, "from"), "");
-    assert.equal(datesStatus(host), `Choose both dates. ${SHOWN}`);
+    assert.equal(datesStatus(host), "Choose both dates");
     assert.deepEqual(reads().slice(2), []);
   }));
 
@@ -97,7 +96,7 @@ it("holds typed input for the server's new day until Today reaches it while the 
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "1"]);
     assert.deepEqual(reads(), ["2026-12-20..2026-12-20"]);
-    assert.equal(datesStatus(host), "End is after today. Showing Dec 20, 2026.");
+    assert.equal(datesStatus(host), "End is after today");
     assert.equal(recordDateValue(host, "to"), "2026-12-21");
     await press();
     assert.deepEqual(reads().slice(1), ["2026-12-20..2026-12-20", "2026-12-21..2026-12-21"]);
@@ -122,7 +121,7 @@ it("leaves a typed future date alone, then reaches the server's day in one press
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "3"]);
     assert.deepEqual(reads().slice(2), []);
-    assert.equal(datesStatus(host), "End is after today. Showing Dec 21, 2026.");
+    assert.equal(datesStatus(host), "End is after today");
     assert.equal(recordDateValue(host, "to"), "2026-12-23");
     assert.ok(alertText(host) === undefined);
     await press();
@@ -177,10 +176,10 @@ it("keeps the line of unread typed dates over midnight and reads them when the d
     await chooseRecordDates(host, "Last 7 days");
     await chooseRecordDates(host, "Custom date");
     await typeRecordDate(host, 4, ["2", "2"]);
-    assert.equal(datesStatus(host), `End is after today. ${SHOWN}`);
+    assert.equal(datesStatus(host), "End is after today");
     server("2026-12-22");
     await midnight("2026-12-22");
-    assert.equal(datesStatus(host), `End is after today. ${SHOWN}`);
+    assert.equal(datesStatus(host), "End is after today");
     assert.deepEqual(reads().slice(2), []);
     await typeRecordDate(host, 4, []);
     assert.deepEqual(reads().slice(2), ["2026-12-15..2026-12-22"]);

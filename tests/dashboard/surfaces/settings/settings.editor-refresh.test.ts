@@ -267,7 +267,7 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
   const setup = () => duo()?.querySelector("button");
   const missing = /Save your UCSD username and password first\./u;
-  assert.match(dom.textContent ?? "", /Credentials unavailable/u);
+  assert.match(dom.textContent ?? "", /Could not load credentials/u);
   assert.doesNotMatch(duo()?.textContent ?? "", missing);
   assert.equal(setup()?.disabled, true);
   await act(async () => overlayButton("Retry").click());

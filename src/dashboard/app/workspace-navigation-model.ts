@@ -21,7 +21,9 @@ const ASIDE_RUN_NOTICE = {
 };
 
 export function sectionView({ settings, view }: AppRouteState, next: string): AppRouteState["view"] {
-  return next === "records" && settings !== "records" && view?.dailyRecords ? { ...view, dailyRecords: undefined } : view;
+  if (settings === next) return view;
+  if (next === "records" && view?.dailyRecords) return { ...view, dailyRecords: undefined };
+  return next === "spreadsheets" && view?.spreadsheet ? { ...view, spreadsheet: undefined } : view;
 }
 
 export function settingsArrival(route: AppRouteState, revealed: boolean) {

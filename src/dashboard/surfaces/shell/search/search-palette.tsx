@@ -1,8 +1,9 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ChartNoAxesColumn, Circle, CircleAlert, CircleCheck, ClipboardList, Clock, FileSpreadsheet, ListTree, LoaderCircle, Play, Settings, Table2, type LucideIcon } from "lucide-react";
+import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Settings, Table2, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
+import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
@@ -10,12 +11,17 @@ import { PALETTE_FILTERS, paletteRowValue, paletteSections, type PaletteAction, 
 import type { NavbarData, NavbarSearchResult } from "./navbar-view-model.js";
 import "./search-palette.css";
 
-const TONE_CLASS = { danger: "text-ui-danger", warning: "text-ui-warning", positive: "text-ui-positive", info: "text-ui-info", neutral: "" } as const;
-const TONE_ICON: Record<keyof typeof TONE_CLASS, LucideIcon> = { danger: CircleAlert, warning: Clock, positive: CircleCheck, info: LoaderCircle, neutral: Circle };
 const ACTION_ICON: Record<PaletteAction, LucideIcon> = { start: Play, spreadsheets: Table2, records: ClipboardList, explorer: ListTree, analytics: ChartNoAxesColumn, settings: Settings };
 
+function RunIcon({ result: { status, paused } }: { result: NavbarSearchResult }) {
+  const spec = PROPOSED_STATUS[paused ? "queued" : status];
+  const Icon = paused ? Pause : spec.icon;
+  return <Icon aria-hidden data-run-mark={status} className={spec.iconClass} />;
+}
+
 function RowIcon({ row }: { row: PaletteRow }) {
-  if (row.kind === "run") { const Icon = TONE_ICON[row.tone]; return <Icon aria-hidden className={cn(TONE_CLASS[row.tone], row.tone === "info" && "animate-spin motion-reduce:animate-none")} />; }
+  if (row.kind === "run") return <RunIcon result={row.result} />;
+  if (row.kind === "more") return <Ellipsis aria-hidden />;
   if (row.kind === "action") { const Icon = ACTION_ICON[row.id]; return <Icon aria-hidden />; }
   if (row.kind === "workflow") { const Icon = workflowIcon(row.icon); return <Icon aria-hidden />; }
   return <FileSpreadsheet aria-hidden />;
@@ -72,13 +78,17 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   if (!open && filter !== "all") setFilter("all");
   const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
   const sections = useMemo(() => paletteSections({
-    query, filter, workflows, runs: data.unavailable ? [] : data.results, runsMatched: data.totalMatches !== undefined, sheets: data.sheets ?? [],
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheets ?? [],
   }), [query, filter, workflows, data]);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
   useEffect(() => { const el = list.current; if (open && filter === "runs" && onMoreRuns && el && el.scrollHeight <= el.clientHeight) onMoreRuns(); }, [open, filter, onMoreRuns, sections]);
   const choose = (row: PaletteRow) => {
     if (row.kind === "run") onRun(row.result);
+    else if (row.kind === "more") {
+      setFilter("runs");
+      field.current?.focus();
+    }
     else { onOpenChange(false); if (row.kind === "action") onAction(row.id); else if (row.kind === "workflow") onWorkflow(row.id); else onAction("spreadsheets"); }
   };
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>

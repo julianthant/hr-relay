@@ -45,7 +45,7 @@ const LOAD = {
   idle: scene("No workflow registered to inspect", { empty: true, story: { ready: 'text="No workflows to show"' } }),
   loading: scene("Workflow definition being read", { server: { read: "never" }, story: { ready: 'h1:text-is("Explorer")', slowFetch: { region: '[aria-label="Loading workflow definition"]' } } }),
   ready: scene("The workflow's options and steps"),
-  unavailable: scene("The dashboard is not connected", { offline: true, story: { ready: 'text="Relay is not connected."' } }),
+  unavailable: scene("The dashboard is not connected", { offline: true, story: { ready: 'text="Relay is not connected"' } }),
   refused: scene("The workflow definition could not be read", { server: { read: "fail" },
     story: { ready: 'button:has-text("Retry")', expects: [{ pattern: /500|Failed to load resource|DASHBOARD_READ_FAILED/i, reason: "The read answers 500 on purpose." }] } }),
 } satisfies Record<ExplorerWiringState["state"], Story>;

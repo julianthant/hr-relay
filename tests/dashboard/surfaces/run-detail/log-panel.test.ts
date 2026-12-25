@@ -147,7 +147,7 @@ afterEach_m0(_afterEachFixture1);
       const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
       assert_m0(input);
       await typeInto(input, 'unavailable');
-      assert_m0.equal(searchNotes.mock.calls.length, 1);
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 1)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });
@@ -175,8 +175,10 @@ afterEach_m0(_afterEachFixture1);
       const input = host.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
       assert_m0(input);
       await typeInto(input, 'x');
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 1)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
       await typeInto(input, 'identity');
+      await act_m0(async () => vi.waitFor(() => assert_m0.equal(searchNotes.mock.calls.length, 2)));
       assert_m0.match(host.querySelector('[role="search"]')?.textContent ?? '', /1 of 1/);
     } finally { await act_m0(async () => root.unmount()); host.remove(); }
   });

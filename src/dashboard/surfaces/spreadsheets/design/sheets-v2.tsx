@@ -1,5 +1,5 @@
 import { Search, TriangleAlert } from 'lucide-react';
-import type { ComponentProps } from 'react';
+import type { ComponentProps, RefObject } from 'react';
 import { Button, ConfirmDialog, EmptyState, FailureNotice, PageHeading, PageTop, SearchInput } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
@@ -80,7 +80,7 @@ function SheetLibrary({ status, filter, actions }: {
   </div>;
 }
 
-export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionDay: string) => void }) {
+export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string, partitionDay: string) => void; leaveSheet?: RefObject<(() => void) | undefined> }) {
   const { openId, setOpenId, wiring, focus, access } = useSheetView();
   const { adapter, catalogLoading, catalogError, openFailure, draft } = wiring;
   const { sheets, fields, workbookFields, catalogSettled } = useSheetCatalog(wiring);
@@ -109,6 +109,12 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     logs: sheet => { if (sheet.run) onOpenRun?.(sheet.run.id, sheet.run.day); },
   };
   const open = sheets.find(sheet => sheet.id === openId);
+  const onBack = () => {
+    focus.leave();
+    recovery.leave();
+    back();
+  };
+  if (leaveSheet) leaveSheet.current = openId === null ? undefined : onBack;
 
   const importMenu = readOnly ? undefined : <ImportMenu {...menuProps} />;
   const shown = open ? 'sheet' : importDraft ? 'draft' : 'library';
@@ -118,11 +124,8 @@ export function SheetsV2({ onOpenRun }: { onOpenRun?: (runId: string, partitionD
     {shown === 'library' && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
     <UnconfirmedChanges sheets={unconfirmed} readOnly={readOnly} onRecheck={recheck} />
-    {open ? (<SheetDetail key={open.id} sheet={open} onBack={() => {
-      focus.leave();
-      recovery.leave();
-      back();
-    }} onMenu={readOnly ? undefined : action => menu(open.id, action)} focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={columnSave.notice}>
+    {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={readOnly ? undefined : action => menu(open.id, action)}
+      focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={columnSave.notice}>
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {
           if (event.key === 'Enter' && event.repeat) event.preventDefault();

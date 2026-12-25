@@ -28,6 +28,7 @@ it("shows why a run failed and what it was doing, then Retry step starts a run t
   await relay.waitFor(() => buttonsIn(card).find(button => !button.disabled), "the failure card to accept an answer");
   const text = card.textContent ?? "";
   assert.equal(card.querySelector("h4")?.textContent, "Search for person");
+  assert.doesNotMatch(document.querySelector('[aria-label="Run logs"]')?.textContent ?? "", /· Failed/u, "the card alone names the failed action");
   assert.match(text, /UCPath search failed\. No changes were made\./u);
   assert.doesNotMatch(text, /While trying to|Last completed|Confirm|Note/u);
   assert.deepEqual(buttonsIn(card).map(button => button.textContent), ["Retry step"]);

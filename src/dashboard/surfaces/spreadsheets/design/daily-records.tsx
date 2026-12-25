@@ -115,7 +115,7 @@ function RecordRow({ row, name, workflow, time, evidence }: {
     <TR interactive open={open} onClick={toggle}>
       <TableOpener className="ds-table-held" label={`${open ? "Hide" : "Show"} evidence for ${name}`} open={open} onToggle={toggle} />
       <TH scope="row" className="ds-table-held records-person [overflow-wrap:anywhere]"><span className={tone}>{identity}</span></TH>
-      {workflow !== undefined && <TD>{workflow}</TD>}
+      {workflow !== undefined && <TD className="records-workflow">{workflow}</TD>}
       <TD><TableStatus status={RESULT_STATUS[row.outcome]}>{DAILY_RECORD_RESULT_LABELS[row.outcome]}
         {row.attempt > 1 && <span className="tabular-nums text-ui-muted">Attempt {row.attempt}</span>}</TableStatus></TD>
       <TD align="right" tone="quiet" className="whitespace-nowrap">{time}</TD>

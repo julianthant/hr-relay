@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import type { WorkflowExplorerWire } from "../../models/dashboard/explorer.js";
 import type { ExplorerReviewSpec } from "../../models/dashboard/explorer-review-spec.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure, type ErrorCatalogFailure } from "../../models/failures/error-catalog.js";
+import { createErrorCatalogFailure, type ErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { ExplorerQueries } from "../client/queries/explorer-queries.js";
 import { useDashboardCommandBinding } from "./client-context-model.js";
 import { useSettingsRead, type RetainedRead, type SettingsRead } from "./settings-read-model.js";
@@ -9,7 +9,7 @@ import { useSettingsRead, type RetainedRead, type SettingsRead } from "./setting
 export type ExplorerWiringState =
   | Readonly<{ state: "idle" | "loading" }>
   | Readonly<{ state: "ready"; spec: ExplorerReviewSpec }>
-  | Readonly<{ state: "unavailable"; reason: string }>
+  | Readonly<{ state: "unavailable"; title: string }>
   | Readonly<{ state: "refused"; failure: ErrorCatalogFailure; evidence: unknown; previous?: ExplorerReviewSpec }>;
 
 const unavailableExplorerClient = {};
@@ -19,7 +19,7 @@ function projectDefinition(result: RetainedRead<WorkflowExplorerWire>, held: Wor
     state: "refused", failure: createErrorCatalogFailure("BOUNDARY_VALIDATION_FAILED", { source: "http-response" }), evidence: "explorer-catalog-version-mismatch",
   };
   if (held === undefined && result.value !== undefined) return {
-    state: "unavailable", reason: formatErrorCatalogFailure(createErrorCatalogFailure("DASHBOARD_WORKFLOW_UNAVAILABLE", {})).text,
+    state: "unavailable", title: "Workflow unavailable",
   };
   const refusal = result.state === "failed" ? result : result.state === "loading" ? result.refusal : undefined;
   if (refusal !== undefined) return {
@@ -79,7 +79,7 @@ export function useExplorerWiring(client: Pick<ExplorerQueries, "workflowExplore
   }, [mismatched, resource, retry, version, workflowId]);
   const state = ((): ExplorerWiringState => {
     if (workflowId === undefined) return { state: "idle" };
-    if (client === undefined) return { state: "unavailable", reason: "Relay is not connected." };
+    if (client === undefined) return { state: "unavailable", title: "Relay is not connected" };
     return projectDefinition(result, held, mismatched, requestedRefresh === result);
   })();
   return { state, retry, workflows: result.value?.workflows, resource, reading: result.state === "loading" };

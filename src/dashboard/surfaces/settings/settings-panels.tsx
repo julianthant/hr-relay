@@ -1,5 +1,5 @@
 import { ArrowUp, ChartNoAxesColumn, Check, CircleAlert, ClipboardList, Folder, Gauge, Keyboard, ListTree, Monitor, SlidersHorizontal, Table2, User, X } from "lucide-react";
-import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } from "react";
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
@@ -168,7 +168,7 @@ function AccountSection({ page, editor, saveProblem, requestExit }: {
   }) } : accountPage;
   return <AccountSettings page={account} saveProblem={saveProblem} credentialsReady={credentialsReady(editor)}
     ucpath={<SettingsAuthoritySection editor={editor} sectionId="credentials" profileName={profileName} embedded />}
-    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
+    credentialsNotice={editor.editor.state === "failed" ? <FailureNotice form="row" sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} /> : undefined}
     deleteAccount={<DeleteAccountControl key={deleteAccount?.owner} presentation={deleteAccount?.presentation ?? { state: "unavailable" }} />} />;
 }
 
@@ -181,12 +181,14 @@ function UnrenderedSection({ entry }: { entry: SettingsNavEntry }) {
   </section>;
 }
 
-function OpenSectionBody({ page, editor, entry, saveProblem, requestExit }: {
-  page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+type LeaveSheet = RefObject<(() => void) | undefined>;
+
+function OpenSectionBody({ page, editor, entry, saveProblem, requestExit, leaveSheet }: {
+  page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard; leaveSheet: LeaveSheet;
 }) {
   const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
-    {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} />}
+    {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} leaveSheet={leaveSheet} />}
     {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
     {entry.id === "account" && <AccountSection page={page} editor={editor} saveProblem={saveProblem} requestExit={requestExit} />}
@@ -194,8 +196,8 @@ function OpenSectionBody({ page, editor, entry, saveProblem, requestExit }: {
   </>;
 }
 
-export function SettingsBody({ page, editor, resolution, isDataSection, saveProblem, requestExit }: {
-  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard;
+export function SettingsBody({ page, editor, resolution, isDataSection, saveProblem, requestExit, leaveSheet }: {
+  page: SettingsPageProps; editor: Editor; resolution: SettingsSectionResolution; isDataSection: boolean; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard; leaveSheet: LeaveSheet;
 }) {
   const active = resolution.state === "open" ? resolution.entry : undefined;
   const failed = editor.editor.state === "failed" && !isDataSection && active?.id !== "spreadsheets" && active?.id !== "account";
@@ -206,7 +208,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
     )}
     {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
-    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} />}
+    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} leaveSheet={leaveSheet} />}
   </>;
 }
 
