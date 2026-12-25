@@ -385,7 +385,9 @@ queue; it does not make the external address query local evidence.
 ## Notifications and delivery
 
 `src/rules/notifications/notification-triggers.ts` validates events with `NotificationTriggerEventSchema`
-and projects them with `projectNotificationTrigger`. Events carry IDs, closed codes, counts and typed storage concerns.
+and projects them with `projectNotificationTrigger`. Standing parks come from
+`src/rules/notifications/notification-run-park.ts`, which keeps a save notice while a cancelled run
+still holds the unresolved intent. Events carry IDs, closed codes, counts and typed storage concerns.
 `src/rules/notifications/notification-content.ts` derives the event identity, title and summary.
 The projection accepts no captured form prose.
 The event-to-inbox mapping is:
