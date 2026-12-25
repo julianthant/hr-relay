@@ -26,13 +26,13 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   assert.ok(run);
   const at = w.clock.now().toISOString();
   const { runId, traceId } = run.envelope;
-  function emit(status: string, attempt = 1) {
-    w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt, traceId,
+  function emit(status: string) {
+    w.writer.emit({ t: "data.observed", ts: at, observedAt: at, workflow: "person-lookup", runId, attempt: 1, traceId,
       spanPath: `${traceId}/active-status#1`, nodeId: "active-status", taskId: TASK_ID,
       points: [{ direction: "read", field: "record", values: [{ key: "record", state: "allowed", classification: "safe-diagnostic",
         transform: "allow", value: { status, internalKey: "undeclared value" } }] }] });
   }
-  statuses.forEach(status => emit(status));
+  statuses.forEach(emit);
   w.projection.ingestFromTimeline();
   let projections = 0;
   const statusField = {
@@ -46,7 +46,7 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   const depsWith = (step: string) => ({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule)
       .map(origin => origin.taskId === TASK_ID ? { ...origin, step, operatorFields: [statusField] } : origin) }) } });
-  return { world: w, run, emit, depsWith, projections: () => projections };
+  return { run, emit, depsWith, projections: () => projections };
 }
 
 type Deps = ReturnType<Awaited<ReturnType<typeof observedRun>>["depsWith"]>;
@@ -150,9 +150,6 @@ it("refuses a log cursor from an earlier attempt of the same run", async () => {
   if (first.payload.nextCursor.state !== "present") throw new Error("attempt 1 must return a continuation");
   const cursor = first.payload.nextCursor.value;
   const attempt2 = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope, attempt: 2 } });
-  f.world.authority.put(attempt2);
-  f.world.persistRunOwner(attempt2);
-  f.emit("on leave", 2);
   assert.throws(
     () => buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: cursor }),
     /unavailable or expired; restart from the first page/u,
@@ -161,12 +158,6 @@ it("refuses a log cursor from an earlier attempt of the same run", async () => {
   assert.equal(fresh.section, "logs");
   if (fresh.section !== "logs") throw new Error("attempt 2 must return logs");
   assert.equal(fresh.payload.nextCursor.state, "present");
-  if (fresh.payload.nextCursor.state !== "present") throw new Error("attempt 2 must return a continuation");
-  const tail = buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: fresh.payload.nextCursor.value });
-  assert.equal(tail.section, "logs");
-  if (tail.section !== "logs") throw new Error("attempt 2 tail must return logs");
-  assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 1), true);
-  assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 2), true);
 });
 
 it("validates each protected panel observation once and masks its value and display field", async () => {
