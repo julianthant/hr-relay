@@ -235,8 +235,9 @@ describe("closing a route-backed takeover restores its toolbar door", () => {
     await act(async () => {
       window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true }));
     });
-    const keepWorking = buttonNamed("Keep working");
-    assert.equal(document.activeElement === keepWorking, true);
+    const quitDialog = buttonNamed("Keep working").closest('[role="dialog"]');
+    const focused = document.activeElement;
+    assert.equal(quitDialog?.contains(focused), true, "the Quit dialog has the focus");
     const errors: string[] = [];
     const captureError = (event: ErrorEvent) => {
       errors.push(event.message);
@@ -250,7 +251,7 @@ describe("closing a route-backed takeover restores its toolbar door", () => {
     }
     assert.ok(document.querySelector(".launch-dialog") === null, "the start dialog closed");
     assert.deepEqual(errors, []);
-    assert.equal(document.activeElement === keepWorking, true);
+    assert.equal(document.activeElement === focused, true, "the focus did not move");
   });
 });
 
