@@ -79,5 +79,12 @@ export function joinLogPages(pages: readonly NotePage[]): NotePage {
   const last = pages[pages.length - 1];
   if (pages.length === 1) return last;
   const rows = pages.flatMap((page, index) => logRowsOf(page, `page-${String(index)}`));
-  return { runId: last.runId, rows, notes: rows.flatMap(row => row.kind === "note" ? [row.note] : []), nextCursor: last.nextCursor };
+  const dryRunPreview = pages.findLast(page => page.dryRunPreview !== undefined)?.dryRunPreview;
+  return {
+    runId: last.runId,
+    ...(dryRunPreview === undefined ? {} : { dryRunPreview }),
+    rows,
+    notes: rows.flatMap(row => row.kind === "note" ? [row.note] : []),
+    nextCursor: last.nextCursor,
+  };
 }
