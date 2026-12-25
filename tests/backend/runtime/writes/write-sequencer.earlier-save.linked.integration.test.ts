@@ -6,8 +6,8 @@ import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixture
 
 const FIRST_EID = WRITE_FIXTURE_EID;
 const SECOND_EID = "10812346";
-const THIRD_EID = "10812347";
-const OTHER_EID = "10812348";
+const THIRD_EID = "10854321";
+const OTHER_EID = "10123456";
 const disposers: (() => Promise<void>)[] = [];
 afterEach(async () => {
   for (const dispose of disposers.splice(0)) await dispose();
