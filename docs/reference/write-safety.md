@@ -459,14 +459,16 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
 - another run of an item found in that chain
 - another Rerun of a source in that chain, even with a different item
 - a batch member whose batch, or a source of it, is in that chain
-- a run linked through another run of one of these items: Relay follows that run's sources, and the
-  sources of every run of each item it finds, for the new run and for the run with the save. A deleted
-  run counts too, because its deletion record keeps the run it was started from
+- a run linked through another run of one of these items: Relay follows that run's sources and the
+  runs started from it by Rerun or Retry, and the same links of every run of each item it finds, for
+  the new run and for the run with the save. A deleted run counts too, because its deletion record
+  keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
-people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
-other only for the same item. A changed item, a corrected date or consent to repeat a completed step cannot
-bypass the check.
+The last walk runs only while a save is unresolved. It reads the workflow's stored runs once through
+the existing workflow index. It never follows the batch of such another run, so people who only share
+a batch or document do not stop each other. Runs under the same batch parent stop each other only for
+the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass
+the check.
 
 The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
 the write fence, so the later of two saves that start together stops. It also runs after a Not saved
@@ -485,8 +487,9 @@ The check compares runs and items, not people or documents:
 
 - An ordinary Start with another item for the same person is not stopped if no stored run links the
   two items, for example a hire or termination started again with another effective date.
-- Two items are not linked when their only connection is a third item that was started from both, or
-  the batch of another run of a found item.
+- Two items are not linked when their only connection is the batch of another run of a found item.
+- Two items stay unlinked when every run of a connecting third item has been deleted, because the
+  successor read uses the live workflow runs.
 - Two batches are not linked through a child run that ran under both, for example the same I-9 lookup
   after an Onboarding start with a corrected email.
 - Deletion records written before Relay kept the starting run name no source. If such a record is the only
