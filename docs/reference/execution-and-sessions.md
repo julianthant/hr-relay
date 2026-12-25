@@ -897,9 +897,9 @@ excludes run binding during controls and retains failed or uncertain health.
 
 ### 11.3 Capacity for a submitted start
 
-Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts` plans
-the roster needed for runnable work and for an unread cancelled-save answer, and reuses a free
-worker before starting a new one.
+Run and Rerun have no worker choice. `src/backend/runs/commands/run-worker-capacity.ts`
+plans the roster needed for runnable work and for an unread cancelled-save answer, and
+reuses a free worker before starting a new one.
 `concurrency.defaultWorkers` caps the live worker processes. Preview plans and plans with no
 items request no capacity.
 
