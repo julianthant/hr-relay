@@ -50,9 +50,9 @@ const WRITE_FIXTURE_WORKFLOW_ID = writeFixtureDescriptor.id;
 const WRITE_FIXTURE_WORKER_ID = "wiring-projection-worker-1";
 const workers = createParkedWriteRoundTripTestWorld(writeFixtureQueuedRun);
 const roundTrip = () => workers.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
-afterEach(() => {
+afterEach(async () => {
   rebuildGate.fail = () => false;
-  workers.cleanup();
+  await workers.cleanup();
 });
 type Harness = Awaited<ReturnType<typeof workers.roundTrip>>;
 

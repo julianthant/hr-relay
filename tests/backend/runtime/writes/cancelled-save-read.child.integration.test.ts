@@ -9,9 +9,9 @@ import { childWriteRecoveryFixture } from "../../../support/helpers/backend/chil
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { receiptWriteDescriptor as writeFixtureDescriptor } from "../../../support/fixtures/cancelled-save.js";
 import { buildWriteFixtureRegistry, recordingLogger, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { childWriteRecoveryRoot as root } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { receiptChildWriteRecoveryRoot as root } from "../../../support/fixtures/child-execution-write-workflow.js";
 import { ManualScheduler } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const profiles = createProfileFixtureSet();
@@ -96,7 +96,7 @@ it.each([
   { answer: "saved" as const, status: "committed" as const },
   { answer: "not-saved" as const, status: "retryable" as const },
 ])("settles a cancelled child save as $answer on the parent worker", async ({ answer, status }) => {
-  const f = await childWriteRecoveryFixture(world);
+  const f = await childWriteRecoveryFixture(world, "receipt");
   const held = await parkUnknownChild(f);
   const cancelled = cancelChild(f, held.parked);
   const parentBefore = f.database.authority.runs.get(f.run.envelope.runId);

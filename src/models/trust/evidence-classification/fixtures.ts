@@ -4,7 +4,6 @@ import { open, person, taskOutput, workflowInput, workflowResult, writeProof } f
 export const fixtureRows: readonly unknown[] = deepFreeze([
   ...open(workflowResult("wiring-projection"), "done"),
   { scope: workflowInput("wiring-projection"), path: "name", classification: "direct-identifier", transform: "drop" },
-  { scope: workflowInput("write-fixture"), path: "eid", classification: "direct-identifier", transform: "drop" },
   ...["archive.fileName", "archive.files", "archive.artifact.id"].map(path => ({
     scope: taskOutput("workflow:wiring-projection/read-archive"), path, classification: "direct-identifier", transform: "drop",
   })),

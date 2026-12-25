@@ -10,8 +10,9 @@ import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/regi
 import {
   childCrashWrite, childPreviewPrerequisiteRoot, childPrerequisiteModules, childPrerequisiteRoot, childGateResumeRoot,
   childPreviewDispatchRoot, childPreviewEmptyRoot, childPreviewNestedRoot, childReadPreviewRoot, childUnsupportedPreviewRoot,
-  childWriteRecoveryRoot as root, parallelChildWriteRecoveryRoot,
+  childWriteRecoveryRoot as root, parallelChildWriteRecoveryRoot, receiptChildWriteRecoveryRoot as receiptRoot,
 } from "../../fixtures/child-execution-write-workflow.js";
+import { receiptWriteDescriptor } from "../../fixtures/cancelled-save.js";
 import { plan1Leaf } from "../../fixtures/plan1-operation-workflows.js";
 import { testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import { WRITE_FIXTURE_EID } from "../../fixtures/write-sequencer-contracts.js";
@@ -24,6 +25,7 @@ import type { createRunExecutorTestWorld } from "./run-executor-world.js";
 
 const fixtureRoots = {
   single: root,
+  receipt: receiptRoot,
   prerequisites: childPrerequisiteRoot,
   parallel: parallelChildWriteRecoveryRoot,
   "read-preview": childReadPreviewRoot,
@@ -67,12 +69,28 @@ export async function childWriteRecoveryFixture(
     operator: "local-operator", log: h.deps.log });
   const execution = canonicalChildExecution({ ...h.deps, writeSequencer: sequencer }, database, path,
     workflow => graph === undefined
-      ? workflow === root.descriptor.id ? root.descriptor : workflow === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined
+      ? standaloneDescriptor(workflow, mode === "receipt")
       : workflow === selectedRoot.descriptor.id ? selectedRoot.descriptor
       : mode === "nested-preview" && workflow === childPreviewPrerequisiteRoot.descriptor.id ? childPreviewPrerequisiteRoot.descriptor
       : (parallel || delegatedPrerequisite) && workflow === childCrashWrite.descriptor.id ? childCrashWrite.descriptor
       : graph.modules.find(module => module.descriptor.id === workflow)?.descriptor);
-  const input = withReads ? { emplId: WRITE_FIXTURE_EID, text: "same", mode: "ok" } : { eid: WRITE_FIXTURE_EID };
-  const run = execution.start(selectedRoot.descriptor, input, { dryRun });
+  const run = execution.start(selectedRoot.descriptor, startInput(mode, withReads), { dryRun });
   return { ...h.authority, driver, execution, run };
+}
+
+function standaloneDescriptor(workflow: string, receipt: boolean) {
+  if (receipt) {
+    if (workflow === receiptRoot.descriptor.id) return receiptRoot.descriptor;
+    if (workflow === receiptWriteDescriptor.id) return receiptWriteDescriptor;
+    return undefined;
+  }
+  if (workflow === root.descriptor.id) return root.descriptor;
+  if (workflow === writeFixtureDescriptor.id) return writeFixtureDescriptor;
+  return undefined;
+}
+
+function startInput(mode: keyof typeof fixtureRoots, withReads: boolean) {
+  if (withReads) return { emplId: WRITE_FIXTURE_EID, text: "same", mode: "ok" };
+  if (mode === "receipt") return { name: WRITE_FIXTURE_EID };
+  return { eid: WRITE_FIXTURE_EID };
 }

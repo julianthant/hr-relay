@@ -160,13 +160,14 @@ function endUnusableAnswer(input: Read, answer: Pending) {
 function finishUnusableAnswer(input: Read, answer: Pending, error: unknown) {
   const started = input.database.authority.timelineEvents.get(answerActivityId(answer.command.commandId)) !== undefined;
   if (started || !answerCannotBeRebuilt(error)) return false;
+  let ended = false;
   try {
     endUnusableAnswer(input, answer);
+    ended = true;
   } catch (endError) {
-    if (anotherWorkerOpened(endError)) return true;
-    throw endError;
+    if (!anotherWorkerOpened(endError)) throw endError;
   }
-  input.probe.log.warn("The stored answer cannot be rebuilt. The cancelled run’s save remains unclear.");
+  if (ended) input.probe.log.warn("The stored answer cannot be rebuilt. The cancelled run’s save remains unclear.");
   return true;
 }
 

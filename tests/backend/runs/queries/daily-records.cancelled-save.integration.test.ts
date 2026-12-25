@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { WORKFLOW_RECORDS } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { createDailyRecordsReader } from "../../../../src/backend/runs/queries/daily-records.js";
+import { DailyRecordsWireSchema } from "../../../../src/models/dashboard/daily-records.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { answerCancelledAbsent, cancelParkedSave, settleCancelledAbsent } from "../../../support/helpers/backend/cancelled-save-harness.js";
 import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
@@ -17,9 +18,7 @@ function recordsOutcome(h: Harness, runId: string) {
     database: h.database, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock: h.clock,
     personKey: "f".repeat(64), labels: {},
   });
-  const page = reader.read({ month: "2026-08", from: "2026-08-03", to: "2026-08-03" });
-  assert.equal(typeof page, "object");
-  if (typeof page === "string") throw new Error("daily-records-read-pending");
+  const page = DailyRecordsWireSchema.parse(reader.read({ month: "2026-08", from: "2026-08-03", to: "2026-08-03" }));
   const rows = page.rows.filter(row => row.runId === runId);
   assert.equal(rows.length > 0, true);
   return rows.map(row => row.outcome);
