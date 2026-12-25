@@ -186,4 +186,20 @@ describe("observed log presentation fold", () => {
     assert.deepEqual(joined.rows?.map(row => row.sequence), Array.from({ length: 40 }, (_, index) => index + 1));
     assert.equal(rows, 40);
   });
+
+  it("keeps the dry run preview when a log joins more than one page", () => {
+    const cursor = `lc:${"a".repeat(64)}:2`;
+    const preview = { state: "pending" as const };
+    const first = NotePageSchema.parse({
+      ...page([note(1), observed(2)], { state: "present", value: cursor }),
+      dryRunPreview: preview,
+    });
+    const next = NotePageSchema.parse({
+      ...page([fence(3)], { state: "absent", reason: "end-of-page" }),
+      dryRunPreview: preview,
+    });
+    const joined = appendLogPage(first, cursor, next);
+    assert.deepEqual(joined.dryRunPreview, preview);
+    assert.deepEqual(logRowsOf(joined, cursor).map(row => row.sequence), [1, 2, 3]);
+  });
 });
