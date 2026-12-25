@@ -34,7 +34,7 @@ function parentRow(f: World, projection: ReturnType<typeof projectionOf>) {
   return row;
 }
 
-function recordMember(row: QueueSurfaceWire, runId: string) {
+function recordMember(row: QueueSurfaceWire, runId: RunRecord["envelope"]["runId"]) {
   assert.ok(row.surfaceKind === "operation" && row.recordMembers);
   const member = row.recordMembers.members.find(record => record.kind === "record"
     && (record.target.runId === runId || record.childRunIds.includes(runId)));

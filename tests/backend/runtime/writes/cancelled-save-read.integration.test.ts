@@ -32,7 +32,7 @@ import { localDatePart } from "../../../../src/rules/time/clock.js";
 import { runDetailDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
 import { answerCancelledAbsent, cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 
-const rebuildGate = vi.hoisted(() => ({ fail: (_runId: string) => false }));
+const rebuildGate = vi.hoisted(() => ({ fail: (_runId: string): boolean => false }));
 vi.mock("../../../../src/backend/runtime/writes/write-input-rebuild.js", async importOriginal => {
   const actual = await importOriginal<typeof import("../../../../src/backend/runtime/writes/write-input-rebuild.js")>();
   return {
