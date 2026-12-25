@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import type { RunRecord } from "../../../../src/models/run/record.js";
+import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { sourceBoundHarness } from "../../../support/fixtures/integration/source-bound-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID } from "../../../support/fixtures/write-sequencer-contracts.js";
 
@@ -63,9 +64,17 @@ function remove(h: Harness, run: RunRecord) {
   assert.equal(h.database.authority.runs.get(run.envelope.runId), undefined);
 }
 
+function queueAbsence(h: Harness, eid: string) {
+  const absence = absentProbeEvidence(h.clock.now().toISOString());
+  h.world.probeResults.push({
+    ...absence,
+    evidence: { ...absence.evidence, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${eid}|fixture-termination`) },
+  });
+}
+
 async function park(h: Harness, run: RunRecord, eid: string) {
   h.world.subjectEid = eid;
-  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  queueAbsence(h, eid);
   h.world.afterCommitClickBeforeTaskSettlement = async () => {
     throw new Error("Synthetic lost save response");
   };
@@ -102,7 +111,7 @@ it.each([
   const next = retry(h, second);
   h.world.events.length = 0;
   h.world.subjectEid = SECOND_EID;
-  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  queueAbsence(h, SECOND_EID);
   const outcome = await h.execute(next);
   assert.equal(outcome.state, "failed");
   const [failure] = h.database.authority.failures.listByRun(next.envelope.runId);
@@ -118,7 +127,7 @@ it("does not stop an unrelated person while a linked save is unclear", async () 
   await linkedPair(h, "none");
   const other = h.start(h.proposal(undefined, undefined, false, { eid: OTHER_EID }));
   h.world.subjectEid = OTHER_EID;
-  h.world.probeResults.push(absentProbeEvidence(h.clock.now().toISOString()));
+  queueAbsence(h, OTHER_EID);
   assert.equal((await h.execute(other)).state, "done");
   assert.equal(h.database.authority.writeIntents.listByRun(other.envelope.runId)[0]?.status, "committed");
 });

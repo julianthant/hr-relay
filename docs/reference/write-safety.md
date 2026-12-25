@@ -464,8 +464,8 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
   the new run and for the run with the save. A deleted run counts too, because its deletion record
   keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It reads the workflow's stored runs once through
-the existing workflow index. It never follows the batch of such another run, so people who only share
+The last walk runs only while a save is unresolved. It reads each found workflow's stored runs once
+through the existing workflow index. It never follows the batch of such another run, so people who only share
 a batch or document do not stop each other. Runs under the same batch parent stop each other only for
 the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass
 the check.

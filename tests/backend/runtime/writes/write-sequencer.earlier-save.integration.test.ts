@@ -271,7 +271,7 @@ it("stops a new batch member with the same few reads for a source batch of 100 s
   const check = checkEarlierSaves(repositories, own);
   assert.ok(check.state === "unresolved");
   assert.equal(check.save.writeIntentId, id);
-  assert.deepEqual(reads, { runs: 3, items: 4, workflows: 1, deletedRuns: 0, deletedItems: 4, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 3, items: 4, workflows: 2, deletedRuns: 0, deletedItems: 4, unresolved: 1 });
 });
 
 it("reads each run and item once while it compares ten unresolved saves of one batch", async () => {
@@ -285,7 +285,7 @@ it("reads each run and item once while it compares ten unresolved saves of one b
   assert.equal(h.database.authority.writeIntents.listUnresolved().length, 10);
   const { reads, repositories } = countedReads(h);
   assert.equal(checkEarlierSaves(repositories, queuedRun()).state, "clear");
-  assert.deepEqual(reads, { runs: 11, items: 12, workflows: 1, deletedRuns: 0, deletedItems: 12, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 11, items: 12, workflows: 2, deletedRuns: 0, deletedItems: 12, unresolved: 1 });
 });
 
 it("stops the new batch member before staging", async () => {
