@@ -149,6 +149,7 @@ const SEARCH_FILTER = {
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
   results: searchStory("Search with runs, workflows and spreadsheets", "results", opening),
+  "more-runs": searchStory("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
   loading: { ...searchStory("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
   unavailable: searchStory("Search that could not be reached", "unavailable", opening, 'text="Search is unavailable. Try again shortly."'),
   "sheets-unavailable": searchStory("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Spreadsheets are unavailable."'),
