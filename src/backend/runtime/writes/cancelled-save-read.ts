@@ -5,7 +5,7 @@ import { LOCAL_OPERATOR_ACTOR_ID } from "../../../rules/identity/ids.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { confirmsSavedWrite, isFreshParkedWriteAbsence, savedAnswerFenceRefusal } from "../../../rules/write-safety/parked-resolution.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
-import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
 import { answerActivityId, answerEndId, cancelledSave, pendingCancelledAnswer, saveDigest } from "../../storage/sqlite/cancelled-save.js";
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
@@ -17,7 +17,7 @@ import type { GateSourceRuntime } from "../gates/gate-source-runtime.js";
 import { verifyCancelledInputs } from "./cancelled-save-inputs.js";
 import { isFreshOccurrenceProof } from "../gates/repeat-proof.js";
 import { BrowserSessionClosureUnprovedError } from "../../../workflow-kit/session.js";
-import { readRecoveryProbe, RecoveryActivityError, type RecoveryReadInput, type RuntimeProbeVerdict } from "./recovery-activity.js";
+import { endCancelledSaveRead, readRecoveryProbe, RecoveryActivityError, type RecoveryReadInput, type RuntimeProbeVerdict } from "./recovery-activity.js";
 import { rebuildCommitInput, rebuildPrepareInput, requireWriteResolutionBinding, WriteCommitInputRebuildError } from "./write-resolution-binding.js";
 import { cancelledSaveProof } from "./write-sequencer.js";
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
@@ -130,16 +130,52 @@ function answerCannotBeRebuilt(error: unknown) {
     || error.message.startsWith("cancelled-save-") && error.message !== "cancelled-save-duplicate-claim";
 }
 
+function answerArm(command: Pending["command"]) {
+  if (confirmsSavedWrite(command)) return "operator-confirmed-saved" as const;
+  if (command.type === "resolve-write-absent") return "operator-confirmed-absent" as const;
+  return "recheck" as const;
+}
+
+function answerNode(input: Read, answer: Pending) {
+  try {
+    return requireWriteResolutionBinding({ repositories: input.database.authority, descriptor: input.descriptor,
+      intent: answer.intent, run: answer.run, arm: answerArm(answer.command) }).node;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    const node = descriptorRuntimeNodes(input.descriptor).find(candidate => candidate.kind === "transaction" && candidate.id === answer.recheck.nodeId);
+    if (node === undefined || node.kind !== "transaction") throw error;
+    return node;
+  }
+}
+
+function endUnusableAnswer(input: Read, answer: Pending) {
+  const { database, descriptor, workerId, signal, probe, sessions, configureRun } = input;
+  const { run, intent, command, audit, recheck } = answer;
+  const claim = { commandId: command.commandId, auditId: audit.auditId, runVersion: recheck.expectedRunVersion,
+    workerId, nonce: input.ids.uuid(), auditDigest: saveDigest(audit) };
+  endCancelledSaveRead({ operation: "parked-write-check", answer: claim, repositories: database.authority, run, intent,
+    descriptor, node: answerNode(input, answer), commitInput: undefined, signal, probe, sessions, configureRun });
+}
+
+function finishUnusableAnswer(input: Read, answer: Pending, error: unknown) {
+  const started = input.database.authority.timelineEvents.get(answerActivityId(answer.command.commandId)) !== undefined;
+  if (started || !answerCannotBeRebuilt(error)) return false;
+  try {
+    endUnusableAnswer(input, answer);
+  } catch (endError) {
+    if (anotherWorkerOpened(endError)) return true;
+    throw endError;
+  }
+  input.probe.log.warn("The stored answer cannot be rebuilt. The cancelled run’s save remains unclear.");
+  return true;
+}
+
 export async function readCancelledAnswer(input: Read, answer: Pending) {
   try {
     await checkAnswer(input, answer);
   } catch (error) {
     if (anotherWorkerOpened(error)) return;
-    const started = input.database.authority.timelineEvents.get(answerActivityId(answer.command.commandId)) !== undefined;
-    if (!started && answerCannotBeRebuilt(error)) {
-      input.probe.log.warn("The stored answer cannot be rebuilt. The cancelled run’s save remains unclear.");
-      return;
-    }
+    if (finishUnusableAnswer(input, answer, error)) return;
     if (error instanceof BrowserSessionClosureUnprovedError || error instanceof RecoveryActivityError
       || input.database.authority.timelineEvents.get(answerEndId(answer.command.commandId)) === undefined) throw error;
     input.signal.throwIfAborted();

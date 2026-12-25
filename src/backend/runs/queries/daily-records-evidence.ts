@@ -51,11 +51,21 @@ function assertEvidenceIdentity(run: RunRecord, evidence: Pick<RunEvidenceReceip
   }
 }
 
+function unresolvedCancelled(run: RunRecord, unresolvedSave: boolean) {
+  const { lifecycle } = run;
+  return lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedSave;
+}
+
+function unknownLifecycle(run: RunRecord, failure: FailureRecord | undefined, unresolvedSave: boolean) {
+  const { lifecycle } = run;
+  if (lifecycle.state === "parked-write" || failure?.writeState === "unknown" || failure?.writeState === "attempting") return true;
+  return unresolvedCancelled(run, unresolvedSave);
+}
+
 function lifecycleOutcome(run: RunRecord, failure: FailureRecord | undefined, unresolvedSave: boolean): DailyRecord["outcome"] {
   if (failure !== undefined) assertEvidenceIdentity(run, failure);
   const { lifecycle, envelope } = run;
-  if (lifecycle.state === "parked-write" || failure?.writeState === "unknown" || failure?.writeState === "attempting") return "unknown";
-  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedSave) return "unknown";
+  if (unknownLifecycle(run, failure, unresolvedSave)) return "unknown";
   if (lifecycle.state !== "terminal") return "pending";
   if (lifecycle.outcome === "failed") return "failed";
   if (lifecycle.outcome === "cancelled") return "cancelled";

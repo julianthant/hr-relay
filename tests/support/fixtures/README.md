@@ -38,6 +38,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile whose negative timeDeltas record samples out of order |
 | `fixtures/bench/v8-heap-sampling-profile.ts` | Trimmed Node `HeapProfiler.getSamplingProfile` replies read while sampling continues: node 125068 keeps its `selfSize` with no sample, and a second reply adds sample 32894 naming a node missing from the tree |
 | `fixtures/cancelled-save.ts` | receipt-classified write workflow and queued run for cancelled-save answers. |
+| `helpers/backend/cancelled-save-harness.ts` | Cancels a parked save, records a Not saved answer, and settles that answer on the receipt fixture. |
 | `fixtures/child-execution-workflows.ts` | canonical child workflow definitions for lifecycle and crash tests |
 | `fixtures/child-execution-write-workflow.ts` | child write workflow with durable attempting and UNKNOWN controls |
 | `helpers/assistant-function-fixtures.ts` | synthetic assistant function descriptors and recording call owners |

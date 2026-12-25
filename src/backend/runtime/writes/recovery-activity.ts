@@ -175,6 +175,11 @@ async function executeRecoveryRead<Output>(input: RecoveryReadInput,
   return { output: outcome!, activityId: timeline.activity.activityId };
 }
 
+export function endCancelledSaveRead(input: RecoveryReadInput) {
+  const closed = openActivity(input).close();
+  if (closed.endFailure !== undefined) throw new RecoveryActivityError(closed.endFailure);
+}
+
 export async function refreshPrerequisite(input: Pick<RecoveryReadInput, "signal" | "run">,
   node: Extract<RuntimeFlowNode, { kind: "task" }>, scope: RuntimeScope, deps: ProbeReadDeps) {
   const task = taskIndexOf(deps.stores).get(node.uses.id);

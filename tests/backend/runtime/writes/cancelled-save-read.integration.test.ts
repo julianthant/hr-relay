@@ -3,9 +3,6 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import * as build from "../../../../src/backend/runtime/build-id.js";
-import * as binding from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
-import * as rebuildModule from "../../../../src/backend/runtime/writes/write-input-rebuild.js";
-import { WriteCommitInputRebuildError } from "../../../../src/backend/runtime/writes/write-resolution-binding.js";
 import { readCancelledAnswer, nextCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
 import { buildRunDetail, buildRunSection } from "../../../../src/backend/runs/queries/run-detail.js";
 import { cancelledAnswerAudit } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -30,14 +27,33 @@ import { absentProbeEvidence, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "..
 import { buildWriteFixtureRegistry, recordingLogger, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { receiptWriteDescriptor as writeFixtureDescriptor, receiptWriteRun as writeFixtureQueuedRun } from "../../../support/fixtures/cancelled-save.js";
 import { answerActivityId, answerEndId, cancelledSave, closeInterruptedAnswers, saveDigest } from "../../../../src/backend/storage/sqlite/cancelled-save.js";
+import { cancelledAnswerWorkflows } from "../../../../src/backend/runs/commands/cancelled-save-demand.js";
 import { localDatePart } from "../../../../src/rules/time/clock.js";
 import { runDetailDecisions } from "../../../../src/backend/runs/decisions/decision-answer.js";
+import { answerCancelledAbsent, cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
+
+const rebuildGate = vi.hoisted(() => ({ fail: (_runId: string) => false }));
+vi.mock("../../../../src/backend/runtime/writes/write-input-rebuild.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../../src/backend/runtime/writes/write-input-rebuild.js")>();
+  return {
+    ...actual,
+    rebuildCommitInput: (...args: Parameters<typeof actual.rebuildCommitInput>) => {
+      if (rebuildGate.fail(args[3].run.envelope.runId)) {
+        throw new actual.WriteCommitInputRebuildError("missing-evidence", "original-attempt-history");
+      }
+      return actual.rebuildCommitInput(...args);
+    },
+  };
+});
 
 const WRITE_FIXTURE_WORKFLOW_ID = writeFixtureDescriptor.id;
 const WRITE_FIXTURE_WORKER_ID = "wiring-projection-worker-1";
 const workers = createParkedWriteRoundTripTestWorld(writeFixtureQueuedRun);
 const roundTrip = () => workers.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
-afterEach(workers.cleanup);
+afterEach(() => {
+  rebuildGate.fail = () => false;
+  workers.cleanup();
+});
 type Harness = Awaited<ReturnType<typeof workers.roundTrip>>;
 
 function cancel(h: Harness, runId: string) {
@@ -305,45 +321,89 @@ it("opens Logs and names the refusal when a cancelled run has two parked saves",
   assert.equal(h.database.authority.writeIntents.listByRun(run.envelope.runId).filter(row => row.status === "parked").length, 2);
 });
 
-it("leaves a cancelled-save answer that cannot be rebuilt and keeps the question open", async () => {
-  const h = await roundTrip();
-  await h.park();
-  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
-  const intent = workers.parkedIntent(h.database);
-  assert.ok(intent.status === "parked");
-  createReceiptService({ database: h.database, descriptors: [writeFixtureDescriptor], runReader: createTrustRunReader(h.database, h.clock) })
-    .ensureReceipt(run.envelope.runId);
-  const target = { runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
-  const command = workers.resolutionCommand("resolve-write-absent", target, {});
-  assert.equal(h.kernel.execute(command).state, "applied");
-  const pending = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
-  assert.ok(pending);
+function parkedOf(h: Harness, run: RunRecord) {
+  const intent = h.database.authority.writeIntents.listByRun(run.envelope.runId)[0];
+  assert.ok(intent?.status === "parked");
+  return intent;
+}
+
+async function workerOf(h: Harness) {
   const stores = buildWriteFixtureRegistry(h.world);
   const sessions = await writeFixtureSessionManager(writeFixtureSessions(h.world), stores, h.clock);
-  const worker = { database: h.database, descriptor: writeFixtureDescriptor, workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
+  return { database: h.database, descriptor: writeFixtureDescriptor, workerId: WorkerIdSchema.parse(WRITE_FIXTURE_WORKER_ID),
     ids: systemIdFactory, assertCurrent: () => assert.ok(h.database.authority.workerSlots.get(WRITE_FIXTURE_WORKER_ID)), sessions,
     signal: new AbortController().signal, probe: { stores, sessions, clock: h.clock, scheduler: h.scheduler, taskDeadlineMs: 60_000, log: recordingLogger().log } };
-  const failRebuild = (): never => {
-    throw new WriteCommitInputRebuildError("missing-evidence", "original-attempt-history");
-  };
-  const rebuild = vi.spyOn(rebuildModule, "rebuildCommitInput").mockImplementation(failRebuild);
-  const rebound = vi.spyOn(binding, "rebuildCommitInput").mockImplementation(failRebuild);
-  try {
-    await readCancelledAnswer(worker, pending);
-    assert.equal(h.database.authority.timelineEvents.get(answerActivityId(command.commandId)), undefined);
-    assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
-    assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString())?.command.commandId, command.commandId);
-    const clicks = h.world.events.filter(event => event.startsWith("commit-click:"));
-    assert.equal(clicks.length, 0);
-  } finally {
-    rebuild.mockRestore();
-    rebound.mockRestore();
-  }
+}
+
+function logsQuestion(h: Harness, run: RunRecord) {
+  const section = buildGateParkSection(detailDeps(h), run.envelope.runId, "parked-write");
+  assert.ok(section.section === "parked-write");
+  return section.payload.decision;
+}
+
+it("ends a cancelled-save answer that cannot be rebuilt and accepts a new answer", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const run = cancelParkedSave(h, WRITE_FIXTURE_RUN_ID);
+  const { intent, command } = answerCancelledAbsent(h, run, workers.resolutionCommand);
+  assert.equal(logsQuestion(h, run)?.answer?.optionId, "not-saved");
+  assert.deepEqual(cancelledAnswerWorkflows(h.database.authority, h.clock.now().toISOString()), [WRITE_FIXTURE_WORKFLOW_ID]);
+  const pending = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
+  assert.ok(pending);
+  const worker = await workerOf(h);
+  rebuildGate.fail = runId => runId === run.envelope.runId;
+  await readCancelledAnswer(worker, pending);
+  assert.ok(h.database.authority.timelineEvents.get(answerActivityId(command.commandId)));
+  assert.ok(h.database.authority.timelineEvents.get(answerEndId(command.commandId)));
+  assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
+  assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString()), undefined);
+  assert.equal(logsQuestion(h, run)?.answer, undefined);
+  assert.ok((logsQuestion(h, run)?.options.length ?? 0) > 0);
+  assert.deepEqual(cancelledAnswerWorkflows(h.database.authority, h.clock.now().toISOString()), []);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 0);
+  rebuildGate.fail = () => false;
+  const again = answerCancelledAbsent(h, run, workers.resolutionCommand);
   const probe = absentProbeEvidence(h.clock.now().toISOString());
   h.world.probeResults.push({ ...probe, evidence: { ...probe.evidence, idempotencyKeyDigest: intent.idempotencyKeyDigest } });
-  await readCancelledAnswer(worker, pending);
+  const next = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
+  assert.equal(next?.command.commandId, again.command.commandId);
+  assert.ok(next);
+  await readCancelledAnswer(worker, next);
   assert.equal(h.database.authority.writeIntents.get(intent.writeIntentId)?.status, "retryable");
   assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString()), undefined);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 0);
+});
+
+async function readUntilIdle(h: Harness, worker: Awaited<ReturnType<typeof workerOf>>, laterRunId: string, laterDigest: string) {
+  let pending = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
+  while (pending !== undefined) {
+    if (pending.run.envelope.runId === laterRunId) {
+      const probe = absentProbeEvidence(h.clock.now().toISOString());
+      h.world.probeResults.push({ ...probe, evidence: { ...probe.evidence, idempotencyKeyDigest: laterDigest } });
+    }
+    await readCancelledAnswer(worker, pending);
+    pending = nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString());
+  }
+}
+
+it("reads the next cancelled run after an answer that cannot be rebuilt", async () => {
+  const h = await roundTrip();
+  await h.park();
+  const first = cancelParkedSave(h, WRITE_FIXTURE_RUN_ID);
+  const second = otherPark(h, first);
+  answerCancelledAbsent(h, first, workers.resolutionCommand);
+  const later = answerCancelledAbsent(h, second, workers.resolutionCommand);
+  const worker = await workerOf(h);
+  rebuildGate.fail = runId => runId === first.envelope.runId;
+  await readUntilIdle(h, worker, second.envelope.runId, later.intent.idempotencyKeyDigest);
+  rebuildGate.fail = () => false;
+  assert.equal(h.database.authority.writeIntents.get(parkedOf(h, first).writeIntentId)?.status, "parked");
+  assert.equal(h.database.authority.writeIntents.get(later.intent.writeIntentId)?.status, "retryable");
+  assert.equal(logsQuestion(h, first)?.answer, undefined);
+  assert.ok((logsQuestion(h, first)?.options.length ?? 0) > 0);
+  assert.equal(nextCancelledAnswer(h.database, WRITE_FIXTURE_WORKFLOW_ID, h.clock.now().toISOString()), undefined);
+  assert.deepEqual(cancelledAnswerWorkflows(h.database.authority, h.clock.now().toISOString()), []);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 0);
 });
 
 function detailDeps(h: Harness): RunDetailQueryDeps {

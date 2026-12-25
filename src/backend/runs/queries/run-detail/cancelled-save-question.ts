@@ -7,7 +7,7 @@ import { decisionAnswerer } from "../../decisions/decision-answer.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
 
 export function cancelledSaveQuestion(deps: RunDetailQueryDeps, run: RunRecord, intent: WriteIntentRecord, decision: RunDecisionWire): RunDecisionWire {
-  const repositories = deps.canonical?.database.authority;
+  const repositories = deps.canonical?.database?.authority;
   const auditFor = deps.cancelledAnswerAudit;
   if (repositories === undefined || auditFor === undefined || cancelledSave(repositories, run) === undefined) return decision;
   const now = (deps.clock ?? systemClock).now().toISOString();

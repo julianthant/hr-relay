@@ -9,7 +9,7 @@ write sequencing. The application composition supplies its external ports.
 | Acquire an authenticated browser scope | `browser/browser-session-factory.ts` serves worker sessions and `browser/command-browser.ts` serves manual commands. `browser/workflow-browser-server.ts` owns shared workflow attachments, and `browser/native-browser.ts` owns native launch and closure. |
 | Own workers | `workers/worker-pool.ts` owns membership, `workers/worker-loop.ts` drives a child, and `workers/worker-session-state.ts` owns session transitions. |
 | Run preflight or settings work | `preflight/report-service.ts` serves readiness. `settings/settings-runtime.ts` applies settled runtime settings. |
-| Plan or settle a transaction | `writes/write-sequencer.ts` performs fenced writes and `writes/write-recovery.ts` handles retained write recovery. `writes/cancelled-save-read.ts` checks a cancelled run’s unclear save. |
+| Plan or settle a transaction | `writes/write-sequencer.ts` performs fenced writes and `writes/write-recovery.ts` handles retained write recovery. `writes/cancelled-save-read.ts` checks a cancelled run’s unclear save and ends a read whose inputs cannot be rebuilt. |
 | Schedule deadlines or resolve gates | `scheduling/deadline-scheduler.ts` declares the deadline port and `gates/gate-source-runtime.ts` resolves registered gate sources. |
 
 Acquire drivers through the session lease callback and keep the driver inside it. Arm the deadline

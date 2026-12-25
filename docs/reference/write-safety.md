@@ -432,7 +432,8 @@ the answer, and against the command, audit and node. A later rename does not cha
 It can only read. **Saved** requires the operator's confirmation and a fresh matching
 read. **Not saved** requires the same absence proof as on an open run. It makes the intent
 retryable without starting a submission. A lost worker or an inconclusive read leaves the question
-open. A stored answer whose inputs cannot be rebuilt leaves that answer and the worker goes on.
+open. A stored answer whose inputs cannot be rebuilt ends that read, leaves the save unclear, and
+the worker goes on. The question opens again and a new answer is accepted.
 **Check again** alone cannot settle the save. The recovery event records the settlement
 in the transaction that changes the intent. Logs show the answer and its time. The original
 receipt keeps its warning. Relay verifies it against the original attempt and the authenticated

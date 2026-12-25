@@ -1,69 +1,32 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { nextCancelledAnswer, readCancelledAnswer } from "../../../../src/backend/runtime/writes/cancelled-save-read.js";
-import { createTrustRunReader } from "../../../../src/backend/runs/trust/canonical-reader.js";
-import { createReceiptService } from "../../../../src/backend/runs/trust/receipt-service.js";
 import { WorkerIdSchema } from "../../../../src/rules/identity/ids.js";
 import { systemIdFactory } from "../../../../src/rules/identity/identifiers.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { answerCancelledAbsent, cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { buildWriteFixtureRegistry, recordingLogger, writeFixtureSessionManager, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
 import { receiptWriteDescriptor as writeFixtureDescriptor, receiptWriteRun as writeFixtureQueuedRun } from "../../../support/fixtures/cancelled-save.js";
 import { answerActivityId } from "../../../../src/backend/storage/sqlite/cancelled-save.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
-import type { RunRecord } from "../../../../src/models/run/record.js";
 
 const workersWorld = createParkedWriteRoundTripTestWorld(writeFixtureQueuedRun);
 const roundTrip = () => workersWorld.roundTrip(writeFixtureDescriptor, undefined, writeFixtureDescriptor);
 afterEach(workersWorld.cleanup);
 type Harness = Awaited<ReturnType<typeof workersWorld.roundTrip>>;
 
-function cancel(h: Harness, runId: string) {
-  const run = h.database.authority.runs.get(runId);
-  assert.ok(run?.lifecycle.state === "parked-write");
-  const result = h.kernel.execute({ family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
-    requestedAt: h.clock.now().toISOString(), commandId: randomUUID(), target: { runId, expectedVersion: run.version } });
-  assert.equal(result.state, "applied");
-  const ended = h.database.authority.runs.get(runId);
-  assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "cancelled");
-  return ended;
-}
-
-function answerAbsent(h: Harness, run: RunRecord) {
-  const intent = workersWorld.parkedIntent(h.database);
-  assert.ok(intent.status === "parked");
-  createReceiptService({ database: h.database, descriptors: [writeFixtureDescriptor], runReader: createTrustRunReader(h.database, h.clock) })
-    .ensureReceipt(run.envelope.runId);
-  const target = { runId: run.envelope.runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
-  const result = h.kernel.execute({ ...workersWorld.resolutionCommand("resolve-write-absent", target, {}), requestedAt: h.clock.now().toISOString() });
-  assert.equal(result.state, "applied");
-  return intent;
-}
-
 function hideStart(database: AuthorityDatabase, activityId: string): AuthorityDatabase {
-  const authority = database.authority;
-  const events = authority.timelineEvents;
-  const hiddenEvents = new Proxy(events, {
-    get(target, prop) {
-      if (prop === "get") return (eventId: string, runId?: string) => eventId === activityId ? undefined : target.get(eventId, runId);
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
-  const hiddenAuthority = new Proxy(authority, {
-    get(target, prop) {
-      if (prop === "timelineEvents") return hiddenEvents;
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
-    },
-  });
+  const events = database.authority.timelineEvents;
+  const hiddenEvents = { ...events, get: (eventId: string, runId?: string) => eventId === activityId ? undefined : events.get(eventId, runId) };
+  const hiddenAuthority = { ...database.authority, timelineEvents: hiddenEvents };
   return new Proxy(database, {
-    get(target, prop) {
+    get(target, prop, receiver) {
       if (prop === "authority") return hiddenAuthority;
-      const value = Reflect.get(target, prop, target);
-      return typeof value === "function" ? value.bind(target) : value;
+      const value: unknown = Reflect.get(target, prop, receiver);
+      if (typeof value !== "function") return value;
+      return (...args: never[]): unknown => Reflect.apply(value, target, args);
     },
   });
 }
@@ -85,9 +48,9 @@ async function workerOf(h: Harness, workerId: string, database = h.database) {
 it("lets the second worker leave a cancelled-save answer the first worker already opened", async () => {
   const h = await roundTrip();
   await h.park();
-  const run = cancel(h, WRITE_FIXTURE_RUN_ID);
+  const run = cancelParkedSave(h, WRITE_FIXTURE_RUN_ID);
   const clicks = h.world.events.filter(event => event.startsWith("commit-click:"));
-  const intent = answerAbsent(h, run);
+  const { intent } = answerCancelledAbsent(h, run, workersWorld.resolutionCommand);
   const pending = nextCancelledAnswer(h.database, writeFixtureDescriptor.id, h.clock.now().toISOString());
   assert.ok(pending);
   const firstSlot = h.database.authority.workerSlots.active(writeFixtureDescriptor.id)[0];
