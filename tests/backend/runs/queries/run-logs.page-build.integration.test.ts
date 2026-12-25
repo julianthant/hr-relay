@@ -46,7 +46,7 @@ async function observedRun(statuses = STATUSES, dryRun = false) {
   const depsWith = (step: string) => ({ runReader: w.runReader, timeline: w.timeline, stateRoot: w.stateRoot, projection: w.projection, authority: w.authority,
     descriptors: { resolve: () => ({ dataOrigins: dataOriginViewsOf(personLookupModule)
       .map(origin => origin.taskId === TASK_ID ? { ...origin, step, operatorFields: [statusField] } : origin) }) } });
-  return { run, emit, depsWith, projections: () => projections };
+  return { world: w, run, emit, depsWith, projections: () => projections };
 }
 
 type Deps = ReturnType<Awaited<ReturnType<typeof observedRun>>["depsWith"]>;
@@ -144,21 +144,27 @@ it("refuses a log cursor from an earlier attempt of the same run", async () => {
   const deps = f.depsWith("Check status");
   const { runId } = f.run.envelope;
   const first = buildRunLogsSection(deps, runId, undefined, { authority: f.run });
-  assert.ok(first.section === "logs" && first.payload.nextCursor.state === "present");
-  if (first.section !== "logs" || first.payload.nextCursor.state !== "present") throw new Error("attempt 1 must return a continuation");
+  assert.equal(first.section, "logs");
+  if (first.section !== "logs") throw new Error("attempt 1 must return logs");
+  assert.equal(first.payload.nextCursor.state, "present");
+  if (first.payload.nextCursor.state !== "present") throw new Error("attempt 1 must return a continuation");
   const cursor = first.payload.nextCursor.value;
-  f.emit("on leave", 2);
-  deps.projection.ingestFromTimeline();
   const attempt2 = RunRecordSchema.parse({ ...f.run, envelope: { ...f.run.envelope, attempt: 2 } });
+  f.world.authority.put(attempt2);
+  f.world.persistRunOwner(attempt2);
+  f.emit("on leave", 2);
   assert.throws(
     () => buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: cursor }),
     /unavailable or expired; restart from the first page/u,
   );
   const fresh = buildRunLogsSection(deps, runId, undefined, { authority: attempt2 });
-  assert.ok(fresh.section === "logs" && fresh.payload.nextCursor.state === "present");
-  if (fresh.section !== "logs" || fresh.payload.nextCursor.state !== "present") throw new Error("attempt 2 must return a continuation");
+  assert.equal(fresh.section, "logs");
+  if (fresh.section !== "logs") throw new Error("attempt 2 must return logs");
+  assert.equal(fresh.payload.nextCursor.state, "present");
+  if (fresh.payload.nextCursor.state !== "present") throw new Error("attempt 2 must return a continuation");
   const tail = buildRunLogsSection(deps, runId, undefined, { authority: attempt2, cursorInput: fresh.payload.nextCursor.value });
-  assert.ok(tail.section === "logs");
+  assert.equal(tail.section, "logs");
+  if (tail.section !== "logs") throw new Error("attempt 2 tail must return logs");
   assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 1), true);
   assert.equal(tail.payload.rows?.some(row => row.kind === "observed" && row.attempt === 2), true);
 });
