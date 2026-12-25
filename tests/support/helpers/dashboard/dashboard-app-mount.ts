@@ -60,6 +60,8 @@ const APP_DAY = DashboardDayWireSchema.parse({
   workerPools: [],
 });
 
+const APP_LIFECYCLE = ApplicationLifecycleSchema.parse({ runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" });
+
 const CALENDAR = ({ month, day }: { month: string; day: string }) => CalendarWireSchema.parse({
   month,
   day,
@@ -77,7 +79,8 @@ export function appClient(): DashboardClient {
     readProfileSession: () => Promise.resolve(FIXTURE_ACTIVE_PROFILE_STATE),
     subscribeProfileSessionStale: () => () => undefined,
     bootstrap: () => Promise.resolve(APP_BOOTSTRAP),
-    applicationLifecycle: () => Promise.resolve(ApplicationLifecycleSchema.parse({ runtimeGeneration: 1, state: "ready", pause: "running", targets: [], update: "installer-unavailable" })),
+    applicationLifecycle: () => Promise.resolve(APP_LIFECYCLE),
+    quitCheck: () => Promise.resolve(APP_LIFECYCLE),
     chatGptAccount: async () => chatGptStatusFixture(await (Promise.resolve({ state: "signed-out" }))),
     subscribeDay: (input: Parameters<DashboardClient["subscribeDay"]>[0]) => {
       input.onDay(APP_DAY);

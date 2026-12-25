@@ -39,21 +39,37 @@ export const RUN_START_DOOR_ID = "dashboard-run-start-door";
 
 export type DashboardTakeoverCloseFocusTargetId = typeof RUN_START_DOOR_ID | typeof SETTINGS_GEAR_ID;
 
+type FocusDocument = Pick<Document, "activeElement" | "getElementById">;
+
+const FOCUS_HOLDING_OVERLAYS = '[role="dialog"], [role="alertdialog"], [role="menu"]';
+
+function overlayHoldsFocus(documentRoot: FocusDocument): boolean {
+  return documentRoot.activeElement?.closest(FOCUS_HOLDING_OVERLAYS) != null;
+}
+
+function settlesFocus(documentRoot: FocusDocument, target: HTMLElement): boolean {
+  if (overlayHoldsFocus(documentRoot)) return true;
+  target.focus();
+  return documentRoot.activeElement === target || overlayHoldsFocus(documentRoot);
+}
+
 export function restoreDashboardTakeoverFocus(
-  documentRoot: Pick<Document, "activeElement" | "getElementById">,
+  documentRoot: FocusDocument,
   preferredTargetId: DashboardTakeoverCloseFocusTargetId,
   mainRegionId: string,
 ): void {
-  const returnTo = documentRoot.getElementById(preferredTargetId)
-    ?? documentRoot.getElementById(mainRegionId);
+  const main = documentRoot.getElementById(mainRegionId);
+  const returnTo = documentRoot.getElementById(preferredTargetId) ?? main;
   if (returnTo === null) {
     throw new Error(
       `cannot restore takeover focus: neither ${preferredTargetId} nor ${mainRegionId} is mounted`,
     );
   }
-  const target = visibleFocusTarget(returnTo);
-  target.focus();
-  if (documentRoot.activeElement !== target) {
-    throw new Error(`cannot restore takeover focus: ${target.id} did not accept focus`);
+  if (settlesFocus(documentRoot, visibleFocusTarget(returnTo))) return;
+  if (main === null) {
+    throw new Error(`cannot restore takeover focus: ${returnTo.id} did not accept focus and ${mainRegionId} is not mounted`);
+  }
+  if (!settlesFocus(documentRoot, main)) {
+    throw new Error(`cannot restore takeover focus: ${main.id} did not accept focus`);
   }
 }
