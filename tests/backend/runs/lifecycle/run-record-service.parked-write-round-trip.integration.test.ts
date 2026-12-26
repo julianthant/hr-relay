@@ -372,7 +372,7 @@ function answerAndPause({ database, clock, kernel }: Harness, runId: string, ans
   assert.ok(run?.lifecycle.state === "parked-write");
   const { writeIntentId, intentGeneration } = run.lifecycle;
   const type = answer === "failed" ? "fail-read-back" : answer === "absent" ? "resolve-write-absent" : "recheck-write";
-  const command = resolutionCommand(type, { runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {});
+  const command = { ...resolutionCommand(type, { runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {}), requestedAt: clock.now().toISOString() };
   const request = answer === "check" ? { ...command, payload: { occurrenceKeyDigest: command.payload.occurrenceKeyDigest } } : command;
   assert.equal(kernel.execute(request).state, "applied");
   const queued = database.authority.runs.get(runId);
