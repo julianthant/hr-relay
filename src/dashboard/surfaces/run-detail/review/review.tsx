@@ -61,7 +61,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   return <>
     <ReviewNotice {...resource} />
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
-      cards={cards.map(card => ({ ...card, selectionHeld: resource.repairRecordId !== undefined, approvalError: approval.contactBlockers.get(card.record.id),
+      cards={cards.map(card => ({ ...card, selectionHeld: Boolean(resource.check || resource.repairRecordId), approvalError: approval.contactBlockers.get(card.record.id),
         disposition: resource.readOnly ? card.disposition : discarded ? { label: "Discarded", tone: "neutral" } : undefined }))}
       disabled={resource.disabled} actionsDisabled={resource.actionsDisabled} focusId={focus?.recordId}
       approval={approval} actions={reviewActions(resource, cards, resource.page?.ocr)} />
