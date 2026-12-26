@@ -16,12 +16,23 @@ export function crmArchiveLock(directory: string, row: ArtifactOutboxStorageReco
   return join(directory, `.${row.sourceRunId}.relay-output.lock`);
 }
 
+function deadClaim(suffix: string) {
+  const pid = /^([1-9]\d{0,9})-[a-zA-Z0-9]{6}$/u.exec(suffix)?.[1];
+  return pid !== undefined && Number(pid) <= 0x7fff_ffff && observePid(Number(pid)).state === "gone";
+}
+
+function claimContents(directory: string) {
+  const status = fileStatus(directory);
+  if (!status.isDirectory() || status.isSymbolicLink() || privatePathRejects(directory, status, "directory-0700")
+    || realpathSync(directory) !== directory) throw new Error("named-file-output-stage-claim-invalid");
+  return readdirSync(directory);
+}
+
 export function assertCrmLockAvailable(lock: string, own?: string) {
   const prefix = `${basename(lock)}.claim-`;
   for (const name of readdirSync(dirname(lock))) {
     if (!name.startsWith(prefix) || name === own) continue;
-    const pid = /^([1-9]\d{0,9})-[a-zA-Z0-9]{6}$/u.exec(name.slice(prefix.length))?.[1];
-    if (!pid || Number(pid) > 0x7fff_ffff || observePid(Number(pid)).state !== "gone") {
+    if (!deadClaim(name.slice(prefix.length)) || claimContents(join(dirname(lock), name)).length) {
       throw new Error("named-file-output-lock-claim-busy");
     }
   }
@@ -42,7 +53,7 @@ function withClaim(path: string, body: (directory: string) => void) {
 }
 
 function removeClaimed(path: string, directory: string, expected: {
-  identity: Parameters<typeof sameDirectory>[0]; links: number; changed: string; bytes?: Buffer;
+  identity: Parameters<typeof sameDirectory>[0]; links: number; changed: string; bytes?: Buffer; check?: () => void;
 }) {
   const claimed = join(directory, "file");
   renameSync(path, claimed);
@@ -54,6 +65,7 @@ function removeClaimed(path: string, directory: string, expected: {
     if (expected.bytes && !readPrivateFile(claimed, { label: "lock", maxBytes: expected.bytes.length })?.bytes.equals(expected.bytes)) {
       throw new Error(expected.changed);
     }
+    expected.check?.();
     unlinkSync(claimed);
   } catch (error) {
     try {
@@ -66,25 +78,72 @@ function removeClaimed(path: string, directory: string, expected: {
   }
 }
 
-export function releaseCrmArchiveLock(lock: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer) {
+function assertNoStageClaims(lock: string, outboxId: string) {
+  const prefix = `.relay-${outboxId}-`;
+  if (readdirSync(dirname(lock)).some(name => name.startsWith(prefix) && /^\d+\.tmp\.claim-/u.test(name.slice(prefix.length)))) {
+    throw new Error("named-file-output-stage-claim-unresolved");
+  }
+}
+
+export function releaseCrmArchiveLock(lock: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer, outboxId: string) {
+  const check = () => assertNoStageClaims(lock, outboxId);
+  check();
   withClaim(lock, directory => {
-    removeClaimed(lock, directory, { identity: { device: identity.dev, inode: identity.ino }, links: 1, bytes, changed: "artifact-sink-lock-custody-changed" });
+    removeClaimed(lock, directory, { identity: { device: identity.dev, inode: identity.ino }, links: 1, bytes, check, changed: "artifact-sink-lock-custody-changed" });
   });
 }
 
-function removeStage(directory: string, row: ArtifactOutboxStorageRecord, index: number, entry: string) {
+function interruptedStage(stage: string, check: () => void) {
+  const prefix = `${basename(stage)}.claim-`;
+  let pending: string | undefined;
+  for (const name of readdirSync(dirname(stage))) {
+    if (!name.startsWith(prefix)) continue;
+    const suffix = name.slice(prefix.length), directory = join(dirname(stage), name);
+    const writer = /^[a-zA-Z0-9]{6}$/u.test(suffix);
+    if (!writer && !deadClaim(suffix)) throw new Error("named-file-output-stage-claim-busy");
+    const contents = claimContents(directory);
+    if (!contents.length) {
+      check();
+      rmdirSync(directory);
+      continue;
+    }
+    const leaf = writer ? "stage" : "file";
+    if (pending || contents.length !== 1 || contents[0] !== leaf || fileStatus(stage, true)) {
+      throw new Error("named-file-output-stage-claim-conflict");
+    }
+    pending = join(directory, leaf);
+  }
+  return pending;
+}
+
+function assertPublishedLink(path: string, identity: Parameters<typeof sameDirectory>[0]) {
+  const published = fileStatus(path, true);
+  if (!published?.isFile() || published.isSymbolicLink() || realpathSync(path) !== path
+    || !sameDirectory(identity, { device: published.dev, inode: published.ino })) throw new Error("named-file-output-stage-owner-changed");
+}
+
+function removeStage(stage: string, published: string, entry: string, check: () => void) {
   const match = /^(\d+):(\d+)$/u.exec(entry);
   if (!match?.[1] || !match[2]) throw new Error("named-file-output-stage-owner-invalid");
-  const stage = join(directory, `.relay-${row.outboxId}-${String(index)}.tmp`);
-  const current = fileStatus(stage, true);
-  if (!current) return;
+  const pending = interruptedStage(stage, check), source = pending ?? stage;
+  const current = fileStatus(source, true);
+  if (!current && !pending) return;
   const identity = { device: match[1], inode: match[2] };
-  if (!current.isFile() || current.isSymbolicLink() || privatePathRejects(stage, current, "owner")
+  if (!current?.isFile() || current.isSymbolicLink() || privatePathRejects(source, current, "owner")
     || !sameDirectory(identity, { device: current.dev, inode: current.ino })
     || ![1, 2].includes(privateFileNumber(current.nlink))) throw new Error("named-file-output-stage-owner-changed");
-  withClaim(stage, claim => removeClaimed(stage, claim, {
-    identity, links: privateFileNumber(current.nlink), changed: "named-file-output-stage-owner-changed",
-  }));
+  const links = privateFileNumber(current.nlink);
+  if (links === 2) assertPublishedLink(published, identity);
+  const verify = () => {
+    check();
+    if (fileStatus(stage, true)) throw new Error("named-file-output-stage-claim-conflict");
+    if (links === 2) assertPublishedLink(published, identity);
+  };
+  withClaim(stage, claim => {
+    check();
+    removeClaimed(source, claim, { identity, links, changed: "named-file-output-stage-owner-changed", check: verify });
+  });
+  if (pending) rmdirSync(dirname(pending));
 }
 
 function recordedStages(bytes: Buffer, row: ArtifactOutboxStorageRecord, count: number) {
@@ -121,7 +180,10 @@ export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorage
     try {
       for (const [index, entry] of entries.entries()) {
         check();
-        try { removeStage(directory, row, index, entry); }
+        const file = files[index];
+        if (!file) throw new Error("named-file-output-stage-owner-invalid");
+        const stage = join(directory, `.relay-${row.outboxId}-${String(index)}.tmp`);
+        try { removeStage(stage, join(directory, row.sourceRunId, file.relativePath), entry, check); }
         catch (error) { failures.push(error); }
       }
       check();
@@ -130,6 +192,8 @@ export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorage
       throw new AggregateError([...failures, error], String(error), { cause: error });
     }
     if (failures.length) throw new AggregateError(failures, String(failures[0]), { cause: failures[0] });
-    removeClaimed(lock, claim, { identity: owner.identity, links: 1, bytes: owner.bytes, changed: "named-file-output-lock-owner-changed" });
+    const verify = () => assertNoStageClaims(lock, row.outboxId);
+    verify();
+    removeClaimed(lock, claim, { identity: owner.identity, links: 1, bytes: owner.bytes, check: verify, changed: "named-file-output-lock-owner-changed" });
   });
 }

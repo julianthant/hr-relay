@@ -1,4 +1,5 @@
-import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
+import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber, sameDirectory } from "../file-identity.js";
+import { readPrivateFile } from "../configuration/credential-safe-file.js";
 import { mkdir, open, realpath, unlink } from "node:fs/promises";
 import { dirname } from "node:path";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
@@ -47,6 +48,13 @@ async function openSinkLock(row: ArtifactOutboxStorageRecord, lockPath: string) 
   return { handle, identity };
 }
 
+function assertOwnerRecord(lockPath: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer) {
+  const owner = readPrivateFile(lockPath, { label: "lock", maxBytes: bytes.length });
+  if (!owner?.bytes.equals(bytes) || !sameDirectory(owner.identity, { device: identity.dev, inode: identity.ino })) {
+    throw new Error("artifact-sink-lock-custody-changed");
+  }
+}
+
 const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, sink: ArtifactSink,
   work: (lock: Pick<ArtifactSinkProjectionRequest, "lockPath" | "assertCurrent" | "recordStage">) => Promise<Result>): Promise<Result> => {
   const assertCurrent = () => { options.assertCurrent?.(); };
@@ -55,15 +63,16 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
   assertCurrent();
   const lockPath = await sink.writerLockPath(row), directory = dirname(lockPath), parent = await asyncFileStatus(directory);
   const { handle, identity } = await openSinkLock(row, lockPath);
+  const crm = isCrmArchive(row);
+  let record = "";
   const assertLock = async () => {
     assertCurrent();
     const current = await asyncFileStatus(lockPath), currentParent = await asyncFileStatus(directory);
     if (current.isSymbolicLink() || current.dev !== identity.dev || current.ino !== identity.ino || privateFileNumber(current.nlink) !== 1
       || currentParent.dev !== parent.dev || currentParent.ino !== parent.ino || await realpath(directory) !== directory) throw new Error("artifact-sink-lock-custody-changed");
+    if (crm) assertOwnerRecord(lockPath, identity, Buffer.from(record));
     assertCurrent();
   };
-  const crm = isCrmArchive(row);
-  let record = "";
   const writeRecord = async (entry: string) => {
     await handle.writeFile(entry);
     record += entry;
@@ -87,7 +96,7 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, lockPath } }); }
   try {
     await assertLock();
-    if (crm) releaseCrmArchiveLock(lockPath, identity, Buffer.from(record));
+    if (crm) releaseCrmArchiveLock(lockPath, identity, Buffer.from(record), row.outboxId);
     else await unlink(lockPath);
   }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { lockPath } }); }

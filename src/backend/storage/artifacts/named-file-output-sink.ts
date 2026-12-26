@@ -114,7 +114,7 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
 }
 
 type Destination = Awaited<ReturnType<typeof destination>>;
-type StagedFile = Destination["files"][number] & { stage: string; identity: { dev: number | bigint; ino: number | bigint } };
+type StagedFile = Destination["files"][number] & { checkOwner?: () => Promise<void>; stage: string; identity: { dev: number | bigint; ino: number | bigint } };
 
 function parentCustody(target: Destination, request: ArtifactSinkProjectionRequest) {
   const parents = new Set([target.directory]);
@@ -145,9 +145,16 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
     for (const path of orderedParents) await assertParent(path, create);
     await request.assertCurrent();
   };
+  let lost: { error: unknown } | undefined;
   const assertRoot = async () => {
-    await request.assertCurrent();
-    await assertParent(target.directory, false);
+    if (lost) throw lost.error;
+    try {
+      await request.assertCurrent();
+      await assertParent(target.directory, false);
+    } catch (error) {
+      lost = { error };
+      throw error;
+    }
   };
   return { orderedParents, assertParents, assertRoot };
 }
@@ -184,7 +191,7 @@ async function stageFiles({ options, target, request, custody }: {
       catch (error) { primary = { error }; }
       try { await handle.close(); }
       catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, stage } }); }
-      if (identity !== undefined) staged.push({ ...file, stage, identity });
+      if (identity !== undefined) staged.push({ ...file, stage, identity, ...(target.crm ? { checkOwner: custody.assertRoot } : {}) });
       if (primary !== undefined) throw primary.error;
       if (identity === undefined) throw new Error("named-file-output-stage-identity-unavailable");
     }
@@ -213,6 +220,10 @@ async function removeStage(file: StagedFile, links: number, changed: Error) {
     return failStageClaim(directory, error);
   }
   try {
+    if (file.checkOwner) {
+      await file.checkOwner();
+      if (await optionalStat(file.stage)) throw changed;
+    }
     const current = await asyncFileStatus(claimed);
     if (!current.isFile() || current.isSymbolicLink() || current.dev !== file.identity.dev || current.ino !== file.identity.ino
       || privateFileNumber(current.nlink) !== links) throw changed;
