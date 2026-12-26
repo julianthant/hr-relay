@@ -24,7 +24,8 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const rows = binding?.authority.dayState.rows, epoch = binding?.authority.epoch, actorId = binding?.scope.actorId;
   const subscribeRows = useCallback((listener: () => void) => rows?.subscribe(listener) ?? (() => undefined), [rows]);
   const panel = useSyncExternalStore(subscribeRows, () => rows?.runPanel(row.runId));
-  const authority = useMemo<RunLogAuthority>(() => ({ epoch, actorId }), [epoch, actorId]);
+  const stream = binding?.authority.dayState.stream;
+  const authority = useMemo<RunLogAuthority>(() => ({ epoch, actorId, stream }), [epoch, actorId, stream]);
   const { runId, attempt, traceId, workflowId, rowRevision } = row;
   const candidate = panel?.state === "available" ? panel : rows?.uncheckedPanel(runId);
   const behind = candidate !== undefined && rows?.deliveredBehindRow(candidate) === true;
@@ -119,7 +120,7 @@ function offeredHandlers({ detail, batchRetry }: RunDecisionFacts, handlers: Run
 function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {
   const envelope = facts.workflowAvailable && shown?.state === "uncertain" ? shown.envelope : undefined;
   const replay = useCallback(() => { if (envelope !== undefined) void sendRunCommand(session, envelope, true); }, [envelope, session]);
-  return envelope === undefined || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
+  return envelope === undefined || session.binding?.authority.dayState.day.state === "loading" || envelope.family === "run" && envelope.type === "retry" && !dayLoaded ? undefined : replay;
 }
 
 export function useRunWiring(client: DashboardClient, selection: LogSelection, binding: DashboardCommandBinding | undefined, confirm?: RunWiringConfirm) {

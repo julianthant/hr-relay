@@ -70,6 +70,7 @@ export function registerShellEventRoute(app: DashboardApp, deps: Pick<ShellRoute
       lastProjectionGeneration: rawGeneration === undefined ? query.projectionGeneration : Number(rawGeneration),
     });
     const connection = await deps.hub.connect({ ...query.topics, ...resume,
+      ...(c.req.header("Dashboard-Logs-Through") === "1" && { coveredLogs: true }),
       ...(query.deferMonthCounts === undefined ? {} : { deferMonthCounts: true }) }, c.req.raw.signal);
     const stream = dashboardEventStreamBody(connection, lifecycle);
     return new Response(stream, {

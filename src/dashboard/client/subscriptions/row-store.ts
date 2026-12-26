@@ -4,7 +4,7 @@ import type { NotificationObservationStatusSchema } from "../../../models/notifi
 import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import { upsertListedRow, type NotificationWire } from "../../../models/dashboard/notification-wire.js";
 import { applySettingsRow, type HeldSettings } from "./settings-row.js";
-import { withCommittedNotes, type PanelNotes } from "./run-panel-notes.js";
+import { appendNotes, withCommittedNotes, type PanelNotes } from "./run-panel-notes.js";
 
 type NotificationObservationStatus = z.infer<typeof NotificationObservationStatusSchema>;
 export type HeldNotificationStatus = Readonly<{ status?: NotificationObservationStatus; unavailable: boolean; stale?: true }>;
@@ -105,10 +105,9 @@ function applyRows(state: RowStoreState, rows: readonly StreamRow[], rowRevision
 
 function applyRunNotes(state: RowStoreState, { runId, notes }: RunNotesEnvelope): void {
   if (runId !== state.openRun) return;
-  for (const note of notes) state.committedNotes.set(note.native.order, note);
-  if (state.panelBase === undefined) return;
-  const panel = withCommittedNotes(state, state.panelBase);
-  if (panel === state.panels.get(runId)) return;
+  const current = state.panels.get(runId);
+  const panel = appendNotes(state, state.panelBase, current, notes);
+  if (panel === undefined || panel === current) return;
   state.panels.set(runId, panel);
   awaitCheck(state, runId, panel);
   notify(state);

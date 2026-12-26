@@ -1,3 +1,5 @@
+import type { LogWriter } from "../../../storage/events/log-writer.js";
+import type { ReadModel } from "../../../storage/sqlite/read-model/read-model.js";
 import type { ProcessFactsSchema } from "../../../runs/queries/run-detail/process-facts.js";
 import { runDetailView } from "../../../runs/projections/read-model/run-detail-view.js";
 import { readFileSync } from "node:fs";
@@ -18,6 +20,13 @@ import { ProjectionDegradedError } from "../../../runs/commands/refusals.js";
 import { createTransactionHistory } from "../../../storage/sqlite/transaction-history.js";
 import { createOperatorQueueProjection } from "./operator-projection.js";
 import { PackageVersionSchema } from "./package-version.js";
+
+export function panelCoverageKey(database: AuthorityDatabase, writer: LogWriter, detail: RunDetailQueryDeps, model: ReadModel | undefined) {
+  const position = model?.position();
+  const retention = writer.retentionRevision();
+  if (position?.state !== "live" || retention === undefined || database.hasOpenTransaction()) return undefined;
+  return JSON.stringify([database.changeKey(), retention, position.generation, detail.workerMembers?.(), detail.operatorName?.()]);
+}
 
 let boundCancelledAnswerAudit: RunDetailQueryDeps["cancelledAnswerAudit"];
 

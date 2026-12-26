@@ -8,7 +8,7 @@ import type { StreamHandle } from "../transport.js";
 import type { DashboardDaySubscriptionDeps, SubscriptionState } from "./subscription.js";
 
 export type StreamPhase =
-  | { readonly phase: "waiting"; readonly shown: "connecting" | "reconnecting"; readonly resume: boolean; readonly cancel: () => void }
+  | { readonly phase: "waiting"; readonly cancel: () => void }
   | { readonly phase: "open"; readonly identity: number; readonly stream: StreamHandle }
   | { readonly phase: "greeted"; readonly identity: number; readonly stream: StreamHandle;
       readonly health: "pending" | "live" | "reconnecting" | "degraded" }
@@ -51,7 +51,7 @@ export function createDaySession(deps: DashboardDaySubscriptionDeps, handle: Day
     reconnectDelayMs: deps.reconnectDelayMs ?? 1000,
     published: new Set(),
     handle,
-    phase: { phase: "waiting", shown: "connecting", resume: false, cancel: (): void => undefined },
+    phase: { phase: "waiting", cancel: (): void => undefined },
     baseline: {},
     monthCountState: "ready",
     nextIdentity: 0,
@@ -121,18 +121,18 @@ export function clearHeld(session: DaySession): void {
   session.baseline = session.baseline.authority === undefined ? {} : { authority: session.baseline.authority };
 }
 
-export function enterWaiting(session: DaySession, shown: "connecting" | "reconnecting", resume: boolean): void {
+export function enterWaiting(session: DaySession, resume: boolean, keep?: true): void {
   if (session.phase.phase === "stopped") return;
   let cancel: () => void = () => undefined;
-  enter(session, { phase: "waiting", shown, resume, cancel }, { state: shown });
+  enter(session, { phase: "waiting", cancel }, resume ? { state: "reconnecting" } : { state: "connecting", ...(keep && { keep }) });
   if (session.phase.phase !== "waiting") return;
-  const delay = shown === "connecting" ? 0 : session.reconnectDelayMs;
+  const delay = resume ? session.reconnectDelayMs : 0;
   cancel = session.schedule(delay, () => {
     if (session.phase.phase !== "waiting" || session.phase.cancel !== cancel) return;
     openStream(session, resume);
   });
   if (session.phase.phase !== "waiting") return;
-  enter(session, { phase: "waiting", shown, resume, cancel });
+  enter(session, { phase: "waiting", cancel });
 }
 
 function receive(session: DaySession, data: string): void {
@@ -161,12 +161,12 @@ function settleStream(session: DaySession, identity: number, stream: StreamHandl
   stream.done.then(
     () => {
       if (!currentStream(session, identity, stream)) return;
-      enterWaiting(session, "reconnecting", true);
+      enterWaiting(session, true);
     },
     (reason: unknown) => {
       if (!currentStream(session, identity, stream)) return;
       if (reconnectableStreamFailure(reason)) {
-        enterWaiting(session, "reconnecting", true);
+        enterWaiting(session, true);
         return;
       }
       stop(session, streamFailure(reason));

@@ -37,6 +37,14 @@ function advanceNotes(owner: StreamOutbox, envelope: Extract<DashboardStreamEnve
   }
 }
 
+function canCover({ value }: RunPanelRow): boolean {
+  if (value.state !== "available") return false;
+  const { detail, logs, sections } = value;
+  return detail.captures?.state === "absent" && detail.gate.state === "absent" && sections.length === 0
+    && !detail.availableSections.includes("receipt") && detail.context.evidenceFacts === 0 && detail.settledSaveDecisions === undefined
+    && !logs.rows.some(row => row.kind !== "note" || row.note.screenshot !== undefined);
+}
+
 export class StreamDelivery {
   cursor: ProjectionCursor;
   readonly held = new Set<OutboxEntry>();
@@ -85,6 +93,7 @@ export class StreamDelivery {
       return read.row;
     })].filter(row => {
       if (row.model === "run-panel") {
+        owner.coverageKey = owner.coveredLogs && canCover(row) ? entry.reads.find(read => read.row === row)?.coverageKey : undefined;
         owner.logsPosition = row.value.state === "available" ? row.value.logsPosition : undefined;
         return true;
       }

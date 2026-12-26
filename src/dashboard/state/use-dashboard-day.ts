@@ -110,11 +110,12 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
     value = { ...value, ...patch };
     show(value);
   };
-  const reopen = (): void => {
+  const reopen = (keep?: true): void => {
+    queueRows.invalidate();
+    if (keep) return;
     opened = false;
     shown = undefined;
     value = { ...value, stream: {} };
-    queueRows.invalidate();
     if (owns()) dropKeptResults(client);
   };
   return {
@@ -127,6 +128,7 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
         return;
       }
       opened = true;
+      shown = { value: next, at: cursor };
       const owned = owns();
       if (owned) keepDay(request, next, cursor, monthCounts);
       value = { ...value, day: loaded(next), monthCountsState: monthCounts };
@@ -134,7 +136,7 @@ function createDayStream(request: DayRequest, owns: () => boolean, show: (value:
       show(value);
     },
     onState(connection: SubscriptionState): void {
-      if (connection.state === "connecting" && opened) reopen();
+      if (connection.state === "connecting" && opened) reopen(connection.keep);
       if (connection.state !== "connecting" && connection.state !== "stopped") opened = true;
       else if (connection.state === "stopped" && connection.error !== undefined) queueRows.invalidate();
       publish({ monthCountsState: undefined, ...dayForConnection(value, connection, shown), connection });

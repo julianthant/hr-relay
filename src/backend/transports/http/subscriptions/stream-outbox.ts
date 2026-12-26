@@ -40,10 +40,10 @@ export interface RowRead {
   readonly owners: Set<StreamOutbox>;
   readonly controller: AbortController;
   row?: RunPanelRow;
+  coverageKey?: string | undefined;
   settled: boolean;
   retry: boolean;
 }
-
 export interface RowsOf {
   readonly rows: readonly StreamRow[];
   readonly sync: readonly SyncRead[];
@@ -83,9 +83,10 @@ export class StreamOutbox {
   #phase: SubscriberQueue = { state: "open", outbox: [] };
   readonly #delivery: StreamDelivery;
   logsPosition: number | undefined;
+  coverageKey: string | undefined;
   framed?: PromiseWithResolvers<void>;
 
-  constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps) {
+  constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps, readonly coveredLogs = false) {
     this.day = day;
     this.run = run;
     this.#deps = deps;

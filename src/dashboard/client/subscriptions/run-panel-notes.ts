@@ -14,13 +14,24 @@ export function coversLogs(session: DaySession, through: Extract<DashboardStream
   return panel?.state === "available" && panel.detail.runId === through.runId && panel.logsPosition !== undefined && panel.logsPosition >= through.position;
 }
 
-export function withCommittedNotes(state: PanelNotes, panel: RunPanel): RunPanel {
+export function appendNotes(state: PanelNotes, base: RunPanel | undefined, current: RunPanel | undefined, notes: RunNotesEnvelope["notes"]) {
+  const count = state.committedNotes.size;
+  for (const note of notes) state.committedNotes.set(note.native.order, note);
+  if (base === undefined) return;
+  if (base.state === "available" && base.logsPosition !== undefined && current?.state === "available"
+    && current.logsPosition === base.logsPosition + count && notes.length === 1 && notes[0].native.order === current.logsPosition + 1) {
+    return withCommittedNotes(state, current, notes);
+  }
+  return withCommittedNotes(state, base);
+}
+
+export function withCommittedNotes(state: PanelNotes, panel: RunPanel, batch?: RunNotesEnvelope["notes"]): RunPanel {
   const { committedNotes } = state;
   if (panel.state !== "available" || panel.logsPosition === undefined || committedNotes.size === 0) return panel;
   const resolveOwner = runTimelineOwnerResolver(panel.detail.timeline.steps);
   const rows = [...panel.logs.rows];
   let logsPosition = panel.logsPosition;
-  for (const note of [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
+  for (const note of batch ?? [...committedNotes.values()].sort((left, right) => left.native.order - right.native.order)) {
     const { native } = note;
     if (native.order <= panel.logsPosition || native.traceId !== panel.detail.header.traceId) {
       committedNotes.delete(native.order);

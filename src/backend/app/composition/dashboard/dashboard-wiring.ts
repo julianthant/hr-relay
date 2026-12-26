@@ -25,6 +25,7 @@ import { composeDashboardReads } from "./dashboard-reads.js";
 import { composeModelPublications } from "./notification-wiring.js";
 import type { DashboardRuntime, DashboardComposeInput, StartupCleanup, StartupCustody } from "./runtime-contracts.js";
 import { prepareDashboardEnvironment, prepareDashboardRuntime, type DashboardRuntimeResources } from "./runtime-resources.js";
+import { panelCoverageKey } from "./run-detail.js";
 import { composeShell } from "./shell.js";
 import { composeDashboardShutdown } from "./shutdown-custody.js";
 import { composeDashboardTimeline } from "./timeline.js";
@@ -135,6 +136,7 @@ function dashboardShell(ctx: DashboardServices) {
     notificationList: notifications.streamList,
     notificationStatus: { read: () => notifications.status(), onChange: listener => notificationObserver.onStatusChange(listener) },
     runPanels: { read: (runId, signal) => readRunPanel(runDetailDeps, runId, signal), describeRefusal: failureStatus,
+      coverageKey: () => panelCoverageKey(database, logWriter, runDetailDeps, readLanes.model),
       committedNotes: {
         subscribe: listener => logWriter.onTimelineCommitted(notes => {
           try { listener(notes); }

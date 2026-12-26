@@ -23,16 +23,15 @@ export interface StreamRowContext {
   readonly clock: Pick<Clock, "monotonicMs">;
   readonly readDiagnostics?: StreamReadDiagnostics | undefined;
 }
-
 interface RunPanelProjection {
   health(): { readonly state: "live" | "degraded" };
   generation(): number;
   position(): number;
 }
-
 export interface DashboardStreamRunPanels {
   read(runId: RunId, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>>;
   describeRefusal: typeof failureStatus;
+  coverageKey?(): string | undefined;
   committedNotes?: {
     subscribe(listener: (records: readonly TimelineEventRecord[]) => void): () => void;
     project(runId: RunId, records: readonly TimelineEventRecord[]): readonly z.output<typeof NoteWireSchema>[];
@@ -60,6 +59,7 @@ function refusedRow(key: RunId, error: z.infer<typeof WireErrorSchema>): RunPane
   return { model: "run-panel", key, value: { state: "refused", error } };
 }
 export class StreamRunPanels {
+  readonly available: boolean;
   readonly #source: DashboardStreamRunPanels | undefined;
   readonly #projection: RunPanelProjection;
   readonly #context: StreamRowContext;
@@ -69,22 +69,25 @@ export class StreamRunPanels {
 
   constructor(source: DashboardStreamRunPanels | undefined, projection: RunPanelProjection, context: StreamRowContext) {
     this.#source = source;
+    this.available = source !== undefined;
     this.#projection = projection;
     this.#context = context;
     this.#schedule = context.schedule ?? defaultSchedule;
   }
-
-  get available(): boolean { return this.#source !== undefined; }
-
+  coverageKey(): string | undefined {
+    try { return this.#source?.coverageKey?.(); }
+    catch (error) {
+      recordReadFailure(this.#context.readDiagnostics, { area: "run-panel", fallback: "ROW_REFUSAL_UNDESCRIBED", error });
+      return;
+    }
+  }
   subscribeNotes(): (() => void) | undefined {
     return this.#source?.committedNotes?.subscribe(notes => this.#publishNotes(notes));
   }
-
   clearRetries(): void {
     for (const cancel of this.#retries.values()) cancel();
     this.#retries.clear();
   }
-
   #publishNotes(notes: readonly TimelineEventRecord[]): void {
     const source = this.#source?.committedNotes;
     if (source === undefined || this.#projection.health().state !== "live") return;
@@ -112,7 +115,6 @@ export class StreamRunPanels {
       for (const subscriber of subscribers) subscriber.push({ kind: "ready", envelope });
     }
   }
-
   publishRows(runIds: readonly RunId[], position: number): void {
     const owed = [...this.#context.subscribers].filter(subscriber => subscriber.isOpen
       && subscriber.run !== undefined && runIds.includes(subscriber.run));
@@ -121,7 +123,6 @@ export class StreamRunPanels {
     const readsFor = this.readsFor(owed);
     for (const subscriber of owed) subscriber.push({ kind: "change", change, rows: [], sync: [], reads: readsFor(subscriber) });
   }
-
   readsFor(subscribers: readonly Subscriber[]): (subscriber: Subscriber) => readonly RowRead[] {
     const owners = new Map<RunId, Subscriber[]>();
     for (const subscriber of subscribers) {
@@ -136,11 +137,9 @@ export class StreamRunPanels {
       return read === undefined ? [] : [read];
     };
   }
-
   readOne(subscriber: Subscriber): readonly RowRead[] {
     return subscriber.run === undefined ? [] : [this.#startRead(subscriber.run, [subscriber])];
   }
-
   #queueRead(key: RunId) {
     const { promise: own, resolve: settleOwn } = Promise.withResolvers<void>();
     const previous = this.#keyTails.get(key);
@@ -165,6 +164,7 @@ export class StreamRunPanels {
     const runPanels = this.#source;
     if (runPanels === undefined) throw new Error("dashboard stream has no run panel reader for a run topic");
     const read: RowRead = { key, owners: new Set(owners), controller: new AbortController(), settled: false, retry: false };
+    if (owners.some(owner => owner.coveredLogs)) read.coverageKey = this.coverageKey();
     const { previous, settleOwn } = this.#queueRead(key);
     let cancelDeadline: () => void = () => undefined;
     let phases: (() => string) | undefined;

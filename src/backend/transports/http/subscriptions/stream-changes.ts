@@ -114,8 +114,10 @@ function publishLogChanges(sources: ChangeSources, change: Extract<RunQueueProje
   const cursor = sources.projection.takeCursor();
   const position = change.position;
   const refresh: StreamOutbox[] = [];
+  const key = owed.some(owner => owner.coverageKey !== undefined) ? sources.runPanels.coverageKey() : undefined;
   for (const owner of owed) {
-    if (owner.run === undefined || through === undefined || owner.logsPosition === undefined || owner.logsPosition < through || owner.pending > 0) {
+    if (key === undefined || owner.coverageKey !== key || owner.run === undefined
+      || through === undefined || owner.logsPosition === undefined || owner.logsPosition < through || owner.pending > 0) {
       refresh.push(owner);
       continue;
     }

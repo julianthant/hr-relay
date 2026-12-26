@@ -63,7 +63,7 @@ type ResumeDecision =
   | { readonly state: "gap"; readonly reason: "cursor-expired" | "snapshot-boundary" }
   | { readonly state: "fresh" };
 
-type DaySubscription = Readonly<{ day: string; run?: RunId; lastEventId?: string; lastProjectionGeneration?: number; deferMonthCounts?: true }>;
+type DaySubscription = Readonly<{ day: string; run?: RunId; coveredLogs?: boolean; lastEventId?: string; lastProjectionGeneration?: number; deferMonthCounts?: true }>;
 
 export class DashboardStreamHub {
   readonly #projection: DashboardStreamProjection;
@@ -182,7 +182,7 @@ export class DashboardStreamHub {
     return this.#admit({ ...input, day }, decision.state === "resumable" ? decision : undefined, signal);
   }
 
-  async #admit({ day, run, deferMonthCounts }: DaySubscription, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
+  async #admit({ day, run, deferMonthCounts, coveredLogs }: DaySubscription, resume: Extract<ResumeDecision, { state: "resumable" }> | undefined,
     signal?: AbortSignal): Promise<DashboardStreamConnection> {
     signal?.throwIfAborted();
     if (this.#sourcesDisposed) throw new Error("dashboard stream hub is closed");
@@ -190,7 +190,7 @@ export class DashboardStreamHub {
       maxPending: this.#maxPending,
       currentCursor: () => this.#projection.cursor(),
       noteSyncRow: (owner, row) => this.#syncRows.noteHandout(owner, row),
-    });
+    }, coveredLogs);
     const hello = this.#hello();
     if (this.#projection.health().state === "degraded") {
       subscriber.replace([this.#health("degraded")]);

@@ -118,9 +118,9 @@ function applySnapshot(session: DaySession, envelope: EnvelopeOf<"snapshot">): v
   session.deps.onDay(envelope.payload, envelope.cursor, session.monthCountState);
 }
 
-function restart(session: DaySession): void {
+function restart(session: DaySession, keep?: true): void {
   clearHeld(session);
-  enterWaiting(session, "connecting", false);
+  enterWaiting(session, false, keep);
 }
 
 function patchedDay(session: DaySession, held: DashboardDayWire, envelope: EnvelopeOf<"change">): DashboardDayWire | undefined {
@@ -150,10 +150,8 @@ function applyChange(session: DaySession, envelope: EnvelopeOf<"change">): void 
   const { cursor, after } = cursors;
   const held = session.baseline.held;
   if (held !== undefined && cursor <= held.cursorNumber) return;
-  if (held === undefined || after > held.cursorNumber || !coversLogs(session, envelope.logsThrough)) {
-    restart(session);
-    return;
-  }
+  if (held === undefined || after > held.cursorNumber) return restart(session);
+  if (!coversLogs(session, envelope.logsThrough)) return restart(session, true);
   const patched = patchedDay(session, held.snapshot, envelope);
   if (patched === undefined) return;
   let next: DashboardDayWire = patched;
