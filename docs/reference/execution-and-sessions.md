@@ -532,7 +532,12 @@ can reap their browsers. It checks the detached group leader, parent, start time
 The launch argument binds the parent's process identity to the exact browser profile directory.
 Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
 for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
-Windows is not covered: a workflow's browser gets no process group of its own there, and Relay registers no `SIGHUP` handler.
+On Windows, Relay registers no `SIGHUP` handler. Each worker joins its own Windows Job Object
+before its entry point runs. Its children inherit membership, including browsers it starts.
+The worker closes its temporary handle before running. The backend holds the only remaining
+handle and closes it on worker exit. A backend crash also closes that handle, ending the job.
+A worker that cannot join its job cannot start. Browsers hosted by the dashboard stay outside
+the worker's job.
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion
@@ -758,8 +763,11 @@ A scale-down plan stops excess members before applying the new count. `composeWo
 settles browser profiles on removal, and `worker-pool-commands.ts` applies the updated roster
 after the removal effect succeeds.
 
-Internal pool retirement and lifetime shutdown request the durable stop directive, wait `WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000`, sends
-SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL. Observed escalation stages
+Internal pool retirement and lifetime shutdown request the durable stop directive, then wait
+`WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000` for the worker to close resources and write receipts.
+On Windows, Relay then closes the job handle to end the worker and its descendants together.
+On macOS and Linux, Relay sends SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL.
+A forced stop leaves an open save unclear. Recovery does not submit it again. Observed escalation stages
 are a timestamped prefix of that policy. An initial acknowledgement records only the graceful
 request, not future signals or exit. Failed delivery and uncertain stop effects remain visible.
 During shutdown, final exit observation is bounded by `WORKER_EXIT_OBSERVATION_TIMEOUT_MS = 5_000`.

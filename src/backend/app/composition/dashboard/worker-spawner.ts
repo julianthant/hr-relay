@@ -1,4 +1,6 @@
 import { spawn as spawnChildProcess, type ChildProcess } from "node:child_process";
+import { backendEntry } from "../../host/backend-entry.js";
+import { createWindowsJob } from "../../../runtime/windows-job.js";
 import { createNominatimGeocodeAdapter } from "../../../processing/providers/geocode-adapters.js";
 import { connectWorkflowBrowserChild, type createWorkflowBrowserServer } from "../../../runtime/browser/workflow-browser-server.js";
 import { createIpcRouter, createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../runtime/workers/worker-ipc-router.js";
@@ -56,16 +58,46 @@ export function profileCleanup(input: WorkerPoolCompositionInput, { profileId, c
   return { settleProfiles, removeProfiles };
 }
 
+export function spawnWorkerProcess(request: WorkerSpawnRequest) {
+  const args = [...request.args];
+  const job = process.platform === "win32" ? createWindowsJob() : undefined;
+  try {
+    if (job) {
+      const preload = backendEntry(new URL("../../host/windows-worker-job.js", import.meta.url));
+      args.unshift(`--import=${preload.href}`);
+      args.push(job.name);
+    }
+    const child = spawnChildProcess(request.command, args, {
+      cwd: request.cwd,
+      env: request.environment,
+      stdio: ["inherit", "inherit", "inherit", "ipc"],
+    });
+    if (job) {
+      if (child.pid === undefined) job.close();
+      else child.once("exit", job.close);
+    }
+    const kill: WorkerProcessPort["kill"] = signal => {
+      if (!job) return signal === undefined ? child.kill() : child.kill(signal);
+      try {
+        return job.close();
+      } catch (error) {
+        child.emit("error", error);
+        return false;
+      }
+    };
+    return { child, kill };
+  } catch (error) {
+    job?.close();
+    throw error;
+  }
+}
+
 export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: ReturnType<typeof createNominatimGeocodeAdapter>,
   logWriter?: Pick<LogWriter, "publish" | "flush" | "reconcile" | "reportFault">,
   services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
-    const child = spawnChildProcess(request.command, [...request.args], {
-      cwd: request.cwd,
-      env: request.environment,
-      stdio: ["inherit", "inherit", "inherit", "ipc"],
-    });
+    const { child, kill } = spawnWorkerProcess(request);
     let workerMessage: (message: unknown) => void = () => undefined;
     let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {
@@ -84,7 +116,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       try { transfer = lock.share(child); lock.observeOwnedChildClosure(child); }
       catch (error) { transfer = Promise.reject(error instanceof Error ? error : new Error("worker lifetime transfer failed", { cause: error })); }
       void transfer.catch((error: unknown) => {
-        child.kill("SIGKILL");
+        kill("SIGKILL");
         child.emit("error", error);
       });
     }
@@ -92,7 +124,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       nativeProcess: child,
       pid: child.pid,
       send: (message, callback) => { child.send(message, error => { callback(error ?? null); }); },
-      kill: signal => signal === undefined ? child.kill() : child.kill(signal),
+      kill,
       disconnect: () => { if (child.connected) child.disconnect(); },
       onDisconnect: listener => { child.on("disconnect", listener); },
       onExit: listener => { child.once("exit", listener); },
