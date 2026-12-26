@@ -578,6 +578,10 @@ close between snapshots.
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
 | Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
 
+When a process exits during a command query, Relay checks the process ID and creation time on the
+same handle before accepting its exit status. An identity check or handle close that fails blocks
+the operation.
+
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 
 A holder can read or change data through a handle or view it already holds. A handle opened

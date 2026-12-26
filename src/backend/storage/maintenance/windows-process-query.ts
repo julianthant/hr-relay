@@ -23,6 +23,7 @@ public static class CommandReader {
     static extern int NtQueryInformationProcess(IntPtr handle, int kind, IntPtr buffer, int size, out int returned);
 
     public static string Failure;
+    public static bool Exited;
     static string Fail(string call, int status) {
         Failure = call + ":" + status;
         return null;
@@ -35,14 +36,18 @@ public static class CommandReader {
         uint observed = GetProcessId(handle);
         if (observed == 0) Fail("GetProcessId", Marshal.GetLastWin32Error());
         else if (!GetProcessTimes(handle, out created, out exited, out kernel, out user)) Fail("GetProcessTimes", Marshal.GetLastWin32Error());
+        else if (observed != id || expected <= 0 || created / 10 != expected / 10) Fail("ProcessIdentity", -1);
         else if (!GetExitCodeProcess(handle, out code)) Fail("GetExitCodeProcess", Marshal.GetLastWin32Error());
-        else if (observed != id || expected <= 0 || created / 10 != expected / 10 || code != 259) Fail("ProcessIdentity", -1);
-        else return true;
+        else {
+            Exited = code != 259;
+            return !Exited;
+        }
         return false;
     }
 
     public static string Read(uint id, long expected) {
         Failure = null;
+        Exited = false;
         IntPtr handle = OpenProcess(0x1000, false, id);
         if (handle == IntPtr.Zero) return Fail("OpenProcess", Marshal.GetLastWin32Error());
         try {
@@ -53,9 +58,9 @@ public static class CommandReader {
             try {
                 int returned;
                 int status = NtQueryInformationProcess(handle, 60, data, capacity, out returned);
-                if (status != 0) return Fail("NtQueryInformationProcess", status);
                 if (!SameProcess(handle, id, expected, out after)) return null;
                 if (before != after) return Fail("ProcessIdentity", -2);
+                if (status != 0) return Fail("NtQueryInformationProcess", status);
                 int header = 2 * IntPtr.Size;
                 if (returned < header || returned > capacity) return Fail("ReturnLength", -1);
                 int length = (ushort)Marshal.ReadInt16(data);
@@ -102,7 +107,8 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     $command = [CommandReader]::Read($p.ProcessId, $created)
     $failure = [CommandReader]::Failure
     if ($failure -like "CloseHandle:*") { exit 37 }
-    if ($failure -like "ProcessIdentity:*") { exit 38 }
+    if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess):") { exit 38 }
+    if ([CommandReader]::Exited) { continue }
   }
   if (!$command -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
     $refusal = 0
