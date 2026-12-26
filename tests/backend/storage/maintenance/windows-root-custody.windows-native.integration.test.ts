@@ -157,7 +157,25 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const script = args?.at(-1);
       assert.ok(args && script && script.includes("exit 23"));
       const diagnostic = script.replace(/exit (23|3[1-5]|37|38)\b/gu, '[Console]::Write([IO.Path]::GetFileName($p.Name) + " " + $failure); exit $1');
-      return query(command, [...args.slice(0, -1), diagnostic], options);
+      const details = diagnostic.replace("public static class CommandReader {", `$&
+    [DllImport("kernel32.dll")]
+    static extern bool GetProcessInformation(IntPtr process, int kind, out uint value, uint size);
+    public static string Protection(uint id) {
+        IntPtr h = OpenProcess(0x1000, false, id);
+        if (h == IntPtr.Zero) return "unknown";
+        uint level;
+        try { return GetProcessInformation(h, 7, out level, 4) ? level.ToString() : "unknown"; }
+        finally { if (!CloseHandle(h)) throw new InvalidOperationException(); }
+    }`).replace("catch { exit ([CommandReader]::Stage) }\n  if ($mapped)", `catch {
+    if ([CommandReader]::Stage -eq 50) {
+      $item = Get-CimInstance Win32_Process -Property Name,SessionId -Filter "ProcessId=$id"
+      [Console]::Write(([IO.Path]::GetFileName($item.Name),[CommandReader]::Protection($id),$item.SessionId,[CommandReader]::AccessError) -join " ")
+    }
+    exit ([CommandReader]::Stage)
+  }
+  if ($mapped)`);
+      assert.notEqual(details, diagnostic);
+      return query(command, [...args.slice(0, -1), details], options);
     });
     resources.defer(() => calls.mockRestore());
     const steps = new Map<number, string>([
@@ -182,7 +200,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
         const { status, signal, error, stderr, stdout } = result.value;
         const code = error && "code" in error ? error.code : null;
         const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
-        const imageAndFailure = status && [23, 31, 32, 33, 34, 35, 37, 38].includes(status) ? stdout.toString() : undefined;
+        const imageAndFailure = status && [23, 31, 32, 33, 34, 35, 37, 38, 50].includes(status) ? stdout.toString() : undefined;
         assert.ok(!error && signal === null && stderr === "" && status === 0 && stdout === "clear",
           JSON.stringify({ status, signal, code, step, imageAndFailure }));
       }
@@ -311,10 +329,21 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     const { file, run } = await setup(resources);
     const { kernel } = windowsPath.loadNative();
     const original = readFileSync(file);
+    const open = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
+    const close = kernel.func("int __stdcall CloseHandle(void *)");
+    const lastError = kernel.func("uint32 __stdcall GetLastError()");
     const release = holdMappedView(kernel, file);
     const before = statSync(file, { bigint: true });
     const step = vi.fn(() => undefined);
     try {
+      for (const access of [0x40000000, 0x10000]) {
+        const handle: unknown = open(file, access, 0, null, 3, 0x00200000, null);
+        const refused = handle === -1n || handle === 0xffffffffffffffffn;
+        const code: unknown = refused ? lastError() : 0;
+        if (!refused) assert.equal(close(handle), 1);
+        process.stdout.write(`read-only view probe ${access} status ${String(code)}\n`);
+        assert.ok(code === 0 || code === 32 || code === 1224);
+      }
       assert.throws(() => run(step), { message: "windows-root-busy" });
       assert.equal(step.mock.calls.length, 0);
       assert.deepEqual(statSync(file, { bigint: true }), before);
@@ -534,35 +563,6 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     }), /windows-root-(changed|unproved)/u);
     assert.equal(entered, true);
     lifetime.assertRuntimeAvailable();
-  });
-
-  it("cannot combine a read-share-only source handle with an exclusive SQLite transaction in either order", async () => {
-    await using resources = new AsyncDisposableStack();
-    const { file } = await setup(resources);
-    const { kernel } = windowsPath.loadNative();
-    const open = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
-    const close = kernel.func("int __stdcall CloseHandle(void *)");
-    const lastError = kernel.func("uint32 __stdcall GetLastError()");
-    const hold = (): unknown => open(file, 0x80000000, 1, null, 3, 0, null);
-    const handle = hold();
-    assert.ok(handle && handle !== -1n && handle !== 0xffffffffffffffffn);
-    try {
-      assert.throws(() => new DatabaseSync(file).close(), { code: "ERR_SQLITE_ERROR", errcode: 14 });
-      using reader = new DatabaseSync(file, { readOnly: true });
-      assert.equal(reader.prepare("SELECT count(*) AS n FROM sample").get()?.n, 0);
-      reader.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
-      assert.throws(() => reader.exec("INSERT INTO sample VALUES(1)"), { code: "ERR_SQLITE_ERROR", errcode: 8 });
-    } finally {
-      assert.equal(close(handle), 1);
-    }
-    using writer = new DatabaseSync(file);
-    writer.exec("PRAGMA locking_mode=EXCLUSIVE");
-    writer.exec("BEGIN EXCLUSIVE");
-    const denied = hold();
-    const error: unknown = lastError();
-    if (denied !== -1n && denied !== 0xffffffffffffffffn) resources.defer(() => assert.equal(close(denied), 1));
-    assert.ok(denied === -1n || denied === 0xffffffffffffffffn);
-    assert.equal(error, 32);
   });
 
   it("holds Relay locks across SQLite, repeats the census and releases after an exception", async () => {

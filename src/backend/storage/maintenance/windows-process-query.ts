@@ -77,6 +77,7 @@ public static class CommandReader {
         }
     }
     public static int Stage = 41;
+    public static int AccessError;
     [DllImport("wtsapi32.dll", ExactSpelling=true)]
     static extern bool WTSEnumerateProcessesW(IntPtr server, int reserved, int version, out IntPtr entries, out int count);
     [DllImport("wtsapi32.dll")]
@@ -174,7 +175,19 @@ public static class CommandReader {
     public static bool Mapped(uint id, long expected, string root) {
         Stage = 50;
         IntPtr handle = OpenProcess(0x400, false, id);
-        if (handle == IntPtr.Zero) throw new InvalidOperationException();
+        if (handle == IntPtr.Zero) {
+            AccessError = Marshal.GetLastWin32Error();
+            IntPtr limited = OpenProcess(0x1000, false, id);
+            if (limited == IntPtr.Zero) throw new InvalidOperationException();
+            try {
+                long created;
+                Exited = false;
+                if (!SameProcess(limited, id, expected, out created) && Exited) return false;
+                throw new InvalidOperationException();
+            } finally {
+                if (!CloseHandle(limited)) { Stage = 53; throw new InvalidOperationException(); }
+            }
+        }
         try {
             Stage = 51;
             long start, end;
