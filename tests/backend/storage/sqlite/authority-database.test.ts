@@ -21,7 +21,7 @@ import { OcrPageInputSchema } from "../../../../src/models/workflows/ocr/source-
 
 const retainedFixtureOwners: unknown[] = [];
 
-it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while reclaiming stopped diagnostic stages", async binding => {
+it.each(["unbound-source", "source-bound", "conflicting IDs", "conflicting sizes"] as const)("retains %s OCR bytes while reclaiming stopped diagnostic stages", async binding => {
   const profile = await createBoundProfileFixture();
   const admission = profile.admission, clock = manualClock(new Date("2026-01-01T12:00:00.000Z"));
   try {
@@ -38,8 +38,12 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     }
     let stored;
     try {
-      if (binding === "source-bound") stored = database.authority.ocrExtractions.insert(reading).record;
-      else stored = storeUnbound();
+      if (binding === "unbound-source") stored = storeUnbound();
+      else stored = database.authority.ocrExtractions.insert(reading).record;
+      if (binding === "conflicting IDs" || binding === "conflicting sizes") {
+        const image = binding === "conflicting IDs" ? { ...shared.ref, id: sourceFixture(1).inputs[0].image.id } : { ...shared.ref, bytes: shared.ref.bytes + 1 };
+        database.authority.ocrExtractions.insert(donePage({ ...input, image }).output);
+      }
     } finally { database.close(); }
     const path = join(admission.artifactRoot, `${shared.ref.sha256}.artifact`), before = readFileSync(path);
     const databaseBytes = readFileSync(profile.path);

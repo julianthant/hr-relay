@@ -139,7 +139,7 @@ it.each([
   } finally { await profile.close(); }
 });
 
-it("rechecks a referenced publication that disappears during the inventory", async () => {
+it.each(["inventory", "directory sync"])("rechecks a referenced publication that disappears during %s", async step => {
   const profile = await createBoundProfileFixture();
   const { admission } = profile;
   try {
@@ -147,12 +147,19 @@ it("rechecks a referenced publication that disappears during the inventory", asy
     const stage = await writer.stageDiagnostic(Buffer.from("lost during inventory"), { mediaType: "image/png" }, "ordinary");
     const ref = stage.publish();
     stage.release();
-    assert.throws(() => reclaimDiagnosticStages(admission, candidate => {
-      unlinkSync(join(admission.artifactRoot, `${candidate.sha256}.artifact`));
+    const path = join(admission.artifactRoot, `${ref.sha256}.artifact`);
+    const directory = identity.fileStatus(admission.artifactRoot);
+    interleave.sync = fd => {
+      const status = identity.descriptorStatus(fd);
+      if (step === "directory sync" && status.dev === directory.dev && status.ino === directory.ino) unlinkSync(path);
+    };
+    assert.throws(() => reclaimDiagnosticStages(admission, () => {
+      if (step === "inventory") unlinkSync(path);
       return true;
     }), { code: "ENOENT" });
     assert.deepEqual(pendingDiagnosticArtifacts(admission), [ref]);
   } finally {
+    interleave.sync = undefined;
     await profile.close();
   }
 });
