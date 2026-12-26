@@ -30,7 +30,7 @@ export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflo
 export function useDialogPreload(revealed: boolean): void {
   useEffect(() => {
     if (!revealed) return;
-    for (const screen of [runLaunchHost, renameRunDialog, setupScreen]) screen.preload().catch((error: unknown) => { window.reportError(error); });
+    for (const screen of [runLaunchHost, renameRunDialog]) screen.preload().catch((error: unknown) => { window.reportError(error); });
   }, [revealed]);
 }
 

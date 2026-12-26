@@ -89,8 +89,9 @@ function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
 export function DashboardTakeovers({ children, ...takeover }: TakeoverProps & Readonly<{ children: ReactNode }>) {
   const { workspace } = takeover;
   useEffect(() => {
-    for (const page of [settingsPage, dailyRecords, activityReport, workflowExplorer]) page.preload().catch((error: unknown) => { window.reportError(error); });
-  }, []);
+    const pages = workspace.pageCovered ? [dailyRecords, activityReport, workflowExplorer] : [settingsPage];
+    for (const page of pages) page.preload().catch((error: unknown) => { window.reportError(error); });
+  }, [workspace.pageCovered]);
   if (workspace.pageCovered) return <SettingsTakeover {...takeover} />;
   return children;
 }
