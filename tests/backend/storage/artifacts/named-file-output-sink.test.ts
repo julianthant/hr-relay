@@ -289,3 +289,31 @@ it.each([false, true])("reclaims a dead CRM writer's stages on restart with a pu
     }
   } finally { f.close(); }
 });
+
+it("refuses a linked CRM output ancestor before creating the configured directory", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const alias = join(f.root, "alias");
+    symlinkSync(f.directory, alias, "junction");
+    const sink = createNamedFileOutputSink({ artifacts: f.artifacts, documentsDirectory: () => join(alias, "new") });
+    await assert.rejects(sink.writerLockPath(row), /symlink|reparse/u);
+    assert.deepEqual(readdirSync(f.directory), []);
+  } finally { f.close(); }
+});
+
+it("leaves a substituted CRM stage intact and removes the other owned stage", async () => {
+  const f = await collectionFixture(point => { if (point === "staged") substitute(); });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const first = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  const substitute = () => {
+    renameSync(first, join(f.root, "moved"));
+    writeFileSync(first, "foreign", { flag: "wx" });
+  };
+  try {
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /staged-bytes-changed/u);
+    assert.equal(readFileSync(first, "utf8"), "foreign");
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+    assert.equal(f.prepared(), undefined);
+  } finally { f.close(); }
+});

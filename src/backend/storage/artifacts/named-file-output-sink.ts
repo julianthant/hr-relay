@@ -1,3 +1,4 @@
+import { assertNoSymlinkComponents } from "../admission/process-root.js";
 import { crmArchiveLock, reclaimCrmArchiveStages } from "./crm-archive-stages.js";
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
@@ -88,7 +89,7 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
         await assertParents(false);
         await verifyPublished(staged, conflict);
       } catch (error) {
-        if (target.crm && !hasUnprovedSourceClosure(error)) await cleanFailedStages(staged, custody, error);
+        if (target.crm && !hasUnprovedSourceClosure(error)) await cleanFailedStages(staged, custody, error, true);
         throw error;
       }
       return { contentSha256: target.output.artifact.sha256, artifact: target.output.artifact };
@@ -100,11 +101,13 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   if (row.sinkId !== `documents-file-${row.sourceRunId}`) throw new Error("named-file-output-run-mismatch");
   const output = NamedArtifactOutputSchema.parse(row.payload.value), directory = options.documentsDirectory(row);
   if (!isAbsolute(directory) || resolve(directory) !== directory) throw new Error("named-file-output-directory-invalid");
+  const crm = row.projectionId === "crm-run-archives";
+  if (crm) assertNoSymlinkComponents(directory);
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const canonical = await realpath(directory);
+  if (crm && canonical !== directory) throw new Error("named-file-output-directory-custody-changed");
   const name = "fileName" in output ? output.fileName : "collection";
   const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
-  const crm = row.projectionId === "crm-run-archives";
   const parent = crm ? join(canonical, row.sourceRunId) : canonical;
   return { output, crm, directory: canonical, lockPath: crm ? crmArchiveLock(canonical, row) : join(canonical, `.${name}.relay-output.lock`),
     files: files.map(file => ({ ...file, path: join(parent, file.relativePath) })) };
@@ -162,7 +165,7 @@ const assertStage = async (file: StagedFile) => {
 async function stageFiles({ options, target, request, custody }: {
   options: NamedOptions; target: Destination; request: ArtifactSinkProjectionRequest; custody: ReturnType<typeof parentCustody>;
 }, manifest: Buffer) {
-  const { assertParents, assertRoot } = custody;
+  const { assertParents } = custody;
   const staged: StagedFile[] = [];
   try {
     for (const [index, file] of target.files.entries()) {
@@ -190,25 +193,22 @@ async function stageFiles({ options, target, request, custody }: {
     for (const file of staged) await assertStage(file);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
-    try {
-      for (const file of staged) {
-        await assertRoot();
-        await assertStageIdentity(file);
-        await unlink(file.stage);
-      }
-    } catch (cleanup) {
-      throw new AggregateError([error, cleanup], `${String(error)} (named-file-output-stage-cleanup-failed)`, { cause: cleanup });
-    }
+    await cleanFailedStages(staged, custody, error, false);
     throw error;
   }
   return staged;
 }
 
-async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeof parentCustody>, error: unknown) {
+async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeof parentCustody>, error: unknown, prepared: boolean) {
   const failures: unknown[] = [];
   for (const file of staged) {
     try {
       await custody.assertRoot();
+      if (!prepared) {
+        await assertStageIdentity(file);
+        await unlink(file.stage);
+        continue;
+      }
       const current = await optionalStat(file.stage);
       if (!current) continue;
       if (![1, 2].includes(privateFileNumber(current.nlink))) throw new Error("named-file-output-link-changed");

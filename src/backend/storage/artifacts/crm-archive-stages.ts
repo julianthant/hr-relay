@@ -1,3 +1,4 @@
+import { assertNoSymlinkComponents } from "../admission/process-root.js";
 import { realpathSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 import { CollectionArtifactOutputSchema } from "../../../models/artifacts/artifacts.js";
@@ -34,6 +35,7 @@ function recordedStages(bytes: Buffer, row: ArtifactOutboxStorageRecord, count: 
 export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorageRecord) {
   if (row.projectionId !== "crm-run-archives" || row.sinkId !== `documents-file-${row.sourceRunId}`) return;
   if (!isAbsolute(root) || resolve(root) !== root) throw new Error("named-file-output-directory-invalid");
+  assertNoSymlinkComponents(root);
   if (!fileStatus(root, true)) return;
   const directory = realpathSync(root);
   const lock = crmArchiveLock(directory, row);
