@@ -46,7 +46,7 @@ it.each(["newer attempt", "unsettled transition"] as const)("holds a direct Not 
   assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
   const { runs } = h.database.authority;
   const queued = runs.get(runId);
-  const retained = damageQueuedAnswer(h.database, h.profile.path, parkedIntent(h.database).writeIntentId, damage);
+  const retained = damageQueuedAnswer(DatabaseSync, h, parkedIntent(h.database).writeIntentId, damage);
   assert.equal(runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW }).state, "idle");
   assert.deepEqual((await h.resume()).outcomes, []);
   assert.deepEqual(h.world.events, []);

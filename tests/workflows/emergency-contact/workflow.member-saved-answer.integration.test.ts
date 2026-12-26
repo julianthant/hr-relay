@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
 import { afterAll, afterEach, beforeAll, it } from "vitest";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../src/backend/runs/start/step-selection.js";
@@ -94,7 +95,7 @@ it.each(["newer attempt", "unsettled transition"] as const)("holds a delegated N
     assert.ok(valid.state === "applied" && valid.run.envelope.runId === runId);
     throw new Error("restore delegated answer");
   }), /restore delegated answer/u);
-  const retained = damageQueuedAnswer(database, f.path, parked.lifecycle.writeIntentId, damage);
+  const retained = damageQueuedAnswer(DatabaseSync, { database, profile: f }, parked.lifecycle.writeIntentId, damage);
   assert.deepEqual(claim(),
     { state: "refused", refusal: { reason: "none-eligible" } });
   assert.deepEqual(f.current(runId), queued);
