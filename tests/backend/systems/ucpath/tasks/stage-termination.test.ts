@@ -12,6 +12,7 @@ import {
   UCPATH_SMART_HR_DISPLAYED_PERSON_NAME, UcpathCommitRefusedError, UcpathEmplIdNotRecognizedError, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON,
   UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_CONTINUE_BUTTON,
   UcpathEmploymentRecordMismatchError, UcpathTerminationStagingSchema, UcpathTerminationTargetSchema, UcpathTransactionScanSchema } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { UiActionProofSchema } from "../../../../../src/models/ui/driver.js";
 import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 
 const staging = UcpathTerminationStagingSchema.parse({ ...UcpathStageTermination.example, observedEmplRecord: "4" });
@@ -124,6 +125,7 @@ it("maps rejected employee ids before staging", async () => {
 it("throws a typed post-click refusal instead of an action proof", async () => {
   const driver = commitFixture(false);
   const id = UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON;
+  assert.equal(UiActionProofSchema.safeParse({ elementId: id, effect: "external-commit", performed: false }).success, false);
   await assert.rejects(driver.commit(id, capability()), (error: unknown) =>
     error instanceof UcpathCommitRefusedError && error.elementId === id && error.refusal.includes("after the click"));
 });
