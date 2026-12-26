@@ -13,7 +13,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
-| Work-Study | Plans and files one employee's work-study pay transaction, after checking it is not already filed | UCPath | In review |
+| Work-Study | Checks active employment, an In punch this Pacific month and duplicate transactions before filing in PayPath | UCPath, New Kronos | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
 | CRM Document Download | Downloads the documents on an employee's onboarding record | CRM | Built |
@@ -22,6 +22,8 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 dashboard, and is waiting on a full dry run against the real systems and my sign-off before it
 touches real records. "Dry run only" means the dashboard offers it, but Relay refuses every live
 start. "Built" means the code is there and the dashboard does not offer it yet.
+
+Work-Study appears on development lists only. If PayPath refuses a date, a dry run can preview a verified hire date. A live run stops.
 
 Oath Upload holds live runs until ServiceNow can verify the ticket and its saved attachment
 together. Relay checks the hold when it plans the run, when I confirm it and when the run executes,

@@ -127,6 +127,13 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
+Work-Study checks active employment and the reviewed position before staging. New Kronos must show an In punch
+for that employee this Pacific month, on or after the hire and effective dates and no later than today.
+A refused date stops live runs. A dry run can preview the displayed hire date or the latest Hire for the
+same employment record in Workforce Job Summary. The operator reviews both dates after the original search
+shows no transaction. The preview checks both dates for duplicates and rechecks the employee, record and position.
+A second rejection stops the preview. A corrected preview cannot be submitted.
+
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
 kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
