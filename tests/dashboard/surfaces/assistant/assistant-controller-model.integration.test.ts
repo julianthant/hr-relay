@@ -18,7 +18,7 @@ import { assistantHistoryServer } from '../../../support/helpers/dashboard/assis
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { ChatGptAccountContext, createPreviewChatGptAccountPort, createServedChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
-import { type ComposerDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createSessionDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -275,8 +275,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
     const toast = vi.fn<(input: { title: string }) => string>(() => 'toast');
     const file: AssistantFile = { id: 'fixture-file', name: 'fixture.txt', status: "Attached" };
     Object.defineProperty(file, 'workbook', { get() { reads++; throw new Error('unexpected-file-read'); } });
-    let retained: ComposerDraft = { text, files: [file] };
-    const draft = { read: () => retained, retain(value: ComposerDraft) { retained = value; } };
+    const draft = createSessionDraft(text, undefined, [file]);
     const producer = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
     const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
     function Harness() {

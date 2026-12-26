@@ -333,10 +333,10 @@ async function stagedUpload(name: string) {
   return staged(name);
 }
 
-async function pick(host: HTMLElement, name: string) {
+async function pick(host: HTMLElement, name: string, source = new File(['sample'], name)) {
   const input = host.querySelector<HTMLInputElement>('input[type="file"]');
   assert.ok(input);
-  Object.defineProperty(input, 'files', { value: [new File(['sample'], name)] });
+  Object.defineProperty(input, 'files', { configurable: true, value: [source] });
   await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
 }
 
@@ -378,4 +378,76 @@ it.each([false, true])('keeps a refused pick with yes across chats until sent or
   await panel.show(false);
   expect(panel.host.querySelector('.hub-file')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('');
+});
+
+it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a later refused ZIP (%s)', async mode => {
+  const file = ready('report.pdf');
+  assert.ok(file.stage?.state === 'ready');
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
+  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, [file]);
+  await panel.press('Send message');
+  await pick(panel.host, 'later.zip');
+  expect(panel.queued).not.toHaveBeenCalled();
+  if (mode === 'edited back') {
+    await type(panel.host, 'Next question');
+    await type(panel.host, 'Check these');
+  }
+  await act(async () => { read.resolve(new ArrayBuffer(8)); });
+  expect(panel.host.querySelector('textarea')?.value).toBe(mode === 'edited back' ? 'Check these' : '');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(1);
+  expect(panel.button('Remove attachment later.zip').closest('.hub-file')?.textContent).toContain('Type not supported');
+  if (mode === 'first') await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.queued.mock.calls[0]?.[3]?.attachmentsLeftOut).toBeUndefined();
+});
+
+it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted files and refusals on confirmation (%s)', async mode => {
+  const gate = Promise.withResolvers<void>();
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, [ready('report.pdf')]);
+  await pick(panel.host, 'first.zip');
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+  const context = panel.queued.mock.calls[0]?.[3];
+  expect(context?.attachmentsLeftOut).toBe(true);
+  if (mode === 'receipt') await act(async () => { gate.reject(new AssistantTurnDeliveryUnknown()); });
+  if (mode === 'reopened chat') {
+    await panel.show(true);
+    await panel.show(false);
+  }
+  await pick(panel.host, 'later.zip');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(3);
+  if (mode === 'closed chat') await panel.show(true);
+  await act(async () => {
+    if (mode === 'receipt') context?.onReceived?.();
+    else gate.resolve();
+  });
+  if (mode === 'closed chat') await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(1);
+  expect(panel.button('Remove attachment later.zip').closest('.hub-file')?.textContent).toContain('Type not supported');
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a later file reading across confirmation and a chat switch', async () => {
+  const gate = Promise.withResolvers<void>();
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, []);
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  const read = Promise.withResolvers<ArrayBuffer>();
+  const source = new File(['sample'], 'later.pdf');
+  vi.spyOn(source, 'arrayBuffer').mockReturnValue(read.promise);
+  await pick(panel.host, source.name, source);
+  await panel.show(true);
+  await act(async () => { gate.resolve(); });
+  await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+  expect(panel.host.querySelector('.hub-file[aria-busy="true"]')?.textContent).toContain(source.name);
+  await type(panel.host, 'Next question');
+  expect(panel.button('Send message').disabled).toBe(true);
+  await act(async () => { read.reject(new Error('Preview unavailable')); });
+  expect(panel.button('Remove attachment later.pdf').disabled).toBe(false);
+  expect(panel.button('Send message').disabled).toBe(false);
+  expect(panel.queued).toHaveBeenCalledTimes(1);
 });

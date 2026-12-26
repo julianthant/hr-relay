@@ -39,7 +39,7 @@ async function mountPanel(initialText: string, enqueue: Enqueue, draft?: Compose
   const toast = vi.fn(() => 'toast');
   function Harness({ messages }: { messages: readonly AssistantMessage[] }) {
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
-    return createElement(AssistantPanel, { conversationPort, initialText, draft, served: {
+    return createElement(AssistantPanel, { conversationPort, initialText, draft, onAttachFile: async () => null, served: {
       ...served, canCompose: true, onAction() {}, state: { ...served.state, messages },
       queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn: unexpected },
     } });
@@ -235,3 +235,27 @@ async function settleReopenedFile(same: boolean) {
 
 it('clears a reopened draft with the same file identities in a new list', () => settleReopenedFile(true));
 it('keeps a reopened draft with a replacement file of the same name', () => settleReopenedFile(false));
+
+it.each([false, true])('keeps only the later refusal when a local reply arrives (reopened %s)', async reopen => {
+  const { draft } = sessionDraft();
+  draft.retain({ text: ASSISTANT_MODEL_COMMAND, files: [] });
+  let panel = await mountPanel('', unexpected, draft);
+  const refuse = async (name: string) => {
+    const input = panel.host.querySelector<HTMLInputElement>('input[type="file"]');
+    assert.ok(input);
+    Object.defineProperty(input, 'files', { configurable: true, value: [new File(['sample'], name)] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+  await refuse('first.zip');
+  await panel.send();
+  await refuse('later.zip');
+  assert.equal(panel.host.querySelectorAll('.hub-file').length, 2);
+  if (reopen) {
+    await unmountPanel();
+    panel = await mountPanel('', unexpected, draft);
+  }
+  await panel.show([LOCAL_REPLY, { ...LOCAL_REPLY, id: 'assistant-2' }]);
+  assert.equal(panel.text(), '');
+  assert.equal(panel.host.querySelectorAll('.hub-file').length, 1);
+  assert.ok(panel.host.querySelector('[aria-label="Remove attachment later.zip"]'));
+});

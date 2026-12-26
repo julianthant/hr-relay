@@ -758,10 +758,12 @@ A received earlier message releases them. A new request keeps the queue revision
 it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
 the files again once with a new request. The server still refuses a copy that
 another message holds.
-A refused or unknown send keeps the draft and its file list. A successful queued send clears the
-unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
-the text or files is preserved, including text changed back to its original value. Other chats
-retain their own drafts.
+A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
+and only the refusals present at Send in the originating chat, even after a chat switch.
+It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
+the operator then reversed the edit. Refusals, reads in progress and file status changes do not
+count as edits. Each text edit saves the same text for the controller and the message box.
+Clearing the box after confirmation leaves the controller prompt intact.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
 returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
 closed. A started run whose link is not served yet is read up to three times that way. An idle chat has

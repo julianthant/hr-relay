@@ -104,9 +104,10 @@ reply can still be stopped. If the chat closes during the upload, a toast says t
 not sent. If uploaded files expired, the same Send uploads them again once. If they expire a second
 time, the toast says that the message was not sent.
 A refused or unknown send keeps the draft and its file list.
-A successful queued send clears the unchanged sent draft, even when the chat is reopened before
-the send finishes. Any later edit to the text or files is preserved, including text changed back
-to its original value. Other chats retain their own drafts.
+When Relay confirms delivery, it clears the sent files and the refusals I saw when I pressed Send.
+Files I pick later stay in the box, including files still being read. A later refusal alone does
+not keep the sent text in the box. If I edit the text or change the attached files, Relay keeps my text
+even if I change it back. These rules still apply when I switch chats and come back.
 A yes counts only for a proposal that was on screen when the operator pressed Send. The identifier is advisory help
 context, with no effect on run identity, permissions or actions. Readiness error help uses public
 catalog text.

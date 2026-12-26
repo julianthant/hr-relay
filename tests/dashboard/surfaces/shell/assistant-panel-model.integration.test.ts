@@ -395,7 +395,7 @@ it('keeps a text the operator changed while Relay confirms the earlier message, 
 it('never sends a message twice when its reply was lost after a refused file was left out', async () => {
   const { server, sent, uploaded, reads, id } = await mountUnknownDelivery();
   try {
-    const dropFailed = vi.fn();
+    const dropFailed = vi.fn(() => []);
     reads.failing = true;
     await act(async () => { await composer.send(dropFailed); });
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
@@ -422,7 +422,7 @@ it('never sends a message twice when its reply was lost after a refused file was
 
 it('marks a queued message whose refused file never became an attachment', async () => {
   const { server, sent } = await mountUnknownDelivery();
-  const dropFailed = vi.fn();
+  const dropFailed = vi.fn(() => []);
   try {
     await act(async () => { await composer.send(dropFailed); });
     expect(sent).toHaveLength(1);
@@ -567,6 +567,27 @@ it('keeps a missing file with or without text until the operator removes it', as
     expect(sent).toHaveLength(1);
     expect(composer.files).toEqual([]);
     expect(composer.text).toBe('');
+  } finally {
+    await act(async () => root?.unmount());
+    root = undefined;
+    server.close();
+  }
+});
+
+it('keeps a later refusal when Send confirms an earlier delivery', async () => {
+  const { server, sent, reads } = await mountUnknownDelivery();
+  try {
+    reads.failing = true;
+    await act(async () => { await composer.send(); });
+    expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
+    const later = { id: 'later', source: new File(['sample'], 'later.zip'), problem: { words: 'Type not supported', retry: false } };
+    await act(async () => composer.setPending(() => [later]));
+    reads.failing = false;
+    await act(async () => { await composer.send(() => []); });
+    expect(sent).toHaveLength(1);
+    expect(model.error).toBeNull();
+    expect(composer.text).toBe('');
+    expect(composer.pending).toEqual([later]);
   } finally {
     await act(async () => root?.unmount());
     root = undefined;

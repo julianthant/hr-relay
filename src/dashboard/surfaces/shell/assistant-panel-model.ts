@@ -49,7 +49,10 @@ async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent,
   let expired: Error | undefined;
   for (;;) {
     const outcome = await enqueueUpload(queue, value, upload, tracking);
-    if (outcome.state === 'queued') return upload;
+    if (outcome.state !== 'expired') {
+      progress.dispatched = outcome.state === 'queued';
+      return upload;
+    }
     if (expired !== undefined) throw expired;
     expired = outcome.cause;
     progress.requested = false;
@@ -69,7 +72,6 @@ async function sendWork(round: SendRound): Promise<AssistantConversation> {
   progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
     const queued = await sendQueued(served.queue, round, upload, press);
-    progress.dispatched = progress.requested;
     return next(queued);
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
