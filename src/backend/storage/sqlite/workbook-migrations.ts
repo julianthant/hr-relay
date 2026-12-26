@@ -233,6 +233,12 @@ export const WORKBOOK_GUARDS_MIGRATION = deepFreeze({ version: 65, statements: [
     WHEN EXISTS(SELECT 1 FROM workbook_payloads WHERE digest=NEW.digest AND payload_json IS NOT NEW.payload_json)
     BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
   ...WORKBOOK_RUN_VERSIONS_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER") && !sql.includes("_change_")),
+  `CREATE TRIGGER workbook_run_versions_unambiguous BEFORE INSERT ON workbook_run_versions
+    WHEN (SELECT count(*) FROM json_each(NEW.payload_json) WHERE key='workbookDigest')<>1
+      OR (SELECT count(*) FROM json_each(NEW.payload_json) WHERE key='libraryId')<>1
+      OR json_type(NEW.payload_json,'$.workbookDigest') IS NOT 'text'
+      OR json_type(NEW.payload_json,'$.libraryId') IS NOT 'text'
+    BEGIN SELECT RAISE(ABORT,'workbook-version-ambiguous'); END`,
   ...changeLogTriggers({ workbook: "workbook_payloads" }),
   ...changeLogTriggers({ workbook: "workbook_run_versions" }),
 ] });

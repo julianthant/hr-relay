@@ -9,16 +9,15 @@ import { z } from "zod";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { type WorkbookLibraryRepository } from "../../workbooks/workbook-library-service.js";
-import { decodeSavedWorkbook, encodeSavedWorkbook, EditableWorkbookWireSchema, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
+import { decodeSavedWorkbook, encodeSavedWorkbook, SavedWorkbookSchema, SavedWorkbookWireSchema, type EditableWorkbookWire, type SavedWorkbook } from "../../../models/dashboard/workbooks.js";
 import { WorkbookOperationRecordSchema } from "../../../models/dashboard/workbooks.js";
 import { IsoInstantSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { parseWorkbookRow, payloadJson, stored } from "./workbook-storage-shared.js";
-import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions } from "./workbook-library-upgrade.js";
+import { admitsRunReferenceAuthority, collectRunWorkbookVersions, readRunWorkbookVersion, validateRunWorkbookVersions, validateWorkbookPayload } from "./workbook-library-upgrade.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "./workbook-migrations.js";
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookReferenceSchema = z.looseObject({ workbookDigest: WorkbookDigestSchema });
-const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
 const workbookCacheCharacters = 32 * 1024 * 1024;
 function withWorkbook(database: DatabaseSync, json: string): Record<string, unknown> {
   const { workbookDigest, ...envelope } = WorkbookReferenceSchema.parse(JSON.parse(json));
@@ -599,14 +598,6 @@ export function migrateWorkbookCurrentContent(database: DatabaseSync, now: strin
   for (const raw of database.prepare('SELECT id,version,created_at,saved_at,payload_json FROM workbook_library ORDER BY id').all())
     promotePredecessorWorkbook(database, fromRow(read, raw), now);
   return retainRunVersions;
-}
-
-function validateWorkbookPayload(raw: unknown) {
-  const { digest, payload_json: json } = WorkbookPayloadRowSchema.parse(raw);
-  if (sha256Hex(json) !== digest) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  const workbook = EditableWorkbookWireSchema.parse(JSON.parse(json));
-  if (canonicalJsonStringify(workbook) !== json) throw new WorkbookLibraryError('WORKBOOK_STORAGE_CORRUPT');
-  return { digest, characters: json.length, workbook };
 }
 
 function workbookInspectionReaders(database: DatabaseSync) {

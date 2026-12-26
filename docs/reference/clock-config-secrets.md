@@ -906,7 +906,13 @@ Schema 65 stores workbook payloads and retained run versions without a hidden SQ
 Only the digest or version ID identifies a row. A repeated digest must carry identical bytes.
 The change log captures both keys on updates. Admission checks changed versions by ID and finds
 every version sharing a changed or removed digest through an index. Whole-store inspection and
-stopped upgrades still validate all retained versions and payloads.
+stopped upgrades still validate all retained versions and payloads. A reused payload must match
+its digest and canonical bytes. SQLite and the decoded version must agree on the digest and
+library ID, regardless of field order. New versions must name each of those fields exactly once.
+
+When another connection changes the database without advancing the log, the reader checks the
+whole store. A contiguous log still permits scoped checks. If a writer bypasses capture for some
+changes and logs others between reads, the log alone cannot identify the omitted changes.
 
 Stopped inspection recognizes schemas 1 through 64 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.

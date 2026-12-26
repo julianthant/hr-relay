@@ -332,24 +332,23 @@ it.each(["workbookDigest", "libraryId"])("rejects conflicting %s fields before u
   const id = JSON.stringify(["Roster", "third"]);
   const version = JSON.stringify({ versionId: "third", contentRevision: null, libraryId: "Roster", workbookDigest: field === "libraryId" ? other : digest });
   const ambiguous = `{"${field}":"${field === "libraryId" ? "Other" : other}",${version.slice(1)}`;
-  const insert = () => database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(id, ambiguous);
-  insert();
+  const insert = (target: DatabaseSync) => target.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(id, ambiguous);
+  insert(database);
   const before = storedRecords(database);
   assert.throws(() => upgrade64(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
   assert.deepEqual(storedRecords(database), before);
   assert.throws(() => inspectNativeAuthority(database, 64), { code: "WORKBOOK_STORAGE_CORRUPT" });
-  database.exec("DROP TRIGGER workbook_run_versions_retained");
-  database.prepare("DELETE FROM workbook_run_versions WHERE id=?").run(id);
-  const trigger = SQLITE_MIGRATIONS.flatMap(item => item.statements).find(sql => sql.startsWith("CREATE TRIGGER workbook_run_versions_retained "));
-  assert.ok(trigger);
-  database.exec(trigger);
-  upgrade64(database);
-  assert.throws(insert, /workbook-version-ambiguous/u);
-  database.exec("DROP TRIGGER workbook_run_versions_unambiguous");
-  const cursor = changeLogHighWater(database);
-  insert();
-  assert.throws(() => validateAuthorityChanges(database, readAuthorityChanges(database, cursor), []), { code: "WORKBOOK_STORAGE_CORRUPT" });
-  assert.throws(() => validateWorkbookLibrary(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+
+  using current = new DatabaseSync(":memory:");
+  schema64(current);
+  upgrade64(current);
+  current.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(other, json);
+  assert.throws(() => insert(current), /workbook-version-ambiguous/u);
+  current.exec("DROP TRIGGER workbook_run_versions_unambiguous");
+  const cursor = changeLogHighWater(current);
+  insert(current);
+  assert.throws(() => validateAuthorityChanges(current, readAuthorityChanges(current, cursor), []), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.throws(() => validateWorkbookLibrary(current), { code: "WORKBOOK_STORAGE_CORRUPT" });
 });
 
 it.each(["CREATE TEMP TABLE workbook_version_capture", "DROP TABLE workbook_run_versions", "INSERT INTO workbook_payloads SELECT"])(
@@ -360,6 +359,7 @@ it.each(["CREATE TEMP TABLE workbook_version_capture", "DROP TABLE workbook_run_
       using database = new DatabaseSync(path);
       schema64(database);
       const records = storedRecords(database);
+      const metadata = database.prepare("SELECT * FROM database_states").all();
       const exec = database.exec.bind(database);
       using fault = vi.spyOn(database, "exec").mockImplementation(sql => {
         if (sql.startsWith(statement)) exec("SELECT * FROM missing_rebuild_source");
@@ -367,14 +367,15 @@ it.each(["CREATE TEMP TABLE workbook_version_capture", "DROP TABLE workbook_run_
       });
       assert.throws(() => upgrade64(database), /no such table: missing_rebuild_source/u);
       assert.ok(fault.mock.calls.some(([sql]) => sql.startsWith(statement)));
-      return records;
+      return { records, metadata };
     })();
     using reopened = new DatabaseSync(path);
     reopened.exec("PRAGMA foreign_keys=ON");
     assert.equal(reopened.prepare("PRAGMA user_version").get()?.user_version, 64);
     inspectNativeAuthority(reopened, 64);
-    assert.deepEqual(storedRecords(reopened), before);
+    assert.deepEqual(reopened.prepare("SELECT * FROM database_states").all(), before.metadata);
+    assert.deepEqual(storedRecords(reopened), before.records);
     upgrade64(reopened);
-    assert.deepEqual(storedRecords(reopened), before);
+    assert.deepEqual(storedRecords(reopened), before.records);
   },
 );

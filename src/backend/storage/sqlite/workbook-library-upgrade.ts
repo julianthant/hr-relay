@@ -14,6 +14,7 @@ import { projectCarriedKeyedReference, readReferenceRows } from "../../workbooks
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
+const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
 export const RunWorkbookVersionSchema = z.strictObject({ libraryId: z.string().min(1), versionId: z.string().min(1),
   workbookDigest: WorkbookDigestSchema, contentRevision: z.number().int().positive().nullable() });
 const runWorkbookVersionId = (libraryId: string, versionId: string) => JSON.stringify([libraryId, versionId]);
@@ -100,12 +101,20 @@ export function readRunWorkbookVersion(database: DatabaseSync, libraryId: string
   return deepFreeze({ contentRevision: version.contentRevision, workbook: readVersionWorkbook(database, libraryId, version.workbookDigest).workbook });
 }
 
+export function validateWorkbookPayload(raw: unknown) {
+  const { digest, payload_json: json } = WorkbookPayloadRowSchema.parse(raw);
+  if (sha256Hex(json) !== digest) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  const workbook = EditableWorkbookWireSchema.parse(JSON.parse(json));
+  if (canonicalJsonStringify(workbook) !== json) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  return { digest, characters: json.length, workbook };
+}
+
 function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: string) {
-  const row = StateRow.safeParse(database.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest));
-  if (!row.success || sha256Hex(row.data.payload_json) !== digest) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const workbook = EditableWorkbookWireSchema.safeParse(JSON.parse(row.data.payload_json));
-  if (!workbook.success || workbook.data.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  return { workbook: decodeEditableWorkbook(workbook.data), json: row.data.payload_json };
+  const row = database.prepare("SELECT digest,payload_json FROM workbook_payloads WHERE digest=?").get(digest);
+  if (row === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  const { workbook } = validateWorkbookPayload(row);
+  if (workbook.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+  return { workbook: decodeEditableWorkbook(workbook), json: z.string().parse(row.payload_json) };
 }
 
 function* affectedVersions(database: DatabaseSync, select: string, scope: WorkbookCheckScope) {
@@ -123,8 +132,9 @@ function* affectedVersions(database: DatabaseSync, select: string, scope: Workbo
 }
 
 export function validateRunWorkbookVersions(database: DatabaseSync, scope?: WorkbookCheckScope): number {
-  const Row = z.strictObject({ id: z.string(), payload_json: z.string(), retained: z.literal(1) });
-  const select = `SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
+  const Row = z.strictObject({ id: z.string(), payload_json: z.string(), retained: z.literal(1), digest: WorkbookDigestSchema, library: z.string() });
+  const select = `SELECT id,payload_json,json_extract(payload_json,'$.workbookDigest') AS digest,
+    json_extract(payload_json,'$.libraryId') AS library,EXISTS(SELECT 1 FROM workbook_payloads AS content
     WHERE content.digest=json_extract(workbook_run_versions.payload_json,'$.workbookDigest')
       AND json_extract(content.payload_json,'$.libraryId')=json_extract(workbook_run_versions.payload_json,'$.libraryId'))
     AS retained FROM workbook_run_versions`;
@@ -132,9 +142,11 @@ export function validateRunWorkbookVersions(database: DatabaseSync, scope?: Work
   const checked = new Set(scope?.payloadDigests);
   let count = 0;
   for (const raw of rows) {
-    const { id, payload_json } = Row.parse(raw);
+    const { id, payload_json, digest, library } = Row.parse(raw);
     const { libraryId, versionId, workbookDigest } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
-    if (id !== runWorkbookVersionId(libraryId, versionId)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    if (digest !== workbookDigest || library !== libraryId || id !== runWorkbookVersionId(libraryId, versionId)) {
+      throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    }
     if (scope !== undefined && !checked.has(workbookDigest)) {
       readVersionWorkbook(database, libraryId, workbookDigest);
       checked.add(workbookDigest);
