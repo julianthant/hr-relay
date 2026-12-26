@@ -20,7 +20,7 @@ the same way. Task titles, labels and source paths stay outside those declared s
 generated and no source is read, so compilation stays browser-safe, and shared code edits never
 invalidate Retry, Recover or claims.
 
-The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+The bundled backend uses precomputed workflow fingerprints. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
 `compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
@@ -29,7 +29,7 @@ The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable 
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+The prebuilt bundle computes its id without reading source or loading tsx. Its id hashes the name of its `dist/backend/`
 generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
 version. The build writes `build-id.json` before naming the generation. It lists the packages the bundle imports, and
 the id resolves their `package-lock.json` entries at run time, so a changed module gives a new generation and an
@@ -53,9 +53,30 @@ Only Windows observer calls validate the metadata's confined public source/depen
 artifact SHA256; the child checks its artifact again before loading the shared native policy. Missing,
 stale or changed assets refuse explicitly. There is no runtime build or TypeScript loader. POSIX
 children retain plain CommonJS and never read this Windows asset. Restart source tools after changing
-canonical policy inputs. Future desktop packaging must embed and bind expected metadata, ship the
-artifact and Koffi, and validate independently before bundling; absent source files never imply a
-packaged mode. That packaging mode is not implemented by this source build.
+canonical policy inputs.
+
+On Windows x64, `node --import tsx scripts/build/windows-runtime.ts <new-folder>` stages the pinned
+Node executable, dashboard, backend and Electron entry. The build keeps the external packages in the
+esbuild output lists and their locked dependencies. It includes Koffi because the app loads it by
+name at runtime. It keeps the tracked sources and configuration for dashboard identity, the lock for
+build identity, Fast Duo and the observer inputs, including the esbuild package description.
+The empty `relay/node_modules/playwright-core/.local-browsers` directory reserves the browser location.
+
+The trusted Electron entry checks the generation and all files under `node` and `relay` once at
+startup before importing the window. Each backend and worker checks its generation, module list
+and observer files. A worker that needs job assignment waits first. Each process checks module paths
+and bytes when resolving dependencies, including nested CommonJS loads. The native loaders use
+the checked Windows x64 binaries. The backend pins the observer metadata digest. Each fresh SQLite
+observer checks its artifact and the Koffi files bound into that artifact before loading the bridge.
+A failed check stops startup or refuses the observation. The Windows test reports staged file and
+byte counts.
+
+Setup and updates must authenticate the release and protect the installed files through the last
+child exit. This includes Electron itself, its resource selection, `app/package.json` and
+`app/main.mjs`. Windows loads `node.exe` and its DLLs before the first JavaScript check. The launcher
+must control DLL search paths and clear unsafe startup options, preloads and compile cache settings
+before Electron or Node starts. A directly launched stub cannot authenticate itself or reverse an
+earlier load.
 
 ## 1. Test layers and ownership
 
@@ -88,7 +109,8 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
-Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for long-running test processes.
+For a bounded Node command, `captureNode` accepts a staged executable and working directory.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
 Set `env` to supply the full child environment. Standard streams use pipes. With
 `stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends

@@ -64,6 +64,7 @@ describe("CI file selection", () => {
       "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
       "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
       "tests/electron/backend-launch.windows-native.integration.test.ts",
+      "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
       "tests/scripts/dev/relay.windows-native.integration.test.ts",
     ]);
   });
