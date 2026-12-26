@@ -136,6 +136,7 @@ function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
   if (intent.recheck === undefined || run.claimGeneration === 0) return false;
   const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
   return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent)
+    && !repositories.lifecycleJournal.hasCompetingWriteTransition(intent.runId, lifecycleCommandId("write-recheck", intent.recheck.commandId), answer.version)
     && soleOwner(repositories, answer.intent) && latestAnswer(repositories, run, answer.intent);
 }
 

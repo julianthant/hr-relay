@@ -1,3 +1,4 @@
+import { hasCompetingWriteTransition } from "./lifecycle-command-lookups.js";
 import { z } from "zod";
 import {
   AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandIdReusedError, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema,
@@ -20,7 +21,6 @@ type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "au
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
 const InvocationMatchRowSchema = z.looseObject({ ambiguous: z.literal([0, 1]) });
-
 function lifecycleCommandOrder(left: LifecycleLookupRow, right: LifecycleLookupRow): number {
   return left.commandId < right.commandId ? -1 : left.commandId > right.commandId ? 1 : 0;
 }
@@ -30,7 +30,6 @@ function lifecycleVersionOrder(left: LifecycleLookupRow, right: LifecycleLookupR
 function lifecycleCommandFromRow(row: unknown): LifecycleCommand {
   return RunLifecycleCommandRecordSchema.parse(commandFromRow(row));
 }
-
 function getCommand(connection: JournalConnection, commandId: string) {
   return connection.readProjectedCommand(commandId, () => connection.readRecord("commands", commandId, AuthorityCommandRecordSchema));
 }
@@ -280,6 +279,7 @@ function insertAudit(connection: JournalConnection, input: unknown) {
 
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
+    hasCompetingWriteTransition: (runId: string, commandId: string, version: number) => hasCompetingWriteTransition(connection, runId, commandId, version),
     findRunResume: (runId: string, throughVersion?: number) => findRunResume(connection, runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),

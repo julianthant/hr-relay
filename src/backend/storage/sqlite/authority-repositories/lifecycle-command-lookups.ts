@@ -81,3 +81,14 @@ export function createLifecycleCommandLookups(connection: LookupConnection) {
     },
   });
 }
+
+export function hasCompetingWriteTransition(connection: Pick<AuthorityConnection, "prepare">,
+  runId: string, commandId: string, version: number): boolean {
+  return connection.prepare(`SELECT 1 FROM commands WHERE family='run-lifecycle'
+    AND json_extract(request_json,'$.request.runId')=? AND id<>?
+    AND json_extract(request_json,'$.operation')='transition'
+    AND json_type(request_json,'$.request.writeResolution') IS NOT NULL
+    AND (json_extract(outcome_json,'$.result.appliedVersion')>=?
+      OR json_extract(request_json,'$.request.expectedVersion')>=?) LIMIT 1`)
+    .get(runId, commandId, version, version - 1) !== undefined;
+}
