@@ -38,7 +38,7 @@ const compensationEligibilityLeaves = (scope: EvidenceValueScope) => [
   ...open(scope, "state", "reason", "jobCode", "stdt3StartDate", "effectiveDate", "throughDate"),
 ];
 
-const workStudyRows: readonly unknown[] = deepFreeze([
+export const compensationRows: readonly unknown[] = deepFreeze([
   ...compensationEligibilityLeaves(taskOutput("ucpath/read-compensation-eligibility")),
   ...["comp-update", "comp-update-eligibility", "comp-update-work-history", "comp-update-transaction"].flatMap(id => person(workflowInput(id), "emplId")),
   ...compensationEligibilityLeaves(workflowResult("comp-update-eligibility")),
@@ -59,7 +59,9 @@ const workStudyRows: readonly unknown[] = deepFreeze([
     return [...compensationProofLeaves(scope, "proof."), ...open(scope, "state", "reason", "matches", "observedAt", "evidence.source", "evidence.sourceState", "evidence.observedAt"),
       ...identifierDigest(scope, "queryDigest", "evidence.idempotencyKeyDigest", "evidence.queryDigest", "evidence.evidenceRef"), ...population(scope, "evidence")];
   }),
+]);
 
+const workStudyRows: readonly unknown[] = deepFreeze([
   ...payPathReadLeaves(taskOutput("ucpath/read-paypath-position"), ""),
   ...person(taskOutput("ucpath/stage-paypath-work-study"), "staged.emplId", "staged.displayedName"),
   ...open(taskOutput("ucpath/stage-paypath-work-study"), "stagedPageState", "staged.pageStateId", "staged.observedAt",

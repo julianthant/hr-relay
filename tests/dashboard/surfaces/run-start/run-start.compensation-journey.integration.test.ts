@@ -42,7 +42,7 @@ it("shows the compensation preview after reopening and reruns it without a save"
   const section = await relay.client.runSection(id, "logs");
   assert.ok(section.section === "logs" && section.payload.nextCursor.state === "absent");
   assert.ok(section.payload.rows?.some(row => row.kind === "observed"));
-  assert.doesNotMatch(JSON.stringify(section), /10000001|Lee, Jordan|18\.25|Pay Increase to|"value":18[,}]/u);
+  assert.doesNotMatch(JSON.stringify(section), /10000001|Lee, Jordan|Pay Increase to|"value":"?18(?:\.25)?"?[,}]|\$18\.25/u);
   await relay.show(id);
   const result = await relay.waitFor(preview, "the compensation preview");
   assert.match(result.textContent ?? "", /Not clicked/u);

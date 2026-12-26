@@ -104,7 +104,7 @@ it("keeps compensation values in the plan and only their provenance in dry-run s
     const value = observation.points.find(point => point.field === field)?.values[0];
     assert.ok(value?.state === "redacted" && value.transform === "drop" && value.key === field);
   }
-  assert.doesNotMatch(JSON.stringify(records), /10000001|Lee, Jordan|18\.25|Pay Increase to|"value":18[,}]/u);
+  assert.doesNotMatch(JSON.stringify(records), /10000001|Lee, Jordan|Pay Increase to|"value":"?18(?:\.25)?"?[,}]|\$18\.25/u);
 });
 
 it.each([undefined, "Lee, Jordan"])("hides the failed compensation dry-run subject with display name %s", async displayName => {

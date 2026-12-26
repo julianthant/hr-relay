@@ -9,7 +9,7 @@ export const compensationWorkflow = defineWorkflow({ id: "comp-update", version:
   input: CompensationInput, canonicalInput: CompensationCanonicalInput, requiredWorkbookFields: [], inputSubject: "eid", surface: { shape: "single" },
   enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["comp-update/eligibility", "comp-update/work-history", "comp-update/transaction"],
-  identity: { matchKey: input => input.emplId }, presentation: { title: input => input.emplId, subtitle: () => "PayPath compensation increase" },
+  identity: { matchKey: input => input.emplId }, presentation: { hideSubject: true, title: input => input.emplId, subtitle: () => "PayPath compensation increase" },
   surfaces: { inputRun: { dryRunOnly: true, placeholder: "Enter one employee ID",
     parser: { split: { kind: "whole-text" }, rules: [{ when: { kind: "otherwise" }, emit: "emplId" }], unmatched: "Enter one employee ID." } } },
   details: [
