@@ -25,7 +25,8 @@ const WorkflowNavigationRow = memo(function WorkflowNavigationRow({ node, select
 
 function WorkflowNavigationEntries({ nodes, active, onSelect, metadata, unavailable, description, onStart, canStart }: {
   onStart?: (id: string) => void; canStart?: (id: string) => boolean;
-  nodes: readonly WorkflowGroupEntry<WorkflowNavigationEntry>[]; active: string; onSelect: (id: string) => void; metadata?: (id: string) => ReactNode; unavailable?: (id: string) => string | undefined; description?: (id: string) => string | undefined;
+  nodes: readonly WorkflowGroupEntry<WorkflowNavigationEntry>[]; active: string; onSelect: (id: string) => void; metadata?: (id: string) => ReactNode;
+  unavailable?: (id: string) => string | undefined; description?: (id: string) => string | undefined;
 }) {
   return <ul className="m-0 list-none p-0">{nodes.map(node => <li key={node.entry.id}>
     <WorkflowNavigationRow node={node} selected={active === node.entry.id} onSelect={onSelect} metadata={metadata?.(node.entry.id)} unavailable={unavailable?.(node.entry.id)} description={description?.(node.entry.id)} onStart={canStart?.(node.entry.id) ? onStart : undefined} />
@@ -41,7 +42,9 @@ export const WorkflowNavigation = memo(function WorkflowNavigation({ groups, act
   groups: readonly WorkflowCategoryGroup<WorkflowNavigationEntry>[]; active: string; onSelect: (id: string) => void; label: string; metadata?: (id: string) => ReactNode; unavailable?: (id: string) => string | undefined;
 }) {
   return <nav aria-label={label} className="workflow-rail"><div className="workflow-rail-groups">{groups.map(group =>
-    <section key={group.label} className="workflow-rail-group">{group.label !== "" && <h3>{createElement(categoryIcon(group.label), { "aria-hidden": true, className: "size-3.5 shrink-0" })}{group.label}</h3>}
-      <WorkflowNavigationEntries nodes={group.entries} active={active} onSelect={onSelect} metadata={metadata} unavailable={unavailable} description={description} onStart={onStart} canStart={canStart} />
+    <section key={group.label} className="workflow-rail-group">
+      {group.label !== "" && <h3>{createElement(categoryIcon(group.label), { "aria-hidden": true, className: "size-3.5 shrink-0" })}{group.label}</h3>}
+      <WorkflowNavigationEntries nodes={group.entries} active={active} onSelect={onSelect} metadata={metadata} unavailable={unavailable}
+        description={description} onStart={onStart} canStart={canStart} />
     </section>)}</div></nav>;
 });

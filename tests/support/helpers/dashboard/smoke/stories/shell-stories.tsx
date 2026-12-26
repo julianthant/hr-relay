@@ -68,8 +68,10 @@ const QUEUE_SLOT = {
 } satisfies Record<QueueSlot, Story>;
 
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";
-const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({ title, ready: collapsed ? '[aria-label="Expand sidebar"]' : '[aria-label="Workflows"]' , ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}>{collapsed && <header className="workspace-rail-header"><button type="button" aria-label="Expand sidebar"><PanelLeft aria-hidden /></button></header>}
+const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({
+  title, ready: collapsed ? '[aria-label="Expand sidebar"]' : '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}>
+    {collapsed && <header className="workspace-rail-header"><button type="button" aria-label="Expand sidebar"><PanelLeft aria-hidden /></button></header>}
     <div className="workspace-rail-body">
     <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
 const RAIL = {
@@ -158,8 +160,8 @@ const SEARCH_ANSWER = {
   results: searchStory("Search with runs, workflows and spreadsheets", "results", opening),
   "more-runs": searchStory("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
   loading: { ...searchStory("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },
-  unavailable: searchStory("Search that could not be reached", "unavailable", opening, 'text="Search is unavailable. Try again shortly."'),
-  "sheets-unavailable": searchStory("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Spreadsheets are unavailable."'),
+  unavailable: searchStory("Search that could not be reached", "unavailable", opening, 'text="Could not load runs"'),
+  "sheets-unavailable": searchStory("Search with spreadsheets unavailable", "sheets-unavailable", opening, 'text="Could not load spreadsheets"'),
   "no-match": searchStory("Search that matches nothing", "results", async page => { await opening(page); await page.getByRole("combobox", { name: "Search Relay" }).fill("zzzz"); }, 'text="No matches"'),
 } satisfies Record<SearchAnswer, Story>;
 

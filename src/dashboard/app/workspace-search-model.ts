@@ -34,7 +34,7 @@ export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings 
     else openSettings(action === "analytics" ? "activity" : action, undefined, spreadsheet);
   }, [openStart, openSettings]);
   const onSearch = useCallback((result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => {
-    if (!result.destination) { refused("This run is unavailable. Refresh search and try again."); return; }
+    if (!result.destination) { refused("Cannot open this run"); return; }
     openNotification(result.destination, opened, refused);
   }, [openNotification]);
   return { onSearchAction, onSearch };

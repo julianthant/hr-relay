@@ -217,11 +217,11 @@ it("only shows pending run reads on filters that include runs", async () => {
 it("reports each failed source without passing off unavailable results as empty", async () => {
   await openSearch({ unavailable: "Search unavailable.", sheetsUnavailable: "Library unavailable." });
   const notices = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].map(el => el.textContent).join(" ");
-  assert.equal(notices(), "Search unavailable. Library unavailable.");
+  assert.equal(notices(), "Could not load runs or spreadsheets");
   await act(async () => filterButton("Spreadsheets").click());
-  assert.equal(notices(), "Library unavailable.");
+  assert.equal(notices(), "Could not load spreadsheets");
   await act(async () => filterButton("Runs").click());
-  assert.equal(notices(), "Search unavailable.");
+  assert.equal(notices(), "Could not load runs");
   await act(async () => filterButton("Workflows").click());
   assert.equal(notices(), "No matches");
 });

@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, type LucideIcon } from "lucide-react";
+import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
@@ -64,7 +64,8 @@ function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection
 function searchState(data: NavbarData, filter: PaletteFilter, refusal: string) {
   const runs = filter === "all" || filter === "runs";
   const sheets = filter === "all" || filter === "spreadsheets";
-  const notice = [runs && refusal, runs && data.unavailable, sheets && data.sheetsUnavailable].filter(Boolean).join(" ");
+  const missing = [runs && data.unavailable && "runs", sheets && data.sheetsUnavailable && "spreadsheets"].filter(Boolean);
+  const notice = runs && refusal ? refusal.replace(/\.$/u, "") : missing.length ? `Could not load ${missing.join(" or ")}` : "";
   return { notice, loading: runs && data.loading, onMoreRuns: runs ? data.more : undefined };
 }
 
@@ -105,7 +106,9 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty"><Search aria-hidden />No matches</p>}
+            {sections.length === 0 && !loading
+              ? <p role="status" className="search-palette-empty">{notice ? <TriangleAlert aria-hidden /> : <Search aria-hidden />}{notice || "No matches"}</p>
+              : notice && <p role="status" className="search-palette-notice">{notice}</p>}
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}
           </Command.List>
@@ -113,7 +116,6 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
             {PALETTE_FILTERS.map(chip => <button key={chip.id} type="button" aria-pressed={filter === chip.id} onClick={() => setFilter(chip.id)}>{chip.label}</button>)}
           </div>
         </Command>
-        {notice && <p role="status" className="search-palette-notice">{notice}</p>}
       </DialogPrimitive.Content>
     </DialogPrimitive.Portal>
   </DialogPrimitive.Root>;
