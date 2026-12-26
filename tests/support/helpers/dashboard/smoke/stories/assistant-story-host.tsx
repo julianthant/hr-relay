@@ -85,10 +85,11 @@ export function AssistantHost({ props }: { props: AssistantHostProps }) {
 }
 
 const SHELL_CLIENT = inertDashboardClient();
-export function ChatListHost({ chats, readOnly = false }: { chats: readonly HubChat[]; readOnly?: boolean }) {
+type ChatListProps = { chats: readonly HubChat[]; readOnly?: boolean; client?: typeof SHELL_CLIENT };
+export function ChatListHost({ chats, readOnly = false, client = SHELL_CLIENT }: ChatListProps) {
   const port = useMemo(() => assistantChatsPort(chats), [chats]);
   useLayoutEffect(() => { assistantOpen.set(true); return () => { assistantOpen.set(false); }; }, []);
-  return <StoryFrame><DashboardAccessContext.Provider value={readOnly ? "sample" : "installed"}><DashboardClientProvider client={SHELL_CLIENT}>
+  return <StoryFrame><DashboardAccessContext.Provider value={readOnly ? "sample" : "installed"}><DashboardClientProvider client={client}>
     <HubShell settingsOpen={false} chatsPort={port} />
   </DashboardClientProvider></DashboardAccessContext.Provider></StoryFrame>;
 }
