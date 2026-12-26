@@ -1,3 +1,4 @@
+import { OPERATOR_JSON_HEADERS } from "../../../../support/helpers/backend/http-route-harness.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 import { parse as parseCsvSync } from "csv-parse/sync";
 import { Hono } from "hono";
@@ -459,8 +460,10 @@ for (const lanes of [false, true]) it(`retains the Analytics population across $
   f.clock.advanceWall(1_000);
   assert.equal((await read("from=2026-08-22&to=2026-09-19")).report.totalRuns, 0);
   assert.deepEqual(await read(), selected);
-  const selectedRequest = `${path}/selected?${range}&snapshot=${selected.snapshot.token}`;
-  const retained = await f.app.request(selectedRequest);
+  const selectedRequest = (snapshot = selected.snapshot.token) => f.app.request(`${path}/selected`, {
+    method: "POST", headers: OPERATOR_JSON_HEADERS, body: JSON.stringify({ from: selected.report.from, to: selected.report.to, snapshot }),
+  });
+  const retained = await selectedRequest();
   assert.equal(retained.status, 200);
   assert.deepEqual(ActivityPopulationSelectedReadSchema.parse(await retained.json()).selection, selected);
 
@@ -469,7 +472,7 @@ for (const lanes of [false, true]) it(`retains the Analytics population across $
   assert.equal(refreshed.snapshot.authorityGeneration, selected.snapshot.authorityGeneration);
   assert.equal(Date.parse(refreshed.snapshot.expiresAt), f.clock.nowMs() + 15 * 60_000);
   assert.notEqual(refreshed.snapshot.token, selected.snapshot.token);
-  const stillValid = await f.app.request(selectedRequest);
+  const stillValid = await selectedRequest();
   assert.equal(stillValid.status, 200);
   assert.deepEqual(ActivityPopulationSelectedReadSchema.parse(await stillValid.json()).selection, selected);
 
@@ -477,13 +480,13 @@ for (const lanes of [false, true]) it(`retains the Analytics population across $
   const changed = await read();
   assert.equal(changed.report.totalRuns, 4);
   assert.ok(changed.snapshot.authorityGeneration > selected.snapshot.authorityGeneration);
-  assert.equal((await f.app.request(selectedRequest)).status, 409);
+  assert.equal((await selectedRequest()).status, 409);
   f.clock.advanceWall(15 * 60_000);
   const renewed = await read();
   assert.equal(renewed.snapshot.authorityGeneration, changed.snapshot.authorityGeneration);
   assert.equal(renewed.report.totalRuns, changed.report.totalRuns);
   assert.notEqual(renewed.snapshot.token, changed.snapshot.token);
-  assert.equal((await f.app.request(`${path}/selected?${range}&snapshot=${changed.snapshot.token}`)).status, 409);
+  assert.equal((await selectedRequest(changed.snapshot.token)).status, 409);
 });
 
 it("serves the complete AP1 population and reuses its nested AS1 report for XLSX", async () => {
@@ -494,7 +497,9 @@ it("serves the complete AP1 population and reuses its nested AS1 report for XLSX
   assert.equal(selected.population.length, selected.report.totalRuns);
   assert.deepEqual(f.activity.readSelected(range.from, range.to, selected.report.snapshot.token), selected.report);
   const browse = { metric: "outstanding", page: 0, sort: { column: "name", direction: "descending" } };
-  const response = await f.app.request(`http://localhost/api/v1/reports/activity/population/selected?${new URLSearchParams({ ...range, snapshot: selected.snapshot.token, browse: JSON.stringify(browse) })}`);
+  const response = await f.app.request("/api/v1/reports/activity/population/selected", {
+    method: "POST", headers: OPERATOR_JSON_HEADERS, body: JSON.stringify({ ...range, snapshot: selected.snapshot.token, browse }),
+  });
   assert.equal(response.status, 200);
   const read = ActivityPopulationSelectedReadSchema.parse(await response.json());
   assert.deepEqual(read.selection, selected);
@@ -522,5 +527,33 @@ it("keeps population failures named and unexpected read diagnostics out of the r
     const response = await app.request("http://localhost/api/v1/reports/activity/population?from=2026-09-20&to=2026-09-20");
     assert.equal(response.status, status);
     assert.deepEqual(await response.json(), { state: "error", code, message: ERROR_CATALOG[code].text, retryable: false });
+  }
+});
+
+it("admits only bounded same-origin Analytics selection bodies and preserves named refusals", async () => {
+  const { activity, activityPopulation } = await fixture();
+  const app: DashboardApp = new Hono();
+  app.onError((error, context) => {
+    const failure = failureStatus(error);
+    return context.json(failure.body, failure.status);
+  });
+  registerActivityRoutes(app, { activity, activityPopulation });
+  const path = "/api/v1/reports/activity/population/selected";
+  const range = { from: "2026-09-20", to: "2026-09-20" };
+  const post = (input: unknown, headers: HeadersInit = OPERATOR_JSON_HEADERS) =>
+    app.request(path, { method: "POST", headers, body: JSON.stringify(input) });
+  assert.equal((await app.request(path)).status, 404);
+  assert.equal((await post({}, {})).status, 403);
+  assert.equal((await post({}, { ...OPERATOR_JSON_HEADERS, "content-type": "text/plain" })).status, 415);
+  for (const [input, code] of [
+    [{}, "ACTIVITY_POPULATION_RANGE_INVALID"],
+    [range, "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED"],
+    [{ ...range, snapshot: "ap1.a.b", extra: "private" }, "ACTIVITY_POPULATION_BROWSE_INVALID"],
+    [{ ...range, snapshot: "ap1.a.b", browse: { metric: "failed", page: 0, query: "private".repeat(3000) } }, "ACTIVITY_POPULATION_BROWSE_INVALID"],
+  ] as const) {
+    const reply = await post(input);
+    const body = await reply.text();
+    assert.equal(JSON.parse(body).code, code);
+    assert.doesNotMatch(body, /private/u);
   }
 });

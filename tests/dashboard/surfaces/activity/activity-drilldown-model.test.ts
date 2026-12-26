@@ -137,7 +137,7 @@ describe('Activity drilldown records and navigation', () => {
       const empty = { ...searched, query: 'no such person' };
       await act(async () => root.render(createElement(ActivityDrilldown, { report: value, selection: empty, onSelection, children: null })));
       assert.match(host.textContent ?? '', /No runs match your search/u);
-      assert.equal(host.querySelector('table'), null);
+      assert.ok(host.querySelector('table') === null);
       assert.doesNotMatch(host.textContent ?? '', /Previous|Next/u);
       assert.equal(host.querySelector('[role="combobox"]')?.getAttribute('data-value'), 'name-ascending');
     } finally { await act(async () => root.unmount()); host.remove(); }

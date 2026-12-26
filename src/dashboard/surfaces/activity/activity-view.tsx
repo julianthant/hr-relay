@@ -13,7 +13,7 @@ import { useActivityPopulationFocus, useCsvExport, type ActivitySummary, type Ac
 
 const noRuns = (analytics: AnalyticsData) => analytics.running === 0 && analytics.workflows.every(row => finished(row) === 0);
 
-type ActivityPeriod = Readonly<{ range: ActivityDateRange; today: string; onRange: (range: ActivityDateRange) => void }>;
+type ActivityPeriod = Readonly<{ range: ActivityDateRange & { refusal?: string }; today: string; onRange: (range: ActivityDateRange) => void }>;
 type ActivityBrowsing = Readonly<{ selection: ActivityBrowse | null; onSelection: ActivitySelectionHandler; browse?: ActivityDrilldownData | null; owner?: object }>;
 type ReportFocus = ReturnType<typeof useActivityPopulationFocus>["focus"];
 
@@ -114,7 +114,7 @@ export function ActivityView({ data, period, browsing, onExport, onRetry, notice
       period={period} reading={reading} loaded={loaded} held={held} workflow={workflow} onWorkflow={setWorkflow}
       csv={csv} />}
     <ReportNotices exportFailure={csv.error ?? (loaded ? exportNotice : undefined)} notice={messages.notice} />
-    <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
-      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />
+    {!range.refusal && <ReportBody focus={focus} data={data} range={range} workflow={workflow} held={held} pending={pending} blocked={blocked} browsing={browsing}
+      onRetry={onRetry} refresh={{ reason: messages.reason, reading, owner }} />}
   </section>;
 }

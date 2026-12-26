@@ -1,3 +1,4 @@
+import { ActivityPopulationSelectedRequestSchema } from "../../../../src/models/dashboard/activity.js";
 import { RunIdSchema } from "../../../../src/rules/identity/ids.js";
 import assert from "node:assert/strict";
 import { afterEach,it } from "vitest";
@@ -32,9 +33,12 @@ it("reads the complete population, browses the selected snapshot and downloads b
   const h = await harness();
   let observedSignal: AbortSignal | undefined;
   const paths: string[] = [];
+  let request: RequestInit | undefined;
   const client = createActivityQueries(createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: (url, init) => {
-    paths.push(String(url)); observedSignal = init?.signal ?? undefined;
-    return Promise.resolve(h.app.request(url, init));
+    paths.push(String(url));
+    request = init;
+    observedSignal = init?.signal ?? undefined;
+    return Promise.resolve(h.app.request(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), host: "localhost" } }));
   } }));
   const controller = new AbortController();
   const selection = await client.activityPopulation(DAY, DAY, controller.signal);
@@ -43,15 +47,20 @@ it("reads the complete population, browses the selected snapshot and downloads b
   assert.match(selection.snapshot.token, /^ap1\./u);
   const read = await client.readActivityPopulation(selection, undefined, controller.signal);
   assert.deepEqual(read, { selection, browse: null });
-  for (const query of [undefined, "", "   "]) {
+  for (const query of [undefined, "", "   ", "Sample Morgan"]) {
     const browse = { metric: "completed" as const, page: 0, query };
     const result = await client.readActivityPopulation(selection, browse, controller.signal);
     assert.equal(result.browse?.identity.browse.query, query);
-    const requested = new URL(paths.at(-1)!);
-    const serialized = JSON.parse(requested.searchParams.get("browse")!) as Record<string, unknown>;
+    assert.equal(paths.at(-1), "http://localhost/api/v1/reports/activity/population/selected");
+    assert.equal(request?.method, "POST");
+    const { browse: serialized } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(String(request?.body)));
+    assert.ok(serialized);
+    assert.deepEqual(serialized, JSON.parse(JSON.stringify(browse)));
     assert.equal("query" in serialized, query !== undefined);
-    assert.ok(observedSignal); assert.equal(observedSignal.aborted, false);
+    assert.ok(observedSignal);
+    assert.equal(observedSignal.aborted, false);
   }
+  assert.ok(paths.every(path => !decodeURIComponent(path).includes("Sample Morgan")));
   const download = await client.exportActivityPopulationCsv(selection, controller.signal);
   assert.equal(observedSignal, controller.signal);
   assert.equal(download.filename, `activity-${DAY}_${DAY}.csv`);
@@ -136,7 +145,8 @@ it("refuses substituted population downloads and preserves caller cancellation f
 });
 
 function httpClient(h: Awaited<ReturnType<typeof harness>>) {
-  return createActivityQueries(createDashboardTransport({ baseUrl: "http://localhost", fetchImpl: (url, init) => Promise.resolve(h.app.request(url, init)) }));
+  return createActivityQueries(createDashboardTransport({ baseUrl: "http://localhost",
+    fetchImpl: (url, init) => Promise.resolve(h.app.request(url, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), host: "localhost" } })) }));
 }
 
 import { DAY, runRecordOf } from "../../../support/helpers/backend/dashboard-harness.js";

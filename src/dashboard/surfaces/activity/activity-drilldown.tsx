@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
@@ -69,7 +70,7 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
   return <>
     <p className="mb-3 mt-0 text-caption text-ui-muted" role="status">{result.totalMatches}{searching ? ` of ${result.total}` : ''} {selection.metric === 'timed' ? `done ${noun} with recorded duration` : noun}</p>
     <div role="group" aria-label="Run filters" className="mb-3 flex min-w-0 items-center gap-3">
-      <SearchInput aria-label="Search runs" placeholder="Search name or run ID" className="min-w-0 flex-1" maxLength={500}
+      <SearchInput aria-label="Search runs" autoComplete="off" spellCheck={false} placeholder="Search name or run ID" className="min-w-0 flex-1" maxLength={500}
         value={selection.query ?? ''} onChange={event => onSelection({ ...selection, query: event.target.value, page: 0, run: undefined }, 'replace')}
         onClear={() => onSelection({ ...selection, query: undefined, page: 0, run: undefined })} />
       <Select aria-label="Run order" variant="toolbar" value={activityOrderValue(selection)}
@@ -98,7 +99,8 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return result.outsideResult
     ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
-    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason.replace(/\.$/u, '')} action={action} />;
+    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason === ERROR_CATALOG.DASHBOARD_READ_FAILED.text
+      ? 'Could not load Analytics' : result.reason.replace(/\.$/u, '')} action={action} />;
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]"
     sentence="Run details are unavailable for this report" action={action} />;
