@@ -21,8 +21,20 @@ import {
 const worlds: CompositionHarness[] = [];
 afterEach(async () => { for (const world of worlds.splice(0)) await world.dispose(); });
 
+it("refuses to submit when the selected record has no independent position", async () => {
+  const h = await compositionHarness({});
+  worlds.push(h);
+  const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
+  const context = compositionContext(run, claim, TERMINATION_NODE);
+  const employment = { ...COMPOSITION_SCOPE_OUTPUTS.employment };
+  Reflect.deleteProperty(employment, "positionNumber");
+  const scope = { ...context.scope, outputs: { ...context.scope.outputs, employment } };
+  await assert.rejects(h.bound(() => h.sequencer.executeTransaction({ ...context, scope })), /position/iu);
+  assert.equal(h.ucpath.events.some(event => event.startsWith("stage:") || event.startsWith("commit:")), false);
+});
+
 it("an already filed termination ends already present through the step's own probe, staging and submitting nothing, and the receipt node records it", async () => {
-  const filed = { transactionId: "T009000002", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending" as const,
+  const filed = { transactionId: "T009000002", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved" as const,
     startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME };
   const h = await compositionHarness({
     rows: [filed],

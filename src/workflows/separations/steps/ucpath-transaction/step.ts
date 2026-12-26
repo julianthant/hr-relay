@@ -69,7 +69,7 @@ export const pendingSetNode = pendingTerminationEntries.task(PENDING_SET_NODE, U
 });
 
 export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE, {
-  label: "Clear Pending Terminations",
+  label: "Check Pending Terminations",
   prepare: UcpathStagePendingTerminationSweep,
   commit: UcpathDeletePendingTerminations,
   dryRun: "stop-after-prepare",

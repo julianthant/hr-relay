@@ -1,7 +1,7 @@
 import type { WorkflowGroupOptions } from "../../../../workflow-kit/workflow-definition.js";
 
 export const PENDING_TERMINATION_DISPLAY = {
-  description: "Clear pending terminations in UCPath.",
+  description: "Check for pending terminations in UCPath.",
   system: "ucpath",
   review: {
     pages: [
@@ -13,8 +13,7 @@ export const PENDING_TERMINATION_DISPLAY = {
         lines: [
           { id: "read-pending", kind: "read", text: "Read the exact pending termination set.", nodeIds: ["pending-set"] },
           { id: "search", kind: "click", target: "Search", nodeIds: ["pending-set"] },
-          { id: "select-pending", kind: "check", text: "Select and verify the conflicting pending terminations.", nodeIds: ["clear-pending"], when: [{ "clear-pending": ["saved", "dry-run"] }] },
-          { id: "clear-pending", kind: "click", target: "Delete Selected Transactions", nodeIds: ["clear-pending"], when: [{ "dry-run": ["false"], "clear-pending": ["saved"] }] }
+          { id: "clear-pending", kind: "check", text: "Pause if UCPath shows a pending termination.", nodeIds: ["clear-pending"] }
         ],
         fields: [
           {
@@ -37,7 +36,7 @@ export const PENDING_TERMINATION_DISPLAY = {
             example: "T000000002",
             label: "Pending transaction IDs",
             transactionFields: [{ nodeId: "clear-pending", kind: "input", fieldPath: "observedSet.eligible.transactionId" }],
-            source: { origin: "UCPath pending terminations", detail: "Only the exact eligible transactions read before this cleanup may be selected.", chain: [] }
+            source: { origin: "UCPath pending terminations", detail: "Pending terminations require review before filing.", chain: [] }
           }
         ]
       }

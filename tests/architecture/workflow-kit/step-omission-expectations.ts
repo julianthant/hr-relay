@@ -199,7 +199,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "crm-doc-download::read-idocs": { asserted: [], omitted: ["document-pdfs"] },
   "crm-doc-download::package-worksheets": { asserted: [], omitted: ["worksheet-archives"] },
   "separations::kuali-extraction": { asserted: ["plan", "termination-type"], omitted: ["document", "resolve-action"] },
-  "separations::identity-check": { asserted: ["department-option", "employment", "subject"], omitted: ["job-summary", "name-search"] },
+  "separations::identity-check": { asserted: ["department-option", "employment", "subject"], omitted: ["name-search"] },
   "separations::kronos-timecard": { asserted: ["dates"], omitted: ["timecard", "timecard-search"] },
   "separations::identity-review": { asserted: ["approval"], omitted: ["comparison", "identity-approval"] },
   "separations::pending-termination": { asserted: [], omitted: ["clear-pending", "pending-set"] },
@@ -240,7 +240,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   [SEPARATIONS_ID]: {
     asserted: ["approval", "dates", "department-option", "employment", "plan", "receipt", "subject", "termination-type"],
     omitted: ["clear-pending", "comparison", "document", "file-termination", "filing-presence", "finalize-kuali", "identity-approval",
-      "job-summary", "name-search", "pending-set", "resolve-action", "timecard", "timecard-search"],
+      "name-search", "pending-set", "resolve-action", "timecard", "timecard-search"],
   },
   [PERSON_LOOKUP_ID]: {
     asserted: ["active-status", "crm-dates", "crm-identity", "matching", "search-identity", "searching"],

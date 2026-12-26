@@ -117,11 +117,11 @@ function sweepRefusal(target: UcpathPendingSweepTarget, scan: ReadScan, current:
   if (current.eligible.length === 0) return undefined;
   const gridIds = scan.pendingGridIds?.slice().sort();
   if (!gridIds || gridIds.length !== current.eligible.length || current.eligible.some((row, index) => row.transactionId !== gridIds[index])) {
-    return "Review pending terminations in UCPath.";
+    return "PENDING_TERMINATIONS";
   }
   if (!filing || current.eligible.some(row => !hasExactEmploymentRecord(scan, row, filing, false))
     || scan.rows.some(row => row.startDate === filing.effectiveDate && isUcpathTerminationAction(row.action))) {
-    return "Review pending terminations in UCPath.";
+    return "PENDING_TERMINATIONS";
   }
   return undefined;
 }

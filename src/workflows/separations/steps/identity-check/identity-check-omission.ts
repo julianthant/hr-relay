@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ReadJobSummaryOutputSchema } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { MatchActiveEmploymentOutputSchema } from "../../../../models/workflows/separations/match-active-employment.js";
 import { ReadSeparationPlanOutputSchema } from "../../../../models/workflows/separations/read-separation-plan.js";
 import { SeparationsMatchSeparationSubject } from "../../../../models/workflows/separations/match-separation-subject.js";
@@ -40,10 +41,14 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       const typed = IdentityCheckFactsSchema.parse(facts);
       return { emplId: typed.emplId, emplIdSource: "operator-entered", searchedEmployeeId: typed.emplId, candidateCount: 1 };
     },
-    [EMPLOYMENT_NODE]: ({ facts }) => {
+    [EMPLOYMENT_NODE]: ({ facts, scope }) => {
       const typed = IdentityCheckFactsSchema.parse(facts);
       const department = typedDepartment(typed);
+      const summary = ReadJobSummaryOutputSchema.parse(scope.outputs[JOB_SUMMARY_NODE]);
+      const rows = summary.jobRows.filter(row => row.emplRecord === typed.emplRecord);
+      const position = rows[0]?.positionNumber;
       return {
+        ...(summary.emplId === typed.emplId && rows.length === 1 && position?.state === "present" ? { positionNumber: position.value } : {}),
         rowIndex: 0, emplRecord: typed.emplRecord, hrStatus: "Active", businessUnit: SEPARATION_BUSINESS_UNIT,
         deptId: { state: "present", value: department.code }, department: { state: "present", value: department.description },
         payrollTitleCode: typed.payrollTitleCode, payrollTitle: typed.payrollTitle,
@@ -59,7 +64,7 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       };
     },
   },
-  skips: [NAME_SEARCH_NODE, JOB_SUMMARY_NODE],
+  skips: [NAME_SEARCH_NODE],
   refine: (facts) => {
     const option = typeof facts["department"] === "string" ? facts["department"] : "";
     return kualiDepartmentOptionCode(option) === "" || kualiDepartmentOptionDescription(option) === "" ? [{ field: "department", message: "Enter code - name." }] : [];

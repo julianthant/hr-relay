@@ -12,6 +12,7 @@ import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-v
 export const createTerminationTask = defineTask(ucpathDriver, UcpathCreateTermination, {
   sessions: [{ system: "ucpath", access: "transaction", session: "reuse-worker" }],
   async run({ input, ctx }) {
+    if (input.positionNumber === undefined) return ctx.fail("submit-refused", "Check the position for the selected UCPath job.");
     const action = await ctx.driver
       .commit(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, ctx.mutation)
       .catch((error: unknown) => {

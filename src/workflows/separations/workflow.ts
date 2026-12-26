@@ -86,7 +86,7 @@ export const separationsWorkflow = defineWorkflow({
   label: "Separations",
   summary: "The composition: ONE Kuali RRSS separation document becomes ONE terminated employee across three "
     + "systems. It reads Kuali, UCPath and Kronos, reconciles the dates against what the timecard "
-    + "actually shows, establishes identity from supplied-EID read-back or the name-only gate, then clears any pending termination, "
+    + "actually shows, establishes identity from supplied-EID read-back or the name-only gate, then checks for pending terminations, "
     + "files the termination, verifies the receipt, and finalizes the Kuali document.",
   icon: "ShieldCheck",
   category: "separation",

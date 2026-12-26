@@ -90,7 +90,7 @@ describe("workflow definition public equivalence characterization", () => {
         label: "Separations",
         summary: "The composition: ONE Kuali RRSS separation document becomes ONE terminated employee across three "
           + "systems. It reads Kuali, UCPath and Kronos, reconciles the dates against what the timecard "
-          + "actually shows, establishes identity from supplied-EID read-back or the name-only gate, then clears any pending termination, "
+          + "actually shows, establishes identity from supplied-EID read-back or the name-only gate, then checks for pending terminations, "
           + "files the termination, verifies the receipt, and finalizes the Kuali document.",
         icon: "ShieldCheck",
         category: "separation",
@@ -159,7 +159,7 @@ describe("workflow definition public equivalence characterization", () => {
           },
           {
             key: "pending-termination", label: "Pending terminations", nodes: [
-              { id: "pending-set", label: "Read Exact Pending Set" }, { id: "clear-pending", label: "Clear Pending Terminations" },
+              { id: "pending-set", label: "Read Exact Pending Set" }, { id: "clear-pending", label: "Check Pending Terminations" },
             ]
           },
           {
@@ -306,7 +306,7 @@ describe("workflow definition public equivalence characterization", () => {
         { id: "name-search", kind: "task", dependsOn: ["document"], when: { kind: "equals", of: { from: "node", nodeId: "document", path: "employee.eid.state" }, value: "present" } },
         { id: "subject", kind: "task", dependsOn: ["document", "name-search"] },
         ...referenceStages[2].graph,
-        { id: "job-summary", kind: "task", dependsOn: ["document", "subject"] },
+        { id: "job-summary", kind: "task", dependsOn: ["plan", "subject"] },
         ...referenceStages[3].graph,
         { id: "employment", kind: "task", dependsOn: ["document", "job-summary"] },
         { id: "department-option", kind: "task", dependsOn: ["document", "employment"] },
@@ -351,8 +351,9 @@ describe("workflow definition public equivalence characterization", () => {
         { key: "approval", nodeId: "approval", label: "Approval Check", kind: "task", taskId: "workflow:separations/verify-identity-approval", conditional: false },
         ...referenceStages[4].steps,
         { key: "pending-set", nodeId: "pending-set", label: "Read Exact Pending Set", kind: "task", taskId: "ucpath/read-pending-termination-set", conditional: false },
-        { key: "clear-pending/prepare", nodeId: "clear-pending", label: "Clear Pending Terminations — prepare", kind: "prepare", taskId: "ucpath/stage-pending-termination-sweep", conditional: false },
-        { key: "clear-pending/commit", nodeId: "clear-pending", label: "Clear Pending Terminations — commit", kind: "commit", taskId: "ucpath/delete-pending-terminations", conditional: false },
+        { key: "clear-pending/prepare", nodeId: "clear-pending", label: "Check Pending Terminations — prepare",
+          kind: "prepare", taskId: "ucpath/stage-pending-termination-sweep", conditional: false },
+        { key: "clear-pending/commit", nodeId: "clear-pending", label: "Check Pending Terminations — commit", kind: "commit", taskId: "ucpath/delete-pending-terminations", conditional: false },
         { key: "file-termination/prepare", nodeId: "file-termination", label: "File Termination — prepare", kind: "prepare", taskId: "ucpath/stage-termination", conditional: false },
         { key: "file-termination/commit", nodeId: "file-termination", label: "File Termination — commit", kind: "commit", taskId: "ucpath/create-termination", conditional: false },
         { key: "receipt", nodeId: "receipt", label: "Termination Receipt", kind: "task", taskId: "workflow:separations/verify-termination-receipt", conditional: false },

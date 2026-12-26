@@ -122,6 +122,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
+    beforeScan?: (input: { effectiveDate?: string }) => void;
     loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const drivers = createSeparationsSessionDrivers(clock, options.documentEid), { kuali, ucpath } = drivers;
@@ -137,6 +138,10 @@ describe("Separations composition with a reference spreadsheet", () => {
       ucpath: () => {
         const driver = drivers.ucpathDriver();
         return { ...driver,
+          scanTerminationTransactions: (input: Parameters<typeof driver.scanTerminationTransactions>[0]) => {
+            options.beforeScan?.(input);
+            return driver.scanTerminationTransactions(input);
+          },
           commit: async (id: never, capability: never) => {
             if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return driver.commit(id, capability);
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
@@ -208,11 +213,44 @@ describe("Separations composition with a reference spreadsheet", () => {
       assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
       assert.deepEqual(c.writeIntents(run), []);
       assert.deepEqual(c.commits(), []);
-      assert.equal(c.database.authority.failures.listByRun(run.envelope.runId)[0]?.nodeId, "clear-pending");
+      const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+      assert.equal(failure?.nodeId, "clear-pending");
+      assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
       assert.deepEqual(c.ucpath.events.filter(event => /^(select|stage):/u.test(event)), []);
       assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
     },
   );
+
+  it.each(["same date", "other date", "pushed back", "after sweep"])("holds pending work at filing with %s", async variant => {
+    let inserted = false;
+    const c = await composition({ beforeScan: input => {
+      if (inserted || input.effectiveDate === undefined) return;
+      inserted = true;
+      c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER",
+        approvalStatus: variant === "pushed back" ? "Pushed Back" : "Pending", displayedName: COMPOSITION_UCPATH_NAME,
+        startDate: variant === "same date" ? COMPOSITION_EFFECTIVE_DATE : "06/15/2026" });
+      c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345",
+        comments: operatorComments, initiatorComments: operatorComments });
+    } });
+    const run = await c.execute(c.begin([], false, variant === "after sweep" ? OMIT_KRONOS : [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+  });
+
+  it("reads the manually selected job and verifies one filing through Task 1", async () => {
+    const c = await composition();
+    const run = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "identity-check", facts: {
+      emplId: COMPOSITION_EID, emplRecord: "0", department: "000412 - Housing/Dining/Hospitality", payrollTitleCode: "004921", payrollTitle: "STDT 2",
+    } }, { step: "identity-review", facts: { emplId: COMPOSITION_EID, ucpathName: COMPOSITION_UCPATH_NAME } }]));
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
+    assert.deepEqual(c.searches, []);
+    assert.equal(c.ucpath.employmentRecords[0]?.positionNumber, "40012345");
+    assert.equal(c.ucpath.rows[0]?.transactionId, COMPOSITION_RECEIPT);
+    assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"]);
+  });
 
   it("leaves both systems unchanged when Kuali advances after the filing check", async () => {
     const c = await composition({ beforeKualiFinalization: () => {
