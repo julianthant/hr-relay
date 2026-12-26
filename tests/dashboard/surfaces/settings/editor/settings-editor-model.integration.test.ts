@@ -46,6 +46,7 @@ describe("typed Settings catalog controls", () => {
       const stored = failure === "lost-response" || failure === "foreign-result" || failure === "wrong-family";
       await vi.waitFor(async () => { await settingsAction(() => undefined); assert.ok(stored ? labelValue(h) === "Unconfirmed draft" && h.controller().dirtyCount === 0 : h.problems.length === 1); }, { timeout: 5000, interval: 50 });
       assert.equal(h.controller().dirtyCount, 0);
+      assert.equal(h.controller().uncertain, failure === "failed-readback");
       if (stored) { assert.deepEqual(h.problems, []); assert.deepEqual(h.notices, [], "a save found by reading back shows no message"); }
       else {
         assert.deepEqual(h.problems, [failure === "failed-readback" ? { ...FAILURE, title: "Could not confirm the save" } : FAILURE]);

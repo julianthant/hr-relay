@@ -135,12 +135,15 @@ function useAttemptWait(setup: Setup, draft: Draft) {
   return useStillWaiting(attempt === undefined ? undefined : `${draft?.operationId}:${attempt}`);
 }
 
+function canAdd(setup: Setup, state: keyof typeof statusLabels, open: boolean) {
+  return open && setup.connected && setup.pending === undefined && !methodFailed(state);
+}
+
 function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   const duo = page === "duo";
   const setup = useServedDuoSetup(port);
   const draft = port.onboarding;
   const methodStateNow = draft?.methods.key.state ?? "idle";
-  const failedMethod = methodFailed(methodStateNow);
   const confirmation = useConfirmation(setup);
   const close = useCloseReenrol(port);
   const reopen = useReopen(port);
@@ -153,7 +156,7 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
   const added = setup.methods.key;
   const stillWaiting = useAttemptWait(setup, draft);
   const status = statusText(setup, statusReadFailed, stillWaiting);
-  const addDisabled = failedMethod || !browserOpen || !setup.connected || setup.pending !== undefined;
+  const addDisabled = !canAdd(setup, methodStateNow, browserOpen);
   const next = setupInstruction(port, browserOpen, canReopen);
   return <div className="hub-duo-setup" ref={reopen.attachCeremony}>
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
@@ -167,7 +170,7 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
       <ul className="method-list"><MethodRow state={methodStateNow} busy={setup.pending !== undefined}
         actions={<MethodActions duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} /></ul>
-      {methodStateNow === "unknown" && next === duoNextStep.unknown && <Notice failed>{duoRecovery}</Notice>}
+      {next === duoNextStep.unknown && <Notice failed>{duoRecovery}</Notice>}
       <SetupNotices setup={setup} reopen={reopen} status={status} browserNotice={browserNotice} failed={statusReadFailed || canReopen} />
     </main>
     <SetupFooter port={port} added={added} setup={setup} close={close} />

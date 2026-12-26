@@ -96,9 +96,13 @@ describe("real mounted dashboard through the typed mock transport", () => {
     assert.equal(commands.length, 1, "a lost reply is read back, never resent");
   });
 
-  for (const settlement of ["confirmed", "conflict", "refused"] as const) it(`settles an ordinary Settings save on a ${settlement} reply with one message`, async () => {
+  it("shows one success message for a confirmed ordinary Settings save", () => ordinaryReply("confirmed"));
+  it.each(["conflict", "refused"] as const)("shows one inline refusal for an ordinary Settings save on a %s reply", ordinaryReply);
+
+  async function ordinaryReply(settlement: "confirmed" | "conflict" | "refused") {
     const commands: unknown[] = [];
-    const authority = await syntheticSettingsAuthority(); disposers.push(authority.close);
+    const authority = await syntheticSettingsAuthority();
+    disposers.push(authority.close);
     const h = await mount({ search: "settings=performance", settingsRead: authority.read, command: body => {
       commands.push(body);
       const command = CommandRequestSchema.parse(body);
@@ -125,7 +129,8 @@ describe("real mounted dashboard through the typed mock transport", () => {
       input.dispatchEvent(new Event("input", { bubbles: true }));
     });
     assert.equal(input.value, "240", "the new value shows at once");
-    await act(async () => input.blur()); await settle();
+    await act(async () => input.blur());
+    await settle();
     assert.equal(commands.length, 1);
     const toasts = [...document.querySelectorAll('[data-slot="toast"]')].filter(node => !node.hasAttribute("data-ending-style"));
     const messages = [...toasts, ...saveRows()];
@@ -140,8 +145,9 @@ describe("real mounted dashboard through the typed mock transport", () => {
       assert.equal(input.value, original);
     }
     assert.equal([...document.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry exact attempt"), false);
-    await settle(); assert.equal(commands.length, 1, "a settled save is never retried");
-  });
+    await settle();
+    assert.equal(commands.length, 1, "a settled save is never retried");
+  }
 
   it("shows each refused Settings save as a new message, so a second failure is announced again", async () => {
     const commands: unknown[] = [];
