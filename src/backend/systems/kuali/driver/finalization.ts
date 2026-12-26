@@ -136,6 +136,17 @@ export async function stageSeparationFinalization(visit: KualiVisit,
   });
 }
 
+function savedFinalizationProof(view: Awaited<ReturnType<typeof openDocument>>, fields: KualiFinalizationFields) {
+  return KualiSavedFinalizationProofSchema.parse({
+    kind: "kuali-saved-finalization",
+    actionId: view.actionId,
+    documentNumber: view.documentNumber,
+    observedEid: view.observedEid,
+    fields,
+    source: "reload-read-back",
+  });
+}
+
 export async function readSavedSeparationFinalization(visit: KualiVisit,
   input: KualiFinalizationTarget,
 ): Promise<KualiFinalizationReadBack> {
@@ -158,14 +169,7 @@ export async function readSavedSeparationFinalization(visit: KualiVisit,
       assertCurrent();
       return KualiFinalizationReadBackSchema.parse({
         state: "present",
-        proof: KualiSavedFinalizationProofSchema.parse({
-          kind: "kuali-saved-finalization",
-          actionId: view.actionId,
-          documentNumber: view.documentNumber,
-          observedEid: view.observedEid,
-          fields: expected,
-          source: "reload-read-back",
-        }),
+        proof: savedFinalizationProof(view, expected),
         observedAt: now(),
       });
     }
