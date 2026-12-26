@@ -127,15 +127,16 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
-Separations requires one active Task 1 checklist instruction in the Kuali Action dialog at intake,
-before filling and on readback. Task 2 can still display Task 1 fields. Its displayed transaction
-number alone cannot establish that the prior work landed.
+Separations reads the checklist, heading, employee and controls inside one Kuali Action dialog.
+Only a single Task 1 instruction permits staging. Relay checks the same dialog, document, employee
+and Save control before each edit and Save. Task 2 requires independent review even when it shows
+a transaction number and prior Task 1 values.
 
-Before selecting a pending termination, Relay checks each termination against the selected
-employment record and position. A filing on the requested date stops cleanup. Relay checks
-the exact transaction, employee, job, date and both comment fields again for filing verification,
-recovery and the fresh read before Kuali. Missing or conflicting evidence stops a new write
-and leaves an uncertain submission parked.
+Relay holds pending terminations for review. A complete search with no rows proves absence even
+when identity was checked by hand. A readable different date needs no job drill-in. An unreadable
+date or an unknown action on the requested date stops filing. A same-date termination needs one
+subject, the same transaction number, employee, record, position, effective date and both comments.
+An inaccessible job form cannot prove a match. An uncertain submission stays parked.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
@@ -727,7 +728,10 @@ failed for its batch. The run cannot be recovered, rerun or deleted,
 and its row offers none of those actions. A retry or a later run for the same
 record stops at the unresolved save, and its failure record keeps that intent's ID. A run whose workflow is no longer registered cannot be marked as failed.
 
-A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`. That verifier searches the exact employee and reads only the requested transaction detail. Proof must match the requested transaction ID and the permanent key's subject and effective date. A missing or mismatched record stays parked.
+A recheck optionally accepts `transactionId` only when the completion verifier is `ucpath/verify-termination`.
+That verifier reads the complete employee search and checks same-date details before filtering
+by the requested transaction ID. Proof must match the requested transaction ID and the permanent
+key's subject and effective date. A missing or mismatched record stays parked.
 
 `requestRecheck`, `parkRecheck`, `commitRecheckedParkedWrite`, and `settleResolvedParkedAbsence`
 in `authority-database.ts` enforce intent CAS and authenticated command/audit identity. Recheck
@@ -806,7 +810,10 @@ Risk 1 is a client that approves a person the review did not name. `src/dashboar
 
 The pending sweep is a separate transaction before filing. It admits only the observed complete eligible/protected set. Eligible rows are Pending or Pushed Back termination rows. The v2 key digests stable transaction ID, EID, action, status, date, and normalized name in both partitions.
 
-Prepare re-reads the set and uniquely joins eligible IDs to Transactions in Progress by verified row identity. Changed, extra, missing, or ambiguous rows refuse before selection and fencing. Verification proves selected IDs absent and protected rows unchanged. A validated empty-set no-op has a different key from a later nonempty set.
+Transactions in Progress has no verified stable ID that links a row to the transaction detail.
+Relay leaves every checkbox untouched and refuses Delete Selected. An empty eligible set can
+proceed. Existing sweep receipts still require selected IDs to be absent and protected rows
+unchanged. An empty set has a different key from a later nonempty set.
 
 Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, and admissible status. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 
