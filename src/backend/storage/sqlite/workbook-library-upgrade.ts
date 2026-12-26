@@ -12,6 +12,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import { projectCarriedKeyedReference, readReferenceRows } from "../../workbooks/reference-rows.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
+import { stored } from "./workbook-storage-shared.js";
 
 const WorkbookDigestSchema = z.string().regex(/^[0-9a-f]{64}$/u);
 const WorkbookPayloadRowSchema = z.strictObject({ digest: WorkbookDigestSchema, payload_json: z.string() });
@@ -112,7 +113,7 @@ export function validateWorkbookPayload(raw: unknown) {
 function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: string) {
   const row = database.prepare("SELECT digest,payload_json FROM workbook_payloads WHERE digest=?").get(digest);
   if (row === undefined) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
-  const { workbook } = validateWorkbookPayload(row);
+  const { workbook } = stored(() => validateWorkbookPayload(row));
   if (workbook.libraryId !== libraryId) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
   return { workbook: decodeEditableWorkbook(workbook), json: z.string().parse(row.payload_json) };
 }
