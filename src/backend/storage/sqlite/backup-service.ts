@@ -9,22 +9,28 @@ import { AuthoritySourceClosureUnprovedError, retainAuthoritySourceClosure } fro
 import { createHash, randomUUID } from "node:crypto";
 import {
   chmodSync, constants, readSync,
-  closeSync, createReadStream, existsSync, fsyncSync, openSync,
+  closeSync, existsSync, fsyncSync, openSync,
   readdirSync, readFileSync, rmdirSync, rmSync,
   statSync,
 } from "node:fs";
 import { noSymlinkAncestry, readPrivateFile, removeExactPath, statDirectory } from "../configuration/credential-safe-file.js";
 import { createReadonlyAuthoritySnapshot, openReadOnlyDatabase, withAuthorityDatabaseReadOnly, withReadonlyAuthoritySnapshot } from "./readonly-authority-snapshot.js";
-import { pipeline } from "node:stream/promises";
 import { basename, dirname, join, resolve } from "node:path";
 import { z } from "zod";
 import { AuthorityUpgradeRecordSchema, type AuthorityUpgradeRecord } from "../../../models/config/authority.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type Clock, systemClock } from "../../../rules/time/clock.js";
-import { assertBackupLogFiles, assertSnapshotBytes, inspectOpenDatabase, inspectVerifiedBackupCopyReadOnly, inspectWhileSealing, withVerifiedBackupTimeline, type AuthorityBackupSourceReadOnly, type BackupCopyInspection } from "./backup-inspection.js";
+import {
+  assertBackupLogFiles, assertSnapshotBytes,
+  inspectOpenDatabase,
+  inspectVerifiedBackupCopyReadOnly,
+  inspectWhileSealing,
+  withVerifiedBackupTimeline,
+  type AuthorityBackupSourceReadOnly, type BackupCopyInspection,
+} from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
-import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, sqliteCompanions } from "./backup-manifests.js";
+import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, sha256File, sqliteCompanions } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -90,12 +96,6 @@ function fsyncPath(path: string): void {
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error],
     { descriptor: { descriptor, ...(descriptorIdentity === undefined ? {} : { identity: descriptorIdentity }) } }); }
   if (primary !== undefined) throw primary.error;
-}
-
-async function sha256File(path: string): Promise<string> {
-  const hash = createHash("sha256");
-  await pipeline(createReadStream(path), hash);
-  return hash.digest("hex");
 }
 
 export async function verifyBackupBytesAtPath(

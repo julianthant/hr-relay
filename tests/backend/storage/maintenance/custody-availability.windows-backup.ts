@@ -106,7 +106,11 @@ export async function checkBackupFailure(f: Profile, id: string, scenario: "clos
     return reader;
   });
   const closes = vi.spyOn(fs, "close").mockImplementation((fd, callback) => {
-    close(fd, error => callback(error ?? (scenario === "close" && fd === target ? new Error("close failed") : null)));
+    close(fd, error => {
+      if (scenario !== "close" || fd !== target) return callback?.(error);
+      target = undefined;
+      callback?.(error ?? new Error("close failed"));
+    });
   });
   if (scenario === "retention") retain.mockRejectedValueOnce(new Error("retention failed"));
   syncBuiltinESMExports();

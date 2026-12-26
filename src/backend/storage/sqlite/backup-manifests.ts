@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { close, createReadStream, open, read } from "node:fs";
+import { pipeline } from "node:stream/promises";
+import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { dirname, join, resolve } from "node:path";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
@@ -10,6 +14,33 @@ import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 import { StoppedAuthorityBackupManifestSchema, type AuthorityBackupManifest, type StoppedAuthorityBackupManifest } from "./recovery-contracts.js";
 
 export const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
+
+export async function sha256File(path: string): Promise<string> {
+  const hash = createHash("sha256");
+  if (process.platform !== "win32") {
+    await pipeline(createReadStream(path), hash);
+    return hash.digest("hex");
+  }
+  let failure: { descriptor: number; error: Error } | undefined;
+  const closeStream = (descriptor: number, done: (error: Error | null) => void) => {
+    close(descriptor, error => {
+      if (error) failure = { descriptor, error };
+      done(error);
+    });
+  };
+  const stream = createReadStream(path, { fs: { open, read, close: closeStream } });
+  const closed = new Promise<void>(resolve => { stream.once("close", resolve); });
+  let primary: { error: unknown } | undefined;
+  try { await pipeline(stream, hash); }
+  catch (error) { primary = { error }; }
+  await closed;
+  if (failure) {
+    const errors = primary && primary.error !== failure.error ? [primary.error, failure.error] : [failure.error];
+    throw retainAuthoritySourceClosure(errors, { descriptor: { descriptor: failure.descriptor } });
+  }
+  if (primary) throw primary.error;
+  return hash.digest("hex");
+}
 
 export function expectedBackupLogs(manifest: Pick<AuthorityBackupManifest, "schemaVersion" | "logFiles">) {
   if (manifest.logFiles === undefined && manifest.schemaVersion >= LOG_DATABASE_CUTOVER_VERSION) throw new Error("backup-log-files-required");
