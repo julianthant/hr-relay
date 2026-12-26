@@ -30,9 +30,7 @@ import { buildOcrSourceManifest, ocrPageInputs } from "../../../../src/models/wo
 import { bindManualOcrPageReading } from "../../../../src/models/workflows/ocr/page-accounting.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
-import { ReadRetentionRow } from "../../../../src/models/workflows/i9-check/read-retention-row.js";
-import { i9RetentionRow } from "../../../../src/rules/i9-check/retention.js";
-import { defineWorkflowStore, defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
+import { defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
@@ -55,18 +53,6 @@ type StartOptions = Readonly<{ failOnce?: boolean; missAt?: 1 | 2;
   dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
-function fixtureStores(options: StartOptions) {
-  return taskStoreRegistry.stores.filter(store => store.namespace !== "extraction").map(store => {
-    if (options.missAt !== 2 || store.namespace !== "workflow:i9-check") return store;
-    const readRetentionRow = defineTask(ReadRetentionRow, { sessions: [], async run({ input, ctx }) {
-      const output = i9RetentionRow(input, ctx.parentEdgeId);
-      if (output.identity.status === "not-found") output.row.action = "Shred";
-      ctx.recordData([{ direction: "read", field: "identity", value: output.identity }, { direction: "read", field: "row", value: output.row }]);
-      return output;
-    } });
-    return defineWorkflowStore("i9-check", { ...store.tasks, readRetentionRow });
-  });
-}
 
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
   const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
@@ -76,7 +62,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return output;
   } });
-  const stores: readonly RegisteredTaskStore[] = [...fixtureStores(options), defineServiceStore("extraction", { renderer })];
+  const stores: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { renderer })];
   const tasks = stores.flatMap(store => Object.values(store.tasks));
   const registry = defineTaskStoreRegistry(stores, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
   const candidates = [

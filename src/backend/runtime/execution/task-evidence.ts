@@ -1,9 +1,6 @@
 import { readContinuationGate } from "../../storage/sqlite/run-continuation.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { TaskLogger } from "../../../workflow-kit/task.js";
-import { TaskError } from "../../../workflow-kit/errors.js";
-import { ReadRetentionRow } from "../../../models/workflows/i9-check/read-retention-row.js";
-import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { observationLeafPaths, resolveObservationOrigin } from "../../../models/events/data-observation-origin.js";
 import type { AnyReadTaskContract } from "../../../models/task/task-contract.js";
@@ -202,7 +199,7 @@ export function taskCheckpoint(env: TaskEnvironment, details: { node: TaskRuntim
   const { initial, claim, descriptor, envelope, runId, instant } = env.context;
   const { node, contract, spanPath, collector } = details;
   const provenance = collector.finalizeRead(raw);
-  const parsedOutput: unknown = contract.id === ReadRetentionRow.id ? checkedRetentionRow(raw) : contract.output.parse(raw);
+  const parsedOutput: unknown = contract.output.parse(raw);
   return RunCheckpointRecordSchema.parse({
     workflowId: descriptor.id,
     itemId: envelope.itemId,
@@ -225,12 +222,4 @@ export function taskCheckpoint(env: TaskEnvironment, details: { node: TaskRuntim
     }))),
     writtenAt: instant(),
   });
-}
-
-function checkedRetentionRow(raw: unknown) {
-  const output = ReadRetentionRow.output.parse(raw);
-  if (output.identity.status !== "found" && output.row.action !== "") {
-    throw new TaskError(ReadRetentionRow.id, "I9_CHECK_DATA_INVALID", ERROR_CATALOG.I9_CHECK_DATA_INVALID.text);
-  }
-  return output;
 }
