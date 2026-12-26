@@ -121,6 +121,7 @@ describe("bootstrap start-surface block", () => {
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
@@ -164,6 +165,10 @@ describe("bootstrap start-surface block", () => {
           ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === 'supported' } }),
         });
       }
+      const installed = await buildBootstrap({ ...depsOf(world), inquiryReceipt: { async readAttachment() { return null; } } });
+      const upload = installed.workflows.find(workflow => workflow.id === "oath-upload");
+      assert.ok(upload);
+      expect(upload.start.liveHold).toBeUndefined();
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);
     } finally {

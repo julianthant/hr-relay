@@ -16,6 +16,7 @@ import { RunStartNotice, RunStartSections } from "./run-start-sections.js";
 import type { StartStep } from "./run-steps-model.js";
 
 export interface RunStartWorkflow {
+  readonly liveHold?: string;
   readonly uploadRun?: UploadRunSurface;
   readonly workflowId: string;
   readonly label: string;

@@ -461,6 +461,11 @@ again. Even a one-click rerun now waits for an explicit launch. If setup is stil
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
+Bootstrap checks the same receipt reader requirement as the planner. When Relay cannot verify a
+filed inquiry and its attachment, Start and Rerun keep Dry run on for Oath Upload and show
+“Oath Upload requires a dry run” beside the switch. A dry run previews the dates without saving
+them or filing the inquiry.
+
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
