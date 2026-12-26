@@ -8,18 +8,18 @@ import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-jo
 import { UCPATH_PUBLIC_ORIGIN } from "../../../src/models/trust/sign-in-registry.js";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
-import { syntheticTransferDescriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
-import { transferExecutorDescriptor, transferStores } from "../../support/fixtures/salary-cost-transfer/executor.js";
+import { syntheticTransferDescriptor as descriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { retainedTransfer } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { ManualScheduler, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 
-const world = createReferenceCheckWriteWorld(transferStores);
+const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
 
-async function servedLogs(h: Awaited<ReturnType<typeof world.fixture>>, runId: string, descriptor = syntheticTransferDescriptor) {
+async function servedLogs(h: Awaited<ReturnType<typeof world.fixture>>, runId: string) {
   const { database, clock, path, stateRoot } = h;
   using files = bindFixtureLogFiles(database, { path, stateRoot, admission: boundProfileAdmission(path) }, true);
   const timeline = { ...database.authority.timelineEvents, ...files.reader };
@@ -45,7 +45,7 @@ async function preview(...errors: Error[]) {
     return driver.readJobSummary(input);
   };
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, readJobSummary }) });
-  const h = await world.fixture(syntheticTransferDescriptor, sessions);
+  const h = await world.fixture(descriptor, sessions);
   const scheduler = new ManualScheduler(h.clock, 2_000);
   const schedule = scheduler.schedule.bind(scheduler);
   using _schedule = vi.spyOn(ManualScheduler.prototype, "schedule").mockImplementation(schedule);
@@ -70,8 +70,8 @@ it("retains registered sign-in evidence through a bounded transfer probe refusal
     throw new Error("PrivateLookupMarker wrapper", { cause: loginFailure() });
   });
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, probeSalaryCostTransfer }) });
-  const h = await world.fixture(transferExecutorDescriptor, sessions);
-  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, []));
+  const h = await world.fixture(descriptor, sessions);
+  const run = await h.execute(retainedTransfer(h));
   expect(probeSalaryCostTransfer).toHaveBeenCalledTimes(1);
   expect(events).toEqual(["payroll"]);
   expect(h.database.authority.writeIntents.listByRun(run.envelope.runId)).toEqual([]);
@@ -79,7 +79,7 @@ it("retains registered sign-in evidence through a bounded transfer probe refusal
   expect(failures).toMatchObject([{ writeAuthorityReason: { code: "prewrite-probe-exception" },
     debug: { signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
       pageOrigin: UCPATH_PUBLIC_ORIGIN, pagePath: "/psc/ucphrprd/EMPLOYEE/HRMS/" } } }]);
-  const logs = await servedLogs(h, run.envelope.runId, transferExecutorDescriptor);
+  const logs = await servedLogs(h, run.envelope.runId);
   expect(logs.panel.logs.rows.length).toBeGreaterThan(0);
   expect(JSON.stringify([failures, logs])).not.toContain("PrivateLookupMarker");
 });

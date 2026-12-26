@@ -1,8 +1,5 @@
 import { refusePayRuleOperations } from "../new-kronos.js";
-import { executorSteps, executorStores } from "../integration/executor-contracts.js";
-import { taskId } from "../../../../src/rules/identity/ids.js";
-import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
-import { UcpathSubmitCompensation } from "../../../../src/models/systems/ucpath/submit-compensation.js";
+import { executorStores } from "../integration/executor-contracts.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import { compensationWorkflow } from "../../../../src/workflows/comp-update/workflow.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
@@ -18,11 +15,7 @@ import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mut
 import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
-const { __sealed: _seal, ...contract } = UcpathSubmitCompensation;
-export const syntheticSubmission = defineTaskContract({ ...contract, id: taskId("ucpath/submit-synthetic-compensation"), launch: { state: "live" } });
-const submitCompensation = defineTask(ucpathDriver, syntheticSubmission, ucpathStore.tasks.submitCompensation.impl);
-export const compensationExecutorDescriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {},
-  steps: executorSteps(compensationWorkflow.steps, { "save-compensation": syntheticSubmission }) }).descriptor;
+export const compensationExecutorDescriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
 
 type CompensationFixtureOptions = {
   lastDateWorked?: string; lastClockInDate?: string;
@@ -103,6 +96,6 @@ function compensationSyntheticStore(options: CompensationFixtureOptions, events:
       } });
     },
   });
-  const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, syntheticSubmit: submitCompensation, matchCompensation: match });
+  const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, matchCompensation: match });
   return executorStores(replacement);
 }

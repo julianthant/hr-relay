@@ -7,15 +7,22 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { SCT_INPUT_EXAMPLE } from "../../../../src/models/workflows/salary-cost-transfer/input.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { workflowPlanning } from "../../../../src/workflow-kit/workflow.js";
+import { JsonValueSchema, type JsonValue } from "../../../../src/rules/validation/canonical-json.js";
+import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { seedHistoricalRun } from "../historical-run.js";
 import { syntheticTransferDescriptor as descriptor } from "./driver.js";
 
-export function retainedTransfer({ database, clock }: {
+type HistoryWorld = {
   database: Parameters<typeof seedHistoricalRun>[0]; clock: Parameters<typeof seedHistoricalRun>[1];
-}) {
+};
+
+export function retainedTransfer(world: HistoryWorld) {
+  return retainedExecutorRun(world, descriptor, SCT_INPUT_EXAMPLE);
+}
+
+export function retainedExecutorRun({ database, clock }: HistoryWorld, descriptor: AnyWorkflowDescriptor, raw: JsonValue) {
   const planning = workflowPlanning(descriptor);
-  const value = descriptor.canonicalInput.parse(descriptor.input.parse(SCT_INPUT_EXAMPLE));
+  const value = JsonValueSchema.parse(descriptor.canonicalInput.parse(descriptor.input.parse(raw)));
   const settings = selectActiveRunSettings(database.authority);
   return database.withAuthorityTransaction(repositories => {
     const run = seedHistoricalRun(database, clock, { commandId: randomUUID(), code: descriptor.code,
@@ -23,7 +30,7 @@ export function retainedTransfer({ database, clock }: {
       contractFingerprint: descriptor.contractFingerprint, resolvedInstance: resolveInstances(descriptor, undefined),
       configFingerprint: settings.fingerprint, configSnapshotId: settings.configSnapshotId, runtimeConfig: selectRunRuntime(repositories),
       priority: "bulk", shape: "single", dryRun: false,
-      input: { raw: SCT_INPUT_EXAMPLE, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
+      input: { raw, ingressSchemaHash: deriveSchemaHash(descriptor.input, "input"),
         parsed: { value, protectedBindings: [], schemaHash: deriveSchemaHash(descriptor.canonicalInput, "output") } } });
     const publication = { title: planning.title(value), actorId: LOCAL_OPERATOR_ACTOR_ID };
     recordAdmission(repositories, run, publication);
