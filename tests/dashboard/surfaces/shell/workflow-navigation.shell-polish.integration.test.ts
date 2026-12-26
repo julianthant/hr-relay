@@ -7,7 +7,7 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { workflowInitials, workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
+import { workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
 import { WorkflowNavigation } from "../../../../src/dashboard/surfaces/shell/workflow-navigation.js";
 import { SessionsView } from "../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import type { SessionWorker } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
@@ -32,14 +32,18 @@ it("names the lookup category Lookup, not Search", () => {
   assert.ok(labels.includes("Lookup")); assert.ok(!labels.includes("Search"));
 });
 
-it("renders the collapsed rail as the initials of each workflow with the full name as accessible name, keyboard-focusable", async () => {
+it("keeps every full workflow name keyboard accessible without any letter tiles", async () => {
   const groups = workflowNavigationGroups(entries);
-  const host = await mount(createElement(TooltipProvider, null, createElement(WorkflowNavigation, { groups, active: "ocr", onSelect: () => undefined, label: "Workflows", collapsed: true })));
+  const nav = createElement(WorkflowNavigation, { groups, active: "ocr", onSelect: () => undefined, label: "Workflows" });
+  const host = await mount(createElement(TooltipProvider, null, nav));
   for (const entry of entries) {
-    const tile = host.querySelector<HTMLButtonElement>(`button[aria-label="${entry.label}"]`); assert.ok(tile, entry.label);
-    assert.equal(tile.textContent, workflowInitials(entry.label)); assert.ok(!tile.querySelector("svg")); assert.ok(tile.tabIndex >= 0);
+    const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${entry.label}"]`);
+    assert.ok(button);
+    assert.equal(button.textContent, entry.label);
+    assert.equal(button.querySelector("svg"), null);
+    assert.equal(button.tabIndex, 0);
   }
-  assert.equal(host.querySelector<HTMLButtonElement>('button[aria-current="page"]')?.getAttribute("aria-label"), "OCR");
+  assert.equal(host.querySelector('[aria-current="page"]')?.getAttribute("aria-label"), "OCR");
 });
 
 it("renders the expanded rail under category headings: one plain text row per workflow, an icon on each category heading, selected row announced", async () => {
@@ -78,12 +82,6 @@ it("keeps three worker cards in one row that scrolls sideways from the keyboard"
   assert.ok(strip.classList.contains("overflow-x-auto")); assert.ok(!strip.classList.contains("flex-wrap"));
   assert.equal(strip.getAttribute("tabindex"), "0"); assert.equal(strip.getAttribute("aria-label"), "Workers");
   assert.equal(strip.querySelectorAll("article").length, 3);
-});
-
-it("takes initials from the first two words, or the first two letters of one word", () => {
-  assert.equal(workflowInitials("Person Lookup"), "PL");
-  assert.equal(workflowInitials("Work-Study Intake Form"), "WS");
-  assert.equal(workflowInitials("OnBase"), "ON");
 });
 
 it("shows the start-run plus on hover or keyboard focus only, so a click never leaves it stuck", async () => {

@@ -96,7 +96,10 @@ test("the collapsed sidebar still opens a workflow and a data page", async ({ da
   await expect(page.getByRole("tooltip", { name: "Collapse sidebar" })).toBeAttached();
   await collapse.click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
+  await expect(dashboard.workflows).toBeHidden();
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
   await dashboard.openWorkflow("Separations");
+  await collapse.click();
   await dashboard.openDataPage("Explorer");
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByRole("button", { name: "Expand sidebar" }).click();

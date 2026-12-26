@@ -47,19 +47,18 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
     view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
     actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
       canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />;
-  const tiles = collapsed && !mac;
-  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
+  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={!mac && collapsed || undefined}>
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">
-        {!mac && <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        {!mac && <RailButton side="bottom" label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />}
         {!mac && bell}
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>
     <div className="workspace-rail-body">
-      <WorkflowRail {...rail} collapsed={tiles} />
+      <WorkflowRail {...rail} />
     </div>
     <footer className="workspace-rail-footer">
       <div className="workspace-rail-icons">

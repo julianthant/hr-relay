@@ -1,4 +1,4 @@
-import { CalendarDays, TriangleAlert } from "lucide-react";
+import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
@@ -68,9 +68,10 @@ const QUEUE_SLOT = {
 } satisfies Record<QueueSlot, Story>;
 
 type RailState = "expanded" | "collapsed" | "running" | "collapsed-running" | "start-hover" | "start-focus";
-const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({ title, ready: '[aria-label="Workflows"]', ...(play === undefined ? {} : { play }),
-  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}><div className="workspace-rail-body">
-    <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} collapsed={collapsed} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
+const rail = (title: string, counts: typeof SHELL_STORY_COUNTS_IDLE, collapsed: boolean, play?: Story["play"]): Story => ({ title, ready: collapsed ? '[aria-label="Expand sidebar"]' : '[aria-label="Workflows"]' , ...(play === undefined ? {} : { play }),
+  render: () => <StoryFrame><aside aria-label="Workspace" className="workspace-rail" {...(collapsed ? { "data-collapsed": true } : {})}>{collapsed && <header className="workspace-rail-header"><button type="button" aria-label="Expand sidebar"><PanelLeft aria-hidden /></button></header>}
+    <div className="workspace-rail-body">
+    <WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={counts} active="person-lookup" onSelect={noop} onStart={noop} canStart={() => true} /></div></aside></StoryFrame> });
 const RAIL = {
   expanded: rail("The sidebar open, no run going", SHELL_STORY_COUNTS_IDLE, false),
   collapsed: rail("The sidebar minimized, no run going", SHELL_STORY_COUNTS_IDLE, true),
@@ -80,7 +81,7 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open";
+type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open" | "date-open" | "status-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
@@ -93,7 +94,13 @@ const openOptions: Story["play"] = async page => {
   await page.getByRole("menu", { name: "Queue options" }).waitFor();
   await page.keyboard.press("End");
 };
+const submenu = (name: string): Story["play"] => async page => {
+  await openOptions(page);
+  await page.getByRole("menuitem", { name: new RegExp("^" + name) }).press("ArrowRight");
+};
 const HEADER = {
+  "date-open": header("Date choices", false, submenu("Date"), { ready: ".queue-date-today" }),
+  "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
   closed: header("The queue header with Options closed", false),
   "options-open": header("The Options menu open: Date, Group by, Sort by, Status, Attention first, Reset", false, openOptions),

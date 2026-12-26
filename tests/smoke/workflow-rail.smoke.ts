@@ -14,23 +14,26 @@ for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
     test.use({ viewport, scenario: "live-lifecycle" });
 
-    test("the collapsed sidebar marks the current workflow independently of keyboard focus", async ({ dashboard, failures, page }) => {
+    test("hiding the sidebar frees its whole width and reopening preserves selection", async ({ dashboard, failures, page }) => {
       failures.allow(SEEDED_PREFERENCE_WRITE, "the seeded backend cannot save the chosen workflow");
       await dashboard.open();
       const collapse = page.getByRole("button", { name: "Collapse sidebar" });
       if (await collapse.isVisible()) await collapse.click();
       await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-      const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup" });
+      await expect(dashboard.workflows).toBeHidden();
+      await expect(page.locator(".workflow-rail-initials")).toHaveCount(0);
+      await expect(page.locator(".dashboard-workspace > main")).toHaveCSS("margin-left", "0px");
+      await page.getByRole("button", { name: "Expand sidebar" }).click();
       const current = dashboard.workflows.locator('button[aria-current="page"]');
       await expect(current).toHaveAccessibleName("Person Lookup");
-      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
       await dashboard.openWorkflow("Search Smart HR Transactions");
-      await page.keyboard.press("Shift+Tab");
+      const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+      await lookup.focus();
       await expect(lookup).toBeFocused();
-      await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
       await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
-      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-      await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+      await expect(current).toHaveText("Search Smart HR Transactions");
+      await collapse.click();
+      await expect(dashboard.workflows).toBeHidden();
     });
 
     test("everything clickable shows the hand and everything else the arrow", async ({ dashboard, page }) => {

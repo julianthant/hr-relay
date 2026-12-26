@@ -145,7 +145,10 @@ for (const viewport of VIEWPORTS) {
       const edge = control(page, "Show sidebar");
       await page.mouse.move(700, 400);
       await edge.focus();
+      await page.keyboard.press("Tab");
+      await expect(control(page, "Search")).toBeFocused();
       await expect(dashboard.sidebar).toBeVisible();
+      await edge.focus();
       await page.keyboard.press("Escape");
       await expect(dashboard.sidebar).toBeHidden();
       await page.keyboard.press("Enter");
