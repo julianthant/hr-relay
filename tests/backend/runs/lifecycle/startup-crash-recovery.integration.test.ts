@@ -9,7 +9,7 @@ import { afterEach, it, vi } from "vitest";
 import { createRunRecordServiceTestWorld } from "../../../support/helpers/backend/run-record-service-world.js";
 import { attemptingOwnedWrite } from "../../../support/helpers/backend/worker-lifetime-world.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { reconcileExitedWorker, reconcileStartupCrash, StartupCrashRecoveryRefusedError } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { requireLifecycleApplied, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { deriveIdempotencyKeyDigest, deriveWriteAuthorityReason } from "../../../../src/rules/write-safety/write-safety.js";
@@ -219,6 +219,20 @@ function assertStartRefused(f: Interrupted) {
   assert.deepEqual(f.database.custody.readProfileResourceCustody(), before);
   assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), []);
 }
+
+it("parks only the exited worker's submission and keeps its generation", async () => {
+  const f = await world.interruptedFixture();
+  const intent = await firstSave(f);
+  const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt);
+  const exit = (workerId: string) => reconcileExitedWorker({ ...f, lifecycle: f.service, workerId });
+  exit("person-lookup-worker-999");
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+  exit(f.recoveryRequest.claim.workerId);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, f.recoveryRequest.now));
+  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, f.recoveryRequest.now));
+});
 
 it("repairs a previous crash park once without changing the run or recording a second park", async () => {
   const f = await world.interruptedFixture();

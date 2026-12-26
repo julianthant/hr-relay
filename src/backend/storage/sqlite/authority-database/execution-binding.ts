@@ -1,5 +1,5 @@
 import { resumeRunDeletionFiles, settleRunDeletionFiles } from "./run-deletion-files.js";
-import { assertPristineQueuedRun, recoverCrashedRun, releaseHeldSessionLeases, settleInterruptedWorker, type CrashRecoveryConnection } from "./crash-recovery.js";
+import { assertPristineQueuedRun, recoverCrashedRun, repairInterruptedWrite, releaseHeldSessionLeases, settleInterruptedWorker, type CrashRecoveryConnection } from "./crash-recovery.js";
 import { settleLifecycleTerminalEvidence, terminalizeFailure, terminalizeSuccess, type TerminalizationConnection } from "./run-terminalization.js";
 import { assertStoredTerminalDependencies, type StoredTerminalDependencyConnection } from "./stored-terminal-dependencies.js";
 import { assertCurrentExecution, assertFailureMatchesRun, assertFailureWasCurrentExecution, assertResultMatchesRun, assertTerminalAuthorizationConsequence,
@@ -74,6 +74,7 @@ export function bindCrashRecoveryConnection(session: SessionReader<"database" | 
     authenticatePristineRetry: run => { authenticateFinishedEmergencyContactFilingRetry(session().repositories(), run); },
     transaction: work => session().withAuthorityTransaction(repositories => work({
       listIntents: runId => repositories.writeIntents.listByRun(runId),
+      parkAttempt: input => repositories.writeIntents.parkAttempt(input),
       parkRecheck: input => repositories.writeIntents.parkRecheck(input),
       withdrawAbsence: (input, lock) => repositories.writeIntents.withdrawAbsence(input, lock),
       getWriteAttempt: id => repositories.writeAttempts.get(id),
@@ -121,7 +122,9 @@ export function bindTerminalizationConnection(session: SessionReader<"database" 
   };
 }
 
-export function bindRunLifecycle(session: SessionReader<"admission" | "assertOpen" | "crashRecoveryConnection" | "database" | "executionProofConnection" | "readSnapshotConnection" | "runDeletionFileConnection" | "terminalizationConnection" | "withAuthorityReadSnapshot">) {
+export function bindRunLifecycle(session: SessionReader<"admission" | "assertOpen" | "crashRecoveryConnection" | "database"
+  | "executionProofConnection" | "readSnapshotConnection" | "runDeletionFileConnection" | "terminalizationConnection"
+  | "withAuthorityReadSnapshot" | "withAuthorityTransaction">) {
   return {
     evidenceSchemaHash: (owner: EvidenceSchemaOwner, source: unknown, sourceSchemaHash: string, currentSchemaHash: string): string => {
       session().assertOpen();
@@ -133,6 +136,12 @@ export function bindRunLifecycle(session: SessionReader<"admission" | "assertOpe
   },
     settleInterruptedWorker: (lock: RuntimeLifetimeLock, workerId: string, now: string) => settleInterruptedWorker(session().crashRecoveryConnection, lock, workerId, now),
     releaseHeldSessionLeases: (lock: RuntimeLifetimeLock, now: string) => releaseHeldSessionLeases(session().crashRecoveryConnection, lock, now),
+    repairInterruptedWrite: (runId: string, lock: RuntimeLifetimeLock) => session().withAuthorityTransaction(repositories => {
+      const run = repositories.runs.get(runId);
+      if (run === undefined) throw new Error("crash-recovery-claim-changed");
+      authenticateFinishedEmergencyContactFilingRetry(repositories, run);
+      repairInterruptedWrite(repositories, run, lock);
+    }),
     recoverCrashedRun: (input: unknown, lock: RuntimeLifetimeLock): RunRecord => recoverCrashedRun(session().crashRecoveryConnection, input, lock),
     terminalizeFailure: (descriptor: AnyWorkflowDescriptor | undefined, input: unknown): FailureTerminalizationReport => terminalizeFailure(session().terminalizationConnection, descriptor, input),
     settleLifecycleTerminalEvidence: (commandId: string): void => {

@@ -27,7 +27,8 @@ async function runWithLostSubmit(lost: LostSubmit) {
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
   if (lost === "crash") {
-    await relay.waitFor(() => relay.ucpath.transactions().find(id => id === COMPOSITION_RECEIPT), "the synthetic Submit to land before its receipt");
+    await relay.waitFor(() => relay.ucpath.awaitingReceipt() || undefined, "the synthetic Submit to land before its receipt");
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
     assert.equal(relay.stored.writes().find(write => write.task === "ucpath/create-termination")?.status, "attempting");
     await relay.crashAndRestart();
   }

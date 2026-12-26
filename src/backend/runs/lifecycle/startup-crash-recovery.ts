@@ -67,10 +67,18 @@ function compareRunId(left: RunRecord, right: RunRecord): number {
   return leftId < rightId ? -1 : leftId > rightId ? 1 : 0;
 }
 
-function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
+function waitingWriteRuns(input: RecoveryInput, repositories: AuthorityRepositories) {
   const unresolved = repositories.writeIntents.listUnresolved();
-  const runIds = new Set(unresolved.flatMap(intent => intent.status === "parked" ? [intent.runId] : []));
-  for (const runId of runIds) {
+  const runIds = new Set<string>();
+  for (const intent of unresolved) {
+    if (intent.status === "parked") runIds.add(intent.runId);
+    else if (repositories.runs.get(intent.runId)?.lifecycle.state === "parked-write") input.database.runLifecycle.repairInterruptedWrite(intent.runId, input.lock);
+  }
+  return runIds;
+}
+
+function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepositories): void {
+  for (const runId of waitingWriteRuns(input, repositories)) {
     const run = repositories.runs.get(runId);
     if (run?.cancelRequested !== true || (run.lifecycle.state !== "queued"
       && !(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"))) continue;
