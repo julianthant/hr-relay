@@ -5,6 +5,7 @@ import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../sourc
 import type { ArtifactOutboxStorageRecord } from "../sqlite/storage-records.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { AuthorityRepositories } from "../sqlite/authority-repositories.js";
+import { assertCrmLockAvailable, isCrmArchive, releaseCrmArchiveLock } from "./crm-archive-stages.js";
 import { ArtifactSinkConflictError, type ArtifactSink, type ArtifactSinkProjectionRequest } from "./artifact-sink.js";
 
 
@@ -61,9 +62,10 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
       || currentParent.dev !== parent.dev || currentParent.ino !== parent.ino || await realpath(directory) !== directory) throw new Error("artifact-sink-lock-custody-changed");
     assertCurrent();
   };
+  const crm = isCrmArchive(row);
   let result: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
-    const crm = row.projectionId === "crm-run-archives" && row.sinkId === `documents-file-${row.sourceRunId}`;
+    if (crm) assertCrmLockAvailable(lockPath);
     const recordStage = async ({ dev, ino }: { dev: number | bigint; ino: number | bigint }) => {
       await assertLock();
       await handle.writeFile(`${String(dev)}:${String(ino)}\n`);
@@ -80,7 +82,8 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, lockPath } }); }
   try {
     await assertLock();
-    await unlink(lockPath);
+    if (crm) releaseCrmArchiveLock(lockPath, identity);
+    else await unlink(lockPath);
   }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { lockPath } }); }
   if (primary !== undefined) throw primary.error;
