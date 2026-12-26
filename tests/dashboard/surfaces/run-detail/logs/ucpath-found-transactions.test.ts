@@ -102,7 +102,8 @@ describe("Found UCPath transactions", () => {
     const item = document.querySelector<HTMLElement>('[role="menuitemradio"][aria-label="Check again"]');
     assert.ok(item);
     await act(async () => item.click());
-    await click("Confirm");
+    assert.equal(document.querySelector('button[type="submit"]')?.textContent, "Check again");
+    await submit();
     assert.deepEqual(onAnswer.mock.calls, [[saved, { text: "T009000001" }], [saved, { text: " T009000002 " }], [check, {}]]);
   });
 
@@ -197,7 +198,7 @@ describe("Found UCPath transactions", () => {
     await enterNumber("T123456789012");
     await act(async () => root.render(card({ state: "unavailable" }, "first", true)));
     assert.equal(field().value, "T123456789012");
-    assert.equal(document.querySelector('button[type="submit"]')?.textContent, "Saved");
+    assert.equal(document.querySelector('button[type="submit"]')?.textContent, "Saved as T123456789012");
     await act(async () => root.render(card(FOUND_TRANSACTIONS, "second")));
     assert.equal(field().value, "");
     await act(async () => root.render(card(FOUND_TRANSACTIONS)));
@@ -214,7 +215,7 @@ describe("Found UCPath transactions", () => {
       await choose("Saved in UCPath", "Check again");
       assert.equal(form.textContent.match(/Files nothing/gu)?.length, 1);
       assert.equal(form.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, false);
-      assert.equal(form.querySelector('button[type="submit"]')?.textContent, "Confirm");
+      assert.equal(form.querySelector('button[type="submit"]')?.textContent, "Check again");
     });
 
   it("shows a single failed read beside the lookup and keeps resubmission off", () => {

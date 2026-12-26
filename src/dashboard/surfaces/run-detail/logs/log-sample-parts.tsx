@@ -71,11 +71,14 @@ export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.
 
 export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
   if (unconfirmed === undefined) return null;
-  return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
+  return <div data-log-notices tabIndex={-1} className="shrink-0 border-b border-ui-stroke px-4 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info">
     <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
       <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
       {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"
-        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={unconfirmed.replay} />}
+        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={event => {
+          event.currentTarget.closest<HTMLElement>("[data-log-notices]")?.focus();
+          unconfirmed.replay?.();
+        }} />}
     </div>
   </div>;
 }

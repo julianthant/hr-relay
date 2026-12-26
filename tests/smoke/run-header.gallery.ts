@@ -13,6 +13,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
     const checkTop = await watchListTop(review);
     await check.click();
     await expect(check).toHaveCount(0);
+    await expect(review.getByLabel("Record review cards")).toBeFocused();
     await checkTop();
   });
 }
@@ -131,6 +132,7 @@ for (const width of WIDTHS) {
     const [header, panel, reading] = [page.locator("header", { has: page.getByRole("heading", { name: "Alex Morgan" }) }), await lines.boundingBox(), await height()];
     await mount("run-panel/member/refresh-failed");
     await expect(notice).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("button", { name: /^(Retry|Refresh)$/u })).toHaveCount(0);
     await expect(lines).toBeHidden();
     await expect(steps).toBeHidden();
     await expect(page.getByRole("button", { name: "Jump to latest", exact: true })).toBeHidden();
@@ -204,3 +206,92 @@ for (const [story, title] of [["pick/one-candidate", "Search results"], ["decisi
     expect(apart).toBeLessThanOrEqual(0.5);
   });
 }
+
+test("an unclear answer leaves the first log line in place", async ({ mount, page }) => {
+  const first = page.getByRole("region", { name: "Run logs", exact: true }).locator("time").first();
+  await mount("run-panel/member/loaded");
+  const strip = page.locator(".log-strip");
+  const position = await strip.boundingBox();
+  const before = await first.boundingBox();
+  await mount("run-panel/member/unconfirmed");
+  expect(await strip.boundingBox()).toEqual(position);
+  expect(await first.boundingBox()).toEqual(before);
+});
+
+test("Tab reaches distant captures in both directions beyond 200 steps", async ({ mount, page }) => {
+  await mount("run-panel/member/long-run");
+  const region = page.getByRole("region", { name: "Run logs", exact: true });
+  await expect(region.locator(".log-capture-open")).toHaveCount(1);
+  await region.focus();
+  await expect(region.locator(".log-capture-open")).toHaveCount(1);
+  for (const [key, time] of [["Tab", "09:00:01"], ["Tab", "09:02:01"], ["Tab", "09:04:01"], ["Shift+Tab", "09:02:01"]] as const) {
+    await page.keyboard.press(key);
+    await expect(region.getByRole("button", { name: `Enlarge screenshot captured at ${time}` })).toBeFocused();
+  }
+});
+
+test("a replay keeps keyboard focus on its notice", async ({ mount, page }) => {
+  await mount("run-panel/member/replay-focus");
+  await page.getByRole("button", { name: "Send the same answer again" }).press("Enter");
+  await expect(page.getByText("Pending", { exact: true })).toBeVisible();
+  await expect(page.locator("[data-log-notices]")).toBeFocused();
+});
+
+test("run status stands beside the title without a frame", async ({ mount, page }) => {
+  await mount("run-panel/header/done");
+  const status = page.locator('header [data-slot="badge"]').filter({ hasText: "Done" });
+  await expect(status).toHaveCSS("border-top-width", "0px");
+  await expect(status).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+  expect(await status.evaluate(node => getComputedStyle(node, "::before").width)).toBe("6px");
+});
+
+test("opening search leaves the log lines in place", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mount("run-panel/log-header/default");
+  const first = page.getByRole("region", { name: "Run logs", exact: true }).locator("time").first();
+  const before = await first.boundingBox();
+  await page.getByRole("button", { name: "Search logs" }).click();
+  await expect(page.getByRole("searchbox", { name: "Search logs" })).toBeFocused();
+  expect(await first.boundingBox()).toEqual(before);
+});
+
+test("checking a save in full screen returns focus to Exit full screen", async ({ mount, page }) => {
+  await mount("run-panel/review-notice/refresh-failed");
+  await page.getByRole("button", { name: "Full screen", exact: true }).first().click();
+  const check = page.getByRole("button", { name: "Check result" });
+  await check.press("Enter");
+  await expect(check).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Exit full screen" })).toBeFocused();
+});
+
+test("reverse entry reaches the last screenshot before any forward traversal", async ({ mount, page }) => {
+  await mount("run-panel/member/long-run");
+  await expect(page.locator(".log-capture-open")).toHaveCount(1);
+  await page.evaluate(() => {
+    const next = document.createElement("button");
+    next.textContent = "After Logs";
+    next.style.position = "fixed";
+    document.body.append(next);
+    next.focus();
+  });
+  await page.keyboard.press("Shift+Tab");
+  const last = page.getByRole("button", { name: "Enlarge screenshot captured at 09:04:01" });
+  await expect(last).toBeFocused();
+  await expect(last).toBeInViewport();
+});
+
+test("step 201 keeps the focused capture and its line in place", async ({ mount, page }) => {
+  await mount("run-panel/member/before-append");
+  const capture = page.getByRole("button", { name: "Enlarge screenshot captured at 09:02:01" });
+  await capture.focus();
+  await expect(capture).toBeInViewport();
+  const before = await capture.boundingBox();
+  await page.evaluate(() => {
+    const render: unknown = Reflect.get(window, "mount");
+    if (typeof render !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(render, window, [{ story: "run-panel/member/after-append" }]);
+  });
+  await expect(page.getByRole("heading", { name: "Read record 201" })).toBeAttached();
+  await expect(capture).toBeFocused();
+  expect(await capture.boundingBox()).toEqual(before);
+});

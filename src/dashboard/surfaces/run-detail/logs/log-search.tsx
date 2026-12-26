@@ -25,7 +25,7 @@ export function LogSearch({ tools, onOpenChange }: { tools: LogTools; onOpenChan
   const blocked = tools.searchBlocked;
   if (!open) return <IconButton ref={attachIcon} size="md" label="Search logs" disabled={blocked} icon={<Search aria-hidden className="size-4" />} onClick={() => change(true)} />;
   const none = tools.query.trim() !== "" && tools.total === 0;
-  return <div role="search" className="w-[360px] min-w-[200px] max-w-full" onKeyDownCapture={event => {
+  return <div role="search" className="min-w-0 flex-1" onKeyDownCapture={event => {
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
     else if (event.key === "Enter" && event.target === input.current) { event.preventDefault(); tools.step(event.shiftKey ? -1 : 1); }
   }}>

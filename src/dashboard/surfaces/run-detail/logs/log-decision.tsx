@@ -89,7 +89,7 @@ const cardHead = (decision: LogDecision, served: RunDecisionWire, option: Decisi
   option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
 
 function confirmLabel(choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined, number?: string) {
-  if (number) return number.length > 10 ? "Saved" : `Saved as ${number}`;
+  if (number) return `Saved as ${number}`;
   return choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 }
 
@@ -155,7 +155,7 @@ function ServedDecision({ decision, served, draftKey, command, onAnswer, onCance
   const [openedRefused] = useState(command?.state === "refused");
   const { disabled, number, pick, pending } = transactionInput(decision.findings, command, onAnswer, draft);
   const valid = option !== undefined && decisionAnswerValid(option, answer);
-  const label = confirmLabel(choices, option, valid ? number : undefined);
+  const label = decision.findings && option?.id === "check-again" ? option.label : confirmLabel(choices, option, valid ? number : undefined);
   return frame(decision, undefined,
     <DecisionCard title={decision.title} {...cardHead(decision, served, option)} failed={decision.state === "failed"}
       confirm={{ none: option === undefined && decision.state === "failed", label, transaction: decision.findings !== undefined, pending, disabled: disabled || !valid,
