@@ -1,3 +1,4 @@
+import { AuthorityWriterBusyError } from "../../../../src/backend/storage/sqlite/authority-errors.js";
 import { captureBuildId, computeBuildId, currentBuildId } from "../../../../src/backend/runtime/build-id.js";
 import { replay } from "../../../../src/backend/runs/commands/command-replay.js";
 import { CommandRequestSchema } from "../../../../src/rules/commands/commands.js";
@@ -24,6 +25,40 @@ afterEach(async () => {
   for (const profile of profiles.splice(0)) await profile.close();
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
+
+async function interruptedStart(site: "enqueue" | "listByItem", failure: Error, failAudit = false) {
+  let armed = false;
+  const auditFailure = new Error("injected audit failure");
+  const harness = await createHarness(repositories => ({
+    ...repositories,
+    runs: {
+      ...repositories.runs,
+      [site]: (input: unknown) => {
+        if (armed) throw failure;
+        return repositories.runs[site](input);
+      },
+    },
+    commandAudits: {
+      ...repositories.commandAudits,
+      insert: (input: unknown) => {
+        if (armed && failAudit) throw auditFailure;
+        return repositories.commandAudits.insert(input);
+      },
+    },
+  }));
+  const plan = createPlan(harness, rejectActiveDescriptor, ["10800000"]);
+  const command = startCommand(plan);
+  const generationBefore = harness.database.getMeta().authorityGeneration;
+  armed = true;
+  assert.throws(() => harness.kernel.execute(command), (error: unknown) => {
+    if (!failAudit) return error === failure;
+    assert.ok(error instanceof AggregateError);
+    assert.deepEqual(error.errors, [failure, auditFailure]);
+    return true;
+  });
+  armed = false;
+  return { harness, plan, command, generationBefore };
+}
 
 describe("start arm consumes plans atomically", () => {
   it("refuses a missing plan, a plan for another workflow, and a drifted descriptor", async () => {
@@ -143,7 +178,7 @@ describe("start arm consumes plans atomically", () => {
     assert.equal(session.workflow, plan.workflowId);
     assert.deepEqual(session.origin, { kind: "start-plan", startPlanId: plan.startPlanId, actorId: "local-operator" });
     assert.equal(session.startedAt, NOW);
-    // Membership is DERIVED — the session row names nobody; the run table does.
+    assert.equal("runIds" in session, false);
     assert.deepEqual(
       harness.database.authority.runs.listBySession(sessionId).map((run) => run.envelope.runId).sort(),
       [...runIds].sort(),
@@ -152,24 +187,7 @@ describe("start arm consumes plans atomically", () => {
   });
 
   it("leaves the command admitted when a run insert crashes, then applies that request", async () => {
-    let shouldFail = false;
-    const harness = await createHarness((repositories) => ({
-      ...repositories,
-      runs: {
-        ...repositories.runs,
-        enqueue: (input: unknown) => {
-          if (shouldFail) throw new Error("injected run-insert crash");
-          return repositories.runs.enqueue(input);
-        },
-      },
-    }));
-    const plan = createPlan(harness, rejectActiveDescriptor, ["10800000"]);
-    const command = startCommand(plan);
-    const generationBefore = harness.database.getMeta().authorityGeneration;
-    shouldFail = true;
-    assert.throws(() => harness.kernel.execute(command), /injected run-insert crash/);
-    shouldFail = false;
-
+    const { harness, plan, command, generationBefore } = await interruptedStart("enqueue", new Error("injected run-insert crash"), true);
     const stored = harness.database.authority.startPlans.get(plan.startPlanId);
     assert.equal(stored?.consumedBy, undefined);
     assert.equal(stored?.version, plan.version);
@@ -185,27 +203,43 @@ describe("start arm consumes plans atomically", () => {
   });
 
   it("creates zero runs when the active-run authority lookup fails", async () => {
-    let shouldFail = false;
-    const harness = await createHarness((repositories) => ({
-      ...repositories,
-      runs: {
-        ...repositories.runs,
-        listByItem: (input: unknown) => {
-          if (shouldFail) throw new Error("injected active-run lookup failure");
-          return repositories.runs.listByItem(input);
-        },
-      },
-    }));
-    const plan = createPlan(harness, rejectActiveDescriptor, ["10800000"]);
-    shouldFail = true;
-    const generationBefore = harness.database.getMeta().authorityGeneration;
-    const command = startCommand(plan);
-    assert.throws(() => harness.kernel.execute(command), /injected active-run lookup failure/);
+    const { harness, plan, command, generationBefore } = await interruptedStart("listByItem", new Error("injected active-run lookup failure"), true);
     assert.deepEqual(harness.database.authority.runs.listByWorkflow(plan.workflowId), []);
     assert.equal(harness.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.equal(harness.database.authority.commands.get(command.commandId)?.commandId, command.commandId);
     assert.equal(harness.database.authority.commandAudits.findByCommand(command.commandId), undefined);
     assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 1);
+    assert.equal(harness.kernel.execute(command).state, "applied");
+  });
+
+  it.each(["enqueue", "listByItem"] as const)("records one failed Start after %s rolls back and accepts a new command for the plan", async site => {
+    const { harness, plan, command } = await interruptedStart(site, new Error("injected Start failure"));
+    const { authority } = harness.database;
+    const audit = authority.commandAudits.findByCommand(command.commandId);
+    assert.ok(audit?.result.state === "rejected");
+    assert.equal(audit.result.code, "RUN_START_FAILED");
+    assert.deepEqual(harness.kernel.execute(command), audit.result);
+    assert.deepEqual(authority.commands.listStarts("refused"), [command]);
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), []);
+    assert.deepEqual(authority.runSessions.listByWorkflow(plan.workflowId), []);
+    assert.deepEqual(authority.startPlans.get(plan.startPlanId), plan);
+    assert.equal(harness.kernel.execute(startCommand(plan)).state, "applied");
+    assert.deepEqual(harness.kernel.execute(command), audit.result);
+    assert.equal(authority.runs.listByWorkflow(plan.workflowId).length, 1);
+  });
+
+  it.each([
+    new AuthorityWriterBusyError({ cause: new Error("writer held") }),
+    Object.assign(new Error("busy snapshot"), { errcode: 517 }),
+    new Error("storage failed", { cause: Object.assign(new Error("table locked"), { errcode: 6 }) }),
+  ])("keeps the same Start retryable after temporary contention %s", async failure => {
+    const { harness, command, plan } = await interruptedStart("enqueue", failure);
+    const { authority } = harness.database;
+    assert.equal(authority.commandAudits.findByCommand(command.commandId), undefined);
+    assert.deepEqual(authority.runs.listByWorkflow(plan.workflowId), []);
+    assert.equal(harness.kernel.execute(command).state, "applied");
+    assert.equal(harness.kernel.execute(command).state, "already-applied");
+    assert.equal(authority.runs.listByWorkflow(plan.workflowId).length, 1);
   });
 
   it("conflicts on a stale confirmation revision without consuming the plan", async () => {

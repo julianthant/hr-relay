@@ -14,7 +14,8 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
-import { applied, applyAdministrative, rollbackSettings, failedStart, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
+import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
+  commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
@@ -210,7 +211,7 @@ const failCommand = (dependencies: CommandKernelDependencies, error: unknown, re
     throw error;
   }
   try {
-    const outcome = refusal ?? (request.family === "start" ? failedStart(request.commandId) : undefined);
+    const outcome = refusal ?? unexpectedStartFailure(request, error);
     settleUnsettled(dependencies, request, outcome ?? (parentCommandId === undefined ? undefined : bulkChildFailure(request)), parentCommandId);
   } catch (settlementError) {
     throw new AggregateError([error, settlementError], `command ${request.commandId} failed and its outcome could not be recorded`, { cause: settlementError });

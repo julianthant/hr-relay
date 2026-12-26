@@ -142,6 +142,9 @@ If Relay registers a Start and an unexpected failure prevents it from creating a
 shows the planned people under Failed for that workflow and day. The card has no Logs or run
 actions. Startup records the same failure for an interrupted Start. Resending its command ID
 returns the recorded refusal. A request that never registered leaves no card.
+If the database is busy or locked, or Relay cannot save the failure, the registered Start stays
+pending. The same command can still run before restart. A recorded failure leaves the plan
+unused, so a new Start can use it while it remains valid.
 If the workflow is no longer available, its failed starts stay in the Queue under Unavailable
 workflow, even on a day with no runs. Failed and Needs you or failed include them in their counts.
 
