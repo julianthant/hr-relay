@@ -1,3 +1,4 @@
+import { publishesCrmArchives } from "../../../rules/crm-doc-download/documents.js";
 import { CrmDownloadedPeopleSchema } from "../../../models/systems/crm/documents.js";
 import type { z } from "zod";
 import { workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -162,7 +163,7 @@ export function projectedInput(source: ProtectedSource): ProjectedInput {
   const { descriptor, run } = source;
   let sourceInput = publicFields(source, initialInput(source));
   if (sourceInput.state === "available") {
-    if (descriptor.id === "crm-doc-download" && !source.older && source.bindings.length === 0) return documentInput(source);
+    if (publishesCrmArchives(descriptor) && !source.older && source.bindings.length === 0) return documentInput(source);
     const binding = workbookInputBinding(descriptor.canonicalInput);
     if (binding?.sourceToIngress !== undefined) {
       const canonical = descriptor.canonicalInput.safeParse(sourceInput.value);

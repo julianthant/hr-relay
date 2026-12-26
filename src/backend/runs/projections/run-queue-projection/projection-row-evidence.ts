@@ -1,3 +1,4 @@
+import { publishesCrmArchives } from "../../../../rules/crm-doc-download/documents.js";
 import { sharedCrmRows } from "../../../../rules/crm-doc-download/reference.js";
 import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { CrmDocumentSearchSchema } from "../../../../models/systems/crm/documents.js";
@@ -111,7 +112,7 @@ export function projectQueueFacts({ run, descriptor, stored, lookup }: Readonly<
     .flatMap(({ detail, queue }) => {
       const value = stored.find(fact => fact.key === detail.key)?.value;
       const text = value === undefined || privateValue(value) ? undefined : factText(detail, value);
-      const label = descriptor.id === "crm-doc-download" && detail.key === "people" ? "Saved" : detail.label;
+      const label = publishesCrmArchives(descriptor) && detail.key === "people" ? "Saved" : detail.label;
       return text === undefined ? [] : [{ label, value: text, ...(queue.groupable === true ? { groupable: true as const } : {}) }];
     });
   return facts.length === 0 ? { state: "absent", reason: "this run has no key fact the Queue may show" } : { state: "present", value: facts };
@@ -161,8 +162,8 @@ function rosterProblems(value: unknown, runId: string, authority: DocumentAuthor
   return conflicts.length ? conflicts : undefined;
 }
 
-export function projectDocumentResults(run: RunRecord, authority: DocumentAuthority) {
-  if (run.envelope.workflow !== "crm-doc-download" || run.lifecycle.state !== "terminal" || run.input.parsed.protectedBindings.length > 0) return {};
+export function projectDocumentResults(run: RunRecord, authority: DocumentAuthority, descriptor: AnyWorkflowDescriptor) {
+  if (!publishesCrmArchives(descriptor) || run.lifecycle.state !== "terminal" || run.input.parsed.protectedBindings.length > 0) return {};
   const results = documentResults(run, authority);
   if (results === undefined) return {};
   const raw = run.input.raw;

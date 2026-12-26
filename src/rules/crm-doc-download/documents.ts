@@ -4,6 +4,10 @@ import { NamedArtifactFileNameSchema } from "../../models/artifacts/artifacts.js
 import { CrmRosterNamesSchema } from "../../models/workflows/crm-doc-download/documents.js";
 import { CrmDownloadIssue, type CrmDocumentIdentity, type CrmDocumentSubject } from "../../models/systems/crm/documents.js";
 
+export function publishesCrmArchives(descriptor: { readonly artifactProjections?: readonly { id: string; sink: string }[] }) {
+  return descriptor.artifactProjections?.some(entry => entry.id === "crm-run-archives" && entry.sink === "documents-file") === true;
+}
+
 export function matchesCrmDocumentSubject(subject: CrmDocumentSubject, identity: CrmDocumentIdentity): boolean {
   return subject.kind === "eid" ? identity.eid === subject.value
     : [identity.workEmail, identity.personalEmail].some(email => email !== null && email.toLowerCase() === subject.value.toLowerCase());

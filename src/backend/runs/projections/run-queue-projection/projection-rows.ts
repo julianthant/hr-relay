@@ -288,7 +288,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...cancellationFields(input, row),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
-    ...(row.damaged || descriptor === undefined ? {} : projectDocumentResults(run, input.deps.authority)),
+    ...(row.damaged || descriptor === undefined ? {} : projectDocumentResults(run, input.deps.authority, descriptor)),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: ["logs",
