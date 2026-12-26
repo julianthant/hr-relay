@@ -1,16 +1,18 @@
 import assert from "node:assert/strict";
-import type { Page } from "playwright";
+import { chromium, type Page } from "playwright";
 import { describe, it } from "vitest";
 import { WriteParkedError } from "../../../../../src/backend/runtime/writes/write-sequencer.js";
 import { ucpathSmartHrOperations } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-operation.js";
 import { ucpathElementById } from "../../../../../src/backend/systems/ucpath/driver/registry-locators.js";
 import { ucpathTerminationFilingPresence, ucpathTerminationVerdict } from "../../../../../src/backend/systems/ucpath/termination-verdict.js";
 import {
+  UCPATH_SMART_HR_DETAILS_EID_INPUT, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON,
   UCPATH_SMART_HR_CONTINUE_BUTTON, UCPATH_SMART_HR_LAST_DATE_WORKED_INPUT,
   UCPATH_SMART_HR_CREATE_TRANSACTION_BUTTON, UCPATH_SMART_HR_TERMINATION_STAGED,
   UCPATH_SMART_HR_REASON_CODE_SELECT, UcpathTerminationTargetSchema,
 } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
-import { IsoInstantSchema, type ElementId } from "../../../../../src/rules/identity/ids.js";
+import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
+import { FingerprintSchema, PositiveIntSchema, IsoInstantSchema, type ElementId } from "../../../../../src/rules/identity/ids.js";
 import { assertTerminationReceipt } from "../../../../../src/rules/separations/index.js";
 import {
   TERMINATION_IDEMPOTENCY_KEY,
@@ -34,7 +36,7 @@ function selector(id: ElementId): string {
   return recipe.selector;
 }
 
-function wizard(observedRecord: string, options: { date?: string; transactionId?: string; checked?: boolean } = {}) {
+function wizard(observedRecord: string, options: { eid?: string; date?: string; transactionId?: string; checked?: boolean } = {}) {
   const events: string[] = [];
   const values = new Map<string, string>([
     ["#HR_TBH_WRK_EMPL_RCD_CHAR", observedRecord],
@@ -63,11 +65,44 @@ function wizard(observedRecord: string, options: { date?: string; transactionId?
       blur: async () => undefined,
     };
   }
-  const page = { locator, goto: async () => null, keyboard: { press: async () => undefined } } as unknown as Page;
+  const page = { locator, goto: async () => null, keyboard: { press: async () => {
+    if (options.eid !== undefined) values.set(selector(UCPATH_SMART_HR_DETAILS_EID_INPUT), options.eid);
+  } } } as unknown as Page;
   return { page, events };
 }
 
 describe("actual termination staging employment record", () => {
+  it.each(["", "10800001"])("refuses a resolved Employee ID of %j before filling", async eid => {
+    const w = wizard("4", { eid });
+    await assert.rejects(ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt), /Employee ID/u);
+    assert.equal(w.events.some(event => event.startsWith("select:") || event.startsWith("check:")), false);
+  });
+
+  it.each(["HR_TBH_WRK_EMPLID_PROMPT2", "HR_TBH_WRK_EMPL_RCD_CHAR", "HR_TBH_WRK_JOB_EFFDT"])(
+    "blocks the Submit handler if %s changes on pointerdown", async field => {
+      const browser = await chromium.launch({ headless: true });
+      try {
+        const page = await browser.newPage();
+        await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: `
+          <input id="HR_TBH_WRK_TBH_TMPL_ID"><input id="UC_HR_TBH_WRK_TRANSACTION_DATE"><button id="HR_TBH_WRK_TBH_ADD">Create</button>
+          <input id="HR_TBH_WRK_EMPLID_PROMPT2"><span id="PERSON_NAME_NAME_DISPLAY">Deterministic Person</span>
+          <input id="HR_TBH_WRK_EMPL_RCD_CHAR" value="4"><input id="HR_TBH_WRK_JOB_EFFDT" value="06/11/2026">
+          <select id="HR_TBH_WRK_ACTION_REASON"><option value="RES">${input.reasonCode}</option></select>
+          <button id="HR_TBH_WRK_TBH_NEXT">Continue</button><input type="checkbox" id="HR_TBH_SCR_WRK_TBH_CHK2$0">
+          <input id="HR_TBH_SCR_WRK_TBH_DATE$0"><textarea id="HR_TBH_WRK_DESCRLONG_NOTES"></textarea><textarea id="UC_SS_TRANSACT_COMMENTS"></textarea>
+          <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">NEW</span><div id="ALERTMSG"></div>
+          <button id="HR_TBH_WRK_TBH_SAVE" onpointerdown="document.getElementById('${field}').value=''"
+            onclick="document.getElementById('ALERTMSG').textContent='submitted'">Submit</button>` }));
+        await ucpathSmartHrOperations.stageTermination(() => undefined, page, input, observedAt);
+        const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 5000);
+        await assert.rejects(ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, capability));
+        assert.equal(await page.locator("#ALERTMSG").textContent(), "");
+        assert.equal(await page.locator(`#${field}`).inputValue(), "");
+      } finally {
+        await browser.close();
+      }
+    },
+  );
   for (const record of ["0", "", "   "]) {
     it(`refuses observed record ${JSON.stringify(record)} before continuing the wizard`, async () => {
       const w = wizard(record);

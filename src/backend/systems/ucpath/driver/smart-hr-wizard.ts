@@ -20,7 +20,7 @@ import {
   UcpathTerminationStagingSchema,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathTerminationStaging, UcpathTerminationTarget } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import { resolveUcpathElement, waitForUcpathState } from "./registry-locators.js";
+import { resolveUcpathElement, ucpathElementById, waitForUcpathState } from "./registry-locators.js";
 
 const DRIVER_ANCHOR = Object.freeze({
   wizardPersonName: "#PERSON_NAME_NAME_DISPLAY",
@@ -104,6 +104,12 @@ async function resolveSubject(assertCurrent: () => void, page: Page, input: Ucpa
   assertCurrent();
   const observedName = (await nameDisplay.innerText()).trim();
   assertCurrent();
+  return { observedName, ...await readJob(assertCurrent, page, input) };
+}
+
+async function readJob(assertCurrent: () => void, page: Page, input: UcpathTerminationTarget) {
+  const emplId = await textOf(assertCurrent, resolveUcpathElement(page, UCPATH_SMART_HR_DETAILS_EID_INPUT));
+  if (emplId !== input.emplId) throw new Error("The Smart HR Employee ID does not match the approved employee.");
   const observedEmplRecord = await textOf(assertCurrent, page.locator(DRIVER_ANCHOR.wizardEmplRecord));
   if (observedEmplRecord.length === 0 || observedEmplRecord !== input.emplRecord) {
     throw new UcpathEmploymentRecordMismatchError(input.emplRecord, observedEmplRecord);
@@ -119,7 +125,7 @@ async function resolveSubject(assertCurrent: () => void, page: Page, input: Ucpa
       + "than filing a termination the idempotency probe never asked about",
     );
   }
-  return { observedName, observedEmplRecord, observedEffectiveDate };
+  return { emplId, observedEmplRecord, observedEffectiveDate };
 }
 
 async function selectReason(assertCurrent: () => void, page: Page, input: UcpathTerminationTarget) {
@@ -192,12 +198,13 @@ export async function completeTerminationWizard(
   observedAt: string,
 ): Promise<UcpathTerminationStaging> {
   await createTransaction(assertCurrent, page, input);
-  const { observedName, observedEmplRecord, observedEffectiveDate } = await resolveSubject(assertCurrent, page, input);
+  const { observedName } = await resolveSubject(assertCurrent, page, input);
   const { options, reason } = await selectReason(assertCurrent, page, input);
+  const { emplId, observedEmplRecord, observedEffectiveDate } = await readJob(assertCurrent, page, input);
   const { lastDateWorked, lastDateWorkedOverridden } = await fillInformation(assertCurrent, page, input);
   return UcpathTerminationStagingSchema.parse({
     stagedPageState: UCPATH_SMART_HR_TERMINATION_STAGED,
-    emplId: input.emplId,
+    emplId,
     observedName,
     observedEmplRecord,
     template: input.template,
@@ -241,4 +248,26 @@ export async function readStagedWizardSubjectOnPage(assertCurrent: () => void, p
   }
   assertCurrent();
   return name.name;
+}
+
+export function wizardOwner(page: Page, staged: UcpathTerminationStaging) {
+  const eid = ucpathElementById(UCPATH_SMART_HR_DETAILS_EID_INPUT).locator;
+  if (eid.kind !== "css") throw new Error("Smart HR Employee ID control changed.");
+  return page.evaluateHandle(fields => ({
+    accepts(control: Element) {
+      return fields.every(([selector, expected]) => {
+        const cells = control.ownerDocument.querySelectorAll(selector);
+        const cell = cells.item(0);
+        if (cells.length !== 1 || !(cell instanceof HTMLElement) || !cell.checkVisibility()) return false;
+        const value = cell instanceof HTMLInputElement || cell instanceof HTMLSelectElement || cell instanceof HTMLTextAreaElement
+          ? cell.value : cell.innerText;
+        return value.trim() === expected;
+      });
+    },
+  }), [
+    [eid.selector, staged.emplId],
+    [DRIVER_ANCHOR.wizardEmplRecord, staged.observedEmplRecord],
+    [DRIVER_ANCHOR.wizardJobEffectiveDate, staged.effectiveDate],
+    [DRIVER_ANCHOR.wizardTransactionIdDisplay, "NEW"],
+  ] as const);
 }

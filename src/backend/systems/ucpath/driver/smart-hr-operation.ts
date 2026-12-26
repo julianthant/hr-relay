@@ -24,7 +24,7 @@ import type {
 import { resolveUcpathElement, waitForUcpathState } from "./registry-locators.js";
 
 export { readTransactionFindingsOnPage, scanTerminationTransactionsOnPage } from "./transaction-findings-operation.js";
-import { completeTerminationWizard, STEP_BOUND_MS } from "./smart-hr-wizard.js";
+import { completeTerminationWizard, STEP_BOUND_MS, wizardOwner } from "./smart-hr-wizard.js";
 export { readStagedWizardSubjectOnPage } from "./smart-hr-wizard.js";
 export { readInProgressSubjectOnPage } from "./smart-hr-pending-grid.js";
 
@@ -46,14 +46,19 @@ async function openWizard(assertCurrent: () => void, page: Page) {
   await waitForUcpathState(assertCurrent, page, UCPATH_SMART_HR_SETUP_READY);
 }
 
+const stagedJobs = new WeakMap<Page, UcpathTerminationStaging>();
+
 async function stageTerminationOnPage(
   assertCurrent: () => void,
   page: Page,
   input: UcpathTerminationTarget,
   observedAt: string,
 ): Promise<UcpathTerminationStaging> {
+  stagedJobs.delete(page);
   await openWizard(assertCurrent, page);
-  return completeTerminationWizard(assertCurrent, page, input, observedAt);
+  const staged = await completeTerminationWizard(assertCurrent, page, input, observedAt);
+  stagedJobs.set(page, staged);
+  return staged;
 }
 
 async function stagePendingTerminationSweepOnPage(
@@ -112,7 +117,16 @@ async function commitOnPage(
   assertCurrent();
   await locator.waitFor({ state: "visible", timeout: STEP_BOUND_MS });
   assertCurrent();
-  await clickWithMutationCapability(capability, locator);
+  const staged = stagedJobs.get(page);
+  stagedJobs.delete(page);
+  if (staged === undefined) throw new Error("Smart HR has no staged employee and job to verify.");
+  const owner = await wizardOwner(page, staged);
+  try {
+    assertCurrent();
+    await clickWithMutationCapability(capability, locator, undefined, owner);
+  } finally {
+    await owner.dispose();
+  }
   assertCurrent();
   recordBrowserAction("clicked", id);
 
