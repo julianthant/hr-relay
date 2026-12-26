@@ -1,7 +1,7 @@
 import { UcpathPayPathRefusedError } from "../../../../models/ui/ucpath-paypath.js";
 import { ReadWorkStudyAssignment } from "../../../../models/systems/ucpath/read-work-study-assignment.js";
 import { activeAssignment, resolveWorkStudyDate } from "../../../../rules/work-study/eligibility.js";
-import { workStudyPrewriteVerdict } from "../../../../rules/work-study/transaction-verdict.js";
+import { workStudyTargetPrewriteVerdict } from "../../../../rules/work-study/prewrite.js";
 import { defineTask } from "../../../../workflow-kit/task.js";
 import { ucpathDriver } from "../driver-declaration.js";
 import { readWorkStudyVerdict } from "../work-study-findings.js";
@@ -28,9 +28,10 @@ export const readWorkStudyAssignmentTask = defineTask(ucpathDriver, ReadWorkStud
     if (!date) return ctx.fail("work-study-date", "UCPath did not confirm the hire date for this assignment. Review the date before filing.");
     if (date.correction) {
       if (!preview) return ctx.fail("work-study-date", "PayPath refused the effective date. Review the hire date in a dry run.");
-      const original = await readWorkStudyVerdict(ctx.driver, input, workStudyPrewriteVerdict, ctx.fail);
+      const corrected = { ...input, originalDate: requestedDate, effectiveDate: date.hireDate };
+      const verdict = await readWorkStudyVerdict(ctx.driver, corrected, workStudyTargetPrewriteVerdict, ctx.fail);
       ctx.signal.throwIfAborted();
-      if (original.state !== "absent") return ctx.fail("work-study-date", "The original transaction is unresolved. Check UCPath before filing.");
+      if (verdict.state !== "absent") return ctx.fail("work-study-date", "The transaction search did not clear both dates. Check UCPath before filing.");
     }
     const proof = { emplId, expectedName, positionNumber, requestedDate, emplRecord: check.emplRecord, observedAt: check.observedAt, ...date };
     ctx.recordData(Object.entries(proof).map(([field, value]) => ({ direction: "read" as const, field, value })));
