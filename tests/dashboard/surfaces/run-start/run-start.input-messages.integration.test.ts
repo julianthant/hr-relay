@@ -59,7 +59,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     const dialog = await open("person-lookup");
     await pickMatch();
     await dialog.type("Lee");
-    assert.match(dialog.text(), /Use Last, First, DOB, SSN; separate people with semicolons/u);
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Use Last, First, DOB, SSN; separate people with semicolons");
   });
 
   it("associates the Kuali document format with the Separations editor until correction", async () => {
