@@ -35,7 +35,7 @@ export function refocusRecord(review: HTMLElement | null, id: string | undefined
 export function useHeadingFocusOnSwap() {
   const held = useRef(false);
   return useCallback((content: HTMLElement | null) => {
-    if (held.current) content?.querySelector<HTMLElement>(HEADING)?.focus({ preventScroll: true });
+    if (held.current) focusOpened(content?.querySelector<HTMLElement>(HEADING));
     return () => { held.current = content?.contains(document.activeElement) === true; };
   }, []);
 }

@@ -172,7 +172,7 @@ it("offers the Dry run switch for the PDF workflow and plans and confirms a dry 
   const dryRunSwitch = [...document.querySelectorAll<HTMLElement>('[role="switch"]')].find(node => node.closest("label")?.textContent?.includes("Dry run"));
   assert.ok(dryRunSwitch, "Dry run switch is missing");
   expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("Dry run");
-  expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("Fill and check every step without submitting or saving.");
+  expect(dryRunSwitch.closest(".ds-run-row")?.textContent).toContain("No submission or saving");
   await act(async () => dryRunSwitch.click()); await h.settle();
   expect(dialog.text()).toContain("Start dry run");
   await dialog.press("Start dry run");
@@ -429,7 +429,7 @@ it("shows a plain upload failure in the notice slot with one Retry that sends th
       artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf", bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") } });
   } }), { workflows: [workflow], panelWorkflowId: workflow.workflowId });
   await attach([pdf("report.pdf", "%PDF report")]);
-  expectFailureStrip(ERROR_CATALOG.OCR_UPLOAD_FAILED.text);
+  expectFailureStrip("Could not upload the PDF");
   for (const raw of ["ENOSPC", "/var/relay", "PDF selection refused"]) expect(dialog.text()).not.toContain(raw);
   await dialog.press("Retry");
   expect(calls).toBe(2);

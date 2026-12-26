@@ -51,7 +51,6 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-section-head > div { @apply flex items-baseline justify-between gap-3; }
 .launch-dialog .launch-section-head :is(h3, h4) { @apply m-0 text-[14px] font-medium leading-5 text-ui-primary; }
 .launch-dialog .launch-section-head > div > span { @apply text-[13px] text-ui-muted; }
-.launch-dialog .launch-section-head > p { @apply m-0 text-[13px] leading-4 text-ui-secondary; }
 .launch-dialog .launch-content > section { @apply gap-1; }
 .launch-dialog .launch-form-sections { gap: var(--ds-space-body-section-gap); }
 .launch-dialog .launch-content .ds-body-scope { max-width: none; flex-shrink: 0; }

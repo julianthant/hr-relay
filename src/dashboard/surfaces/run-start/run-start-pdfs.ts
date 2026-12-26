@@ -15,7 +15,6 @@ export type PdfRunDraft = { files: readonly Pdf[]; asOf: string; reviewer: strin
 export type PdfRunPicks = Readonly<Record<string, string | boolean>>;
 class WrongPdfType extends Error { constructor() { super("Choose valid PDF files."); } }
 const refused = () => new Error(formatErrorCatalogFailure(createErrorCatalogFailure("OCR_SOURCE_REFUSED", {})).text);
-const uploadFailed = () => formatErrorCatalogFailure(createErrorCatalogFailure("OCR_UPLOAD_FAILED", {})).text;
 
 export function pdfRunLaunchFields(surface: UploadRunSurface) {
   return surface.fields.map(field => {
@@ -144,7 +143,7 @@ function combinedDraft(previous: PdfRunDraft | null, uploaded: readonly Pdf[], o
 }
 
 function pdfFailureText(cause: unknown): string {
-  if (cause instanceof DashboardClientError) return uploadFailed();
+  if (cause instanceof DashboardClientError) return "Could not upload the PDF";
   return cause instanceof WrongPdfType ? cause.message : refused().message;
 }
 

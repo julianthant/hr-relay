@@ -84,6 +84,14 @@ const rowSurface = InputRunSurfaceSchema.parse({ placeholder: "Emails", parser, 
 } });
 
 describe("selected physical row preview", () => {
+  it("keeps a name from one record intact even when it looks like a list", () => {
+    const name = "10000001,10000002";
+    const surface = InputRunSurfaceSchema.parse({ placeholder: "Name", workbookRows: { typeId: logicalId, inputField: "name" },
+      parser: { split: parser.split, rules: [{ when: { kind: "otherwise" }, emit: "name" }] } });
+    const choice = { ...workbookRowChoices(workbook(), "email", "first")[0], key: { state: "available" as const, value: name } };
+    expect(previewWorkbookRows(surface, [choice]).submissions).toEqual([{ name }]);
+  });
+
   it("parses each physical row separately and repeats explicit mode/options without deduplicating keys", () => {
     const choices = workbookRowChoices(workbook(), "email", "first");
     const preview = previewWorkbookRows(rowSurface, [choices[0], choices[1]], { mode: "rehire", postalCodeOverride: "92093" });
