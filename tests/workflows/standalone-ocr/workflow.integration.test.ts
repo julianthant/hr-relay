@@ -60,7 +60,7 @@ async function fixture(record: boolean | readonly number[], partial = false, sav
   return { ...context, input: { ...submission, rosterMode: "none" }, submission, image, parent };
 }
 type Standalone = Awaited<ReturnType<typeof fixture>>;
-function operatorDetail({ database, harness, clock, canonical, resolve, parent }: Standalone) {
+function operatorDetail({ database, harness, clock, canonical, resolve, parent, verifyOcrRerunPdf }: Standalone) {
   const reader = canonical.lifecycle, { stateRoot } = harness.authority;
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: descriptorSetHash([parent.descriptor.contractFingerprint]), ledger: createTransactionHistory(database.authority),
@@ -69,7 +69,7 @@ function operatorDetail({ database, harness, clock, canonical, resolve, parent }
   return createOperatorRunDetail({ database, stateRoot, projection, runReader: reader,
     trust: { getFailure: failures.get, countFailuresByFingerprint: failures.countByFingerprint,
       ensureReceipt: () => { throw new Error("Unexpected receipt read"); } },
-    canonical: { reader, database, descriptors: { resolve } } });
+    canonical: { reader, database, descriptors: { resolve }, verifyOcrRerunPdf } });
 }
 function publicRecords(context: Standalone, run: RunRecord) {
   const deps = operatorDetail(context);
@@ -463,7 +463,7 @@ it("standalone-ocr/page-recovery — retains successful pages and refreshes Reco
   const draft = correctionDraft(beforeRecovery, clock);
   const failed = authority.runs.listChildren(child.envelope.runId).find(page => page.lifecycle.state === "terminal" && page.lifecycle.outcome === "failed");
   assert.ok(failed);
-  assert.equal(ocrChildRetryAvailable(authority, canonical.lifecycle, failed, resolve), true);
+  assert.equal(ocrChildRetryAvailable(authority, { read: id => canonical.lifecycle.read(id), verifyOcrRerunPdf: context.verifyOcrRerunPdf }, failed, resolve), true);
   const action = servedRetry(operatorDetail(context), failed);
   assert.ok(action);
   assert.equal(action.expectedVersion, failed.version);

@@ -3,7 +3,10 @@ import { randomUUID } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { CHATGPT_OCR_MODEL } from "../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
-import { standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
+import { childRunControls } from "../../../../src/backend/runs/queries/emergency-contact-filing-presentation.js";
+import { failureRetry } from "../../../../src/backend/runs/queries/run-detail/failure-retry.js";
+import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { readStandaloneOcrPageReplay, standaloneOcrPageRetryRoot, standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
 import { inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
@@ -15,12 +18,12 @@ import { descriptorSetHash, workflowModuleOf } from "../../../../src/backend/app
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import type { RunRecord } from "../../../../src/models/run/record.js";
+import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { RunCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { READING_ID } from "../../../support/fixtures/ocr/source-pages.js";
+import { READING_ID, sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { prepareReview } from "../../../support/helpers/backend/ocr-review-runtime.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
@@ -28,9 +31,12 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-async function fixture(options: { matchingFailure?: boolean; partial?: boolean; subscriptionModel?: string; onSubscriptionRead?: () => void } = {}) {
+async function fixture(options: { record?: boolean; matchingFailure?: boolean; partial?: boolean; subscriptionModel?: string; onSubscriptionRead?: () => void } = {}) {
   const parent = workflowModuleOf("standalone-ocr");
+  const sample = submittedPage(sourceFixture(1).inputs[0], "Example, Alex").record;
+  assert.ok(sample);
   const context = await prepareReview(world, { parent, ocrProviderAvailable: () => true,
+    ...(options.record ? { subscriptionAnswers: { ...sample.answers, "employee.name": { state: "absent", reason: "blank" } } } : {}),
     ...(options.matchingFailure ? { failSubscriptionPageOnce: options.partial ? 2 : 1 }
       : options.onSubscriptionRead === undefined ? { disconnectSubscriptionPageOnce: options.partial ? 2 : 1 } : {}),
     subscriptionModel: options.subscriptionModel ?? CHATGPT_OCR_MODEL,
@@ -269,5 +275,69 @@ it.each(["provenance", "origins", "observed time"] as const)("rejects damaged ex
       }) } };
   assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, source, f.resolve),
     { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Rerun" });
+  assert.equal(f.ocrCalls(), 1);
+});
+
+async function failedSibling(matchingFailure: boolean) {
+  const f = await fixture({ record: true, partial: true, matchingFailure });
+  const { database, canonical, resolve, clock, harness } = f;
+  const { authority } = database, reader = canonical.lifecycle;
+  const signal = new AbortController().signal;
+  await canonical.execute(f.queued, signal);
+  const { run } = await canonical.execute(f.queued, signal);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const page = authority.runs.listByWorkflow("ocr-page").find(row => row.lifecycle.state === "terminal" && row.lifecycle.outcome === "failed");
+  assert.ok(page?.envelope.parent && page.lifecycle.state === "terminal" && page.lifecycle.failureId);
+  const failure = authority.failures.get(page.lifecycle.failureId);
+  assert.ok(failure && failure.code === "PROVIDER_UNAVAILABLE");
+  const review = authority.ocrReviews.latest(page.envelope.parent.runId);
+  assert.deepEqual(review?.seed.review.pages.map(item => item.disposition), ["record", "failed"]);
+  const stateRoot = harness.authority.stateRoot;
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: descriptorSetHash([run.envelope.contractFingerprint]), ledger: createTransactionHistory(authority), descriptors: { resolve } });
+  const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader,
+    canonical: { reader, database, descriptors: { resolve }, verifyOcrRerunPdf: f.verifyOcrRerunPdf },
+    trust: { getFailure: authority.failures.get, countFailuresByFingerprint: authority.failures.countByFingerprint,
+      ensureReceipt: () => { throw new Error("Unexpected receipt read"); } } });
+  const offered = (expected: boolean) => {
+    assert.equal(childRunControls(detail.canonical, page).retryAvailable, expected);
+    assert.equal(failureRetry(detail, page, failure) !== undefined, expected);
+  };
+  return { f, page, review, offered, authority, parentId: page.envelope.parent.runId };
+}
+
+it.each(["lost response", "changed PDF"] as const)("blocks a direct page replacement after a record and a %s", async reason => {
+  const { f, page, review, offered, authority, parentId } = await failedSibling(reason === "lost response");
+  const before = authority.runs.listByWorkflow("ocr-page");
+  if (reason === "changed PDF") {
+    offered(true);
+    const { artifact } = f.upload;
+    writeFileSync(join(f.admission.artifactRoot, `${artifact.sha256}.artifact`),
+      JSON.stringify({ ref: artifact, payloadBase64: Buffer.alloc(artifact.bytes, 65).toString("base64") }));
+  }
+  offered(false);
+  const request = command(f, page, "retry");
+  assert.partialDeepStrictEqual(f.canonical.kernel.execute(request), { state: "rejected", code: "invalid-state",
+    message: reason === "changed PDF" ? "Could not verify the original PDF" : "Page 2 has no confirmed reading · Rerun" });
+  assert.deepEqual(authority.runs.listByWorkflow("ocr-page"), before);
+  assert.deepEqual(authority.ocrReviews.latest(parentId), review);
+  assert.deepEqual(authority.ocrReviews.snapshots(parentId), []);
+  assert.equal(authority.lifecycleJournal.getCommand(lifecycleCommandId("operator-retry", request.commandId)), undefined);
+  assert.equal(f.ocrCalls(), reason === "lost response" ? 2 : 1);
+});
+
+it("refuses a later direct replacement claim with missing extract history", async () => {
+  const { f, page, offered, authority } = await failedSibling(false);
+  offered(true);
+  assert.equal(f.canonical.kernel.execute(command(f, page, "retry")).state, "applied");
+  const replacement = authority.runs.listByWorkflow("ocr-page").find(row => row.envelope.retryOf === page.envelope.runId);
+  assert.ok(replacement && page.completion?.kind === "failed");
+  const root = standaloneOcrPageRetryRoot(authority.runs, replacement);
+  assert.equal(root?.envelope.runId, f.queued.envelope.runId);
+  assert.ok(root);
+  const now = f.clock.now().toISOString();
+  const claimed = RunRecordSchema.parse({ ...replacement, claimGeneration: 2, lifecycle: {
+    state: "claimed", workerId: page.completion.claim.workerId, claimedAt: now, heartbeatAt: now } });
+  assert.throws(() => readStandaloneOcrPageReplay(authority, { root, page: claimed, nodeId: "extract" }), /Page 2 has no confirmed reading/u);
   assert.equal(f.ocrCalls(), 1);
 });

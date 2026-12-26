@@ -249,13 +249,14 @@ export async function prepareReview(world: World, options: ReviewOptions) {
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const writeSequencer = reviewSequencer(opened);
   const notes = options.operatorEvidence === true ? createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock }) : undefined;
+  const verifyOcrRerunPdf = (ref: Parameters<typeof inspectArtifactDeletionFile>[1]) => { inspectArtifactDeletionFile(admission, ref); };
   const canonical = canonicalChildExecution({ ...harness.deps, ...(options.inquiryReceipt === undefined ? {} : { inquiryReceipt: options.inquiryReceipt }), emitter: { emit: event => {
     harness.deps.emitter.emit(event);
     options.onSpan?.(event);
   } }, artifacts, ...(writeSequencer === undefined ? {} : { writeSequencer }) }, database, path, { resolve,
     checkpointPublication: options.retainedProducer === true ? retainedOcrCheckpointPublication : createOcrCheckpointPublication,
     options: { workbooks, ...(options.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
-      verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(admission, ref); },
+      verifyOcrRerunPdf,
       resources: (reader, run) => { const claim = runClaim(run); assert.ok(claim); const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
       const needsPlanEvidence = notes !== undefined && descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction");
       return { ...(!needsPlanEvidence ? {} : { taskNotes: notes }), providers: { configSnapshots: database.authority.configSnapshots,
@@ -268,7 +269,7 @@ export async function prepareReview(world: World, options: ReviewOptions) {
       }) } } }; } } });
   const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader,
     assertCurrent: () => admission.assertProfileRuntime() });
-  return { ...opened, ...storage, resolve, canonical, sources, ocrCalls };
+  return { ...opened, ...storage, resolve, canonical, sources, ocrCalls, verifyOcrRerunPdf };
 }
 
 export type Review = Awaited<ReturnType<typeof prepareReview>>;
