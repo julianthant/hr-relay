@@ -89,7 +89,7 @@ it("shows the frozen instant when no clock is mounted", async () => {
   } finally { await act(async () => root.unmount()); }
 });
 
-it("stops ticking while hidden and resumes immediately and every second on return", () => {
+it("ticks once a minute while the window is hidden, and at once and every second on return", () => {
   let monotonic = 0;
   let visibility: DocumentVisibilityState = "visible";
   const performanceNow = vi.spyOn(performance, "now").mockImplementation(() => monotonic);
@@ -108,15 +108,14 @@ it("stops ticking while hidden and resumes immediately and every second on retur
     const clock = createServedClock(BOOTSTRAP_INSTANT);
     const stop = clock.subscribe(() => { seen.push(clock.current()); });
     show("hidden");
-    assert.equal(vi.getTimerCount(), 0);
-    window.dispatchEvent(new Event("focus"));
+    seen.length = 0;
     pass(59_000);
     assert.deepEqual(seen, []);
     pass(1_000);
-    assert.deepEqual(seen, []);
+    assert.deepEqual(seen, ["2026-08-20T15:04:32.000Z"]);
     pass(5_000);
     show("visible");
-    assert.deepEqual(seen, ["2026-08-20T15:04:37.000Z"]);
+    assert.equal(seen.at(-1), "2026-08-20T15:04:37.000Z");
     pass(1_000);
     assert.equal(seen.at(-1), "2026-08-20T15:04:38.000Z");
     stop();

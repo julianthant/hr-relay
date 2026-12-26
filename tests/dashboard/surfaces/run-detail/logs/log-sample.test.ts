@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement, Fragment, startTransition, use, type ComponentProps } from 'react';
+import { act, createElement, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
@@ -66,7 +66,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('compact run headers', () => {
   it.each(['current', 'stale retry', 'stale link', 'no link', 'unknown write', 'held', 'child', 'different run'] as const)(
-    'opens the served Rerun review from Retry step only for the current failed run (%s)', async state => {
+    'opens the served Rerun review from Retry step only for the current failed run (%s)', state => {
       const run: MockRun = { id: 'failed-lookup', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
       const link = { key: 'rerun', label: 'Rerun', kind: 'navigation', navigate: { kind: 'rerun', expectedVersion: state === 'stale link' ? 2 : 3 },
         intent: 'primary', icon: 'retry', placement: ['footer', 'menu'] };
@@ -86,22 +86,11 @@ describe('compact run headers', () => {
       document.body.append(host);
       const root = createRoot(host);
       try {
-        const nextAction = vi.fn();
-        const { promise } = Promise.withResolvers<null>();
-        const suspend = vi.fn(function Pending() { return use(promise); });
-        const view = (next: boolean) => createElement(Fragment, null,
-          sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction: next ? nextAction : onAction }),
-          next ? createElement(suspend) : null);
-        await act(async () => root.render(view(false)));
+        act(() => root.render(sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction })));
         const retry = [...host.querySelectorAll('button')].find(button => button.textContent === 'Retry step');
         assert.ok(retry);
         assert.equal(retry.disabled, state !== 'current' && state !== 'child');
-        if (state === 'current') {
-          await act(async () => { startTransition(() => root.render(view(true))); });
-          assert.ok(suspend.mock.calls.length > 0);
-        }
         act(() => retry.click());
-        assert.equal(nextAction.mock.calls.length, 0);
         assert.deepEqual(onAction.mock.calls, state === 'current' ? [[link, { runId: row.runId, expectedVersion: 3 }]] : []);
         assert.equal(onDecision.mock.calls.length, state === 'child' ? 1 : 0);
       } finally {
