@@ -22,7 +22,7 @@ async function checkAccount(m: ServedAccount, request: number, settle: (status: 
   try {
     const status = await checkedStatus(m, request, controller.signal);
     if (isCurrent(m, request)) await settle(status);
-  } catch { if (isCurrent(m, request)) problem(m, "failed"); }
+  } catch { if (isCurrent(m, request)) problem(m, m.resource.state === "uncertain" ? "uncertain" : "failed"); }
   finally {
     if (m.checking === request) m.checking = undefined;
     if (m.controller === controller) m.controller = undefined;

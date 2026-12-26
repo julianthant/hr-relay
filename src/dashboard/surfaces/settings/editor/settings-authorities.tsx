@@ -37,7 +37,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    {authority.state === "unknown" && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
+    {authority.state === "unknown" && !editor.credentialsUncertain && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}

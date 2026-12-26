@@ -1,6 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
+import { Button, EmptyState, FailureNotice, Tooltip } from "../ds/ui.js";
 import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
@@ -32,14 +32,24 @@ function BootFailure({ session }: { session: DashboardSession }) {
 
 export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
   const causeId = useId();
+  const message = reason.replace(/\.$/u, "");
+  const cause = message.split(/(?<=\.) /u)[0];
+  const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
+  const remainder = summary === cause ? reason.slice(summary.length) : ` · ${reason}`;
+  const detail = summary === message ? undefined : reason;
   return (
     <main
       data-mock-ready="failed"
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
       <div role="alert" aria-atomic="true">
-        <EmptyState icon={<TriangleAlert aria-hidden />} title="Could not start Relay"
-          description={<span id={causeId} data-start-failure-cause="">{reason}</span>}
+        <EmptyState icon={<TriangleAlert aria-hidden />}
+          title={<span id={causeId} data-start-failure-cause="">
+            <Tooltip content={detail} variant="wrap" side="right">
+              <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay: {summary}</span>
+            </Tooltip>
+            <span className="sr-only">{remainder}</span>
+          </span>}
           action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
       </div>
     </main>

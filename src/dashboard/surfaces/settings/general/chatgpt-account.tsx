@@ -19,6 +19,7 @@ type Failure = readonly [sentence: string, retry: () => void, named?: boolean];
 function accountFailure(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, { error, disconnectError, disconnect, signIn }: AccountActions, held: boolean): Failure | undefined {
   const refresh = () => { void port.refresh?.(); };
   if (disconnectError !== undefined) return [disconnectError, disconnect, true];
+  if (port.getResource?.().state === "uncertain") return ["Could not check ChatGPT", refresh, true];
   const checkFailed = account.state === "unavailable" && account.account === undefined && port.getResource?.().state !== "refused";
   if (error !== undefined) return [error, signIn, checkFailed];
   if (account.state !== "unavailable") return undefined;
@@ -43,7 +44,7 @@ function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loadin
 }
 
 function rowAlert(sentence: string | undefined) {
-  return sentence !== undefined && <span role="alert" className="text-[color:var(--ds-danger)]">{sentence}</span>;
+  return sentence !== undefined && <span role="alert" className="ml-3 inline-flex rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">{sentence}</span>;
 }
 
 function iconLink(label: string, href: string, readOnly: boolean) {
@@ -93,7 +94,7 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     {connect()}
     {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", Unplug, actions.confirm, "sign-out")}
   </>;
-  return <ResultRow className={FIT} label="ChatGPT" description={rowAlert(sentence())}
+  return <ResultRow className={FIT} label={<>ChatGPT{rowAlert(sentence())}</>}
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
       {!erroring && accountStatus(displayed)}
       <span className={ICONS}>{recovery()}{session()}</span>
@@ -168,8 +169,9 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
   const { toast } = useToasts();
   const [accessDraft, setAccessDraft] = useState<AssistantAccessView["mode"]>();
   const [accessError, setAccessError] = useState(false);
+  const busy = entry.pending !== undefined || accessDraft !== undefined;
   const choose = (choice: AssistantAccessView["mode"]) => {
-    if (readOnly || accessDraft !== undefined) return;
+    if (readOnly || busy) return;
     entry.enter(choice === "api-key" && !access.apiKeyAvailable);
     if (choice === access.mode || choice === "api-key" && !access.apiKeyAvailable || port.chooseAssistantAccess === undefined) return;
     setAccessDraft(choice);
@@ -181,9 +183,9 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
-  return <ResultRow label="Connection" description={accessError ? rowAlert("Could not confirm the change") : keyNotice(problem, "status")}
-    value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
-      disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
+  return <ResultRow label={<>Connection{accessError && rowAlert("Could not confirm the change")}</>} description={!accessError && keyNotice(problem, "status")}
+    value={<SegmentedChoice hideLabel label="Connection" busy={busy} disabled={readOnly}
+      value={accessDraft ?? (entry.pending === "remove" ? "subscription" : entry.shown ? "api-key" : access.mode)}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
 }
 

@@ -7,7 +7,8 @@ import { SettingsCommandRequestSchema } from "../../rules/commands/commands.js";
 import type { DashboardClient } from "../client/index.js";
 import type { PersonPreferencesPort, PersonPreferencesState } from "../lib/person-preferences.js";
 import { keepNewerProtected, ordinaryReadbackState, checkedSettingsResult, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
-import { ordinaryReadbackConfirms } from "../surfaces/settings/editor/settings-draft-model.js";
+import { ordinaryReadbackConfirms, settingsChanged, settingsLeaves } from "../surfaces/settings/editor/settings-draft-model.js";
+import { orderedSave } from "../surfaces/settings/editor/settings-editor-save.js";
 import { readBack } from "../app/commands/command-readback.js";
 import { READ_ONLY_REASONS } from "./dashboard-access-model.js";
 import { settingsRowAt } from "../client/subscriptions/row-store.js";
@@ -64,28 +65,22 @@ async function verifySave(model: PreferencesModel, save: PreferencesSave, reply:
   return { state: verification === "confirmed" ? "matched" : verification === "superseded" ? "conflict" : "mismatch", evidence: readback };
 }
 
-function showHeldSettings(model: PreferencesModel, { binding, previous }: PreferencesSave): void {
-  const held = binding.authority.dayState?.rows.settings()?.document;
-  if (held !== undefined && (model.document === undefined || held.revision > model.document.revision)) model.document = held;
-  publishPreferences(model, { value: held === undefined ? previous : preferencesFromSettings(held), state: "ready", problem: settingsSaveFailure().title });
-}
-
 async function recheckUnknown({ active, binding, command, patch, readback }: PreferencesSave): Promise<EditableSettingsWire | undefined> {
   const served = await readBack(async signal => EditableSettingsWireSchema.parse(await active.client.editableSettings({ signal })), served => ordinaryReadbackConfirms(served, patch)) ?? readback;
   binding.executor.resolve(command.commandId, served !== undefined && ordinaryReadbackConfirms(served, patch), binding.scope);
   return served;
 }
 
-function settleSave(model: PreferencesModel, { active, binding, patch, previous, readback }: PreferencesSave, confirmed: boolean): boolean | "recovered" {
-  if (readback !== undefined) model.document = readback;
-  if (readback === undefined || !confirmed && !ordinaryReadbackConfirms(readback, patch)) {
-    publishPreferences(model, { value: readback === undefined ? previous : preferencesFromSettings(readback), state: "ready", problem: settingsSaveFailure().title });
-    return false;
-  }
-  publishPreferences(model, { value: preferencesFromSettings(readback), state: "ready" });
+function settleSave(model: PreferencesModel, { active, binding, patch, previous, readback }: PreferencesSave, confirmed: boolean, unknown = false): boolean | "recovered" {
   const resource = editorResource(active.client, binding, active.binding.authority.epoch);
-  resource.accept(keepNewerProtected(readback, resource.snapshot().value));
-  return confirmed ? true : "recovered";
+  const shown = resource.snapshot().value;
+  const latest = readback ? keepNewerProtected(readback, shown) : shown;
+  const landed = readback !== undefined && latest !== undefined && ordinaryReadbackConfirms(latest, patch);
+  if (latest && latest !== shown) resource.accept(latest);
+  model.document = latest;
+  const value = latest ? preferencesFromSettings(latest) : previous;
+  publishPreferences(model, landed ? { value, state: "ready" } : { value, state: "ready", problem: settingsSaveFailure(unknown && !readback).title });
+  return landed ? confirmed ? true : "recovered" : false;
 }
 
 async function savePreferences(model: PreferencesModel, patch: SettingsPatch): Promise<boolean | "recovered"> {
@@ -99,15 +94,14 @@ async function savePreferences(model: PreferencesModel, patch: SettingsPatch): P
   const joined = save.joinFailure === undefined;
   if (!joined) executor.resolve(command.commandId, false, scope);
   if (started !== model.generation) return false;
-  if (!joined) {
-    showHeldSettings(model, save);
-    return false;
-  }
-  if (outcome.kind !== "confirmed" && commandAttemptView(outcome).view === "unknown") {
+  if (!joined) return settleSave(model, save, false, true);
+  const unknown = commandAttemptView(outcome).view === "unknown";
+  if (unknown) {
+    publishPreferences(model, { ...model.state, problem: settingsSaveFailure(true).title });
     save.readback = await recheckUnknown(save);
     if (started !== model.generation) return false;
   }
-  return settleSave(model, save, outcome.kind === "confirmed");
+  return settleSave(model, save, outcome.kind === "confirmed", unknown);
 }
 
 function connectPreferences(model: PreferencesModel, connection: PreferencesConnection): () => void {
@@ -172,10 +166,22 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
       };
     },
 
-    async change(patch: SettingsPatch): Promise<boolean | "recovered"> {
+    async change(patch, validate): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
-      if (mode !== "preview" && mode !== "sample") return savePreferences(model, patch);
+      if (mode !== "preview" && mode !== "sample") {
+        const { connection: active, document } = model;
+        if (!active || !document) return false;
+        return orderedSave(active.binding.executor, async () => {
+          if (model.connection !== active || !model.document) return false;
+          if (document !== model.document && settingsChanged(settingsLeaves(document), model.document, patch)) {
+            publishPreferences(model, { ...model.state, problem: "Settings changed in another window" });
+            return false;
+          }
+          validate?.(model.state.value);
+          return savePreferences(model, patch);
+        });
+      }
       publishPreferences(model, { value: patched(model.state.value, patch), state: "ready", readOnlyReason });
       return true;
     },
