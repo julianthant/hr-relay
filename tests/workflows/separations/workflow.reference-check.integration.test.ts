@@ -517,13 +517,13 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.ok(!c.kuali.persistedFinalization);
     assert.equal(c.kuali.events.some(event => event.startsWith("commit:")), false);
   });
-
   it("reruns unfinished steps after an interruption with the pending sweep done by hand, without filing again", async () => {
     const abort = new AbortController();
     const c = await composition({ beforeKualiFinalization: () => abort.abort() });
     const active = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]), abort.signal);
     assert.ok(abort.signal.aborted);
     assert.deepEqual(c.nodeSpans(active, "clear-pending"), [["skipped", "step-omitted"]]);
+    assert.deepEqual(c.nodeSpans(active, "filing-job"), [["skipped", "condition-false"]]);
     assert.deepEqual(c.commits(), ["commit:ucpath.smart-hr.save-and-submit-button"]);
     const claim = runClaim(active);
     assert.ok(claim, JSON.stringify(active.lifecycle));

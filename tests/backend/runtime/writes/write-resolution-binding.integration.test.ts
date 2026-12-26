@@ -57,7 +57,7 @@ import { COMPOSITION_EID, COMPOSITION_EFFECTIVE_DATE, TERMINATION_NODE, composit
 import { UcpathTerminationTargetSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 import { parkedSaveFixture } from "../../assistant/scenarios/save-decision-authority.js";
-import { seedTerminationDependencies } from "../../../support/fixtures/integration/separations-run-fixtures.js";
+import { seedFilingJobSkip, seedTerminationDependencies } from "../../../support/fixtures/integration/separations-run-fixtures.js";
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -114,8 +114,12 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
   const config = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
-  seedTerminationDependencies(authority, run, sweep, path);
+  seedTerminationDependencies(authority, run, sweep);
   const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), { run, intent, arm: "recheck" });
+  if (sweep !== "mismatching") {
+    assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "missing-evidence");
+  }
+  seedFilingJobSkip(path, run);
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
   } else {

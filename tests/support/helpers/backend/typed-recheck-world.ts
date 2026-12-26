@@ -8,7 +8,7 @@ import { createWriteSequencer, type TransactionSessionHost } from "../../../../s
 import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
 
-import { seedTerminationDependencies } from "../../fixtures/integration/separations-run-fixtures.js";
+import { seedFilingJobSkip, seedTerminationDependencies } from "../../fixtures/integration/separations-run-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
 import { ManualScheduler, recordingEmitter, recordingLogger } from "../phase1f-executor-harness.js";
@@ -38,7 +38,8 @@ type RecheckOptions = Readonly<{
 
 async function parkTermination(h: CompositionHarness) {
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
-  seedTerminationDependencies(h.database.authority, run, "matching", h.path);
+  seedTerminationDependencies(h.database.authority, run, "matching");
+  seedFilingJobSkip(h.path, run);
   h.ucpath.commitPerformed = false;
   await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, TERMINATION_NODE))));
   const parkedRun = h.database.authority.runs.get(run.envelope.runId);

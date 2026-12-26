@@ -7,7 +7,7 @@ import { separationsDescriptor } from "../../helpers/registered-workflows.js";
 import { runSettlementColumns } from "../../../../src/backend/storage/sqlite/run-settlement-row.js";
 import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
-import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, NodeIdSchema } from "../../../../src/rules/identity/ids.js";
 import { ucpathPendingTransactionSetDigest } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { appendRunStateFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
 import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
@@ -195,16 +195,18 @@ export function seedTerminalSeparationsResult(
   seedSeparationsRunAuthority(database, path, run, result);
 }
 
+export function seedFilingJobSkip(path: string, { envelope, claimGeneration, createdAt }: RunRecord) {
+  using raw = new DatabaseSync(path);
+  const execution = taskSpanPath(envelope.traceId, NodeIdSchema.parse("filing-job"), 1, claimGeneration);
+  appendRunStateFact(raw, envelope.runId, { kind: "step-finished", attempt: envelope.attempt, at: createdAt,
+    execution, outcome: "skipped", notRunReason: "condition-false" });
+}
+
 export function seedTerminationDependencies(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord,
-  sweep: "matching" | "mismatching" | "omitted", path: string) {
+  sweep: "matching" | "mismatching" | "omitted") {
   const { envelope, claimGeneration } = run;
   for (const node of descriptorRuntimeNodes(separationsDescriptor)) {
     const id = String(node.id);
-    if (id === "filing-job") {
-      using raw = new DatabaseSync(path);
-      appendRunStateFact(raw, envelope.runId, { kind: "step-finished", attempt: envelope.attempt, at: run.createdAt,
-        execution: taskSpanPath(envelope.traceId, node.id, 1, claimGeneration), outcome: "skipped", notRunReason: "condition-false" });
-    }
     const base = { workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: id, attempt: envelope.attempt,
       claimGeneration, runId: envelope.runId, descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
       provenance: [], writtenAt: run.createdAt };
