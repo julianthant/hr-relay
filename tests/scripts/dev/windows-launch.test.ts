@@ -1,20 +1,22 @@
-import type { SpawnOptions } from "node:child_process";
+import type { ChildProcessModule, SpawnOptions } from "../../support/helpers/owned-child.js";
 import { EventEmitter } from "node:events";
+import { existsSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
 import { launchDashboard } from "../../../scripts/dev/dashboard.js";
-import { runNode } from "../../../scripts/dev/seeded.js";
+import { runNode, runSeededDashboard } from "../../../scripts/dev/seeded.js";
 import { dashboardProcesses, haltDashboard, launch } from "../../../scripts/profiles/headless-copy-signin.js";
 import { LAUNCHER_STOP_MS } from "../../../src/backend/app/bootstrap/stop-limit.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
-import { spawnBrowserLauncher } from "../../../src/backend/runtime/browser/windows-browser.js";
 import { forceLauncherStop } from "../../../scripts/dev/launcher-stop.js";
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn<(_command: string, _args: readonly string[], _options: SpawnOptions) => Child>(),
-  create: vi.fn(), release: vi.fn(), unlock: vi.fn(),
+  git: vi.fn(), marker: vi.fn(), workspace: vi.fn(), create: vi.fn(), release: vi.fn(), unlock: vi.fn(),
 }));
-vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn }));
+vi.mock("node:child_process", async original => ({ ...await original<ChildProcessModule>(), spawn: mocks.spawn, spawnSync: mocks.git }));
 vi.mock("../../../src/backend/runtime/windows-job.js", async original => ({
   ...await original<typeof import("../../../src/backend/runtime/windows-job.js")>(), createWindowsJob: mocks.create,
 }));
@@ -26,12 +28,18 @@ vi.mock("../../../src/backend/app/config/launch-workspace.js", async original =>
   validateSeededLaunch: (value: unknown) => value, reserveSeededFolders: () => mocks.release,
 }));
 
+vi.mock("../../../src/backend/app/bootstrap/stop-limit.js", async original => ({
+  ...await original<typeof import("../../../src/backend/app/bootstrap/stop-limit.js")>(), noteIncompleteStop: mocks.marker,
+}));
+vi.mock("../../../src/backend/app/bootstrap/workspace-stop.js", () => ({ noteWorkspaceStop: mocks.workspace }));
+
 class Child extends EventEmitter {
   pid: number | undefined = 42;
   exitCode: number | null = null;
   signalCode = null;
   connected = false;
   stdio = [null, null, null, null, new PassThrough()];
+  unref = vi.fn();
   kill = vi.fn(() => true);
   finish() {
     this.exitCode = 0;
@@ -41,8 +49,13 @@ class Child extends EventEmitter {
 }
 
 function fixture(platform = "win32") {
-  const processes = dashboardProcesses(".", { branch: undefined, ports: runtimeProfiles.development, workspace: "." });
-  vi.stubGlobal("process", Object.create(process, { platform: { value: platform } }));
+  const signals = new EventEmitter();
+  vi.stubEnv("LOCALAPPDATA", "C:\\Synthetic");
+  vi.stubGlobal("process", Object.create(process, {
+    platform: { value: platform }, exitCode: { value: undefined, writable: true },
+    on: { value: signals.on.bind(signals) }, once: { value: signals.once.bind(signals) },
+    off: { value: signals.off.bind(signals) }, removeListener: { value: signals.removeListener.bind(signals) },
+  }));
   const child = new Child();
   let closed = false;
   const close = vi.fn(() => {
@@ -52,10 +65,13 @@ function fixture(platform = "win32") {
   });
   mocks.create.mockReturnValue({ assign: vi.fn(), activeProcesses: () => 1, close, closed: () => closed });
   mocks.spawn.mockReturnValue(child);
-  return { child, close, processes };
+  return { child, close, signals, get processes() {
+    return dashboardProcesses(".", { branch: undefined, ports: runtimeProfiles.development, workspace: "." });
+  } };
 }
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -91,6 +107,7 @@ it("holds the caller through persistent close failure and retains the job for an
   expect(close).toHaveBeenCalledTimes(2);
   expect(settled).not.toHaveBeenCalled();
   await forceLauncherStop([backend.child], undefined, {}, vi.fn());
+  expect(settled).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledTimes(3);
   expect(await backend.closed).toBe(false);
 });
@@ -126,7 +143,11 @@ it("finishes a Windows spawn failure without waiting for a nonexistent exit", as
   child.pid = undefined;
   const done = prepare();
   const error = new Error("spawn failed");
+  const settled = vi.fn();
+  void done.then(settled, settled);
   child.emit("error", error);
+  await new Promise<void>(resolve => setImmediate(resolve));
+  expect(settled).not.toHaveBeenCalled();
   child.emit("close", -1, null);
   await expect(done).rejects.toBe(error);
   expect(close).toHaveBeenCalledOnce();
@@ -167,6 +188,7 @@ it("removes every case of inherited Node options from Windows development and br
   child.finish();
   await done;
   vi.stubEnv("Node_Options", "--import=bad");
+  const { spawnBrowserLauncher } = await import("../../../src/backend/runtime/browser/windows-browser.js");
   spawnBrowserLauncher("browser", []);
   const browser = mocks.spawn.mock.calls[1][2].env;
   expect(browser).toBeDefined();
@@ -175,7 +197,6 @@ it("removes every case of inherited Node options from Windows development and br
 
 it("holds the seeded folders and launcher port after the deadline until job and child closure", async () => {
   vi.useFakeTimers();
-  vi.stubEnv("LOCALAPPDATA", "C:\\Synthetic");
   const { child, close } = fixture();
   const signals = new EventEmitter();
   const done = launchDashboard({
@@ -193,4 +214,152 @@ it("holds the seeded folders and launcher port after the deadline until job and 
   expect(await done).toBe(1);
   expect(mocks.release).toHaveBeenCalledOnce();
   expect(mocks.unlock).toHaveBeenCalledOnce();
+});
+
+it.each(["before", "after"])("delivers one connected IPC callback on disconnect %s exit", async order => {
+  const { spawnDevelopmentChild, onDevelopmentChildClose } = await import("../../../scripts/dev/windows-launch.js");
+  const { child } = fixture();
+  child.connected = true;
+  const owned = spawnDevelopmentChild("node", [], { stdio: ["ignore", "inherit", "inherit", "ipc"] });
+  const done = vi.fn();
+  onDevelopmentChildClose(owned, done);
+  if (order === "before") child.emit("disconnect");
+  expect(done).not.toHaveBeenCalled();
+  child.exitCode = 7;
+  child.emit("exit", 7, null);
+  if (order === "after") {
+    expect(done).not.toHaveBeenCalled();
+    child.emit("disconnect");
+  }
+  child.emit("close", 7, null);
+  expect(done).toHaveBeenCalledExactlyOnceWith(7, null);
+});
+
+it("retries before an unobserved job error can throw and retires the closed owner", async () => {
+  const { spawnDevelopmentChild, forceDevelopmentChild } = await import("../../../scripts/dev/windows-launch.js");
+  const { child, close } = fixture();
+  const first = new Error("first failure");
+  close.mockImplementationOnce(() => { throw first; });
+  const owned = spawnDevelopmentChild("node", [], {});
+  expect(() => child.finish()).toThrow(first);
+  expect(close).toHaveBeenCalledTimes(2);
+  forceDevelopmentChild(owned);
+  expect(close).toHaveBeenCalledTimes(2);
+});
+
+it("retires a no-PID job without a close subscriber", async () => {
+  const { spawnDevelopmentChild, forceDevelopmentChild } = await import("../../../scripts/dev/windows-launch.js");
+  const { child, close } = fixture();
+  child.pid = undefined;
+  const owned = spawnDevelopmentChild("node", [], {});
+  child.emit("error", new Error("spawn failed"));
+  child.emit("close", -1, null);
+  forceDevelopmentChild(owned);
+  expect(close).toHaveBeenCalledOnce();
+  expect(child.kill).not.toHaveBeenCalled();
+});
+
+function permanentFailure() {
+  vi.useFakeTimers();
+  const setup = fixture();
+  setup.close.mockImplementation(() => { throw new Error("handle busy"); });
+  return setup;
+}
+
+it.each(["deadline", "second interrupt"])("ends an incomplete seeded dashboard stop at the %s and keeps its files", async end => {
+  const { child, close } = permanentFailure();
+  const signals = new EventEmitter();
+  const writeError = vi.fn();
+  const done = launchDashboard({
+    profile: "development", signals, webArgs: [], writeError,
+    seeded: { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 },
+  });
+  await Promise.resolve();
+  signals.emit("SIGINT");
+  child.finish();
+  expect(close).toHaveBeenCalledTimes(2);
+  expect(mocks.unlock).not.toHaveBeenCalled();
+  if (end === "deadline") await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS);
+  else signals.emit("SIGINT");
+  expect(await done).toBe(124);
+  expect(close).toHaveBeenCalledTimes(4);
+  expect(writeError).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*seeded folders.*\n$/iu));
+  expect(mocks.marker).toHaveBeenCalledOnce();
+  expect(mocks.release).not.toHaveBeenCalled();
+  expect(mocks.unlock).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(["deadline", "interrupt"])("records an incomplete headless workspace stop at the %s", async end => {
+  const { child, close, processes, signals } = permanentFailure();
+  const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const backend = launch(processes, [], true);
+  const stopped = haltDashboard(processes);
+  child.finish();
+  if (end === "deadline") await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS);
+  else signals.emit("SIGINT");
+  expect(await stopped).toBe(false);
+  expect(await backend.closed).toBe(false);
+  expect(close).toHaveBeenCalledTimes(4);
+  expect(mocks.workspace).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*profile files/iu));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("ends failed seeded preparation at its only deadline with the temporary files retained", async () => {
+  const { child, close } = permanentFailure();
+  const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  const failed = vi.fn();
+  const done = prepare().catch(failed);
+  child.finish();
+  await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS - 1);
+  expect(failed).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await done;
+  expect(failed).toHaveBeenCalledOnce();
+  expect(close).toHaveBeenCalledTimes(4);
+  expect(mocks.marker).toHaveBeenCalledOnce();
+  expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*seeded folders/iu));
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it("keeps the real temporary store on a second interrupt during seeded preparation", async () => {
+  const { child, signals } = permanentFailure();
+  const write = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+  mocks.git.mockReturnValueOnce({ status: 0, stdout: "." });
+  const done = runSeededDashboard({ branch: "development", profile: "development", scenario: "everyday" });
+  const store = mocks.spawn.mock.calls[0][1].at(-1);
+  if (!store || basename(store) !== "store" || dirname(dirname(store)) !== realpathSync(tmpdir()) || !basename(dirname(store)).startsWith("relay-seeded-")) {
+    throw new Error("expected temporary seed");
+  }
+  try {
+    signals.emit("SIGINT");
+    expect(child.kill).toHaveBeenCalledOnce();
+    signals.emit("SIGINT");
+    expect(child.unref).toHaveBeenCalledOnce();
+    await done;
+    expect(process.exitCode).toBe(124);
+    expect(write).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/stop incomplete.*seeded folders/iu));
+    expect(existsSync(store)).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    rmSync(dirname(store), { recursive: true, force: true });
+  }
+});
+
+it("delivers the saved close callback only once after the retry closes the job", async () => {
+  const { spawnDevelopmentChild, onDevelopmentChildClose, forceDevelopmentChild } = await import("../../../scripts/dev/windows-launch.js");
+  const { child, close } = fixture();
+  const failed = () => { throw new Error("busy"); };
+  close.mockImplementationOnce(failed).mockImplementationOnce(failed);
+  const owned = spawnDevelopmentChild("node", [], {});
+  child.on("error", vi.fn());
+  const done = vi.fn();
+  onDevelopmentChildClose(owned, done);
+  child.finish();
+  expect(done).not.toHaveBeenCalled();
+  forceDevelopmentChild(owned);
+  forceDevelopmentChild(owned);
+  expect(done).toHaveBeenCalledExactlyOnceWith(0, null);
+  expect(close).toHaveBeenCalledTimes(3);
 });

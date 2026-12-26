@@ -4,6 +4,9 @@ import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import { beforeDeadline } from "./owned-child-deadline.js";
 
+export type { SpawnOptions } from "node:child_process";
+export type ChildProcessModule = typeof import("node:child_process");
+
 export function mockedChildProcesses(vi: Pick<typeof import("vitest").vi, "isMockFunction" | "mocked">) {
   if (!vi.isMockFunction(spawn) || !vi.isMockFunction(spawnSync)) throw new Error("Expected mocked child process functions");
   return { spawn: vi.mocked(spawn), spawnSync: vi.mocked(spawnSync) };
