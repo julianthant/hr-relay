@@ -21,7 +21,7 @@ import type {
 } from "../../../../models/ui/kuali-separation-finalization.js";
 import { kualiFinalizationConflictReason } from "../finalization-verdict.js";
 import type { KualiVisit } from "./document-page.js";
-import { NAVIGATION_TIMEOUT_MS, exactlyOne, openDocument } from "./document-page.js";
+import { NAVIGATION_TIMEOUT_MS, exactlyOne, openDocument, readChecklistRefusal } from "./document-page.js";
 import { lookupActionList } from "./action-list.js";
 import { readFinalizationFields } from "./document-controls.js";
 import { stageFields } from "./stage-fields.js";
@@ -75,6 +75,8 @@ export async function stageSeparationFinalization(visit: KualiVisit,
   const fields = kualiFinalizationFields(target.variables);
   const { assertCurrent, page, now } = visit;
   const { view, documentId, before } = await prepareFinalization(visit, target, fields);
+  const refusal = await readChecklistRefusal(visit);
+  if (refusal !== undefined) throw new Error(refusal);
   await stageFields(visit, view.documentNumber, fields);
   assertCurrent();
   const after = await readFinalizationFields(visit, view.documentNumber);
@@ -119,6 +121,8 @@ export async function readSavedSeparationFinalization(visit: KualiVisit,
     assertCurrent();
     const view = await openDocument(visit, { actionId: target.actionId, documentNumber: target.documentNumber });
     assertCurrent();
+    const refusal = await readChecklistRefusal(visit);
+    if (refusal !== undefined) throw new Error(refusal);
     const observed = await readFinalizationFields(visit, view.documentNumber);
     const mismatches = compareKualiFinalizationFields(expected, observed.fields);
     if (mismatches.length === 0) {

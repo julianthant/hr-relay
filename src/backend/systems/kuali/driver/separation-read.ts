@@ -45,6 +45,7 @@ import {
   readTrimmedInput,
   DOCUMENT_TITLE_FORM_NAME,
   readDocumentFormType,
+  readChecklistRefusal,
 } from "./document-page.js";
 import {
   FINAL_PAY_OPTION_LABELS,
@@ -109,6 +110,12 @@ export async function readSeparationDocument(visit: KualiVisit, input: Readonly<
       expectedNumber,
       observedNumber: heading.documentNumber,
       observedAt: now(),
+    });
+  }
+  const reason = await readChecklistRefusal(visit);
+  if (reason !== undefined) {
+    return KualiSeparationDocumentReadSchema.parse({
+      state: "document-unavailable", actionId, reason, observedUrl: page.url(), observedAt: now(),
     });
   }
   return readForm(visit, actionId, heading.documentNumber);

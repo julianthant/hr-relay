@@ -175,6 +175,19 @@ describe("Separations composition with a reference spreadsheet", () => {
     return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
 
+  it.each(["", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
+    "stops before UCPath when the checklist is %j", async instruction => {
+      const c = await composition();
+      c.kuali.checklist = instruction;
+      const run = await c.execute(c.begin([]));
+      assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+      assert.deepEqual(c.searches, []);
+      assert.deepEqual(c.writeIntents(run), []);
+      assert.deepEqual(c.commits(), []);
+      assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    },
+  );
+
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
     const c = await composition({ documentEid: "" });
     const run = await c.execute(c.begin([], true));

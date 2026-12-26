@@ -123,6 +123,7 @@ describe("Kuali Action List lookup proof", () => {
     await context.route(DOCUMENT_URL, route => route.fulfill({
       contentType: "text/html",
       body: `
+        <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</div>
         <h1>${TARGET.documentNumber}</h1>
         <label>EID*<input value="${TARGET.emplId}"></label>
         <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>

@@ -15,6 +15,7 @@ import { KUALI_RRSS_FINALIZATION_STAGED, KualiCommentsChangedError, KualiDepartm
   compareKualiFinalizationFields, kualiFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 import type { KualiFinalizationFieldName, KualiFinalizationReadBack, KualiFinalizationStaging, KualiFinalizationTarget, KualiObservedFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 
+import { checklistRefusal } from "./document-page.js";
 import { KUALI_FAKE_DEPARTMENT_OPTIONS, readFakeSeparation } from "./fake-separation.js";
 
 const KUALI_FAKE_UNFINALIZED_FIELDS: KualiObservedFinalizationFields = Object.freeze({
@@ -36,6 +37,7 @@ const KUALI_FAKE_SPACE_ID = "5e47518b90adda9474c14adb";
 
 export interface KualiFakeWorld {
   readonly events: string[];
+  checklist: string;
   readonly actionId: string;
   readonly documentNumber: string;
   displayedEid: string;
@@ -99,6 +101,7 @@ export function createKualiFakeWorld(input: Readonly<{
 }>): KualiFakeWorld {
   return {
     events: [],
+    checklist: "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1",
     actionId: input.actionId,
     documentNumber: input.documentNumber,
     displayedEid: input.displayedEid,
@@ -201,6 +204,8 @@ async function stageSeparationFinalization(
   const fields = kualiFinalizationFields(target.variables);
   state.staged = undefined;
   const view = await openDocument(target);
+  const refusal = checklistRefusal(world.checklist);
+  if (refusal !== undefined) throw new Error(refusal);
   world.events.push(`stage-finalization:${target.variables.transactionNumber}`);
   const before = world.persistedFinalization ?? KUALI_FAKE_UNFINALIZED_FIELDS;
   const options = validateStage(world, target, fields, before);
@@ -233,6 +238,8 @@ async function readSavedSeparationFinalization(
   try {
     if (world.readBackThrows !== undefined) throw world.readBackThrows;
     requireDocument(target);
+    const refusal = checklistRefusal(world.checklist);
+    if (refusal !== undefined) throw new Error(refusal);
     state.staged = undefined;
     const observedEid = readEid();
     const expected = kualiFinalizationFields(target.variables);

@@ -1,3 +1,4 @@
+import { checklistRefusal } from "./document-page.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
 import { KUALI_BLANK_OPTION_TEXT, KUALI_RRSS_SEPARATION_READY, KUALI_SEPARATION_FORM_TYPE, KualiSeparationDocumentReadSchema,
   KualiSeparationDocumentSchema, KualiTransactionNumberSchema, parseKualiFormDate } from "../../../../models/ui/kuali-separation-document.js";
@@ -71,12 +72,13 @@ const optionField = (value: string): KualiOptionField => {
 };
 
 function pageRefusal({ world, form, input, now }: Visit) {
-  if (form.headingAbsent === true) {
+  const reason = checklistRefusal(world.checklist);
+  if (form.headingAbsent === true || reason !== undefined) {
     return KualiSeparationDocumentReadSchema.parse({
       state: "document-unavailable",
       actionId: input.actionId,
       observedUrl: `https://ucsd.kualibuild.com/build/space/x/actions/${input.actionId}/view`,
-      reason: `Kuali action ${input.actionId} did not render a document-number heading`,
+      reason: reason ?? `Kuali action ${input.actionId} did not render a document-number heading`,
       observedAt: now(),
     });
   }

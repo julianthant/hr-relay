@@ -101,6 +101,8 @@ afterEach(async () => { await context?.close(); });
 
 function documentForm(transactionNumber = "", payrollTitle = "", emplId: string = TARGET.emplId): string {
   return `
+    <title>Form - RRSS Separation Request Form - Kuali</title>
+    <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</div>
     <h1>${DOCUMENT_NUMBER}</h1>
     <label>EID*<input value="${emplId}"></label>
     <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>
@@ -370,6 +372,23 @@ describe("Kuali finalization safety", () => {
       /Kuali Action List lookup for document 123456.*outcome is unknown/u,
     );
   }, 25_000);
+
+  it.each(["", "Task 2", "Task 3", "Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
+    "refuses intake and filling after the active instruction changes to %j", async instruction => {
+      const { driver } = await setupActionList();
+      let body = documentForm();
+      await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+      await page.goto(DOCUMENT_URL);
+      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
+      body = body.replace("Task 1", instruction) + '<p>Task 1 fields</p><p>Task 2 fields</p><p>Transaction Number: T009991122</p>';
+      const read = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
+      assert.equal(read.state, "document-unavailable");
+      assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "unknown");
+      await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+      assert.deepEqual(await page.locator("input:checked, select option:checked:not(:first-child)").allTextContents(), []);
+      assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
+    },
+  );
 
   it("reports a different saved number as a conflict requiring review", async () => {
     await context.route(DOCUMENT_URL, route => route.fulfill({
