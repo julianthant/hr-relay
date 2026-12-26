@@ -6,7 +6,7 @@ import { cn } from "../../../lib/class-names.js";
 import { QuestionCard } from "../../shared/steps/page-card.js";
 
 type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by?: string; evidenceHref?: string }>;
-export type DecisionChoiceOption = Readonly<{ value: string; label: string; hint?: string }>;
+export type DecisionChoiceOption = Readonly<{ value: string; label: string; description?: string }>;
 
 const answeredGlyph = {
   done: <Check aria-hidden className="size-4 shrink-0 text-ui-positive" />,
@@ -55,12 +55,14 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
   </form>;
 }
 
-export function DecisionChoice({ label, options, value, onChange, disabled }: {
-  label: string; options: readonly DecisionChoiceOption[]; value: string | undefined; onChange: (value: string) => void; disabled?: boolean;
+export function DecisionChoice({ label, options, selected, onChange, disabled }: {
+  label: string; options: readonly DecisionChoiceOption[]; selected?: { id: string; label: string; hint?: string }; onChange?: (value: string) => void; disabled?: boolean;
 }) {
-  const selected = options.find(option => option.value === value);
   return <div className="flex w-80 max-w-full flex-col gap-1 self-start">
-    <ChoicePicker label={label} value={value} disabled={disabled} onChange={onChange} options={options.map(option => ({ value: option.value, label: option.label, description: option.hint }))} />
+    {onChange ? <ChoicePicker label={label} value={selected?.id} disabled={disabled} onChange={onChange} options={options} /> : <>
+      <span className="ds-text-meta font-medium text-ui-secondary">{label}</span>
+      <span className="flex h-[var(--ds-row-control-h)] items-center text-body">{selected?.label}</span>
+    </>}
     {selected?.hint && <p className="m-0 text-caption text-ui-muted">{selected.hint}</p>}
   </div>;
 }

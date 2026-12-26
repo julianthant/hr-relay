@@ -93,6 +93,8 @@ describe("Found UCPath transactions", () => {
     await enterNumber(" T009000002 ");
     await act(async () => root.render(card(true)));
     assert.ok(input.isConnected && input.disabled);
+    assert.ok(document.querySelector('button[aria-label$=" Answer"]') === null);
+    assert.match(document.body.textContent, /Saved in UCPath/u);
     assert.equal(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
     await act(async () => root.render(card(false)));
     await click("Saved as T009000002");
@@ -102,6 +104,18 @@ describe("Found UCPath transactions", () => {
     await act(async () => item.click());
     await click("Confirm");
     assert.deepEqual(onAnswer.mock.calls, [[saved, { text: "T009000001" }], [saved, { text: " T009000002 " }], [check, {}]]);
+  });
+
+  it.each(["loading", "checking"] as const)("shows the chosen answer as text while %s and restores the picker", async state => {
+    const card = question();
+    const root = await mount(card(FOUND_TRANSACTIONS));
+    await choose("Saved in UCPath", "Check again");
+    await act(async () => root.render(card({ state })));
+    assert.ok(document.querySelector('button[aria-label$=" Answer"]') === null);
+    assert.match(document.body.textContent, /Check againFiles nothing/u);
+    assert.equal(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+    await act(async () => root.render(card(FOUND_TRANSACTIONS)));
+    await choose("Check again", "Saved in UCPath");
   });
 
   it("requires a fresh number after Check again replaces the check", async () => {

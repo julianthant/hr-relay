@@ -141,10 +141,10 @@ function transactionInput(findings: LogDecision["findings"], command: LogDecisio
   return { disabled, number, pick, pending };
 }
 
-function answerChoice(label: string | undefined, disabled: boolean, [choices, option, , select]: ReturnType<typeof useServedDraft>) {
+function answerChoice(label: string | undefined, disabled: boolean, [choices, option, , select]: ReturnType<typeof useServedDraft>, findings: LogDecision["findings"]) {
   if (!label || choices.length === 0 || choices.length === 1 && option !== undefined) return null;
-  return <DecisionChoice label={label} value={option?.id} disabled={disabled} onChange={select}
-    options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />;
+  return <DecisionChoice label={label} selected={option} disabled={disabled} onChange={disabled && findings ? undefined : select}
+    options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, description: candidate.hint }))} />;
 }
 
 function ServedDecision({ decision, served, draftKey, command, onAnswer, onCancel }: {
@@ -163,7 +163,7 @@ function ServedDecision({ decision, served, draftKey, command, onAnswer, onCance
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision, undefined, number, pick)}
-      {answerChoice(served.choiceLabel, disabled, draft)}
+      {answerChoice(served.choiceLabel, disabled, draft, decision.findings)}
       {option !== undefined && optionInput(option, answer, setAnswer, disabled)}
     </DecisionCard>);
 }
