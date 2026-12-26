@@ -98,19 +98,23 @@ afterEach(async () => {
 });
 
 
-async function repositories() {
+async function bindingFixture() {
   const opened = await openBoundDatabaseFixture("write-binding-test", manualClock(new Date(WRITE_FIXTURE_NOW)), { profileFixture: profileFixtures.create });
   disposers.push(async () => await opened.close());
-  return opened.database.authority;
+  return opened;
+}
+
+async function repositories() {
+  return (await bindingFixture()).database.authority;
 }
 
 it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination input with a %s transaction dependency", async sweep => {
-  const authority = await repositories();
+  const { database: { authority }, path } = await bindingFixture();
   const active = authority.runtimeConfig.get() ?? authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
   const config = { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint };
   const { run, intent } = parkedSaveFixture(WRITE_FIXTURE_NOW, { omitSweep: sweep === "omitted", config });
   assert.equal(authority.runs.enqueue({ ...run, lifecycle: { state: "queued" }, version: 1, claimGeneration: 0 }).state, "inserted");
-  seedTerminationDependencies(authority, run, sweep);
+  seedTerminationDependencies(authority, run, sweep, path);
   const rebuild = () => rebuildCommitInput(authority, separationsDescriptor, compositionNode(TERMINATION_NODE), { run, intent, arm: "recheck" });
   if (sweep === "mismatching") {
     assert.throws(rebuild, error => error instanceof WriteCommitInputRebuildError && error.failure.category === "schema-failure");
@@ -118,6 +122,8 @@ it.each(["matching", "mismatching", "omitted"] as const)("rebuilds a termination
     const target = UcpathTerminationTargetSchema.parse(rebuild());
     assert.equal(target.emplId, COMPOSITION_EID);
     assert.equal(target.effectiveDate, COMPOSITION_EFFECTIVE_DATE);
+    assert.equal(target.positionNumber, "40012345");
+    assert.equal(target.typedJob, undefined);
   }
 });
 

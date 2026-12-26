@@ -9,6 +9,8 @@ import { runRecordColumns } from "../../../../src/backend/storage/sqlite/run-rec
 import { createRunSearchIndex } from "../../../../src/backend/storage/sqlite/run-search-index.js";
 import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { ucpathPendingTransactionSetDigest } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { appendRunStateFact } from "../../../../src/backend/storage/sqlite/run-state-facts.js";
+import { taskSpanPath } from "../../../../src/backend/logs/span-emitter.js";
 import { DatabaseSync } from "node:sqlite";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
 import {
@@ -194,10 +196,15 @@ export function seedTerminalSeparationsResult(
 }
 
 export function seedTerminationDependencies(repositories: Pick<AuthorityRepositories, "runCheckpoints">, run: RunRecord,
-  sweep: "matching" | "mismatching" | "omitted") {
+  sweep: "matching" | "mismatching" | "omitted", path: string) {
   const { envelope, claimGeneration } = run;
   for (const node of descriptorRuntimeNodes(separationsDescriptor)) {
     const id = String(node.id);
+    if (id === "filing-job") {
+      using raw = new DatabaseSync(path);
+      appendRunStateFact(raw, envelope.runId, { kind: "step-finished", attempt: envelope.attempt, at: run.createdAt,
+        execution: taskSpanPath(envelope.traceId, node.id, 1, claimGeneration), outcome: "skipped", notRunReason: "condition-false" });
+    }
     const base = { workflowId: envelope.workflow, itemId: envelope.itemId, nodeId: id, attempt: envelope.attempt,
       claimGeneration, runId: envelope.runId, descriptorVersion: envelope.descriptorVersion, contractFingerprint: envelope.contractFingerprint,
       provenance: [], writtenAt: run.createdAt };

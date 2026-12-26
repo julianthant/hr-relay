@@ -38,7 +38,7 @@ type RecheckOptions = Readonly<{
 
 async function parkTermination(h: CompositionHarness) {
   const { run, claim } = compositionClaimRunning(h.database, h.clock, compositionQueuedRun(), TERMINATION_NODE);
-  seedTerminationDependencies(h.database.authority, run, "matching");
+  seedTerminationDependencies(h.database.authority, run, "matching", h.path);
   h.ucpath.commitPerformed = false;
   await assert.rejects(h.bound(() => h.sequencer.executeTransaction(compositionContext(run, claim, TERMINATION_NODE))));
   const parkedRun = h.database.authority.runs.get(run.envelope.runId);

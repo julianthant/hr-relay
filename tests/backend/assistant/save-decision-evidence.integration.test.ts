@@ -36,7 +36,7 @@ it("binds only a unique authenticated operator selection on the parked attempt",
     retainSelection(authority, parked, "T9000002", { source: "dashboard" });
     retainSelection(authority, parked, "T9000003", { rejected: true });
     assert.equal(read(), "unbound");
-    seedTerminationDependencies(authority, run, "matching");
+    seedTerminationDependencies(authority, run, "matching", path);
     retainSelection(authority, parked, COMPOSITION_RECEIPT);
     const bound = read();
     assert.ok(typeof bound !== "string");
@@ -87,7 +87,7 @@ it.each(["Pending", "Error", "Pushed Back"] as const)("serves the save decision 
     const parked = parkedSaveFixture(at, { config: { configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
     const check = finishedCheck(parked.run, at, status);
     seedParkedSave(database, profile.path, parked);
-    seedTerminationDependencies(database.authority, parked.run, "matching");
+    seedTerminationDependencies(database.authority, parked.run, "matching", profile.path);
     retainSelection(database.authority, parked, COMPOSITION_RECEIPT);
     seedSeparationsRunAuthority(database, profile.path, check.run, check.proof);
     const door = clientDoor(createDashboardClient({ baseUrl: origin }));
