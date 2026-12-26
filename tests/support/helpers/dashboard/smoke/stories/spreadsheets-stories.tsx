@@ -1,7 +1,6 @@
 import { createServedClock } from "../../../../../../src/dashboard/state/served-clock.js";
 import type { Page } from "@playwright/test";
 import { sheetsStoryServer, type SheetsStoryServerOptions } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
-import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { peopleRecordsFixture } from "../../../../fixtures/dashboard/daily-records-people-fixture.js";
 import { dailyRecordsFixture, longNameRecordsFixture, RECORDS_FUTURE, RECORDS_STALE, RECORDS_UNREADABLE } from "../../../../fixtures/dashboard/daily-records-fixture.js";
@@ -148,7 +147,6 @@ const IMPORT = {
     story: { ready: "text=/Choose a supported workbook/" } }),
 } satisfies Record<Import, Story>;
 
-const AUDIT_FIXES = "#532";
 type RecordsState = "retrying" | "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged"
   | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
 
@@ -264,11 +262,6 @@ const interactions = {
   export: recordsScene("loaded", "role=menu", openMenu("Export")),
 } satisfies Record<string, Story>;
 
-const KNOWN_BREAKS = {
-  "detail/mapping-menu": ["named-and-focusable"],
-  "import/menu": ["named-and-focusable"],
-} as const;
-
-export const SPREADSHEETS_STORIES = withKnownBreaks(
-  defineSurface("spreadsheets", { interactions, catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS }),
-  "spreadsheets", AUDIT_FIXES, KNOWN_BREAKS);
+export const SPREADSHEETS_STORIES = defineSurface("spreadsheets", {
+  interactions, catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS,
+});

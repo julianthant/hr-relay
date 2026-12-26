@@ -2,8 +2,7 @@ import type { Page } from "@playwright/test";
 import type { DashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { CommandResultSchema, StartCommandRequestSchema } from "../../../../../../src/rules/commands/commands.js";
 import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
-import type { RunStartStage } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
-import type { LaunchActivity, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
+import type { RunStartStage, LaunchActivity, RerunLoad } from "../../../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
 import { PreflightCheckIdSchema } from "../../../../../../src/models/preflight/preflight-contract.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { RerunValuesResponseSchema } from "../../../../../../src/models/dashboard/rerun-values.js";
@@ -12,8 +11,8 @@ import type { RunChecksState } from "../../../../../../src/dashboard/surfaces/ru
 import {
   RUN_DIALOG_APPLIED, RUN_DIALOG_CHECK_CATALOG, RUN_DIALOG_DRY_RUN_CATALOG, RUN_DIALOG_PDF_CATALOG, RUN_DIALOG_PDF_REFERENCE_CATALOG, RUN_DIALOG_REFERENCE_CATALOG,
   RUN_DIALOG_SAVED_ROWS_CATALOG, RUN_DIALOG_CRM, RUN_DIALOG_SEVERAL_SHEETS_CATALOG, runDialogUpload, RUN_DIALOG_CATALOG, RUN_DIALOG_CONFLICT, RUN_DIALOG_RERUN_CATALOG,
-  RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED,
-  never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning, runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
+  RUN_DIALOG_RERUN_SOURCE, RUN_DIALOG_TYPED, never, runDialogClient, runDialogPlan, runDialogReadiness, runDialogRerunSnapshot, runDialogRerunWarning,
+  runDialogWriteRerunSnapshot, runDialogWriteRerunWarning, RUN_DIALOG_WRITE_RERUN_CATALOG, RUN_DIALOG_WORK_STUDY, type ServedCheck,
   RUN_DIALOG_ONBOARDING_CATALOG, RUN_DIALOG_SEPARATIONS, RUN_DIALOG_SEPARATIONS_CATALOG, RUN_DIALOG_SEPARATIONS_TYPED, runDialogSeparationsRerunSnapshot,
 } from "../../../../fixtures/dashboard/run-dialog-story-fixtures.js";
 import { RUN_DIALOG_CRM_SHAPE, RUN_DIALOG_REFERENCE_READS, runDialogReferenceReads } from "../../../../fixtures/dashboard/run-dialog-reference-fixtures.js";
@@ -191,15 +190,13 @@ const PDF = {
     await dialog(page).focus();
   }),
 } satisfies Record<PdfInputState, Story>;
-
 type ReferenceState = "none-added" | "pdfs-none-added" | "loading" | "catalog-failed" | "compatibility-failed" | "unchecked" | "check-loading" | "check-failed" | "chosen" | "spreadsheet-menu" | "long-name-menu" | "worksheet-menu" | "one-of-several" | "three-worksheets" | "several-menu" | "two-start" | "two-rerun" | "start";
 const unreadable = () => { throw new Error("The spreadsheets could not be read."); };
 const reference = (title: string, served: Partial<DashboardClient>, catalog = RUN_DIALOG_REFERENCE_CATALOG, extra: Partial<Story> & SceneOptions = {}): Story =>
   stage(title, () => runDialogClient({ workbookTypes: async () => [], ...served }), "Input", { catalog, ...extra });
 const READING = { ready: '[role="status"][aria-label="Loading reference data"]' };
 const chooseRoster = async (page: Page) => {
-  await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
-  await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
+  await searchRoster(page);
   await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().click();
   await dialog(page).getByText("Roster").first().waitFor();
 };
@@ -224,6 +221,11 @@ const waitForTwoWorksheets = async (page: Page) => {
   }
 };
 export const LONG_NAME = "Roster of all onboarding and separation candidates for the fall quarter 2026 final reviewed edition v3 (do not edit).xlsx";
+async function searchRoster(page: Page) {
+  await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click();
+  await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster");
+  await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor();
+}
 const REFERENCE = {
   "none-added": reference("The reference field before any spreadsheet is picked", RUN_DIALOG_REFERENCE_READS),
   "pdfs-none-added": reference("PDFs chosen, the reference field still empty", { ...RUN_DIALOG_REFERENCE_READS, uploadOcrSource: runDialogUpload }, RUN_DIALOG_PDF_REFERENCE_CATALOG, { then: afterAttach(pdfFile("first.pdf"), pdfFile("second.pdf", "%PDF-1.4 two")) }),
@@ -234,10 +236,9 @@ const REFERENCE = {
   "check-loading": reference("The optional check still loading", { workbookCatalog: never, workbookCompatibility: never }, RUN_DIALOG_CHECK_CATALOG, READING),
   "check-failed": reference("The optional check's list could not be read", { workbookCatalog: async () => unreadable(), workbookCompatibility: async () => ({ workflows: [], libraries: [] }) }, RUN_DIALOG_CHECK_CATALOG),
   chosen: reference("A saved spreadsheet chosen for the reference field", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: chooseRoster }),
-  "spreadsheet-menu": reference("The Add spreadsheet menu open, searching Roster", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { knownFailures: { "named-and-focusable": "#532" }, then: async page => {
-    await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click(); await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster"); await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor(); } }),
-  "long-name-menu": reference("The Add spreadsheet menu open on a spreadsheet with a very long name", runDialogReferenceReads(["First"], "roster-type", undefined, LONG_NAME), RUN_DIALOG_REFERENCE_CATALOG, { knownFailures: { "named-and-focusable": "#532" }, then: async page => {
-    await dialog(page).getByRole("button", { name: /Add spreadsheet|Change spreadsheet/u }).click(); await page.getByRole("searchbox", { name: "Find a spreadsheet" }).fill("Roster"); await page.getByRole("menuitem").filter({ hasText: "Roster" }).first().waitFor(); } }),
+  "spreadsheet-menu": reference("The Add spreadsheet menu open, searching Roster", RUN_DIALOG_REFERENCE_READS, RUN_DIALOG_REFERENCE_CATALOG, { then: searchRoster }),
+  "long-name-menu": reference("The Add spreadsheet menu open on a spreadsheet with a very long name",
+    runDialogReferenceReads(["First"], "roster-type", undefined, LONG_NAME), RUN_DIALOG_REFERENCE_CATALOG, { then: searchRoster }),
   "worksheet-menu": reference("The chosen spreadsheet's worksheet menu open", runDialogReferenceReads(SHEETS), RUN_DIALOG_REFERENCE_CATALOG, { then: async page => { await chooseRoster(page);
     await dialog(page).getByRole("button", { name: /worksheets, /u }).click(); await page.getByRole("searchbox", { name: "Find a worksheet" }).waitFor(); } }),
   "one-of-several": several("A reference that takes several worksheets, one chosen", chooseRoster),
@@ -292,7 +293,6 @@ const SEPARATIONS_STEPS = {
   rerun: stage("A Separations rerun: timecard typed, UCPath done by hand, finalize failed", () => runDialogClient({ rerunValues: async () => runDialogSeparationsRerunSnapshot(),
     previewRerunWarnings: async () => runDialogRerunWarning(false) }), "Steps", { rerun: true, catalog: RUN_DIALOG_SEPARATIONS_CATALOG, workflowId: RUN_DIALOG_SEPARATIONS }),
 } satisfies Record<string, Story>;
-
 export const RUN_DIALOG_STORIES = defineSurface("run-dialog", {
   "separations-steps": SEPARATIONS_STEPS,
   stage: STAGE, checks: CHECKS, "check-combination": CHECK_COMBINATION, "rerun-load": RERUN_LOAD,
