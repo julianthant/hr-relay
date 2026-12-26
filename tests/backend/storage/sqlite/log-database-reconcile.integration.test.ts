@@ -112,7 +112,7 @@ it("keeps both span boundaries until the later boundary expires", () => {
   using state = new DatabaseSync(":memory:");
   using timeline = new DatabaseSync(":memory:");
   const sidecar = log(timeline, "timeline_events");
-  state.exec("CREATE TABLE runs(id, state)");
+  state.exec("CREATE TABLE runs(id, state); INSERT INTO runs VALUES('a', 'terminal'), ('b', 'terminal')");
   timeline.exec(`CREATE TABLE log_position(id, history_through);
     INSERT INTO log_position VALUES(1, 0);
     INSERT INTO timeline_events VALUES
@@ -130,7 +130,7 @@ it("keeps an SSE start and its settle until the later date expires", () => {
   using state = new DatabaseSync(":memory:");
   using dashboard = new DatabaseSync(":memory:");
   const sidecar = log(dashboard, "debug_events");
-  state.exec("CREATE TABLE runs(id, state)");
+  state.exec("CREATE TABLE runs(id, state); INSERT INTO runs VALUES('start', 'terminal'), ('settle', 'terminal')");
   const insert = dashboard.prepare("INSERT INTO debug_events(run_id, cursor, payload_json, retention_date, pinned) VALUES(?, ?, ?, ?, 0)");
   const payload = (phase: string) => JSON.stringify({ scope: "fixture", payload: { event: { category: "sse", phase, correlationId: "stream" } } });
   insert.run("start", 1, payload("started"), "2026-01-01");
@@ -139,4 +139,16 @@ it("keeps an SSE start and its settle until the later date expires", () => {
   expect(remaining(dashboard, "debug_events")).toEqual(["start", "settle"]);
   pruneDebug(state, sidecar, "2026-01-03");
   expect(remaining(dashboard, "debug_events")).toEqual([]);
+});
+
+it("keeps expired events without a proven terminal owner and pinned events with one", () => {
+  using state = new DatabaseSync(":memory:");
+  using dashboard = new DatabaseSync(":memory:");
+  const sidecar = log(dashboard, "debug_events");
+  state.exec("CREATE TABLE runs(id, state); INSERT INTO runs VALUES('unknown', NULL), ('done', 'terminal'), ('queued', 'queued')");
+  dashboard.exec(`INSERT INTO debug_events(run_id, cursor, payload_json, retention_date, pinned) VALUES
+    ('missing', 1, '{}', '2026-01-01', 0), ('unknown', 2, '{}', '2026-01-01', 0),
+    ('queued', 3, '{}', '2026-01-01', 0), ('done', 4, '{}', '2026-01-01', 1), ('done', 5, '{}', '2026-01-01', 0)`);
+  pruneDebug(state, sidecar, "2026-01-02");
+  expect(dashboard.prepare("SELECT cursor FROM debug_events ORDER BY cursor").all().map(row => row.cursor)).toEqual([1, 2, 3, 4]);
 });
