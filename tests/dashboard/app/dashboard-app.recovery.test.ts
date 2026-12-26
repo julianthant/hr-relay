@@ -73,7 +73,7 @@ it.each([
     assert.equal(title, `Could not start Relay · ${line.split(". ")[0].replace(/\.$/u, "")}`);
     assert.ok(title && title.length < 90);
     assert.equal(host.querySelector('[data-start-summary][role="heading"][tabindex="0"]')?.textContent, title);
-    assert.equal(host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent, line);
+    assert.equal(host.querySelector('[data-start-failure-cause]')?.textContent, `Could not start Relay · ${line}`);
     assert.ok(host.textContent?.includes("Reload"));
   } finally {
     await act(async () => root.unmount()); host.remove();

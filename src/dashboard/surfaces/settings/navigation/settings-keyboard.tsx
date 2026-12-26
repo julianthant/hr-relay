@@ -109,7 +109,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
           }} />
         </div>} />;
       })}
-      {sendShown && <ResultRow label={saving ? "Send shortcut · Saving…" : "Send shortcut"} value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} aria-busy={saving}
+      {sendShown && <ResultRow label="Send shortcut" value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} aria-busy={saving}
         disabled={readOnly || person.change === undefined || saving}
         onChange={event => { void person.change?.({ 'preferences.sendShortcut': { set: event.target.value } }).then(saved => { if (saved === true) onSaved?.({ title: 'Saved Send shortcut' }); }); }}>
         {SEND_SHORTCUT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>} />}

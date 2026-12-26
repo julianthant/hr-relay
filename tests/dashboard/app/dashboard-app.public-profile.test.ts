@@ -42,8 +42,10 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
     if (source.startsWith("initial")) {
       assert.match(host.textContent ?? "", /Could not start Relay/u);
       if (source === "initial") {
-        assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /^Check whether the browser closed$/u);
-        assert.equal(host.querySelector("[data-start-summary]")?.hasAttribute("tabindex"), false);
+        assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /^Could not start Relay · The browser may not have closed\. No file or credential changed\.$/u);
+        assert.equal(host.querySelector("[data-start-summary]")?.getAttribute("tabindex"), "0");
+        assert.equal(host.querySelector("[data-start-failure-cause] .sr-only")?.textContent, ". No file or credential changed.");
+        assert.equal(host.textContent?.split("The browser may not have closed").length, 2);
       }
       assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
@@ -135,7 +137,7 @@ async function assertClosedFromStaleSignup(logoutIncomplete: boolean) {
     assert.ok(document.querySelector("[data-start-failure-cause]"));
     assert.equal(document.querySelector(".hub-onboarding") === null, true);
   }, { timeout: 3000 });
-  assert.equal(document.body.textContent?.includes("Restart Relay to stop work"), logoutIncomplete);
+  assert.equal(document.body.textContent?.includes("Restart Relay to finish stopping work."), logoutIncomplete);
   assert.doesNotMatch(document.body.textContent ?? "", /log out did not finish/iu);
   assert.doesNotMatch(document.body.textContent ?? "", /Log in to that profile/u);
   assert.equal(document.querySelector(".switch-row") === null, true);
@@ -283,7 +285,9 @@ describe("served workspace startup", () => {
     } };
     await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
     await vi.waitFor(() => { assert.equal(reads >= 2, true); }, { timeout: 3000 });
-    assert.equal(document.querySelector("[data-start-failure-cause], .form-error")?.textContent, operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
+    const notice = document.querySelector("[data-start-failure-cause], .form-error");
+    const prefix = notice?.matches(".form-error") ? "" : "Could not start Relay · ";
+    assert.equal(notice?.textContent, prefix + operatorFailureSentence("PROFILE_LOGOUT_BLOCKED"));
     finished = true;
     await vi.waitFor(() => { assert.ok(document.querySelector("[data-start-failure-cause]")?.textContent?.includes("reload")); }, { timeout: 3000 });
     assert.ok(document.querySelector("[data-start-failure-cause]"));

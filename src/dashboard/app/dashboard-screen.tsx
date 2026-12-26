@@ -35,20 +35,23 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
   const message = reason.replace(/\.$/u, "");
   const cause = message.split(". ")[0];
   const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
+  const remainder = summary === cause ? reason.slice(summary.length) : ` · ${reason}`;
   const detail = summary === message ? undefined : reason;
   return (
     <main
       data-mock-ready="failed"
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
-      <div role="alert" aria-atomic="true">
-        <EmptyState icon={<TriangleAlert aria-hidden />}
-          title={<Tooltip content={detail} variant="wrap" side="right">
-            <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay · {summary}</span>
-          </Tooltip>}
-          action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
-        <span className="sr-only" id={causeId} data-start-failure-cause="">{reason}</span>
-      </div>
+      <EmptyState icon={<TriangleAlert aria-hidden />}
+        title={<span id={causeId} data-start-failure-cause="">
+          <span role="alert" aria-atomic="true" aria-describedby={`${causeId}-detail`}>
+            <Tooltip content={detail} variant="wrap" side="right">
+              <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay · {summary}</span>
+            </Tooltip>
+          </span>
+          <span className="sr-only" id={`${causeId}-detail`}>{remainder}</span>
+        </span>}
+        action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
     </main>
   );
 }

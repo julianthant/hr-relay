@@ -101,10 +101,11 @@ it.each([
     const alerts = app.host.querySelectorAll('[role="alert"]');
     assert.equal(alerts.length, 1);
     assert.match(alerts[0]?.textContent ?? "", /Could not start Relay/u);
-    const cause = alerts[0]?.querySelector("[data-start-failure-cause]");
-    assert.equal(cause?.textContent, expected);
+    const cause = alerts[0]?.closest("[data-start-failure-cause]");
+    const restart = code === "PROFILE_RUNTIME_START_FAILED" || code === "PROFILE_ACCOUNT_DELETION_REFUSED";
+    assert.equal(cause?.textContent, `Could not start Relay · ${restart ? "Quit and reopen Relay · " : ""}${expected}`);
     const reload = app.host.querySelector("button");
-    if (code === "PROFILE_RUNTIME_START_FAILED" || code === "PROFILE_ACCOUNT_DELETION_REFUSED") assert.equal(reload === null, true);
+    if (restart) assert.equal(reload === null, true);
     else {
       assert.equal(reload?.textContent, "Reload");
       assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);
@@ -121,8 +122,9 @@ it.each([
   const runId = "00000000-0000-4000-8000-000000000001";
   const app = await start({ "/api/v1/profile/state": () => Response.json({ ...reply, unreadableWriteRunId: runId }) });
   try {
-    assert.equal(app.host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent,
-      `Could not open the workspace: the Mark as failed record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
+    assert.equal(app.host.querySelector('[role="alert"]')?.closest("[data-start-failure-cause]")?.textContent,
+      `Could not start Relay · ${reply.state === "error" ? "Quit and reopen Relay" : "Ask support to check the workspace"} · `
+      + `Could not open the workspace: the Mark as failed record for run ${runId} is damaged. The data is kept. Reopening Relay does not help. Ask support to repair the record.`);
   } finally { await app.stop(); }
 });
 
@@ -130,8 +132,8 @@ it("shows the existing failure state, not an endless loader, when the session re
   const app = await start({ "/api/v1/profile/state": () => { throw new TypeError("synthetic read failure"); } });
   try {
     assert.equal(loadingLabel(app.host), undefined);
-    const cause = app.host.querySelector('[role="alert"] [data-start-failure-cause]');
-    assert.equal(cause?.textContent, "Relay could not read the workspace status. Reload to check again.");
+    const cause = app.host.querySelector('[role="alert"]')?.closest("[data-start-failure-cause]");
+    assert.equal(cause?.textContent, "Could not start Relay · Relay could not read the workspace status. Reload to check again.");
     const reload = app.host.querySelector("button");
     assert.equal(reload?.textContent, "Reload");
     assert.equal(reload?.getAttribute("aria-describedby"), cause?.id);
@@ -159,7 +161,7 @@ it("shows the safe served reason when a recovery read settles a late refusal", a
   } });
   try {
     await vi.waitFor(() => assert.equal(app.host.querySelector("[data-start-failure-cause]")?.textContent,
-      "Relay found multiple local workspace records. Ask support to check which one to open."), { timeout: 3000 });
+      "Could not start Relay · Relay found multiple local workspace records. Ask support to check which one to open."), { timeout: 3000 });
     assert.equal(app.host.querySelector("form") === null, true);
     assert.doesNotMatch(app.host.textContent ?? "", /private diagnostic/u);
     assert.equal(app.host.querySelector(".dashboard-shell") === null, true);

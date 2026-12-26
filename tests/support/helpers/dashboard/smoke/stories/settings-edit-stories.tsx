@@ -56,7 +56,7 @@ export const EDIT_STORIES = {
     await click(page, "Save");
     await page.mouse.move(1, 1);
   }),
-  "pending-date": edit("Editing a date while Full access saves", { section: "general" }, '[data-settings-path="assistant.fullAccess"] [role="status"]', async page => {
+  "pending-date": edit("Editing a date while Full access saves", { section: "general" }, '[data-settings-path="assistant.fullAccess"] [role="switch"][aria-busy="true"]:checked', async page => {
     await page.getByRole("switch", { name: "Full access" }).click();
     await page.getByRole("spinbutton", { name: /^month, Job end date/ }).first().click();
     await page.keyboard.type("06292027");

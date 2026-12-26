@@ -169,8 +169,9 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
   const { toast } = useToasts();
   const [accessDraft, setAccessDraft] = useState<AssistantAccessView["mode"]>();
   const [accessError, setAccessError] = useState(false);
+  const busy = entry.pending !== undefined || accessDraft !== undefined;
   const choose = (choice: AssistantAccessView["mode"]) => {
-    if (readOnly || accessDraft !== undefined) return;
+    if (readOnly || busy) return;
     entry.enter(choice === "api-key" && !access.apiKeyAvailable);
     if (choice === access.mode || choice === "api-key" && !access.apiKeyAvailable || port.chooseAssistantAccess === undefined) return;
     setAccessDraft(choice);
@@ -183,9 +184,8 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
   return <ResultRow label={<>Connection{accessError && rowAlert("Could not confirm the change")}</>} description={!accessError && keyNotice(problem, "status")}
-    value={entry.pending ? <span role="status">{entry.pending === "save" ? "Checking API key…" : "Removing API key…"}</span>
-      : <SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
-      disabled={readOnly || accessDraft !== undefined}
+    value={<SegmentedChoice hideLabel label="Connection" busy={busy} disabled={readOnly}
+      value={accessDraft ?? (entry.pending === "remove" ? "subscription" : entry.shown ? "api-key" : access.mode)}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
 }
 

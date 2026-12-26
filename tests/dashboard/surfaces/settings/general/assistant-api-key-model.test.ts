@@ -110,15 +110,24 @@ it("offers a private field and Save API key in place of ChatGPT without switchin
 
 it("clears the field before the answer arrives and then shows only that a key is saved", async () => {
   const reply = Promise.withResolvers<AssistantAccessView>();
-  const { changes } = await mount(NO_KEY, () => reply.promise);
+  const { changes, choices } = await mount(NO_KEY, () => reply.promise);
   await pick("api-key");
   const input = type(` ${key} `);
   await press("Save API key");
   assert.equal(input.value, "");
   assert.equal(input.disabled, true);
   assert.deepEqual([input.placeholder, ...buttons()], ["••••••••", "Checking API key"]);
+  const choice = radio("api-key");
+  assert.ok(choice);
+  assert.equal(choice.getAttribute("aria-busy"), "true");
+  choice.focus();
+  await pick("subscription");
+  assert.equal(choice.checked, true);
+  assert.deepEqual(choices, []);
   assert.deepEqual(changes, [{ action: "save", key }]);
   await act(async () => reply.resolve(USING_KEY));
+  assert.ok(focused(choice));
+  assert.equal(choice.getAttribute("aria-busy"), "false");
   assert.ok(field() === null);
   assert.match(host.textContent ?? "", /•{8}/u);
   assert.deepEqual(buttons(), ["Edit API key", "Remove API key"]);

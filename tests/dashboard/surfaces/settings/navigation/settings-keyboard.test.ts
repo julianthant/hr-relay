@@ -51,6 +51,17 @@ async function removeKey(host: HTMLElement, action: string) {
   await click(dialogButton('Save'));
 }
 
+it('keeps the Send shortcut label while the preference saves', async () => {
+  const port = createPersonPreferences('preview');
+  const pending = { ...port.snapshot(), state: 'saving' as const };
+  const { host, done } = await mountKeyboard([], { ...port, snapshot: () => pending });
+  try {
+    const send = byLabel(host, 'Send shortcut');
+    expect(send.getAttribute('aria-busy')).toBe('true');
+    expect(send.closest('.ds-result-row')?.querySelector('.ds-field-label')?.textContent).toBe('Send shortcut');
+  } finally { done(); }
+});
+
 it('gives every command row one pencil and no bin', async () => {
   const { host, done } = await mountKeyboard([]);
   try {

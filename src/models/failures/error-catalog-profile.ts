@@ -66,10 +66,10 @@ export const PROFILE_ERRORS = Object.freeze({
   PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it.", EmptyParametersSchema),
   PROFILE_DELETION_SAVE_UNRESOLVED: catalogEntry("Your account cannot be deleted while a save is unresolved.", EmptyParametersSchema),
   PROFILE_LOGOUT_BLOCKED: catalogEntry(
-    "Wait for work to stop",
+    "Relay is waiting for work to stop.",
     EmptyParametersSchema,
   ),
-  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("Restart Relay to stop work", EmptyParametersSchema),
+  PROFILE_LOGOUT_INCOMPLETE: catalogEntry("Restart Relay to finish stopping work.", EmptyParametersSchema),
   PROFILE_STARTUP_CONVERSION_REFUSED: catalogEntry("This profile’s startup conversion did not finish. Restart Relay.", EmptyParametersSchema),
   PROFILE_CONNECTION_FAILED: catalogEntry("Could not connect to Relay. Check that it is running.", EmptyParametersSchema),
   PROFILE_AUTHORITY_UNAVAILABLE: catalogEntry("The profile is unavailable.", EmptyParametersSchema),
