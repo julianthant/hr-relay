@@ -245,3 +245,8 @@ describe("worker custody card data", () => {
     assert.deepEqual(signIn("authenticating"), ["signing-in"]);
   });
 });
+
+it("shows a forced Windows stop even when the worker returned zero", () => {
+  const view = memberView({ state: "exited", exit: { code: 0, signal: null, forced: true, at: STARTED, outcome: "stopped", reason: "shutdown", settlement: "settled" } });
+  assert.equal(card({ view }).stopReason, "forced");
+});
