@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { isOfflineMaintenanceOperationActive, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { isOfflineMaintenanceOperationActive, type OfflineMaintenanceOperation, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
 import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -106,6 +106,47 @@ async function setup(resources: AsyncDisposableStack) {
   return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
 }
 
+function failFinalQuery(fault: string, work: Error) {
+  const native = windowsPath.loadNative();
+  let active = false;
+  let failed = false;
+  let closed = false;
+  const stream = fault === "FindNextStreamW";
+  const library = stream ? native.kernel : native.koffi.load(String.raw`C:\Windows\System32\rstrtmgr.dll`);
+  const func = new Proxy(library.func.bind(library), {
+    apply(_target, _receiver, args: unknown[]) {
+      const signature = z.string().parse(args[0]);
+      const real = library.func(signature);
+      if (signature.includes(fault)) return (...inputs: unknown[]) => {
+        if (!active) {
+          const status: unknown = real(...inputs);
+          return status;
+        }
+        failed = true;
+        if (stream) throw work;
+        return 5;
+      };
+      if (signature.includes(stream ? "FindClose" : "RmEndSession")) return (...inputs: unknown[]) => {
+        const status: unknown = real(...inputs);
+        if (!failed) return status;
+        assert.equal(status, stream ? 1 : 0);
+        closed = true;
+        return stream ? 0 : 5;
+      };
+      return real;
+    },
+  });
+  const binding = { ...library, func };
+  const load = vi.spyOn(windowsPath, "loadNative").mockReturnValue(stream
+    ? { ...native, kernel: binding }
+    : { ...native, koffi: { ...native.koffi, load: () => binding } });
+  return {
+    activate() { active = true; },
+    restore() { load.mockRestore(); },
+    closed: () => closed,
+  };
+}
+
 describe.skipIf(process.platform !== "win32")("Windows stopped root custody", () => {
   it.each([
     ["reader", "file"], ["writer", "file"], ["directory", "folder"], ["mapping", "file"], ["command", "file"],
@@ -157,10 +198,13 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.equal(step.mock.calls.length, 1);
   });
 
-  it.each(["file", "folder"])("refuses a named stream on a %s even after its writer leaves", async target => {
+  it.each(["file", "folder", "root"])("refuses a named stream on a %s even after its writer leaves", async target => {
     await using resources = new AsyncDisposableStack();
-    const { nested, file, run, lifetime } = await setup(resources);
-    const stream = target === "file" ? file + ":Zone.Identifier" : nested + ":extra";
+    const { root, nested, file, run, lifetime } = await setup(resources);
+    const stream = target === "file" ? file + ":Zone.Identifier" : (target === "root" ? root : nested) + ":extra";
+    const clear = vi.fn(() => undefined);
+    run(clear);
+    assert.equal(clear.mock.calls.length, 1);
     writeFileSync(stream, "synthetic");
     const visitor = await hold(stream, "writer");
     resources.defer(visitor.stop);
@@ -170,6 +214,9 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.throws(() => run(step), { message: "windows-root-unproved" });
     assert.equal(step.mock.calls.length, 0);
     lifetime.assertRuntimeAvailable();
+    unlinkSync(stream);
+    run(clear);
+    assert.equal(clear.mock.calls.length, 2);
   });
 
   it.each(["substitution", "network", "incomplete streams"])("refuses a native answer showing %s", async fault => {
@@ -207,6 +254,50 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.equal(injected, true);
     assert.equal(step.mock.calls.length, 0);
     lifetime.assertRuntimeAvailable();
+  });
+
+  it.each(["RmRegisterResources", "RmGetList", "FindNextStreamW"])("retains custody when %s and its close fail together", async fault => {
+    await using resources = new AsyncDisposableStack();
+    const { run, admission, lifetime, workspace } = await setup(resources);
+    const work = new Error("stream call failed");
+    const injection = failFinalQuery(fault, work);
+    resources.defer(injection.restore);
+    const callback = new Error("callback failed");
+    let operation: OfflineMaintenanceOperation | undefined;
+    let retained: unknown;
+    const recovery = createBrowserSourceRecovery();
+    assert.throws(() => run(() => {
+      operation = admission.machine.maintenanceOperation();
+      injection.activate();
+      throw callback;
+    }), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      const errors: readonly unknown[] = error.errors;
+      assert.equal(errors[0], callback);
+      const final = errors[1];
+      assert.ok(final instanceof Error && "error" in final && "suppressed" in final);
+      assert.ok(final.error instanceof AuthoritySourceClosureUnprovedError);
+      assert.ok(final.error.cause instanceof Error);
+      assert.equal(final.error.cause.message, "windows-root-unproved");
+      assert.ok(final.suppressed instanceof Error);
+      if (fault === "FindNextStreamW") assert.equal(final.suppressed, work);
+      else assert.equal(final.suppressed.message, "windows-root-unproved");
+      assert.notEqual(final.error.cause, final.suppressed);
+      assert.ok(hasUnprovedSourceClosure(error));
+      recovery.retain(final.error);
+      retained = final;
+      return true;
+    });
+    assert.ok(injection.closed());
+    assert.ok(operation && isOfflineMaintenanceOperationActive(operation));
+    assert.throws(() => lifetime.assertRuntimeAvailable(), error => error === retained);
+    assert.throws(() => lifetime.beginOfflineMaintenance(workspace), error => error === retained);
+    assert.throws(() => admission.machine.beginOfflineMaintenance(), { reason: "offline-maintenance-busy" });
+    assert.throws(() => admission.release(), error => error === retained);
+    const held = operation;
+    await recovery.prove(async () => held.release());
+    lifetime.assertRuntimeAvailable();
+    admission.machine.beginOfflineMaintenance().release();
   });
 
   it.each(["clear", "changed"])("retains an unproved callback close with a %s final census", async final => {
