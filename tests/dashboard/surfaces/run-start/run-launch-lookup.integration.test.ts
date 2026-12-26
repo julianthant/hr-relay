@@ -28,6 +28,15 @@ const wanted = () => true;
 const unanswered = () => undefined;
 
 describe("looking up a lost start", () => {
+  it("shows the recorded Start failure after losing the reply", async () => {
+    const { command, reading } = await lostStart();
+    const binding = reading(async () => ({ state: "recorded", request: StartCommandRequestSchema.parse(command),
+      result: { state: "rejected", commandId: command.commandId, code: "RUN_START_FAILED", message: "Synthetic failure" } }));
+    const outcome = await lookUpStart(command, { binding: () => binding, wanted, unanswered });
+    assert.ok(outcome?.kind === "refused");
+    assert.equal(outcome.feedback?.text, "Relay could not start this work. No run was created.");
+  });
+
   it("confirms a start that arrives while it looks, through the binding of that moment", async () => {
     const { h, command, reading } = await lostStart();
     let reads = 0;

@@ -3,7 +3,7 @@ import type { AssistantActionManifestSchema } from "../../../models/profiles/ass
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import type { SchemaBoundCanonicalValue } from "../../../models/validation/schema-bound-value.js";
 import { type AssistantModelPreferenceCommandRequestSchema, type commandAssistantAvailability, CommandAdmissionRequestSchema, CommandIdentityConflictError, type CommandRequest, type CommandResult, CommandResultSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
-import { deriveStableUuid, type IdFactory } from "../../../rules/identity/identifiers.js";
+import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
@@ -296,7 +296,7 @@ export function refuseInterruptedStarts(repositories: AuthorityRepositories, clo
   for (const request of repositories.commands.listStarts("admitted")) {
     if (!isAdmittedUnsettled(repositories, request)) continue;
     repositories.commandAudits.insert({
-      auditId: deriveStableUuid("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
+      auditId: lifecycleCommandId("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
       completedAt: clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [],
     });
   }

@@ -78,9 +78,9 @@ function queueLineView(line: QueueLine, ctx: QueueLineContext) {
       <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
         <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
           <QueueMark status="failed" paused={false} />
-          <span className={cn(dsText.title, "truncate font-medium")}>{line.start.people.join(", ") || "Start failed"}</span>
+          <span className={cn(dsText.title, "min-w-0 break-words font-medium")}>{line.start.people.join(", ") || "Start failed"}</span>
         </div>
-        <span className={dsText.meta}>No run was created</span>
+        <span className={dsText.meta}>{ctx.workflowLabelOf(line.start.workflowId)} · No run was created</span>
       </div>
     </div>
   </div>;

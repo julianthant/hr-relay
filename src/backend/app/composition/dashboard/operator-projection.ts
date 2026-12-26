@@ -1,3 +1,4 @@
+import { CrmDocDownloadCanonicalInput } from "../../../../models/workflows/crm-doc-download/input.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
@@ -58,7 +59,10 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
       if (searchPartitionDay(new Date(request.requestedAt)) !== day) return [];
       const { workflowId, startPlanId } = request.target;
       const plan = database.authority.startPlans.get(startPlanId);
-      const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.map(person => person.title) : [];
+      const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.flatMap(person => {
+        if (workflowId !== "crm-doc-download" || person.input.protectedBindings?.length) return [person.title];
+        return CrmDocDownloadCanonicalInput.parse(person.input.value).people.map(subject => subject.value);
+      }) : [];
       return [{ commandId: request.commandId, workflowId, status: "failed" as const, people }];
     }),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),

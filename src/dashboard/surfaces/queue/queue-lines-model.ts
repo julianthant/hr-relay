@@ -13,7 +13,7 @@ type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 type QueueBandGroup = { key: QueueHeadingKey; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
 
-export type StartFailure = { commandId: string; people: readonly string[] };
+export type StartFailure = { commandId: string; workflowId: string; people: readonly string[] };
 export type QueueLine = { kind: "band"; band: QueueBandGroup; count: number } | { kind: "start"; start: StartFailure } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
 type QueuePlaces = Readonly<{ group: QueueGrouping | undefined; bands: readonly QueueBandGroup[]; rows: ReadonlyMap<string, Readonly<{ band: QueueHeadingKey; index: number }>> }>;

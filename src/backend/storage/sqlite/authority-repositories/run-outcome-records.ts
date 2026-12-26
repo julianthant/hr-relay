@@ -1,3 +1,4 @@
+import { listStarts } from "./command-journal.js";
 import { z } from "zod";
 import { ConfigSnapshotRecordSchema, ConfigSnapshotWriteSchema } from "../../../../models/config/snapshot.js";
 import { DeletedRunRecordSchema } from "../../../../models/run/deleted-run.js";
@@ -69,7 +70,10 @@ function runChanges(connection: OutcomeConnection, after: number | undefined) {
         if (change.table !== "runs") evidenceRunIds.add(key.slice(4));
       }
     }
-    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds] };
+    const audits = changes.filter(change => change.table === "command_audits" && change.op === "insert");
+    const ids = audits.flatMap(change => change.keys.filter(key => key.startsWith("command:")).map(key => key.slice(8)));
+    const failedStart = ids.length > 0 && listStarts(connection, "refused", ids).length > 0;
+    return { position, runIds: [...runIds], evidenceRunIds: [...evidenceRunIds], ...(failedStart ? { failedStart } : {}) };
   });
 }
 

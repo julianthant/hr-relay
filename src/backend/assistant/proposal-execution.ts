@@ -159,6 +159,17 @@ function effectCheck(check: () => void, command: CommandRequest, checkDuplicates
   };
 }
 
+async function submitRow(ports: AssistantTypedProposalPorts, command: CommandRequest, owner: ReturnType<typeof attribution>) {
+  try {
+    return await ports.submit(command, owner);
+  } catch (error) {
+    if (command.family !== "start") throw error;
+    const record = ports.readStart?.(command.commandId);
+    if (record?.state !== "recorded" || record.result.commandId !== command.commandId || !same(record.request, command)) throw error;
+    return record.result;
+  }
+}
+
 export async function runRow(custody: Custody, request: RowRequest) {
   const { ports, active, activeSubjects } = custody;
   const { turn, snapshot, row, check, signal, options = snapshot } = request;
@@ -184,7 +195,7 @@ export async function runRow(custody: Custody, request: RowRequest) {
     if (!ports.store.claimRow(snapshot.id, row.id, commandId)) return;
     if (subjectKey !== undefined) activeSubjects.add(subjectKey);
     active.set(commandId, { command, check: effectCheck(check, command, checkDuplicates, value => { duplicate = value; }) });
-    try { result = await ports.submit(command, attribution(ports, turn, snapshot, row)); }
+    try { result = await submitRow(ports, command, attribution(ports, turn, snapshot, row)); }
     catch {
       ports.store.settleRow(snapshot.id, row.id, { state: "unknown", commandId });
       return;

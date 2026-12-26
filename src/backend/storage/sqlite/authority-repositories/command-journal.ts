@@ -112,10 +112,11 @@ export function assertCommandIdentity(connection: IdentityConnection, record: St
   assertStoredRequestMatches(connection, record);
 }
 
-function listStarts(connection: CommandConnection, state: "admitted" | "refused") {
+export function listStarts(connection: Pick<CommandConnection, "prepare">, state: "admitted" | "refused", ids?: readonly string[]) {
+  const filter = ids === undefined ? "" : "AND id IN (SELECT value FROM json_each(?))";
   return connection.prepare(`SELECT * FROM commands WHERE family='start' AND state=?
-    AND (outcome_json IS NULL OR json_extract(outcome_json,'$.result.code')='RUN_START_FAILED') ORDER BY id`)
-    .all(state).map(row => StartCommandRequestSchema.parse(commandFromRow(row)));
+    AND (outcome_json IS NULL OR json_extract(outcome_json,'$.result.code')='RUN_START_FAILED') ${filter} ORDER BY id`)
+    .all(state, ...(ids === undefined ? [] : [JSON.stringify(ids)])).map(row => StartCommandRequestSchema.parse(commandFromRow(row)));
 }
 
 const WRITE_ANSWERS = ["recheck-write", "resolve-write-absent", "fail-read-back"] as const;

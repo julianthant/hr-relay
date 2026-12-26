@@ -437,7 +437,7 @@ export type AuthorityRepositories = Readonly<{
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: ReturnType<typeof createTimelineRepository>;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
-    changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
+    changes(after?: number): { position: number; failedStart?: boolean; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;
     step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
   };
