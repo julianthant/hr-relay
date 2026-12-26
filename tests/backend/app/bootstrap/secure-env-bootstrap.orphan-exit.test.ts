@@ -225,3 +225,13 @@ it("prints a failed worker exit as the codes and class names of its nested cause
     for (const cause of printed.causes) assert.deepEqual(Object.keys(cause).filter(key => key !== "name" && key !== "code"), []);
   } finally { stderr.mockRestore(); }
 });
+
+it.each(["unsafe-invented-evidence", "unsafe-mode-invented", "/invented/private", "invented-private.bin"])(
+  "omits unapproved inventory details from the shutdown line for %s", async detail => {
+    class ProfileInventoryRefused extends Error {}
+    const refusal = Object.assign(new ProfileInventoryRefused(detail), { code: detail.toUpperCase().replaceAll("-", "_") });
+    delete refusal.stack;
+    const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([refusal]));
+    assert.deepEqual(printed.causes[1], { name: "ProfileInventoryRefused", code: "INTERNAL_FAILURE", origin: "cause-unavailable" });
+  },
+);
