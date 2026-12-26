@@ -9,6 +9,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../..
 import { systemClock } from "../../../../src/rules/time/clock.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { prepareUnenrolledPredecessor, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { restoreSchema59WorkbookLayout } from "../../../support/fixtures/storage/workbook-library-layout.js";
 import { hostFacts, readyBoundEight } from "../../../support/helpers/storage/ready-bound-upgrade.js";
 
 const statementDigests = [
@@ -57,7 +58,7 @@ function assertWorkbookSchema(path: string): void {
     ...operations.map(operation => `workbook_operations_run_references_${operation}`),
     "workbook_creations_immutable", "workbook_creations_no_replace", "workbook_creations_retained",
     "workbook_library_actions_delete", "workbook_library_actions_update",
-    "workbook_operations_immutable", "workbook_operations_retained", "workbook_payloads_immutable", "workbook_payloads_retained",
+    "workbook_operations_immutable", "workbook_operations_retained", "workbook_payloads_immutable", "workbook_payloads_no_replace", "workbook_payloads_retained",
     "workbook_run_versions_immutable", "workbook_run_versions_no_replace", "workbook_run_versions_retained",
   ].sort());
 }
@@ -75,13 +76,9 @@ it.each([59, 60])("opens a stopped schema-%i profile with the original workbook 
   try {
     {
       using predecessor = new DatabaseSync(profile.path);
-      predecessor.exec(`BEGIN EXCLUSIVE;
-        DROP TRIGGER workbook_payloads_retained;
-        DROP TABLE workbook_run_versions;
-        CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads
-          WHEN EXISTS(SELECT 1 FROM workbook_library WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
-            OR EXISTS(SELECT 1 FROM workbook_creations WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)
-          BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END;
+      predecessor.exec("BEGIN EXCLUSIVE");
+      restoreSchema59WorkbookLayout(predecessor);
+      predecessor.exec(`
         UPDATE database_states SET schema_version=${version};
         PRAGMA user_version=${version};
         COMMIT`);

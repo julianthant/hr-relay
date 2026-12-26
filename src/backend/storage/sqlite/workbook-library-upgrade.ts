@@ -1,3 +1,4 @@
+import type { WorkbookCheckScope } from "./workbook-library-repository.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { PredecessorWorkbookStateSchema } from "../../../models/dashboard/workbook-library.js";
@@ -107,18 +108,37 @@ function readVersionWorkbook(database: DatabaseSync, libraryId: string, digest: 
   return { workbook: decodeEditableWorkbook(workbook.data), json: row.data.payload_json };
 }
 
-export function validateRunWorkbookVersions(database: DatabaseSync, ids?: ReadonlySet<string>): number {
+function* affectedVersions(database: DatabaseSync, select: string, scope: WorkbookCheckScope) {
+  if (scope.runVersionIds.size > 0) {
+    const byId = database.prepare(`${select} WHERE id=?`);
+    for (const id of scope.runVersionIds) yield byId.get(id);
+  }
+  if (scope.payloadDigests.size === 0) return;
+  const byDigest = database.prepare(`${select} WHERE json_extract(payload_json,'$.workbookDigest')=?`);
+  for (const digest of scope.payloadDigests) {
+    for (const row of byDigest.iterate(digest)) {
+      if (!scope.runVersionIds.has(z.string().parse(row.id))) yield row;
+    }
+  }
+}
+
+export function validateRunWorkbookVersions(database: DatabaseSync, scope?: WorkbookCheckScope): number {
   const Row = z.strictObject({ id: z.string(), payload_json: z.string(), retained: z.literal(1) });
-  const select = database.prepare(`SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
+  const select = `SELECT id,payload_json,EXISTS(SELECT 1 FROM workbook_payloads AS content
     WHERE content.digest=json_extract(workbook_run_versions.payload_json,'$.workbookDigest')
       AND json_extract(content.payload_json,'$.libraryId')=json_extract(workbook_run_versions.payload_json,'$.libraryId'))
-    AS retained FROM workbook_run_versions${ids === undefined ? "" : " WHERE id=?"}`);
-  const rows = ids === undefined ? select.iterate() : [...ids].map(id => select.get(id));
+    AS retained FROM workbook_run_versions`;
+  const rows = scope === undefined ? database.prepare(select).iterate() : affectedVersions(database, select, scope);
+  const checked = new Set(scope?.payloadDigests);
   let count = 0;
   for (const raw of rows) {
     const { id, payload_json } = Row.parse(raw);
-    const { libraryId, versionId } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
+    const { libraryId, versionId, workbookDigest } = RunWorkbookVersionSchema.parse(JSON.parse(payload_json));
     if (id !== runWorkbookVersionId(libraryId, versionId)) throw new WorkbookLibraryError("WORKBOOK_STORAGE_CORRUPT");
+    if (scope !== undefined && !checked.has(workbookDigest)) {
+      readVersionWorkbook(database, libraryId, workbookDigest);
+      checked.add(workbookDigest);
+    }
     count++;
   }
   return count;

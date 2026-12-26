@@ -89,9 +89,13 @@ function authorityChangeClosure() {
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
   const { table, rowKey } = entry;
-  for (const key of entry.keys) closure.keys.add(key);
   if (table === "run_search") closure.searchRuns.add(String(rowKey[0]));
-  if (table === "workbook_payloads" && entry.op !== "delete") closure.workbooks.payloadDigests.add(String(rowKey[0]));
+  for (const key of entry.keys) {
+    closure.keys.add(key);
+    if (key.startsWith("payload:")) closure.workbooks.payloadDigests.add(key.slice(8));
+    if (key.startsWith("version:")) closure.workbooks.runVersionIds.add(key.slice(8));
+  }
+  if (table === "workbook_payloads") closure.workbooks.payloadDigests.add(String(rowKey[0]));
   if (table === "workbook_run_versions" && entry.op !== "delete") closure.workbooks.runVersionIds.add(String(rowKey[0]));
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);

@@ -104,6 +104,8 @@ const TABLE_OWNERS: Owners = {
   settings_snapshots: [MIGRATIONS],
   timeline_events: [MIGRATIONS, `${SQLITE}profile-local-databases.ts`],
   timeline_notes_fts: [`${SQLITE}profile-local-databases.ts`],
+  workbook_payload_capture: [`${SQLITE}workbook-migrations.ts`],
+  workbook_version_capture: [`${SQLITE}workbook-migrations.ts`],
   workbook_creations: [`${SQLITE}workbook-migrations.ts`],
   workbook_library: [`${SQLITE}workbook-migrations.ts`],
   workbook_library_actions: [`${SQLITE}workbook-migrations.ts`],

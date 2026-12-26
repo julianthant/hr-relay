@@ -1,17 +1,22 @@
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import { z } from "zod";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
-import { SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
+import { changeLogHighWater, readAuthorityChanges, validateAuthorityChanges } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
+import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
+import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
+import { NOW, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION, SQLITE_MIGRATIONS } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { runRecordFromRow } from "../../../../src/backend/storage/sqlite/run-record-row.js";
-import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
+import { createWorkbookLibraryRepository, validateWorkbookLibrary } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { admitsRunReferenceAuthority } from "../../../../src/backend/storage/sqlite/workbook-library-upgrade.js";
 import { liveRunWorkbookReference, readRetainedWorkbookReference } from "../../../../src/backend/workbooks/carried-run-references.js";
 import { parseRunWorkbookReference, WorkbookOperationSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { RunRecordBeforePauseOriginSchema } from "../../../../src/models/run/record.js";
 import { QUEUED_RUN } from "../../../support/fixtures/phase1f-run-fixtures.js";
-import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade, workbookCarryLifecycles } from "../../../support/fixtures/storage/workbook-no-versions.js";
+import { initializeWorkbookPredecessor, insertRun, namedReference, seedSpreadsheet, upgrade, workbook, workbookCarryLifecycles } from "../../../support/fixtures/storage/workbook-no-versions.js";
 
 function carry(database: DatabaseSync, reference: ReturnType<typeof namedReference>, fields: object = {}) {
   const run = RunRecordBeforePauseOriginSchema.parse({ ...QUEUED_RUN, ...fields, input: { ...QUEUED_RUN.input, workbookReferences: [reference] } });
@@ -162,4 +167,150 @@ it.each(["missing version", "missing snapshot", "multiple worksheets", "changed 
   assert.equal(lifecycleOf(database, run.envelope.runId), columns.lifecycle_json);
   assert.equal(database.prepare("SELECT count(*) AS count FROM workbook_library_snapshots").get()?.count, 3);
   assert.equal(database.prepare("SELECT count(*) AS count FROM sqlite_schema WHERE name='workbook_run_versions'").get()?.count, 0);
+});
+
+function schema64(database: DatabaseSync) {
+  for (const migration of SQLITE_MIGRATIONS.filter(item => item.version <= 64)) {
+    for (const sql of migration.statements) database.exec(sql);
+  }
+  database.exec(`PRAGMA application_id=${AUTHORITY_APPLICATION_ID}; PRAGMA user_version=64; PRAGMA foreign_keys=ON`);
+  database.prepare("INSERT INTO database_states VALUES(1,64,0,?,NULL,'unbuilt',?,?)").run(NOW, UUID_2, UUID_3);
+  const json = canonicalJsonStringify(workbook("Roster", "Original"));
+  const digest = sha256Hex(json);
+  database.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(digest, json);
+  for (const versionId of ["first", "second"]) {
+    database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(JSON.stringify(["Roster", versionId]),
+      JSON.stringify({ libraryId: "Roster", versionId, workbookDigest: digest, contentRevision: null }));
+  }
+  return { digest, json };
+}
+
+function upgrade64(database: DatabaseSync) {
+  database.exec("BEGIN EXCLUSIVE");
+  try {
+    inspectNativeAuthority(database, 64);
+    applyAuthorityMigrationsAfter(database, 64, { now: NOW, captureFile: () => { throw new Error("unexpected capture"); } });
+    database.prepare("UPDATE database_states SET schema_version=?").run(CURRENT_AUTHORITY_SCHEMA_VERSION);
+    database.exec(`PRAGMA user_version=${CURRENT_AUTHORITY_SCHEMA_VERSION}`);
+    inspectNativeAuthority(database);
+    database.exec("COMMIT");
+  } catch (error) {
+    database.exec("ROLLBACK");
+    throw error;
+  }
+}
+
+function storedRecords(database: DatabaseSync) {
+  return database.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name<>'database_states' ORDER BY name")
+    .all().map(({ name }) => [name, database.prepare(`SELECT * FROM "${String(name)}" ORDER BY 1`).all()]);
+}
+
+it("upgrades schema 64 without changing records and rejects replacement through either workbook identity", () => {
+  using database = new DatabaseSync(":memory:");
+  const { digest, json } = schema64(database);
+  const oldRow = database.prepare("SELECT rowid FROM workbook_payloads WHERE digest=?").get(digest);
+  assert.ok(oldRow);
+  const before = storedRecords(database);
+  upgrade64(database);
+  assert.deepEqual(storedRecords(database), before);
+  database.exec("PRAGMA recursive_triggers=OFF");
+  assert.equal(database.prepare("PRAGMA recursive_triggers").get()?.recursive_triggers, 0);
+  const replacement = canonicalJsonStringify(workbook("Other", "Replacement"));
+  const different = sha256Hex(replacement);
+  assert.notEqual(different, digest);
+  assert.throws(() => database.prepare("INSERT OR REPLACE INTO workbook_payloads(rowid,digest,payload_json) VALUES(?,?,?)")
+    .run(oldRow.rowid, different, replacement), /no column named rowid/u);
+  assert.throws(() => database.prepare("INSERT OR REPLACE INTO workbook_payloads VALUES(?,?)").run(digest, replacement), /workbook-evidence-immutable/u);
+  assert.throws(() => database.exec("INSERT OR REPLACE INTO workbook_run_versions(rowid,id,payload_json) VALUES(1,'other','{}')"), /no column named rowid/u);
+  assert.equal(database.prepare("INSERT INTO workbook_payloads VALUES(?,?) ON CONFLICT(digest) DO NOTHING").run(digest, json).changes, 0);
+  assert.deepEqual(storedRecords(database), before);
+  assert.equal(repositoryOf(database).runVersion("Roster", "second")?.workbook.sheets[0].rows[1].cells[0].value, "Original");
+});
+
+it.each(["missing", "damaged"] as const)("refuses a %s retained payload before upgrading schema 64", fault => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  database.exec("PRAGMA recursive_triggers=OFF");
+  if (fault === "missing") {
+    const json = canonicalJsonStringify(workbook("Other", "Replacement"));
+    database.prepare("INSERT OR REPLACE INTO workbook_payloads(rowid,digest,payload_json) VALUES(1,?,?)").run(sha256Hex(json), json);
+  } else database.prepare("INSERT OR REPLACE INTO workbook_payloads VALUES(?,?)").run(digest, "{}");
+  const before = storedRecords(database);
+  assert.throws(() => upgrade64(database), fault === "missing" ? z.ZodError : { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.equal(database.prepare("PRAGMA user_version").get()?.user_version, 64);
+  assert.deepEqual(storedRecords(database), before);
+});
+
+it.each(["delete", "move", "move version"] as const)("refuses a retained workbook %s through captured changes alone", fault => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  upgrade64(database);
+  const cursor = changeLogHighWater(database);
+  database.exec(`DROP TRIGGER workbook_payloads_retained; DROP TRIGGER workbook_payloads_immutable;
+    DROP TRIGGER workbook_run_versions_immutable; DROP TRIGGER workbook_run_versions_retained`);
+  if (fault === "delete") database.exec("DELETE FROM workbook_payloads");
+  if (fault === "move") {
+    const json = canonicalJsonStringify(workbook("Roster", "Moved"));
+    database.prepare("UPDATE workbook_payloads SET digest=?,payload_json=?").run(sha256Hex(json), json);
+  }
+  if (fault === "move version") database.exec(`UPDATE workbook_run_versions SET id=json_array('Roster','third'),
+    payload_json=json_set(payload_json,'$.versionId','third') WHERE json_extract(payload_json,'$.versionId')='first'`);
+  const changes = readAuthorityChanges(database, cursor);
+  assert.ok(changes.length);
+  if (fault === "move") assert.ok(changes[0].keys.includes(`payload:${digest}`));
+  assert.throws(() => validateAuthorityChanges(database, changes, []), z.ZodError);
+  if (fault !== "move version") assert.throws(() => validateWorkbookLibrary(database), z.ZodError);
+});
+
+it("checks both versions sharing a changed digest with an indexed lookup and skips unrelated versions", () => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  upgrade64(database);
+  const cursor = changeLogHighWater(database);
+  database.exec("DROP TRIGGER workbook_payloads_immutable; UPDATE workbook_payloads SET digest=digest");
+  const changes = readAuthorityChanges(database, cursor);
+  database.exec("INSERT INTO workbook_run_versions VALUES('unrelated','{}')");
+  const scope = { payloadDigests: new Set([digest]), runVersionIds: new Set<string>() };
+  assert.equal(validateWorkbookLibrary(database, { scope }), 4);
+  using prepare = vi.spyOn(database, "prepare");
+  assert.equal(validateAuthorityChanges(database, changes, []), "scoped");
+  const lookups = prepare.mock.calls.map(([sql]) => sql).filter(sql => sql.includes("FROM workbook_run_versions"));
+  assert.equal(lookups.length, 1);
+  assert.throws(() => validateWorkbookLibrary(database));
+  const plan = database.prepare(`EXPLAIN QUERY PLAN ${lookups[0]}`).all(digest);
+  assert.ok(plan.some(row => String(row.detail).includes("SEARCH workbook_run_versions USING INDEX workbook_run_versions_digest")));
+  database.exec(`DROP TRIGGER workbook_run_versions_immutable;
+    UPDATE workbook_run_versions SET payload_json=json_set(payload_json,'$.libraryId','Other') WHERE json_extract(payload_json,'$.versionId')='second'`);
+  assert.throws(() => validateAuthorityChanges(database, changes, []));
+});
+
+it("rechecks the bytes of an existing payload when a new retained version reuses it", () => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  upgrade64(database);
+  database.exec("DROP TRIGGER workbook_payloads_immutable");
+  database.prepare("UPDATE workbook_payloads SET payload_json=?").run(canonicalJsonStringify(workbook("Roster", "Changed")));
+  const cursor = changeLogHighWater(database);
+  database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(JSON.stringify(["Roster", "third"]),
+    JSON.stringify({ libraryId: "Roster", versionId: "third", workbookDigest: digest, contentRevision: null }));
+  const changes = readAuthorityChanges(database, cursor);
+  assert.deepEqual(changes.map(change => change.table), ["workbook_run_versions"]);
+  assert.throws(() => validateAuthorityChanges(database, changes, []), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.throws(() => validateWorkbookLibrary(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+});
+
+it.each(["damage", "delete and reuse"])("refuses retained payload %s with the same error as a full read", fault => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  upgrade64(database);
+  const cursor = changeLogHighWater(database);
+  database.exec("DROP TRIGGER workbook_payloads_retained; DROP TRIGGER workbook_payloads_immutable");
+  if (fault === "delete and reuse") {
+    database.exec("DELETE FROM workbook_payloads");
+    database.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(digest, "{}");
+  } else database.exec("UPDATE workbook_payloads SET payload_json='{}'");
+  const changes = readAuthorityChanges(database, cursor);
+  assert.ok(changes.length);
+  assert.throws(() => validateAuthorityChanges(database, changes, []), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.throws(() => validateWorkbookLibrary(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
 });

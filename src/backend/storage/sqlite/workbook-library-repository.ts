@@ -679,7 +679,7 @@ export function validateWorkbookLibrary(database: DatabaseSync, options: Readonl
       count += validateWorkbookCatalogue(database, state, layout);
     }
   }
-  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database, scope?.runVersionIds) : 0);
+  return count + (version >= WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION ? validateRunWorkbookVersions(database, scope) : 0);
 }
 
 function validatePreMasterHistory(database: DatabaseSync, records: SavedWorkbook[], readSaved: SavedWorkbookReader) {
