@@ -47,12 +47,11 @@ export function settingsSaveProblem(save: SettingsSaveState, protectedStore = fa
   return undefined;
 }
 const SETTINGS_TOAST_KEY = "settings-save";
-export function settingsSaveFailure(): SettingsSaveProblem {
-  return { tone: "danger", title: "Settings weren't saved. The previous value is back.", key: SETTINGS_TOAST_KEY };
+export function settingsSaveFailure(unknown = false): SettingsSaveProblem {
+  return { tone: "danger", title: unknown ? "Could not confirm the save" : "Settings not saved", key: SETTINGS_TOAST_KEY };
 }
 export function settingsProblemToast(problem: SettingsSaveProblem) {
-  const title = problem.title === settingsSaveFailure().title ? "Settings not saved, the old value is back"
-    : problem.title.replace(/\.$/u, "").replace(". Your", ", your");
+  const title = problem.title.replace(/\.$/u, "").replace(". Your", ", your");
   return { ...problem, title, key: SETTINGS_TOAST_KEY, sticky: true };
 }
 export function settingsSaveNotice(labels: readonly string[], replayed: boolean, restartRequired = false): SettingsSaveNotice {
@@ -70,6 +69,7 @@ export function checkedSettingsResult(command: SettingsAttempt, input: unknown):
   return result.data;
 }
 export function keepNewerProtected(document: EditableSettingsWire, shown: EditableSettingsWire | undefined): EditableSettingsWire {
+  if (shown && shown.revision > document.revision) return keepNewerProtected(shown, document);
   const held = shown?.protectedSettings;
   return held?.state === "available" && document.protectedSettings.state === "available" && held.readback.revision > document.protectedSettings.readback.revision
     ? { ...document, protectedSettings: held } : document;

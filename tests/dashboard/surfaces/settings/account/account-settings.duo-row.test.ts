@@ -39,6 +39,18 @@ async function confirmRemoval(name = "Relay Work Key"): Promise<void> {
 }
 
 describe("Settings > Account Security group", () => {
+  it("keeps long timekeeper and Duo names available on hover", async () => {
+    const timekeeper = "Sample ".repeat(12).trim();
+    const name = "Sample".repeat(10);
+    await mount({ values: { timekeeper }, duoKeys: {
+      read: async () => ({ revision: 1, keys: [{ ...key, name }] }),
+      change: async () => { throw new Error("unexpected Duo key change"); },
+    } });
+    for (const label of [timekeeper, name]) {
+      assert.equal(host?.querySelector(`.truncate[data-hover-label="${label}"]`)?.textContent, label);
+    }
+  });
+
   it("shows an unnamed workspace with no Duo setup action while enrollment is unavailable", async () => {
     await mount({ values: {}, duoNotSetUp: true });
     const row = document.querySelector('[data-settings-path="security.duo"]');
@@ -60,23 +72,25 @@ describe("Settings > Account Security group", () => {
 
   it.each([
     { fields: "saved", saved: true, line: undefined },
-    { fields: "missing", saved: false, line: "Save your UCSD username and password first." },
+    { fields: "missing", saved: false, line: "UCSD username and password required" },
   ])("shows Not set up beside Set up Duo with $fields UCSD fields", async ({ saved, line }) => {
-    await mount({ duoNotSetUp: true }, saved);
+    await mount({ duoNotSetUp: true, onDuoSetup: async () => "Setup is busy. Try later." }, saved);
     const row = duoRow();
     assert.ok(row);
     assert.equal(row.querySelector(".ds-field-description")?.textContent, line);
     assert.equal(row.querySelector(".ds-result-row-value")?.textContent, "Not set upSet up Duo");
     assert.deepEqual([...row.querySelectorAll("a, button")].map(control => control.textContent), ["Set up Duo"]);
     assert.equal(row.querySelector("button")?.disabled, !saved);
+    await act(async () => row.querySelector("button")?.click());
+    assert.equal(row.querySelector('[role="alert"]')?.textContent, saved ? "Setup is busy" : undefined);
   });
 
   it("shows why Duo setup did not open in place of Not set up", async () => {
     const reason = "Duo setup is still open for this profile. Finish or cancel it.";
     await mount({ duoNotSetUp: true, onDuoSetup: async () => reason }, true);
     await act(async () => duoRow()?.querySelector("button")?.click());
-    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, reason);
-    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, `${reason}Set up Duo`);
+    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, "Duo setup is still open for this profile");
+    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, "Duo setup is still open for this profileSet up Duo");
   });
 
   it("holds first Duo setup in sample or unavailable access and ignores an earlier Begin", async () => {
@@ -120,9 +134,25 @@ describe("Settings > Account Security group", () => {
   it("shows a refusal as a failure with the backend's reason and leaves the row as it was", async () => {
     await mount({ onDuoSetup: async () => "Duo setup is still open for this profile. Finish or cancel it." });
     await act(async () => { button("Set up again")?.click(); });
-    assert.match(text(), /Duo setup is still open for this profile/u);
+    assert.equal(host?.querySelector('[role="alert"]')?.textContent, "Duo setup is still open for this profile");
+    assert.ok(!document.querySelector('[data-slot="toast"]'));
     assert.doesNotMatch(text(), /Finish or cancel it/u);
     assert.ok(button("Set up again"));
+    assert.equal(duoRow()?.textContent, "DuoDuo setup is still open for this profile");
+    assert.equal(duoRow()?.querySelector<HTMLElement>('.truncate[data-hover-label="Duo setup is still open for this profile"]')?.tabIndex, 0);
+  });
+
+  it("keeps the setup check and Retry in the Duo value until confirmed", async () => {
+    const begin = vi.fn(async () => undefined);
+    await mount({ checkingStart: true, onDuoSetup: begin });
+    assert.equal(duoRow()?.textContent, "DuoCould not confirm setup");
+    assert.equal(duoRow()?.querySelector('[role="note"]')?.getAttribute("aria-label"), "Could not confirm setup");
+    assert.equal(button("Set up again")?.disabled, true);
+    const retry = duoRow()?.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+    assert.ok(retry);
+    assert.equal(retry.textContent, "");
+    await act(async () => { retry.click(); });
+    assert.equal(begin.mock.calls.length, 1);
   });
 
   it("offers no Set up again where no served re-enrolment exists", async () => {

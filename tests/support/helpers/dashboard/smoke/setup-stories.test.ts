@@ -13,7 +13,7 @@ import { storyOf } from "./story-catalogue.js";
 
 it("shows startup refusal with Reload and no form while keeping a separate setup refusal", () => {
   const markup = renderToStaticMarkup(storyOf(SIGN_IN_STORIES, "sign-in/session/refused").render());
-  assert.ok(markup.includes(operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE")));
+  assert.ok(markup.replaceAll(/<[^>]+>/gu, "").includes(operatorFailureSentence("PROFILE_AUTHORITY_UNAVAILABLE")));
   assert.match(markup, /data-start-failure-cause/u);
   assert.match(markup, /data-mock-ready="failed"/u);
   assert.match(markup, />Reload</u);
