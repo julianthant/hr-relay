@@ -20,7 +20,7 @@ the same way. Task titles, labels and source paths stay outside those declared s
 generated and no source is read, so compilation stays browser-safe, and shared code edits never
 invalidate Retry, Recover or claims.
 
-The bundled backend does not hash at startup. `scripts/build/backend.ts` compiles every registered workflow while it
+The bundled backend uses precomputed workflow fingerprints. `scripts/build/backend.ts` compiles every registered workflow while it
 builds and passes the `{ workflowId: fingerprint }` table to the bundle as the `RELAY_WORKFLOW_FINGERPRINTS` define.
 `compileRegisteredWorkflow` in `workflow-descriptors.ts` passes each entry to `compileWorkflow` as its precomputed identity, and refuses a
 registered workflow the table lacks. Source runs and the browser have no table and compute the fingerprint live.
@@ -29,7 +29,7 @@ The app build id (`src/backend/runtime/build-id.ts`) hashes the worker-runnable 
 `src/workflow-kit`, `src/workflows`, `src/models`, `src/rules` and `src/cli.ts`, the `package-lock.json`
 entries those files load (ordinary, optional and peer dependencies with nested resolution, every recorded
 platform binary included) and the Node version. `src/dashboard` and frontend-only packages are excluded.
-A run from the prebuilt bundle reads no source and loads no tsx. Its id hashes the name of its `dist/backend/`
+The prebuilt bundle computes its id without reading source or loading tsx. Its id hashes the name of its `dist/backend/`
 generation, which is the content hash of every file in it, together with the generation's `build-id.json` and the Node
 version. The build writes `build-id.json` before naming the generation. It lists the packages the bundle imports, and
 the id resolves their `package-lock.json` entries at run time, so a changed module gives a new generation and an
@@ -95,7 +95,8 @@ Compare DOM nodes by identity, as in `assert.equal(document.activeElement === bu
 failing `node:assert` equality formats a jsdom node without bound and exhausts the runner's memory.
 `dom-node-assertions` rejects node-typed arguments to those comparisons.
 
-Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for new test processes.
+Use [startOwnedChild](../../tests/support/helpers/owned-child.ts) for long-running test processes.
+For a bounded Node command, `captureNode` accepts a staged executable and working directory.
 Pass the readiness signal to pending waits and await `stop()` before the next case.
 Set `env` to supply the full child environment. Standard streams use pipes. With
 `stdio: "ipc"`, the readiness callback can also wait for a child message. Shutdown sends
