@@ -361,15 +361,16 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.checkLines(run), ["People, row 3: Employee ID matches", "People, row 3: Legal name matches"]);
   });
 
-  it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", async () => {
+  it.each([false, true])("verifies the manual receipt with identity typed %s and sends no UCPath write", async typed => {
     const c = await composition();
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved", startDate: "06/22/2026", displayedName: COMPOSITION_UCPATH_NAME });
     c.ucpath.employmentRecords.push({
       transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
     });
-    const run = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} },
+    const run = await c.execute(c.begin([], false, [...(typed ? typedIdentity() : OMIT_KRONOS), { step: "pending-termination", facts: {} },
       { step: "ucpath-transaction", facts: { transactionNumber: COMPOSITION_RECEIPT, approvalStatus: "Approved", effectiveDate: "06/22/2026" } }]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
+    assert.deepEqual(c.nodeSpans(run, "receipt-job").map(([outcome]) => outcome), ["done"]);
     assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button"]);
     assert.deepEqual(c.writeIntents(run).map(intent => intent.system), ["kuali"]);
     for (const skipped of ["pending-set", "clear-pending", "file-termination"]) assert.deepEqual(c.nodeSpans(run, skipped), [["skipped", "step-omitted"]], skipped);

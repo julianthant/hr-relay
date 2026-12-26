@@ -1,3 +1,4 @@
+import { UcpathReadJobSummary } from "../../../../models/systems/ucpath/read-job-summary.js";
 import { KualiSaveSeparationFinalization } from "../../../../models/systems/kuali/save-separation-finalization.js";
 import { KualiStageSeparationFinalization } from "../../../../models/systems/kuali/stage-separation-finalization.js";
 import { UcpathVerifyTerminationFilingPresent } from "../../../../models/systems/ucpath/verify-termination-filing-present.js";
@@ -14,6 +15,12 @@ export const FILING_PRESENCE_NODE = "filing-presence";
 export const FINALIZE_NODE = "finalize-kuali";
 
 const kualiFinalizationEntries = defineStepEntries(KUALI_FINALIZATION_STEP);
+
+export const receiptJobNode = kualiFinalizationEntries.task("receipt-job", UcpathReadJobSummary, {
+  label: "Job on the manual receipt date",
+  replay: "always-rerun",
+  when: { kind: "equals", of: { from: "node", nodeId: "receipt", path: "disposition" }, value: "operator-asserted" },
+});
 
 export const filingPresenceNode = kualiFinalizationEntries.task(
   FILING_PRESENCE_NODE,
@@ -33,6 +40,6 @@ export const finalizeKualiNode = kualiFinalizationEntries.transaction(FINALIZE_N
 export const KUALI_FINALIZATION_OMISSION: StepManualDeclaration = {
   form: { fields: [] },
   produces: {},
-  skips: [FILING_PRESENCE_NODE, FINALIZE_NODE],
+  skips: ["receipt-job", FILING_PRESENCE_NODE, FINALIZE_NODE],
   skipsGatesAndTransactions: true,
 };

@@ -167,6 +167,7 @@ describe("workflow definition public equivalence characterization", () => {
           },
           {
             key: "kuali-finalization", label: "Kuali finalization", nodes: [
+              { id: "receipt-job", label: "Job on the manual receipt date" },
               { id: "filing-presence", label: "Verify Current UCPath Filing" }, { id: "finalize-kuali", label: "Finalize Kuali Document" },
             ]
           },
@@ -321,13 +322,15 @@ describe("workflow definition public equivalence characterization", () => {
           when: { kind: "is-absent", of: { from: "node", nodeId: "employment", path: "positionNumber" } } },
         { id: "file-termination", kind: "transaction", dependsOn: ["approval", "termination-type", "employment", "dates", "clear-pending", "filing-job"], dryRun: "stop-after-prepare" },
         { id: "receipt", kind: "task", dependsOn: ["approval", "dates", "file-termination"] },
-        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "dates", "filing-job", "reference-field-review-approval"] },
+        { id: "receipt-job", kind: "task", dependsOn: ["receipt"],
+          when: { kind: "equals", of: { from: "node", nodeId: "receipt", path: "disposition" }, value: "operator-asserted" } },
+        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "dates", "filing-job", "receipt-job", "reference-field-review-approval"] },
         { id: "finalize-kuali", kind: "transaction", dependsOn: ["approval", "resolve-action", "document", "plan", "employment", "department-option", "dates", "receipt", "filing-presence"], dryRun: "stop-after-prepare" },
       ],
       omissions: {
         kronos: { asserted: [{ node: "dates", step: "kronos-timecard" }], omitted: [["timecard-search", "kronos-timecard"], ["timecard", "kronos-timecard"]], refusals: [] },
         ucpath: { asserted: [{ node: "receipt", step: "ucpath-transaction" }], omitted: [["filing-job", "ucpath-transaction"], ["file-termination", "ucpath-transaction"]], refusals: [] },
-        kuali: { asserted: [], omitted: [["filing-presence", "kuali-finalization"], ["finalize-kuali", "kuali-finalization"]], refusals: [] },
+        kuali: { asserted: [], omitted: [["receipt-job", "kuali-finalization"], ["filing-presence", "kuali-finalization"], ["finalize-kuali", "kuali-finalization"]], refusals: [] },
       },
       steps: [
         ...referenceStages[0].steps,
@@ -358,6 +361,7 @@ describe("workflow definition public equivalence characterization", () => {
         { key: "file-termination/prepare", nodeId: "file-termination", label: "File Termination — prepare", kind: "prepare", taskId: "ucpath/stage-termination", conditional: false },
         { key: "file-termination/commit", nodeId: "file-termination", label: "File Termination — commit", kind: "commit", taskId: "ucpath/create-termination", conditional: false },
         { key: "receipt", nodeId: "receipt", label: "Termination Receipt", kind: "task", taskId: "workflow:separations/verify-termination-receipt", conditional: false },
+        { key: "receipt-job", nodeId: "receipt-job", label: "Job on the manual receipt date", kind: "task", taskId: "ucpath/read-job-summary", conditional: true },
         { key: "filing-presence", nodeId: "filing-presence", label: "Verify Current UCPath Filing", kind: "task", taskId: "ucpath/verify-termination-filing-present", conditional: false },
         { key: "finalize-kuali/prepare", nodeId: "finalize-kuali", label: "Finalize Kuali Document — prepare", kind: "prepare", taskId: "kuali/stage-separation-finalization", conditional: false },
         { key: "finalize-kuali/commit", nodeId: "finalize-kuali", label: "Finalize Kuali Document — commit", kind: "commit", taskId: "kuali/save-separation-finalization", conditional: false },
@@ -373,7 +377,7 @@ describe("workflow definition public equivalence characterization", () => {
         "new-kronos/search-employee", "new-kronos/read-separation-timecard", "workflow:separations/read-separation-dates",
         "workflow:separations/match-identity", "workflow:separations/verify-identity-approval", "workbooks/read-reference-fields", "ucpath/read-pending-termination-set",
         "ucpath/stage-pending-termination-sweep", "ucpath/delete-pending-terminations", "ucpath/read-job-summary", "ucpath/stage-termination",
-        "ucpath/create-termination", "workflow:separations/verify-termination-receipt", "ucpath/verify-termination-filing-present",
+        "ucpath/create-termination", "workflow:separations/verify-termination-receipt", "ucpath/read-job-summary", "ucpath/verify-termination-filing-present",
         "kuali/stage-separation-finalization", "kuali/save-separation-finalization",
       ],
       dryRun: { state: "supported", firstTransactionNodeId: "clear-pending" },

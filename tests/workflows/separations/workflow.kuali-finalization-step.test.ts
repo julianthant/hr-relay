@@ -11,7 +11,7 @@ const stepKey = "kuali-finalization";
 describe("Separations Kuali finalization step", () => {
   it("keeps the composed step and standalone proof node order", () => {
     const step = separationsDescriptor.timeline.find(({ key }) => key === stepKey);
-    expect(step?.nodes.map(({ id }) => id)).toEqual(["filing-presence", "finalize-kuali"]);
+    expect(step?.nodes.map(({ id }) => id)).toEqual(["receipt-job", "filing-presence", "finalize-kuali"]);
     expect(separationsKualiFinalizationDescriptor.nodes.map(({ id }) => id)).toEqual([
       "job-summary",
       "name-search",
@@ -29,7 +29,7 @@ describe("Separations Kuali finalization step", () => {
       step: "kuali-finalization",
       form: { fields: [] },
       produces: {},
-      skips: ["filing-presence", "finalize-kuali"],
+      skips: ["receipt-job", "filing-presence", "finalize-kuali"],
       skipsGatesAndTransactions: true,
     });
   });
