@@ -1,3 +1,4 @@
+import { ZodError } from "zod";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { UnreadableWrite } from "../../storage/sqlite/subject-writes.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -22,11 +23,13 @@ export function unreadableSave(taskId: AnyCommitTaskContract["id"], earlierWrite
   return new TaskError(taskId, code, ERROR_CATALOG[code].text, { earlierWriteIntentId });
 }
 
-export function readEarlierSave<T>(taskId: AnyCommitTaskContract["id"], read: () => T): T {
+export function readEarlierSave<T>(taskId: AnyCommitTaskContract["id"], read: () => T, intentId?: string): T {
   try {
     return read();
   } catch (error) {
-    throw unreadableSave(taskId, error instanceof UnreadableWrite ? error.intentId : undefined);
+    if (error instanceof UnreadableWrite) throw unreadableSave(taskId, error.intentId ?? intentId);
+    if (error instanceof ZodError || error instanceof SyntaxError) throw unreadableSave(taskId, intentId);
+    throw error;
   }
 }
 

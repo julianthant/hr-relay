@@ -89,10 +89,9 @@ function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: 
   }
 }
 
-function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput): SettledIntent {
+function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput) {
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
-  const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const durable = readEarlierSave(commitContract.id, () => deps.authority.authority.writeIntents.findByPermanentKey(system, key));
   const reference = idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run));
   if (durable === undefined) {
@@ -109,6 +108,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "recovery-probe path under its own run and is never reused as this node's settlement",
     );
   }
+  const outcome = readEarlierSave(commitContract.id, () => TransactionOutcomeSchema.parse(stored.output.value), durable.writeIntentId);
   const durableProof = durable.status === "committed" ? durable.completionProof : durable.observedProof;
   const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
   const durableHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
@@ -122,7 +122,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
     );
   }
   assertSettlementIdentity(input, durable);
-  return durable;
+  return { intent: durable, outcome };
 }
 
 function assertNoCheckpointDrift(
@@ -144,11 +144,10 @@ function assertNoCheckpointDrift(
 function replayCheckpoint(
   deps: ReuseDeps,
   input: CheckpointReplayInput,
-  intent: WriteIntentRecord,
+  { intent, outcome }: ReturnType<typeof intentMatchingCheckpoint>,
 ): unknown {
   const { context, commitContract, stored } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
-  const outcome = TransactionOutcomeSchema.parse(stored.output.value);
   const completion = commitContract.writeSafety.completion;
   const proofSchemaHash = deriveSchemaHash(completion.proofSchema, "output");
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-proof", id: checkpointRecordKey(stored) }, stored, outcome.proof.schemaHash, proofSchemaHash) ?? outcome.proof.schemaHash) !== proofSchemaHash) {
@@ -160,7 +159,7 @@ function replayCheckpoint(
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
   const proof = parseMatchingProof(input, outcome.proof.value, intent);
-  const output = commitContract.output.parse(outcome.output.value);
+  const output = readEarlierSave(commitContract.id, () => commitContract.output.parse(outcome.output.value), intent.writeIntentId);
   checkPublication(deps, stored, intent, outcome.disposition);
   if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
     throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);
@@ -183,9 +182,9 @@ export function validateSettledCheckpoint(deps: ReuseDeps, input: CheckpointRepl
 
 async function replaySettledCheckpoint(deps: ReuseDeps, services: ReuseServices, input: CheckpointReplayInput): Promise<unknown> {
   const { context, commitContract, commitInput } = input;
-  const intent = intentMatchingCheckpoint(deps, input);
-  const replay = replayCheckpoint(deps, input, intent);
-  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable: intent });
+  const settlement = intentMatchingCheckpoint(deps, input);
+  const replay = replayCheckpoint(deps, input, settlement);
+  await services.probe.requireCurrentPresence({ context, commitContract, commitInput, durable: settlement.intent });
   refuseStoppedRun(deps.authority.authority.runs.get(context.run.envelope.runId));
   return replay;
 }

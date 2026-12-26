@@ -8,7 +8,7 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { WriteSafetyAuthorityError, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { executeIdempotencyProbe, type ProbeReadDeps, type RuntimeProbeVerdict } from "../idempotency-probe.js";
 import type { createTransactionTaskSteps, ProbeRole } from "./transaction-task-steps.js";
 import { authorityReason, requireMatchingProof } from "./write-failure.js";
@@ -120,7 +120,8 @@ export function parseMatchingProof(
   raw: unknown,
   intent?: WriteIntentRecord,
 ) {
-  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  const decode = () => input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  const proof = intent === undefined ? decode() : readEarlierSave(input.commitContract.id, decode, intent.writeIntentId);
   requireMatchingProof(input, proof, intent);
   return proof;
 }
@@ -131,7 +132,9 @@ export function proofFromPresentProbe(
   intent: WriteIntentRecord,
 ) {
   const raw: unknown = Reflect.apply(input.commitContract.writeSafety.completion.proofFromPresentProbe, undefined, [verdict]);
-  return parseMatchingProof(input, raw, intent);
+  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  requireMatchingProof(input, proof, intent);
+  return proof;
 }
 
 async function requireCurrentPresence(deps: ProbeReadDeps, services: ProbeServices, input: RetainedProbeInput) {
