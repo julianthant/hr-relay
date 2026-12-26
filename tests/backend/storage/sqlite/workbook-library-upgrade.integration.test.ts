@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempDisposableSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { z } from "zod";
@@ -269,7 +272,8 @@ it("checks both versions sharing a changed digest with an indexed lookup and ski
   const cursor = changeLogHighWater(database);
   database.exec("DROP TRIGGER workbook_payloads_immutable; UPDATE workbook_payloads SET digest=digest");
   const changes = readAuthorityChanges(database, cursor);
-  database.exec("INSERT INTO workbook_run_versions VALUES('unrelated','{}')");
+  database.prepare("INSERT INTO workbook_run_versions VALUES('unrelated',?)").run(
+    JSON.stringify({ libraryId: "Roster", versionId: "unrelated", workbookDigest: "0".repeat(64), contentRevision: null }));
   const scope = { payloadDigests: new Set([digest]), runVersionIds: new Set<string>() };
   assert.equal(validateWorkbookLibrary(database, { scope }), 4);
   using prepare = vi.spyOn(database, "prepare");
@@ -284,12 +288,16 @@ it("checks both versions sharing a changed digest with an indexed lookup and ski
   assert.throws(() => validateAuthorityChanges(database, changes, []));
 });
 
-it("rechecks the bytes of an existing payload when a new retained version reuses it", () => {
+it.each(["wrong hash", "noncanonical bytes"])("rechecks reused workbook content with %s", fault => {
   using database = new DatabaseSync(":memory:");
-  const { digest } = schema64(database);
+  const original = schema64(database);
   upgrade64(database);
-  database.exec("DROP TRIGGER workbook_payloads_immutable");
-  database.prepare("UPDATE workbook_payloads SET payload_json=?").run(canonicalJsonStringify(workbook("Roster", "Changed")));
+  const spaced = "{ " + original.json.slice(1);
+  const digest = fault === "wrong hash" ? original.digest : sha256Hex(spaced);
+  if (fault === "wrong hash") {
+    database.exec("DROP TRIGGER workbook_payloads_immutable");
+    database.prepare("UPDATE workbook_payloads SET payload_json=?").run(canonicalJsonStringify(workbook("Roster", "Changed")));
+  } else database.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(digest, spaced);
   const cursor = changeLogHighWater(database);
   database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(JSON.stringify(["Roster", "third"]),
     JSON.stringify({ libraryId: "Roster", versionId: "third", workbookDigest: digest, contentRevision: null }));
@@ -314,3 +322,59 @@ it.each(["damage", "delete and reuse"])("refuses retained payload %s with the sa
   assert.throws(() => validateAuthorityChanges(database, changes, []), { code: "WORKBOOK_STORAGE_CORRUPT" });
   assert.throws(() => validateWorkbookLibrary(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
 });
+
+it.each(["workbookDigest", "libraryId"])("rejects conflicting %s fields before upgrade, on insert and during admission", field => {
+  using database = new DatabaseSync(":memory:");
+  const { digest } = schema64(database);
+  const json = canonicalJsonStringify(workbook(field === "libraryId" ? "Other" : "Roster", "Another"));
+  const other = sha256Hex(json);
+  database.prepare("INSERT INTO workbook_payloads VALUES(?,?)").run(other, json);
+  const id = JSON.stringify(["Roster", "third"]);
+  const version = JSON.stringify({ versionId: "third", contentRevision: null, libraryId: "Roster", workbookDigest: field === "libraryId" ? other : digest });
+  const ambiguous = `{"${field}":"${field === "libraryId" ? "Other" : other}",${version.slice(1)}`;
+  const insert = () => database.prepare("INSERT INTO workbook_run_versions VALUES(?,?)").run(id, ambiguous);
+  insert();
+  const before = storedRecords(database);
+  assert.throws(() => upgrade64(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.deepEqual(storedRecords(database), before);
+  assert.throws(() => inspectNativeAuthority(database, 64), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  database.exec("DROP TRIGGER workbook_run_versions_retained");
+  database.prepare("DELETE FROM workbook_run_versions WHERE id=?").run(id);
+  const trigger = SQLITE_MIGRATIONS.flatMap(item => item.statements).find(sql => sql.startsWith("CREATE TRIGGER workbook_run_versions_retained "));
+  assert.ok(trigger);
+  database.exec(trigger);
+  upgrade64(database);
+  assert.throws(insert, /workbook-version-ambiguous/u);
+  database.exec("DROP TRIGGER workbook_run_versions_unambiguous");
+  const cursor = changeLogHighWater(database);
+  insert();
+  assert.throws(() => validateAuthorityChanges(database, readAuthorityChanges(database, cursor), []), { code: "WORKBOOK_STORAGE_CORRUPT" });
+  assert.throws(() => validateWorkbookLibrary(database), { code: "WORKBOOK_STORAGE_CORRUPT" });
+});
+
+it.each(["CREATE TEMP TABLE workbook_version_capture", "DROP TABLE workbook_run_versions", "INSERT INTO workbook_payloads SELECT"])(
+  "reopens unchanged schema 64 after the rebuild fails at %s", statement => {
+    using folder = mkdtempDisposableSync(join(tmpdir(), "workbook-rebuild-"));
+    const path = join(folder.path, "store.sqlite");
+    const before = (() => {
+      using database = new DatabaseSync(path);
+      schema64(database);
+      const records = storedRecords(database);
+      const exec = database.exec.bind(database);
+      using fault = vi.spyOn(database, "exec").mockImplementation(sql => {
+        if (sql.startsWith(statement)) exec("SELECT * FROM missing_rebuild_source");
+        exec(sql);
+      });
+      assert.throws(() => upgrade64(database), /no such table: missing_rebuild_source/u);
+      assert.ok(fault.mock.calls.some(([sql]) => sql.startsWith(statement)));
+      return records;
+    })();
+    using reopened = new DatabaseSync(path);
+    reopened.exec("PRAGMA foreign_keys=ON");
+    assert.equal(reopened.prepare("PRAGMA user_version").get()?.user_version, 64);
+    inspectNativeAuthority(reopened, 64);
+    assert.deepEqual(storedRecords(reopened), before);
+    upgrade64(reopened);
+    assert.deepEqual(storedRecords(reopened), before);
+  },
+);
