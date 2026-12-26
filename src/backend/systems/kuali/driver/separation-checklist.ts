@@ -40,6 +40,7 @@ export async function bindChecklist(page: Page, expected: { documentNumber: stri
   return dialog.evaluateHandle((root, binding) => {
     const { heading, eid, save, url, documentNumber, observedEid } = binding;
     const parents = new Map([...root.querySelectorAll("input, select, textarea, button, [role=button]")].map(node => [node, node.parentElement]));
+    if (save.hasAttribute("aria-labelledby")) throw new Error("Review the Save button in the active Kuali checklist.");
     const saveLabel = save.textContent;
     const saveName = save.getAttribute("aria-label");
     const role = root.getAttribute("role");
@@ -60,7 +61,8 @@ export async function bindChecklist(page: Page, expected: { documentNumber: stri
           && parents.get(control) === control.parentElement && root.contains(control) && control.checkVisibility();
       },
       accepts(control: Element) {
-        return control === save && save.textContent === saveLabel && save.getAttribute("aria-label") === saveName && owner.owns(save);
+        return control === save && !save.hasAttribute("aria-labelledby")
+          && save.textContent === saveLabel && save.getAttribute("aria-label") === saveName && owner.owns(save);
       },
     };
     return owner;
