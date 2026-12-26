@@ -19,7 +19,7 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { RunCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { READING_ID } from "../../../support/fixtures/ocr/source-pages.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { prepareReview } from "../../../support/helpers/backend/ocr-review-runtime.js";
@@ -251,7 +251,7 @@ it.each(["provenance", "origins", "observed time"] as const)("rejects damaged ex
       .map(row => {
         if (row.nodeId !== "extract") return row;
         if (damage === "origins") return { ...row, observationOrigins: [] };
-        if (damage === "observed time") return { ...row, provenance: row.provenance.map(fact => ({ ...fact, originalObservedAt: "2000-01-01T00:00:00.000Z" })) };
+        if (damage === "observed time") return { ...row, provenance: row.provenance.map(fact => ({ ...fact, originalObservedAt: IsoInstantSchema.parse("2000-01-01T00:00:00.000Z") })) };
         return { ...row, provenance: [] };
       }) } };
   assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, source, f.resolve),
