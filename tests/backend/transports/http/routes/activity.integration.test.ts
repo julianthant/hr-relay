@@ -1,6 +1,8 @@
 import { debugEventLevel } from "../../../../../src/models/events/timeline.js";
 
 import assert from "node:assert/strict";
+import { Worker } from "node:worker_threads";
+import { RequestSchema } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { afterEach, describe, it, vi } from "vitest";
 import {
   ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
@@ -51,7 +53,18 @@ describe("BFF spine flow (start plan -> kernel -> spans -> projection)", () => {
       assert.equal(report.totalRuns, 1);
       const population = await h.app.request(`/api/v1/reports/activity/population?from=${DAY}&to=${DAY}`);
       assert.equal(population.status, 200, await population.clone().text());
-      ActivityPopulationSelectionSchema.parse(await population.json());
+      const selection = ActivityPopulationSelectionSchema.parse(await population.json());
+      const browse = { metric: "completed", page: 0, query: "Sample Morgan" };
+      const post = vi.spyOn(Worker.prototype, "postMessage");
+      try {
+        const request = selectedPost({ from: DAY, to: DAY, snapshot: selection.snapshot.token, browse });
+        const read = await h.app.request("/api/v1/reports/activity/population/selected", request);
+        assert.equal(read.status, 200);
+        assert.deepEqual(ActivityPopulationSelectedReadSchema.parse(await read.json()).browse?.identity.browse, browse);
+        const message = post.mock.calls.map(([value]) => RequestSchema.safeParse(value).data).find(row => row?.kind === "read" && row.name === "activity");
+        assert.ok(message?.kind === "read");
+        assert.match(message.key, /^[a-f0-9]{64}$/u);
+      } finally { post.mockRestore(); }
       assert.equal(snapshot.mock.calls.length, 0);
     } finally { snapshot.mockRestore(); }
   });
@@ -115,13 +128,17 @@ it("returns 404 for the three retired dashboard reads", async () => {
   }
 });
 
+const selectedPost = (body: unknown) => ({
+  method: "POST", headers: OPERATOR_JSON_HEADERS, body: typeof body === "string" ? body : JSON.stringify(body),
+});
+
 it("serves selected population reads and maps malformed, foreign and stale selections to catalog refusals", async () => {
   const h = await harness();
   const path = "/api/v1/reports/activity/population";
   const range = { from: DAY, to: DAY };
   const selected = ActivityPopulationSelectionSchema.parse(await (await h.app.request(`${path}?${new URLSearchParams(range)}`)).json());
   const query = { ...range, snapshot: selected.snapshot.token };
-  const read = await h.app.request(`${path}/selected?${new URLSearchParams(query)}`);
+  const read = await h.app.request(`${path}/selected`, selectedPost(query));
   assert.equal(read.status, 200);
   assert.deepEqual(ActivityPopulationSelectedReadSchema.parse(await read.json()), { selection: selected, browse: null });
   const foreign = await harness();
@@ -129,16 +146,17 @@ it("serves selected population reads and maps malformed, foreign and stale selec
     [h.app, `${path}?from=${DAY}`, "ACTIVITY_POPULATION_RANGE_INVALID", 400],
     [h.app, `${path}?from=${DAY}&from=${DAY}&to=${DAY}`, "ACTIVITY_POPULATION_RANGE_INVALID", 400],
     [h.app, `${path}?${new URLSearchParams({ ...range, extra: "x" })}`, "ACTIVITY_POPULATION_RANGE_INVALID", 400],
-    [h.app, `${path}/selected?${new URLSearchParams({ ...query, browse: "{" })}`, "ACTIVITY_POPULATION_BROWSE_INVALID", 400],
-    [h.app, `${path}/selected?${new URLSearchParams({ ...query, browse: JSON.stringify({ metric: "completed", page: -1 }) })}`, "ACTIVITY_POPULATION_BROWSE_INVALID", 400],
-    [h.app, `${path}/selected?${new URLSearchParams({ ...query, snapshot: selected.report.snapshot.token })}`, "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", 409],
-    [foreign.app, `${path}/selected?${new URLSearchParams(query)}`, "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", 409],
+    [h.app, `${path}/selected`, "ACTIVITY_POPULATION_BROWSE_INVALID", 400, selectedPost("{")],
+    [h.app, `${path}/selected`, "ACTIVITY_POPULATION_BROWSE_INVALID", 400, selectedPost({ ...query, browse: "{" })],
+    [h.app, `${path}/selected`, "ACTIVITY_POPULATION_BROWSE_INVALID", 400, selectedPost({ ...query, browse: { metric: "completed", page: -1 } })],
+    [h.app, `${path}/selected`, "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", 409, selectedPost({ ...query, snapshot: selected.report.snapshot.token })],
+    [foreign.app, `${path}/selected`, "ACTIVITY_SNAPSHOT_INVALID_OR_EXPIRED", 409, selectedPost(query)],
     [h.app, `${path}.csv`, "ACTIVITY_POPULATION_RANGE_INVALID", 400],
     [h.app, `${path}.csv?from=${DAY}`, "ACTIVITY_POPULATION_RANGE_INVALID", 400],
     [h.app, `${path}.csv?${new URLSearchParams({ ...query, to: "2026-09-10" })}`, "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", 409],
   ] as const;
-  for (const [app, url, code, status] of cases) {
-    const response = await app.request(url);
+  for (const [app, url, code, status, init] of cases) {
+    const response = await app.request(url, init);
     assert.equal(response.status, status, url);
     const failure = await json(response);
     assert.equal(failure.code, code);
@@ -183,9 +201,9 @@ it("keeps population snapshot changes retryable", async () => {
   const { snapshot } = ActivityPopulationSelectionSchema.parse(await initial.json());
   const spy = vi.spyOn(h.database, "withAuthorityReadSnapshot").mockImplementation(() => { throw new AuthoritySnapshotChangedError(); });
   try {
-    for (const path of [`${base}?${range}`, `${base}/selected?${range}&snapshot=${snapshot.token}`,
+    for (const path of [`${base}?${range}`, `${base}/selected`,
       `${base}.csv?${range}&snapshot=${snapshot.token}`]) {
-      const response = await h.app.request(path);
+      const response = await h.app.request(path, path === `${base}/selected` ? selectedPost({ from: DAY, to: DAY, snapshot: snapshot.token }) : undefined);
       assert.equal(response.status, 503);
       assert.equal((await json(response)).code, "STORAGE_SNAPSHOT_CHANGED");
     }

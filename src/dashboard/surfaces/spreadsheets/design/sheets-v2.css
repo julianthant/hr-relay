@@ -5,7 +5,7 @@
 .sv2-list > .sv2-head, .sv2-list .sv2-row { padding-inline: 8px; background: linear-gradient(var(--ui-stroke), var(--ui-stroke)) center bottom / 100% 1px no-repeat; }
 .sv2-head { height: var(--ds-row-head-h); font-size: var(--text-control); line-height: 18px; }
 .sv2-row { min-height: var(--ds-row-h-2); padding-block: var(--ds-row-pad-y); }
-.sv2-list .sv2-row:last-child { background-size: 0 0; }
+.sv2-list .sv2-row:last-child { background-size: 0 0; border-radius: 0 0 var(--ds-row-radius) var(--ds-row-radius); }
 .sv2-list .sv2-row:is(:hover, :focus-visible, :has([aria-expanded="true"])) { background-color: var(--ui-fill); }
 [data-demo-theme="dark"] .sv2-list .sv2-row:is(:hover, :focus-visible, :has([aria-expanded="true"])) { background-color: var(--ui-panel); }
 .sv2-list .sv2-row:is(:hover, :focus-visible, :has([aria-expanded="true"])) .sv2-tag { background-color: color-mix(in srgb, var(--ds-fg) 12%, transparent); }
@@ -22,6 +22,7 @@
 .sv2-grid thead th[data-marked] { box-shadow: inset 0 2px 0 var(--ds-accent), inset 0 -1px 0 var(--ui-stroke); color: var(--ui-primary); background: var(--ui-tint-info); }
 .sv2-grid tbody td[data-marked] { background: var(--ds-accent-quiet); }
 .sv2-grid tbody tr:hover > td { background: var(--ui-fill); }
+.sv2-grid td[data-cell] { scroll-margin-top: 48px; }
 .sv2-grid tbody tr > td[data-selected] { background: var(--ui-selected); }
 
 .ds-menu-item.sv2-tag-item, .ds-menu-item.sv2-tag-item[data-checked] { padding-right: 8px; }
