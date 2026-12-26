@@ -62,6 +62,7 @@ export function createProjectionDependencies({ database, lifecycle, descriptors 
       runStateFacts: database.authority.runStateFacts,
       read: id => lifecycle.read(id),
       descriptor: id => descriptors.resolve(id),
+      privacyDescriptor: readableWorkflowDescriptor,
       receipt: id => database.authority.evidenceReceipts.findByRun(id),
       command: commandById,
       checkpoints: { listByAttempt: (workflowId, itemId, nodeId, attempt) => database.authority.runCheckpoints.listByAttempt(workflowId, itemId, nodeId, attempt) },

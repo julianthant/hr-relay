@@ -20,6 +20,7 @@ import { sha256Hex } from "../../../rules/validation/sha256.js";
 type DisplayDependencies = {
   read(id: string): RunExistence;
   descriptor(workflowId: string): AnyWorkflowDescriptor | undefined;
+  privacyDescriptor?(workflowId: string): AnyWorkflowDescriptor | undefined;
   receipt(runId: string): RunEvidenceReceipt | undefined;
   checkpoints: { listByAttempt(workflowId: string, itemId: string, nodeId: string, attempt: number): readonly RunCheckpointRecord[] };
   presentation: RunTimelineEvidenceSource["authority"];
@@ -128,7 +129,7 @@ function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): Notif
   const title = privateRunTitle(run, id => id === workflow ? descriptor : deps.descriptor(id), id => {
     const parent = deps.read(id);
     return parent.state === "present" ? parent.run : undefined;
-  });
+  }, deps.privacyDescriptor);
   if (title !== undefined) return { state: "workflow-only", workflow: title };
   if (descriptor === undefined) return unavailableDisplay(run);
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;

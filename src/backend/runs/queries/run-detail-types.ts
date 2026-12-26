@@ -89,6 +89,7 @@ export interface RunDetailDescriptorView {
 export type CanonicalRunReader = Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
 
 export interface RunDetailQueryDeps {
+  privacyDescriptor?(workflowId: string): AnyWorkflowDescriptor | undefined;
   readonly authorityIdentity?: Readonly<{ installationId: string; profileId: string }>;
   readonly workerMembers?: () => readonly import("../../runtime/workers/worker-pool.js").WorkerMemberView[];
   readonly operatorName?: () => string | undefined;

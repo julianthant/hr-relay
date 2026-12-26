@@ -77,6 +77,7 @@ export function createOperatorRunDetail(input: Pick<RunDetailQueryDeps,
       listGateResults: (runId) => database.authority.gateResults.listByRun(runId),
     },
     descriptors,
+    privacyDescriptor: readableWorkflowDescriptor,
 
     ...(trust === undefined ? {} : { trust }),
     ...(captures === undefined ? {} : { captures }),

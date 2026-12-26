@@ -1,5 +1,6 @@
+import { readableWorkflowDescriptor } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
-import { emergencyContactModule, i9CheckStartModule, ocrModule, onboardingModule, separationsDescriptor } from '../../../support/helpers/registered-workflows.js';
+import { emergencyContactModule, i9CheckStartModule, ocrModule, ocrPageModule, onboardingModule, separationsDescriptor } from '../../../support/helpers/registered-workflows.js';
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { notificationDisplayContext } from "../../../../src/backend/runs/queries/notification-display.js";
@@ -32,6 +33,7 @@ const deps = async (records: ReturnType<typeof checkpoint>[], current = descript
   return {
     read: () => ({ state: "present" as const, disposition: "live" as const, run }),
     descriptor: () => current,
+    privacyDescriptor: readableWorkflowDescriptor,
     receipt: () => undefined,
     checkpoints: { listByAttempt: () => records },
     presentation: { listCheckpoints: () => records, listGateResults: () => [] },
@@ -61,6 +63,18 @@ it.each([false, true])("withholds a private subject before rename and checkpoint
     read: id => ({ state: "present", disposition: "live", run: id === child.envelope.parent?.runId ? parent : child }),
     descriptor: id => hosted && id === run.envelope.workflow ? descriptor : owner });
   assert.deepEqual(display, { state: "workflow-only", workflow: run.runNumber ? `${descriptor.label} ${run.runNumber}` : descriptor.label });
+});
+
+it.each([false, true])("withholds stored names when the OCR owner is unavailable, hosted %s", async hosted => {
+  const regular = await deps([]);
+  const owner = runRecordOf({ seed: 2, workflow: ocrModule.descriptor.id, displayName: "Private.pdf" });
+  const workflow = hosted ? ocrPageModule.descriptor : ocrModule.descriptor;
+  const current = runRecordOf({ seed: 1, workflow: workflow.id, descriptor: workflow, runNumber: 7, displayName: "Private.pdf",
+    ...(hosted ? { parentSeed: 2 } : {}) });
+  const display = notificationDisplayContext(row, { ...regular,
+    read: id => ({ state: "present", disposition: "live", run: id === owner.envelope.runId ? owner : current }),
+    descriptor: id => id === ocrPageModule.descriptor.id ? ocrPageModule.descriptor : undefined });
+  assert.deepEqual(display, { state: "workflow-only", workflow: hosted ? `${workflow.label} 7` : "Run 7" });
 });
 
 it.each([ocrModule.descriptor, emergencyContactModule.descriptor, i9CheckStartModule.descriptor])(

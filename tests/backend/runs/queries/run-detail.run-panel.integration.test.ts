@@ -1,8 +1,9 @@
+import { ocrModule, ocrPageModule } from "../../../support/helpers/registered-workflows.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { createRunDetailTestWorld } from "../../../support/helpers/backend/run-detail-world.js";
 import assert from "node:assert/strict";
 import { afterAll, afterEach, describe, it } from "vitest";
-import { runDetailLane } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { createOperatorRunDetail, runDetailLane } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { bindRunDetailReadLane } from "../../../../src/backend/runs/queries/run-detail/read-lane.js";
@@ -37,6 +38,21 @@ function depsOf(current: DashboardWorld): RunDetailQueryDeps {
     descriptors: { resolve: () => undefined },
   };
 }
+
+it.each([false, true])("keeps stored names out of unavailable OCR detail titles, hosted %s", async hosted => {
+  const current = await world();
+  const { database, stateRoot, projection, runReader } = current;
+  const descriptor = hosted ? ocrPageModule.descriptor : ocrModule.descriptor;
+  if (hosted) queuedEventOf(current, { seed: 2, workflow: ocrModule.descriptor.id, descriptor: ocrModule.descriptor });
+  queuedEventOf(current, { seed: 1, workflow: descriptor.id, descriptor, displayName: "Private.pdf", runNumber: 7,
+    ...(hosted ? { parentSeed: 2 } : {}) });
+  projection.ingestFromTimeline();
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader,
+    canonical: { database, reader: runReader, descriptors: { resolve: () => undefined } } });
+  const { header } = await readRunDetail(deps, uuidOf(1));
+  assert.equal(header.workflowUnavailable, true);
+  assert.equal(header.title, "Run 7");
+});
 
 async function capturePanelFixture() {
   const current = await world();

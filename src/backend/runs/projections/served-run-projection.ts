@@ -14,7 +14,10 @@ import { RedactedFieldSchema } from "../../../rules/redaction/redaction.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../start/protected-input.js";
 
-export function privateRunTitle(run: RunRecord, resolve: (workflow: string) => AnyWorkflowDescriptor | undefined, getRun: (id: string) => RunRecord | undefined) {
+type ResolveDescriptor = (workflow: string) => AnyWorkflowDescriptor | undefined;
+
+export function privateRunTitle(run: RunRecord, resolve: ResolveDescriptor, getRun: (id: string) => RunRecord | undefined,
+  privacyDescriptor?: ResolveDescriptor) {
   const descriptor = resolve(run.envelope.workflow);
   let current: RunRecord | undefined = run;
   const seen = new Set<string>();
@@ -22,7 +25,7 @@ export function privateRunTitle(run: RunRecord, resolve: (workflow: string) => A
     const { workflow, parent, runId } = current.envelope;
     if (seen.has(runId)) throw new Error("cyclic-run-parent");
     seen.add(runId);
-    const owner = current === run ? descriptor : resolve(workflow);
+    const owner = (current === run ? descriptor : resolve(workflow)) ?? privacyDescriptor?.(workflow);
     if (owner?.presentation?.hideSubject || owner?.surfaces.uploadRun !== undefined) {
       const label = descriptor?.label ?? "Run";
       return run.runNumber === undefined ? label : `${label} ${run.runNumber}`;
