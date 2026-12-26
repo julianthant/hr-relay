@@ -33,7 +33,7 @@ function BootFailure({ session }: { session: DashboardSession }) {
 export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
   const causeId = useId();
   const message = reason.replace(/\.$/u, "");
-  const cause = message.split(". ")[0];
+  const cause = message.split(/(?<=\.) /u)[0];
   const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
   const remainder = summary === cause ? reason.slice(summary.length) : ` · ${reason}`;
   const detail = summary === message ? undefined : reason;
@@ -46,7 +46,7 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
         <EmptyState icon={<TriangleAlert aria-hidden />}
           title={<span id={causeId} data-start-failure-cause="">
             <Tooltip content={detail} variant="wrap" side="right">
-              <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay · {summary}</span>
+              <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay: {summary}</span>
             </Tooltip>
             <span className="sr-only">{remainder}</span>
           </span>}
