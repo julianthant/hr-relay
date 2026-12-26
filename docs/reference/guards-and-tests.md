@@ -56,13 +56,27 @@ children retain plain CommonJS and never read this Windows asset. Restart source
 canonical policy inputs.
 
 On Windows x64, `node --import tsx scripts/build/windows-runtime.ts <new-folder>` stages the pinned
-Node executable, production packages, dashboard, backend and Electron entry. The build writes the
-observer and its metadata under `relay/dist` and pins the metadata digest in the backend. The staged
-reader checks the same input files, including the esbuild package description. It needs no build cache.
-The Electron entry pins the backend generation. Each entry checks the generation and the raw bytes
-and names under `node` and `relay` before loading Koffi. Setup and updates must authenticate the entry
-and the executable before launch. The empty `relay/node_modules/playwright-core/.local-browsers`
-directory reserves the browser location.
+Node executable, dashboard, backend and Electron entry. The build keeps the external packages in the
+esbuild output lists and their locked dependencies. It includes Koffi because the app loads it by
+name at runtime. It keeps the tracked sources and configuration for dashboard identity, the lock for
+build identity, Fast Duo and the observer inputs, including the esbuild package description.
+The empty `relay/node_modules/playwright-core/.local-browsers` directory reserves the browser location.
+
+The trusted Electron entry checks the generation and all files under `node` and `relay` once at
+startup before importing the window. Each backend and worker checks its generation, module list
+and observer files. A worker that needs job assignment waits first. Each process checks module paths
+and bytes when resolving dependencies, including nested CommonJS loads. The native loaders use
+the checked Windows x64 binaries. The backend pins the observer metadata digest. Each fresh SQLite
+observer checks its artifact and the Koffi files bound into that artifact before loading the bridge.
+A failed check stops startup or refuses the observation. The Windows test reports staged file and
+byte counts.
+
+Setup and updates must authenticate the release and protect the installed files through the last
+child exit. This includes Electron itself, its resource selection, `app/package.json` and
+`app/main.mjs`. Windows loads `node.exe` and its DLLs before the first JavaScript check. The launcher
+must control DLL search paths and clear unsafe startup options, preloads and compile cache settings
+before Electron or Node starts. A directly launched stub cannot authenticate itself or reverse an
+earlier load.
 
 ## 1. Test layers and ownership
 

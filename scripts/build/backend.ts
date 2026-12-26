@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
-import { build, type Plugin } from "esbuild";
+import { build, type Metafile, type Plugin } from "esbuild";
 import { BACKEND_BUILD_DIR, BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
 import { packagedFastDuoDigests } from "../../src/backend/runtime/browser/fast-duo-extension.js";
 import { BUILD_ID_MANIFEST, bundleBuildManifest } from "../../src/backend/runtime/build-id.js";
@@ -41,8 +41,8 @@ function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string
   } };
 }
 
-const entryStub = (outdir: string, name: string, packaged: boolean, windowsPrelude?: string) => [
-  ...(windowsPrelude !== undefined ? [windowsPrelude] : packaged ? [
+const entryStub = (outdir: string, name: string, packaged: boolean) => [
+  ...(packaged ? [
     'process.env.PLAYWRIGHT_BROWSERS_PATH = "0";',
     'process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = process.arch === "arm64" ? "mac14-arm64" : "mac14";',
   ] : [
@@ -92,7 +92,7 @@ const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 type BuildInputs = {
   readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
   readonly packagedRoot?: string;
-  readonly windowsPrelude?: string;
+  readonly windowsPrelude?: (metadata: Metafile) => Promise<(name: string) => string>;
 };
 
 async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, windowsPrelude, pins = [], onBlocked }: BuildInputs & {
@@ -106,7 +106,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   const result = await build({
     absWorkingDir: ROOT,
     entryPoints: Object.entries(entries).map(([out, source]) => ({ in: source, out })),
-    outdir: bundles, bundle: true, splitting: true, platform: "node", target: "node26", format: "esm", packages: "external",
+    outdir: bundles, metafile: windowsPrelude !== undefined, bundle: true, splitting: true, platform: "node", target: "node26", format: "esm", packages: "external",
     keepNames: true, minifySyntax: true, logLevel: "warning", write: false,
     define: {
       RELAY_BACKEND_BUNDLE: "true",
@@ -118,9 +118,10 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
     banner: { js: `import { fileURLToPath as __relayFileURLToPath } from "node:url";\nconst RELAY_BUNDLE_ROOT = ${starts === undefined ? '__relayFileURLToPath(new URL("..", import.meta.url))' : JSON.stringify(starts)};` },
     plugins: [sourceLocation(bundles, patch, packagedRoot)],
   });
+  const stub = windowsPrelude && result.metafile ? await windowsPrelude(result.metafile) : undefined;
   const bundled = new Map<string, Uint8Array>([
     ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
-    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined, windowsPrelude))] as const),
+    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(stub?.(name) ?? entryStub(placeholder, name, packagedRoot !== undefined))] as const),
   ]);
   const outputs = new Map<string, Uint8Array>([...bundled, [BUILD_ID_MANIFEST, Buffer.from(bundleBuildManifest(ROOT, bundled))] as const]
     .sort(([left], [right]) => left < right ? -1 : 1));

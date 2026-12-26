@@ -1,47 +1,70 @@
+import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readdirSync } from "node:fs";
-import { createRequire } from "node:module";
 import { basename, join, relative, sep } from "node:path";
 import { digestFiles, filesUnder } from "../../src/backend/runtime/source-digest.js";
+import { fileHash, moduleBytes, refused, restrictModules } from "./windows-modules.js";
 
 export function windowsRuntimeDigest(resources: string): string {
   const files: string[] = [];
   filesUnder(join(resources, "node"), files);
   const relay = join(resources, "relay");
-  filesUnder(relay, files);
-  const backend = join(relay, "dist", "backend") + sep;
-  return digestFiles(resources, files.filter(path => !path.startsWith(backend)).sort());
+  const dist = join(relay, "dist");
+  for (const directory of [relay, dist]) {
+    if (!lstatSync(directory).isDirectory()) throw new Error("runtime-directory-invalid");
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (path === dist || path === join(dist, "backend")) continue;
+      if (entry.isFile()) files.push(path);
+      else filesUnder(path, files);
+    }
+  }
+  return digestFiles(resources, files.sort());
 }
 
-function generationDigest(folder: string): string {
+function checkedGeneration(folder: string): Set<string> {
   const files: string[] = [];
   filesUnder(folder, files);
   const key = (file: string) => relative(folder, file).split(sep).join("/");
-  return digestFiles(folder, files.sort((a, b) => key(a) < key(b) ? -1 : 1));
+  const digest = digestFiles(folder, files.sort((a, b) => key(a) < key(b) ? -1 : 1));
+  if (digest !== basename(folder)) throw new Error("runtime-generation-changed");
+  return new Set(files);
 }
 
-function checkKoffi(relay: string, version: string): void {
-  const local = createRequire(join(relay, "package.json"));
-  const koffi: unknown = local("koffi");
-  const binary = join(relay, "node_modules", "@koromix", "koffi-win32-x64") + sep;
-  if (!Object.keys(local.cache).some(path => path.startsWith(binary) && path.endsWith(".node")) || local.resolve("koffi") !== join(relay, "node_modules", "koffi", "index.cjs")
-    || typeof koffi !== "object" || koffi === null || Reflect.get(koffi, "version") !== version
-    || typeof Reflect.get(koffi, "load") !== "function") throw new Error("runtime-native-mismatch");
+function checkedFiles(relay: string, expected: string): Record<string, string> {
+  const dist = join(relay, "dist");
+  const manifest = join(dist, "windows-modules.json");
+  const bytes = moduleBytes(manifest);
+  if (createHash("sha256").update(bytes).digest("hex") !== expected) throw new Error("runtime-manifest-changed");
+  const files: unknown = JSON.parse(bytes.toString("utf8"));
+  if (typeof files !== "object" || !files || Array.isArray(files)) throw new Error("runtime-manifest-invalid");
+  const entries = new Map<string, string>();
+  for (const name of Object.keys(files)) {
+    const hash: unknown = Reflect.get(files, name);
+    if (typeof hash !== "string" || !/^[a-f0-9]{64}$/u.test(hash)) throw new Error("runtime-file-hash-invalid");
+    entries.set(name, hash);
+  }
+  for (const name of ["windows-observer-policy.cjs", "windows-observer-policy.cjs.json"]) {
+    if (fileHash(join(dist, name)) !== entries.get("dist/" + name)) throw new Error("runtime-policy-changed");
+  }
+  if (readdirSync(dist).some(name => !["dashboard", "backend", "windows-modules.json"].includes(name) && !entries.has("dist/" + name))) throw new Error("runtime-extra-file");
+  return Object.fromEntries(entries);
 }
 
-export function verifyWindowsRuntime(resources: string, expected: string, generation: string, version: string): void {
+export function verifyWindowsRuntime(resources: string, expected: { manifest: string; inventory?: string }, generation: string, version: string): void {
   try {
     const relay = join(resources, "relay");
     const backend = join(relay, "dist", "backend");
     const id = basename(generation);
+    const folder = join(backend, id);
     if (process.platform !== "win32" || process.arch !== "x64" || !/^[a-f0-9]{64}$/u.test(id)
       || !lstatSync(backend).isDirectory() || !lstatSync(join(backend, "current")).isFile()
       || readFileSync(join(backend, "current"), "utf8") !== id
-      || readdirSync(backend).some(name => ![id, "current"].includes(name))
-      || generationDigest(join(backend, id)) !== id || windowsRuntimeDigest(resources) !== expected) {
-      throw new Error("runtime-inventory-mismatch");
-    }
-    checkKoffi(relay, version);
+      || readdirSync(backend).some(name => ![id, "current"].includes(name))) throw new Error("runtime-generation-mismatch");
+    const generationFiles = checkedGeneration(folder);
+    const { inventory } = expected;
+    if (inventory !== undefined && windowsRuntimeDigest(resources) !== inventory) throw new Error("runtime-inventory-mismatch");
+    restrictModules(relay, checkedFiles(relay, expected.manifest), version, generationFiles);
   } catch (cause) {
-    throw Object.assign(new Error("WINDOWS_PRIVATE_PATH_REFUSED: The installed Windows runtime is missing or changed.", { cause }), { code: "WINDOWS_PRIVATE_PATH_REFUSED" });
+    throw refused(cause);
   }
 }

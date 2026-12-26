@@ -2,18 +2,21 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { Worker } from "node:worker_threads";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { assertLiveProfileDatabaseBinding } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/sqlite/migrations.js";
+import { windowsObserverPolicyPrelude } from "../../../src/backend/storage/windows-observer-policy.js";
 import { isNativeKoffi } from "../../../src/backend/storage/windows-path-security.js";
 import { backendEntry, workerExecArgv } from "../../../src/backend/app/host/backend-entry.js";
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
 
 const requireLocal = createRequire(import.meta.url);
+const keyring: unknown = requireLocal("@napi-rs/keyring");
+assert.ok(typeof keyring === "object" && keyring !== null && typeof Reflect.get(keyring, "Entry") === "function");
 assert.ok(isNativeKoffi(requireLocal("koffi")));
 assert.equal(requireLocal.resolve("koffi"), join(process.cwd(), "node_modules", "koffi", "index.cjs"));
 assert.match(currentBuildId(), /^[a-f0-9]{64}$/u);
@@ -46,4 +49,5 @@ try {
   snapshot.dispose();
 }
 assert.deepEqual(readFileSync(path), before);
+writeFileSync(path + ".observer", windowsObserverPolicyPrelude("binding"));
 process.stdout.write("observers verified");
