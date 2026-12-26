@@ -1,33 +1,35 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+
+async function show(page: Page, story: string) {
+  await page.goto("/");
+  await page.evaluate(id => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(mount, window, [{ story: id }]);
+  }, story);
+}
 
 for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900 }]) {
   test(`Settings failures keep controls in place at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
     await page.setViewportSize(viewport);
-    const show = async (story: string) => {
-      await page.goto("/");
-      await page.evaluate(id => {
-        const mount: unknown = Reflect.get(window, "mount");
-        if (typeof mount !== "function") throw new Error("Missing gallery mount");
-        Reflect.apply(mount, window, [{ story: id }]);
-      }, story);
-    };
     const positions = async () => {
       const rows = page.locator(".ds-page-heading, .ds-body-section-heading, .ds-body-row, .ds-switch-row");
       await expect(page.getByText("App", { exact: true })).toBeVisible();
       return rows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
     };
-    await show("settings/chatgpt/signed-out");
+    await show(page, "settings/chatgpt/signed-out");
     await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
     const normal = await positions();
-    await show("settings/action/sign-in-unknown");
+    await show(page, "settings/action/sign-in-unknown");
     await expect(page.getByText("Could not check ChatGPT")).toBeVisible();
     expect(await positions()).toEqual(normal);
-    await show("settings/connection/unconfirmed");
+    await show(page, "settings/connection/unconfirmed");
     const connection = await positions();
     await page.getByText("API key", { exact: true }).click();
     await expect(page.getByText("Could not confirm the change")).toBeVisible();
     expect(await positions()).toEqual(connection);
-    await show("settings/action/timekeeper-name-not-saved");
+    await show(page, "settings/action/timekeeper-name-not-saved");
     const heading = page.getByText("Workflow configuration", { exact: true });
     await expect(heading).toBeVisible();
     const before = await heading.boundingBox();
@@ -37,7 +39,7 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     await expect(page.getByText("Could not confirm the save")).toBeVisible();
     expect(await heading.boundingBox()).toEqual(before);
 
-    await show("settings/action/duo-not-opened");
+    await show(page, "settings/action/duo-not-opened");
     const card = page.getByRole("group", { name: "Duo security keys" });
     const duo = card.locator('[data-settings-path="security.duo"]');
     await expect(duo.getByText("Set up", { exact: true })).toBeVisible();
@@ -49,7 +51,7 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     await duo.getByRole("button", { name: "Set up again" }).click();
     await expect(duo.getByRole("alert")).toHaveText("Could not open Duo setup");
     expect(await layout()).toEqual(quiet);
-    await show("settings/action/setup-unknown");
+    await show(page, "settings/action/setup-unknown");
     await expect(duo.getByRole("alert")).toHaveText("Could not confirm setup");
     await expect(duo.getByRole("button", { name: "Retry" })).toBeEnabled();
     await expect(card.getByText("Work security key")).toBeVisible();
@@ -59,12 +61,7 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
 
   test(`Run check yields to a password failure and returns after Retry at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
     await page.setViewportSize(viewport);
-    await page.goto("/");
-    await page.evaluate(() => {
-      const mount: unknown = Reflect.get(window, "mount");
-      if (typeof mount !== "function") throw new Error("Missing gallery mount");
-      Reflect.apply(mount, window, [{ story: "settings/notice/opened-for-check" }]);
-    });
+    await show(page, "settings/notice/opened-for-check");
     const instruction = page.getByText("UCSD sign-in: change the highlighted setting", { exact: true });
     const failure = page.getByText("Could not confirm the save", { exact: true });
     const edit = page.getByRole("button", { name: "Edit UCSD username" });

@@ -72,17 +72,19 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const close = () => setEditing(null);
   const commit = async (value: ShortcutPreferences, action?: ShortcutAction, refuse: (message: string) => void = setResetError) => {
     refuse('');
-    try { return await saveShortcutPreferences(value, action); } catch (caught) {
+    try {
+      return await saveShortcutPreferences(value, action);
+    } catch (caught) {
       if (!(caught instanceof ShortcutRefusedError)) throw caught;
       refuse(caught.sentence.includes("already assigned") ? "Shortcut already assigned" : caught.sentence.replace(/\.$/u, ""));
-      return false;
+      return "refused" as const;
     }
   };
   const bind = (id: ShortcutAction, chords: readonly string[], refuse?: (message: string) => void) =>
     commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } }, id, refuse);
   const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[], refuse: (message: string) => void) => {
     const saved = await bind(id, chords, refuse);
-    if (!saved) return;
+    if (saved !== true && saved !== "recovered") return;
     setEditing(current => current === editing ? null : current);
     if (saved === true) onSaved?.({ title: `Saved ${title} shortcut` });
   };
