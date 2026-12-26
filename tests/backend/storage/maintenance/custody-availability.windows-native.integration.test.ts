@@ -23,7 +23,7 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { captureNode } from "../../../support/helpers/owned-child.js";
 import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
-import { testProcessImport } from "../../../support/compiled-process.js";
+import { crashBackup, checkInterruptedBackup, checkBackupFailure } from "./custody-availability.windows-backup.js";
 import { publishWindowsSeed } from "../../../support/helpers/fixture-onboarding.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture, boundProfileCredentials, registerBoundProfile, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
@@ -232,13 +232,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const writer = scenario === "prior writer" ? open(f.path, "r+") : undefined;
       let held = false;
       const publish = windowsPaths.publishWindowsPrivateFile;
-      let simultaneous = false;
+      let simultaneous = 0;
       const publication = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
-        if (target.endsWith(".manifest.json")) {
+        if (target.endsWith(".manifest.json.pending") || target.endsWith(".manifest.json")) {
           for (const name of ["state.db", "state.db-wal", "timeline.db", "dashboard.db"]) {
             assert.throws(() => nativeFs.closeSync(open(join(f.stateRoot, name), "r+")), { code: "EBUSY" });
           }
-          simultaneous = true;
+          simultaneous++;
         }
         publish(stage, target);
       });
@@ -272,7 +272,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
         assert.equal(lstatSync(journal).size, 0);
         nativeFs.unlinkSync(journal);
       }
-      assert.equal(simultaneous, scenario === "copy");
+      assert.equal(simultaneous, scenario === "copy" ? 2 : 0);
       assert.equal(held, scenario === "copy" || scenario === "new journal");
       assert.deepEqual(databaseFiles(f.stateRoot), before);
       const names = existsSync(directory) ? readdirSync(directory) : [];
@@ -329,7 +329,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.deepEqual(databaseFiles(f.stateRoot), before);
     } finally { await f.close(); }
   });
-  it.each(["commit", "new WAL"])("discards the Windows attempt after a late %s", async scenario => {
+  it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     const f = await openProfile();
     try {
       f.admission.release();
@@ -337,10 +337,18 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
       const directory = join(f.stateRoot, "backups", "authority");
       const previous = workspaceSnapshot(directory);
+      const publish = windowsPaths.publishWindowsPrivateFile;
+      const move = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
+        if (scenario === "WAL at manifest move" && target.endsWith(".manifest.json.pending")) {
+          writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
+          after = databaseFiles(f.stateRoot);
+        }
+        publish(stage, target);
+      });
       const chmod = nativeFs.chmodSync;
       let after: ReturnType<typeof databaseFiles> | undefined;
       const spy = vi.spyOn(nativeFs, "chmodSync").mockImplementation((path, mode) => {
-        if (String(path).endsWith(".sqlite.tmp")) {
+        if (scenario !== "WAL at manifest move" && String(path).endsWith(".sqlite.tmp")) {
           if (scenario === "new WAL") writePrivateStage(join(f.stateRoot, "dashboard.db-wal"), Buffer.alloc(0));
           else {
             using db = new DatabaseSync(join(f.stateRoot, "timeline.db"));
@@ -354,12 +362,23 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       try {
         await assert.rejects(backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), error => refused(error, "authority-readonly-source-changed"));
       } finally {
+        move.mockRestore();
         spy.mockRestore();
         syncBuiltinESMExports();
       }
       assert.deepEqual(databaseFiles(f.stateRoot), after);
       assert.deepEqual(workspaceSnapshot(directory), previous);
     } finally { await f.close(); }
+  });
+  it.each(["move", "torn", "missing"] as const)("recovers a Windows backup after %s", async scenario => {
+    const f = await openProfile();
+    try { await checkInterruptedBackup(f, seedProfileId, scenario); }
+    finally { await f.close(); }
+  });
+  it.each(["close", "retention"] as const)("reports a Windows backup failure during %s", async scenario => {
+    const f = await openProfile();
+    try { await checkBackupFailure(f, seedProfileId, scenario); }
+    finally { await f.close(); }
   });
   it.each([false, true])("reconciles a crashed Windows attempt with replacement %s", async replaced => {
     const f = await openProfile();
@@ -369,31 +388,14 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
       const before = databaseFiles(f.stateRoot);
       writePrivateStage(join(directory, "unrelated"), Buffer.from("keep"));
-      const child = captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
-        import fs from "node:fs";
-        import { syncBuiltinESMExports } from "node:module";
-        import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
-        import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
-import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
-import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
-import { backupRegisteredPeopleAtCleanShutdown } from "./src/backend/app/composition/shutdown-backup.ts";
-        const chmod = fs.chmodSync;
-        fs.chmodSync = (file, mode) => {
-          if (String(file).endsWith(".sqlite.tmp")) process.exit(73);
-          return chmod(file, mode);
-        };
-        syncBuiltinESMExports();
-        const lock = await RuntimeLifetimeLock.acquire(0);
-        try { await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lock); }
-        finally { await lock.close(); }
-      `, f.workspace], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
-      await assert.rejects(child, { code: 73 });
-      assert.ok(readdirSync(directory).some(name => name.endsWith(".sqlite.tmp")));
-      assert.ok(readdirSync(directory).some(name => name.endsWith(".logs.tmp")));
+      await crashBackup(f.workspace, directory, "copy");
+      const folder = readdirSync(directory).find(name => name.endsWith(".logs.tmp"));
+      assert.ok(folder);
+      assert.ok(readdirSync(join(directory, folder)).some(name => name.endsWith(".sqlite.tmp")));
       assert.equal(readdirSync(directory).some(name => name.endsWith(".manifest.json")), false);
       assert.deepEqual(databaseFiles(f.stateRoot), before);
-      const stage = readdirSync(directory).find(name => name.endsWith(".sqlite.tmp"));
-      assert.ok(stage);
+      const stage = join(folder, "state.sqlite.tmp");
+      assert.ok(existsSync(join(directory, stage)));
       if (replaced) {
         renameSync(join(directory, stage), join(f.workspace, "original"));
         writePrivateStage(join(directory, stage), Buffer.from("keep replacement"));

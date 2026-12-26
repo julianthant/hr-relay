@@ -144,11 +144,15 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
     const { retainCleanShutdownBackups } = await import("./clean-shutdown-backups.js");
     source.assertUnchanged();
-    await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
+    const retain = () => retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
+    if (!scope) await retain();
     source.assertUnchanged();
     verifyWindowsBackup();
     inspectStoppedStore(storeOwner(receipt.machine, receipt.profileId), "stop");
     issueStartupReceipt(receipt, source, claim);
+    if (scope && !scope.complete) throw new Error("windows-backup-publication-missing");
+    scope?.complete?.();
+    if (scope) await retain();
   } catch (error) {
     try { source.dispose(); }
     catch (cleanup) { throw retainAuthoritySourceClosure([error, cleanup], { snapshot: source }); }

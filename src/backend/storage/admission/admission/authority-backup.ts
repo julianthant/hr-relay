@@ -32,6 +32,11 @@ function flatBackupTiming(self: RuntimeAdmission) {
 
 function backupDirectoryPath(self: RuntimeAdmission, path: string): boolean {
   const directory = join(recordOf(self).stateRoot, "backups", "authority");
+  if (process.platform === "win32" && recordOf(self).scope === "profile-maintenance" && basename(path) === "state.sqlite.tmp") {
+    const folder = dirname(path);
+    return resolve(path) === path && dirname(folder) === directory
+      && /^\.authority-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.logs\.tmp$/u.test(basename(folder));
+  }
   return isAbsolute(path) && resolve(path) === path && (path === directory || dirname(path) === directory && AuthorityBackupWriteName.test(basename(path)));
 }
 

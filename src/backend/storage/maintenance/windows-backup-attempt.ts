@@ -2,7 +2,7 @@ import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readdi
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../configuration/credential-safe-file.js";
-import { fsyncPath, privatePathRejects } from "../private-path.js";
+import { fsyncPath, privatePathRejects, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 
@@ -12,33 +12,32 @@ const entry = z.strictObject({
   note: z.string().regex(/^\d+\/\d+$/u),
 });
 type Kind = z.infer<typeof entry>["kind"];
-const reported = z.strictObject({ reported: z.literal(true), note: entry.shape.note });
-const noteName = /^\.authority-([a-f0-9-]{36})\.attempt$/u;
+const attemptName = /^\.authority-([a-f0-9-]{36})\.(?:attempt|.*\.tmp.*)$/u;
 const changed = () => new Error("windows-backup-stage-changed");
 
 export function backupIdentity(path: string) {
   const stat = lstatSync(path, { bigint: true });
+  if (!stat.isDirectory() && (!stat.isFile() || stat.nlink !== 1n)) throw changed();
   if (privatePathRejects(path, stat, stat.isDirectory() ? "directory-0700" : "file-0600")) throw changed();
   return [stat.dev, stat.ino].join("/");
 }
 
 function write(path: string, flags: "wx" | "a", contents: (id: string) => string) {
   const descriptor = openSync(path, flags === "wx" ? flags : constants.O_WRONLY | constants.O_APPEND, 0o600);
+  let id: string | undefined;
   let failure: { error: unknown } | undefined;
   try {
     const stat = fstatSync(descriptor, { bigint: true });
     if (privatePathRejects(path, stat, "file-0600")) throw changed();
-    const id = [stat.dev, stat.ino].join("/");
+    id = [stat.dev, stat.ino].join("/");
     writeFileSync(descriptor, contents(id));
     fsyncSync(descriptor);
-    return id;
-  } catch (error) {
-    failure = { error };
-    throw error;
-  } finally {
-    try { closeSync(descriptor); }
-    catch (error) { throw retainAuthoritySourceClosure(failure ? [failure.error, error] : [error], { descriptor: { descriptor } }); }
-  }
+  } catch (error) { failure = { error }; }
+  try { closeSync(descriptor); }
+  catch (error) { throw retainAuthoritySourceClosure(failure ? [failure.error, error] : [error], { descriptor: { descriptor } }); }
+  if (failure) throw failure.error;
+  if (!id) throw changed();
+  return id;
 }
 
 export function windowsAttempt(root: string, owned: Map<string, string>) {
@@ -69,100 +68,84 @@ function readAttempt(path: string) {
   if (!file) throw changed();
   const note = [file.identity.device, file.identity.inode].join("/");
   const ids = new Map<Kind, string>();
-  let warned = false;
   for (const line of new TextDecoder("utf8", { fatal: true }).decode(file.bytes).trimEnd().split("\n")) {
-    const row = z.union([entry, reported]).parse(JSON.parse(line));
-    if (row.note !== note || warned) throw changed();
-    if ("reported" in row) {
-      warned = true;
-      continue;
-    }
-    if (ids.has(row.kind)) throw changed();
+    const row = entry.parse(JSON.parse(line));
+    if (row.note !== note || ids.has(row.kind)) throw changed();
     ids.set(row.kind, row.id);
   }
   if (!ids.has("logs.tmp")) throw changed();
-  return { note, ids, warned };
+  return { note, ids };
 }
 
-function recover(directory: string, token: string, held: () => void, { note, ids }: ReturnType<typeof readAttempt>) {
-  const prefix = join(directory, ".authority-" + token);
+function recover(prefix: string, held: () => void, outside: boolean) {
   const path = prefix + ".attempt";
+  const { note, ids } = readAttempt(path);
   const root = prefix + ".logs.tmp";
   const native = loadCustodyNative();
-  const remove = (file: string, kind: Kind) => {
-    if (!lstatSync(file, { throwIfNoEntry: false })) return;
-    held();
-    const expected = ids.get(kind);
-    if (!expected || backupIdentity(file) !== expected) throw changed();
-    native.removeBackup(file, expected, kind === "logs.tmp");
-  };
   if (lstatSync(root, { throwIfNoEntry: false })) {
-    if (backupIdentity(root) !== ids.get("logs.tmp")) throw changed();
+    const folder = ids.get("logs.tmp");
+    if (!folder || backupIdentity(root) !== folder) throw changed();
     for (const name of readdirSync(root)) {
-      const kind = backupLogNames.find(file => file === name);
-      if (!kind) throw changed();
-      remove(join(root, name), kind);
+      const kind = name === "state.sqlite.tmp" ? "sqlite.tmp" : backupLogNames.find(file => file === name);
+      const expected = kind && ids.get(kind);
+      const file = join(root, name);
+      held();
+      if (!expected || backupIdentity(root) !== folder || backupIdentity(file) !== expected) throw changed();
+      native.removeBackup(file, expected);
     }
-    remove(root, "logs.tmp");
+    held();
+    native.removeBackup(root, folder, true);
   }
-  remove(prefix + ".manifest.json.tmp", "manifest.json.tmp");
-  remove(prefix + ".sqlite.tmp", "sqlite.tmp");
-  for (const stem of unpublished(directory, token)) {
-    for (const name of backupLogNames) remove(stem + "." + name, name);
-    remove(stem, "sqlite.tmp");
-  }
+  if (outside) throw changed();
   held();
   native.removeBackup(path, note);
-  fsyncPath(directory);
+  fsyncPath(dirname(path));
 }
 
-function unpublished(directory: string, token: string) {
-  const names = new Set(readdirSync(directory));
-  const stems = new Set<string>();
+function interrupted(names: string[]) {
+  const attempts = new Map<string, boolean>();
+  const present = new Set(names);
   for (const name of names) {
-    const log = backupLogNames.find(file => name.endsWith("." + file));
-    const stem = log ? name.slice(0, -log.length - 1) : name;
-    if (!/^authority-g\d+-\d{17}-/u.test(stem) || !stem.endsWith("-" + token + ".shutdown.sqlite")) continue;
-    if (!names.has(stem + ".manifest.json") && !names.has(stem + ".manifest.json.retiring")) stems.add(join(directory, stem));
+    const stage = attemptName.exec(name)?.[1];
+    if (stage) {
+      const outside = !name.endsWith(".attempt") && !name.endsWith(".logs.tmp");
+      attempts.set(stage, outside || attempts.get(stage) === true);
+    }
+    const member = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db|manifest\.json\.pending))?$/u.exec(name);
+    if (member && !present.has(member[1] + ".manifest.json") && !present.has(member[1] + ".manifest.json.retiring")) attempts.set(member[2], true);
   }
-  return stems;
+  return attempts;
 }
 
-function warnOnce(path: string, attempt: ReturnType<typeof readAttempt>, error: unknown) {
-  if (hasUnprovedSourceClosure(error)) throw error;
-  if (!(error instanceof Error) || error.message !== "windows-backup-stage-changed") return true;
-  if (attempt.warned) return false;
-  write(path, "a", current => {
-    if (current !== attempt.note) throw changed();
-    return JSON.stringify({ reported: true, note: current }) + "\n";
-  });
-  return true;
+function reportAttempt(prefix: string, failures: unknown[]) {
+  try { writePrivateStage(prefix + ".reported", Buffer.alloc(0)); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    failures.push(error);
+  }
+  process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
 }
 
 export function recoverWindowsAttempts(directory: string, held: () => void) {
   if (!noSymlinkAncestry(directory, new Map())) return 0;
   statDirectory(directory, "authority backup", 0o700);
   let count = 0;
-  const noted = new Set<string>();
-  let failure: { error: unknown } | undefined;
-  for (const name of readdirSync(directory)) {
-    const token = noteName.exec(name)?.[1];
-    if (!token) continue;
+  const names = readdirSync(directory);
+  const failures: unknown[] = [];
+  for (const [token, outside] of interrupted(names)) {
     held();
-    const path = join(directory, name);
-    const attempt = readAttempt(path);
-    noted.add(token);
+    const prefix = join(directory, ".authority-" + token);
     try {
-      recover(directory, z.uuidv4().parse(token), held, attempt);
+      z.uuidv4().parse(token);
+      recover(prefix, held, outside);
       count++;
     } catch (error) {
-      if (warnOnce(path, attempt, error)) failure ??= { error };
+      if (hasUnprovedSourceClosure(error)) throw error;
+      held();
+      if (names.includes(".authority-" + token + ".reported")) continue;
+      reportAttempt(prefix, failures);
     }
   }
-  if (failure) throw failure.error;
-  for (const name of readdirSync(directory)) {
-    const token = /^\.authority-([a-f0-9-]{36})\..*\.tmp/u.exec(name)?.[1];
-    if (token && !noted.has(token)) throw changed();
-  }
+  if (failures.length) throw new AggregateError(failures, "windows-backup-warning-failed");
   return count;
 }
