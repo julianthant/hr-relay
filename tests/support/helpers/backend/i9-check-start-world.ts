@@ -1,5 +1,9 @@
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { i9CheckWorkflow } from "../../../../src/workflows/i9-check/workflow.js";
+import { i9CheckStartWorkflow } from "../../../../src/workflows/i9-check-start/workflow.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { type i9CheckModule, i9CheckStartModule } from "../registered-workflows.js";
+import { i9CheckModule, i9CheckStartModule, i9LookupModule, ocrModule, ocrPageModule, personLookupModule } from "../registered-workflows.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -54,8 +58,28 @@ type StartOptions = Readonly<{ failOnce?: boolean; missAt?: 1 | 2;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 
-async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
-  const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
+export function savedCheckDescriptors(state: string) {
+  const invalid = state === "invalid new miss";
+  const retry = state === "retry" || state === "current retry";
+  const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
+  const currentPolicy = invalid || state === "current retry" || state === "invalid current miss";
+  const storedMiss = invalid || state === "saved miss";
+  const original = compileWorkflow({ ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
+    [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
+      ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) });
+  bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
+  let person = i9CheckModule.descriptor;
+  if (storedMiss) {
+    person = compileWorkflow({ ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
+      const output = i9CheckWorkflow.result.derive(scope);
+      return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
+    } } }).descriptor;
+    bindWorkflowDelegationTargets([person, personLookupModule.descriptor]);
+  }
+  return { original: original.descriptor, person, invalid, retry, freshMiss, currentPolicy, storedMiss };
+}
+
+function syntheticExtraction() {
   const pages = new Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>();
   const renderer = defineTask(ExtractPdfPages, { sessions: [], async run({ input, ctx }) {
     const output = pages.get(input.document.id); assert.ok(output);
@@ -65,6 +89,12 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
   const stores: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { renderer })];
   const tasks = stores.flatMap(store => Object.values(store.tasks));
   const registry = defineTaskStoreRegistry(stores, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
+  return { pages, registry };
+}
+
+async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
+  const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
+  const { pages, registry } = syntheticExtraction();
   const candidates = [
     { ...i9Candidate, emplId: EidSchema.parse("10000001"), name: "Example, Avery", startDate: "06/01/2020" },
     { ...i9Candidate, emplId: EidSchema.parse("10000002"), name: "Example, Blair", startDate: "06/01/2020" },

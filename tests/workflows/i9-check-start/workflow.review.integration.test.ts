@@ -150,7 +150,9 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   }
   const [avery, blair] = relay.stored.i9People(id);
   assert.equal((await relay.queueRow(avery.id)).facts.state, "absent");
-  expect((await relay.queueRow(blair.id)).facts).toMatchObject({ state: "present", value: expect.arrayContaining([{ label: "EID", value: "10000002" }]) });
+  const facts = (await relay.queueRow(blair.id)).facts;
+  assert.ok(facts.state === "present");
+  expect(facts.value).toContainEqual({ label: "EID", value: "10000002" });
   const row = card(avery.id);
   assert.ok(row);
   assert.equal(row.textContent?.includes("10000002"), false);
