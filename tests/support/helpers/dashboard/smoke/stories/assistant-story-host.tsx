@@ -35,7 +35,7 @@ export interface AssistantHostProps {
   readonly modelPreference?: AssistantModelPreferenceView["preference"];
   readonly modelChoices?: boolean;
   readonly fullAccess?: boolean;
-  readonly queue?: "waiting" | "queued" | "many" | "steering";
+  readonly queue?: "waiting" | "queued" | "many" | "steering" | "conflict";
 }
 
 function Panel({ props }: { props: AssistantHostProps }) {
@@ -44,7 +44,9 @@ function Panel({ props }: { props: AssistantHostProps }) {
   const served = useAssistantController(client, client, { shellMounted: false, chatId: "story-chat", toast });
   const [turnQueue, setTurnQueue] = useState<AssistantTurnQueue>({ revision: 1, activeId: ACTIVE,
     ...(props.queue === "steering" && { steerId: QUEUED }),
-    items: props.queue === "many" ? Array.from({ length: 5 }, (_, index) => ({ messageId: crypto.randomUUID(), attachments: [],
+    items: props.queue === "conflict" ? [QUEUED, crypto.randomUUID()].map((messageId, index) => ({
+      messageId, message: index ? "Check the totals." : "Show the open requests.", attachments: [],
+    })) : props.queue === "many" ? Array.from({ length: 5 }, (_, index) => ({ messageId: crypto.randomUUID(), attachments: [],
       message: `Check worksheet ${String(index + 1)} for the open requests in the summer hiring spreadsheet before starting the next lookup.` }))
       : props.queue === "queued" || props.queue === "steering" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
@@ -52,7 +54,12 @@ function Panel({ props }: { props: AssistantHostProps }) {
     unresolved: () => undefined,
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
-    async removeQueued(messageId) { setTurnQueue(current => ({ ...current, items: current.items.filter(item => item.messageId !== messageId) })); },
+    async removeQueued(messageId) {
+      setTurnQueue(current => {
+        const items = current.items.filter(item => item.messageId !== messageId);
+        return { ...current, revision: current.revision + 1, items: props.queue === "conflict" ? items.map(item => ({ ...item, message: "Show closed requests." })) : items };
+      });
+    },
     async steerQueued(steerId) { setTurnQueue(current => ({ ...current, steerId })); },
     async stopTurn() { setTurnQueue(current => ({ ...current, activeId: null })); },
   };

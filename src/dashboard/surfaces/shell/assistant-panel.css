@@ -119,3 +119,4 @@ html[data-motion=off] #hub-panel-assistant .hub-typing{-webkit-text-fill-color:c
 #hub-panel-assistant .hub-chat-notice>.hub-icon svg{width:14px;height:14px}
 #hub-panel-assistant .hub-chat-notice-action{flex:none;height:28px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--ui-primary);font-size:13px;font-weight:500;cursor:pointer}
 #hub-panel-assistant .hub-chat-notice-action:hover{background:var(--hub-tint-hover)}
+#hub-panel-assistant .hub-composer-wrap .hub-chat-notice{margin-inline:0}

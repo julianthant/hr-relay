@@ -691,6 +691,7 @@ Chat titles, drafts and settled replies use the profile-scoped history service. 
 The operator can edit, steer or remove a waiting message. Steer interrupts model generation, lets a running
 tool finish and keeps the messages in order. A yes, a retry and an approved start finish separately.
 Switching between waiting messages keeps each unfinished edit separate from the composer draft.
+An open or parked edit retains the original text. If it changed elsewhere, the first Save acknowledges that version and the next Save uses the displayed queue revision.
 If the original leaves the queue during an edit, sending the new text uses Ask.
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.

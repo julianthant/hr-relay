@@ -3,42 +3,46 @@ import type { AssistantApprovalMode, AssistantTurnQueue } from "../../../models/
 import { useFullAccessAllowed, type ComposerSend, type ComposerValue } from "./composer-model.js";
 
 type Item = AssistantTurnQueue["items"][number];
-export type QueueEdit = Readonly<{ item: Item; queued: boolean; initialText: string }>;
+type Draft = { item: Item; initialText: string };
+export type QueueEdit = Draft & { queued: boolean; conflict: boolean };
 type Ports = Readonly<{ save: (messageId: string, message: string) => Promise<boolean>; send: ComposerSend }>;
-type Held = Readonly<{ chat: string; item: Item; initialText: string; changed: boolean; boxApproval: AssistantApprovalMode; ended: boolean }>;
+type Held = Draft & { boxApproval: AssistantApprovalMode; changed: boolean; ended?: boolean; confirmed?: string };
 
-export function useQueueEdit(chat: string, items: readonly Item[], { save, send }: Ports) {
-  const [last, setLast] = useState<Held>();
-  const drafts = useRef(new Map<string, string>());
+export function useQueueEdit(items: readonly Item[], { save, send }: Ports) {
+  const [held, setHeld] = useState<Held>();
+  const drafts = useRef(new Map<string, Draft>());
   const written = useRef("");
-  const fullAccessAllowed = useFullAccessAllowed();
-  if (!fullAccessAllowed && last?.boxApproval === "full-access") setLast({ ...last, boxApproval: "ask" });
-  const held = last?.chat === chat ? last : undefined;
-  const open = held?.ended === false ? held : undefined;
-  const queued = open !== undefined && items.some(({ messageId }) => messageId === open.item.messageId);
-  const edit: QueueEdit | undefined = open !== undefined && (queued || open.changed) ? { item: open.item, initialText: open.initialText, queued } : undefined;
-  const end = () => setLast(current => current && { ...current, ended: true });
-  const endUnchanged = (messageId: string, text: string) => setLast(current => current?.item.messageId === messageId && written.current === text ? { ...current, ended: true } : current);
+  if (!useFullAccessAllowed() && held?.boxApproval === "full-access") setHeld({ ...held, boxApproval: "ask" });
+  const open = held?.ended ? undefined : held;
+  const id = open?.item.messageId;
+  const current = items.find(item => item.messageId === id);
+  const conflict = current !== undefined && current.message !== open?.item.message;
+  const edit = open && (current || open.changed) ? { ...open, queued: !!current, conflict } : undefined;
+  const end = () => setHeld(last => last && last.item.messageId === id ? { ...last, ended: true } : last);
   return {
     edit, end,
-    returned: held !== undefined,
+    returned: !!held,
     boxApproval: held?.boxApproval,
-    waiting: queued ? items.filter(({ messageId }) => messageId !== open.item.messageId) : items,
+    waiting: current ? items.filter(item => item !== current) : items,
     begin: (item: Item, boxApproval: AssistantApprovalMode = held?.boxApproval ?? "ask") => {
-      if (!held) drafts.current.clear();
-      if (open?.changed) drafts.current.set(open.item.messageId, written.current);
-      const initialText = drafts.current.get(item.messageId) ?? item.message;
+      if (open?.changed) drafts.current.set(open.item.messageId, { item: open.item, initialText: written.current });
+      const draft = drafts.current.get(item.messageId);
       drafts.current.delete(item.messageId);
-      written.current = initialText;
-      setLast({ chat, item, initialText, changed: initialText !== item.message, boxApproval, ended: false });
+      written.current = draft?.initialText ?? item.message;
+      setHeld({ item: draft?.item ?? item, initialText: written.current, changed: !!draft, boxApproval });
     },
     change: (text: string) => {
       written.current = text;
-      setLast(current => !current || current.changed === (text !== current.item.message) ? current : { ...current, changed: !current.changed });
+      setHeld(last => last && last.changed !== (text !== last.item.message) ? { ...last, changed: !last.changed } : last);
     },
     submit: async ({ text, files, model, effort, approvalMode }: ComposerValue): Promise<boolean> => {
-      if (edit === undefined) return false;
-      const settled = queued ? await save(edit.item.messageId, text) : await send({ text, files, model, effort, approvalMode }, () => endUnchanged(edit.item.messageId, text));
+      if (!edit) return false;
+      if (conflict && open?.confirmed !== current.message) {
+        setHeld({ ...edit, confirmed: current.message });
+        return false;
+      }
+      const finish = () => { if (written.current === text) end(); };
+      const settled = current ? await save(current.messageId, text) : await send({ text, files, model, effort, approvalMode }, finish);
       if (settled) end();
       return settled;
     },

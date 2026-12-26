@@ -40,7 +40,7 @@ function memoryDraft(initial: ComposerDraft) {
 }
 
 async function mountQueue(historyNotice?: string) {
-  const editQueued = vi.fn(async (_messageId: string, _message: string) => {});
+  const editQueued = vi.fn(async (_messageId: string, _message: string, _revision: number) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
   const steerQueued = vi.fn(async (_messageId: string) => {});
   const enqueue = vi.fn(async (_message: string, _approvalMode: string) => {});
@@ -51,7 +51,7 @@ async function mountQueue(historyNotice?: string) {
     const served = useAssistantController(client, 'profile', { shellMounted: false });
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
       ...served, canCompose: true, onAction() {},
-      state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: 1, activeId: 'active', items } },
+      state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: items[0] === FIRST ? 1 : 2, activeId: 'active', items } },
       queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
     } });
   }
@@ -133,7 +133,7 @@ it('saves an edited message in its place and brings the unsent draft back', asyn
   assert.match(panel.host.textContent ?? '', /requests\.pdf/u);
   await panel.type('Read this file first.');
   await panel.press('Save message');
-  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Read this file first.']]);
+  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Read this file first.', 1]]);
   assert.equal(panel.box()?.value, 'Not sent yet');
   assert.ok(document.activeElement === panel.box());
 });
@@ -238,7 +238,34 @@ it('keeps each unfinished queued edit separate from the composer and other messa
   await panel.press('Edit', 1);
   assert.equal(panel.box()?.value, 'Second revision');
   await panel.press('Save message');
-  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Second revision']]);
+  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Second revision', 1]]);
   await panel.press('Edit');
   assert.equal(panel.box()?.value, FIRST.message);
+});
+
+it.each(['open', 'parked'])('preserves the %s edit until a second save against the same refreshed message', async state => {
+  const panel = await mountQueue();
+  await panel.press('Edit');
+  await panel.type('My revision');
+  if (state === 'parked') await panel.press('Edit');
+  await panel.show([{ ...FIRST, message: 'Other revision' }, SECOND]);
+  if (state === 'parked') await panel.press('Edit');
+  for (const message of ['Other revision', 'Another change']) {
+    await panel.show([{ ...FIRST, message }, SECOND]);
+    assert.equal(panel.host.querySelector('.hub-chat-notice')?.textContent, 'Changed in another window');
+    await panel.press('Save message');
+    assert.equal(panel.editQueued.mock.calls.length, 0);
+    assert.equal(panel.box()?.value, 'My revision');
+    assert.equal(panel.host.querySelector('.hub-chat-notice')?.textContent, 'Changed in another window');
+  }
+  const save = Promise.withResolvers<void>();
+  panel.editQueued.mockImplementationOnce(() => save.promise);
+  await panel.press('Save message');
+  assert.deepEqual(panel.editQueued.mock.calls, [[FIRST.messageId, 'My revision', 2]]);
+  assert.equal(panel.box()?.readOnly, true);
+  await act(async () => { panel.box()?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey: true, bubbles: true })); });
+  assert.equal(panel.box()?.value, 'My revision');
+  await act(async () => save.resolve());
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  assert.equal(panel.box()?.readOnly, false);
 });
