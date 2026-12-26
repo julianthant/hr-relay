@@ -79,9 +79,9 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   const [filter, setFilter] = useState<PaletteFilter>("all");
   if (!open && filter !== "all") setFilter("all");
   const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
-  const sections = useMemo(() => paletteSections({
+  const sections = useMemo(() => !open ? [] : paletteSections({
     query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheetsUnavailable ? [] : data.sheets ?? [],
-  }), [query, filter, workflows, data]);
+  }), [open, query, filter, workflows, data]);
   const empty = sections.length === 0 && !loading;
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);

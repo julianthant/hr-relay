@@ -1,7 +1,7 @@
 import { CalendarDays, PanelLeft, TriangleAlert } from "lucide-react";
 import { useEffect, useMemo, useState, type ComponentProps, type ReactNode } from "react";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
-import { EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
+import { DelayedSpinner, EmptyState, FailureNotice, Notice, Panel, PanelBody, Switch } from "../../../../../../src/dashboard/ds/ui.js";
 import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
 import "../../../../../../src/dashboard/surfaces/shared/codex-text.css";
 import { QueueSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -35,20 +35,30 @@ function LateNotice(props: ComponentProps<typeof Notice>) {
 }
 const CLIENT = inertDashboardClient();
 
-type StartupState = "starting" | "slow";
+type StartupState = "starting" | "slow" | "waking";
 const STARTUP = {
+  waking: { title: "Checking Today after sleep", render: () => <StoryFrame>
+    <div className="absolute inset-0 grid place-items-center"><DelayedSpinner label="Checking date" /></div>
+  </StoryFrame> },
   starting: { title: "Relay starting, nothing slow yet", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: "[data-startup-loading]" },
   slow: { title: "Relay starting, taking longer than usual", render: () => <StoryFrame><DashboardClientProvider client={CLIENT}><StartupLoading /></DashboardClientProvider></StoryFrame>,
     ready: 'text="Taking longer than usual"', clock: true, play: page => page.clock.runFor(SLOW_STARTUP_MS) },
 } satisfies Record<StartupState, Story>;
 
-type Banner = "unreachable" | "quitting" | "no-worker";
+type Banner = "check" | "checks-unavailable" | "unknown" | "reconnected" | "lifecycle" | "unreachable" | "quitting" | "no-worker";
+const problemRow = (title: string, dismiss = false): Story => ({ title, render: () => <StoryFrame>
+  <div className="fixed left-1/2 top-2 -translate-x-1/2 rounded-lg bg-background"><FailureNotice form="row" sentence={title} {...(dismiss ? { onDismiss: noop } : {})} /></div>
+</StoryFrame> });
 const BANNER = {
-  unreachable: { title: "Relay cannot be reached, reconnecting", ready: 'text=/Could not reach Relay/',
-    render: () => <StoryFrame><LateNotice sticky tone="warning" title="Could not reach Relay, reconnecting" /></StoryFrame> },
-  quitting: { title: "Relay will quit once runs pause", ready: 'text=/Relay quits after runs pause/',
-    render: () => <StoryFrame><LateNotice sticky tone="info" title="Relay quits after runs pause" /></StoryFrame> },
+  check: problemRow("Check failed · Network ports", true),
+  "checks-unavailable": problemRow("Could not load checks", true),
+  unknown: problemRow("Delete not confirmed for 1 run"),
+  reconnected: { title: "Relay connected again", ready: 'text="Reconnected"',
+    render: () => <StoryFrame><LateNotice tone="success" title="Reconnected" /></StoryFrame> },
+  lifecycle: problemRow("Reopen the app to pause or quit Relay"),
+  unreachable: problemRow("Could not reach Relay, reconnecting"),
+  quitting: problemRow("Relay quits after runs pause"),
   "no-worker": { title: "Queued runs and no worker to take them", ready: 'text=/Person Lookup has no worker/',
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker, open Sessions" /></StoryFrame> },
 } satisfies Record<Banner, Story>;
@@ -219,7 +229,14 @@ const SEARCH_FILTER_STATES = {
 } satisfies Record<string, Story>;
 
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
+const onlyRuns: NonNullable<Story["play"]> = async page => {
+  await opening(page);
+  await page.getByRole("button", { name: "Runs", exact: true }).click();
+};
 const SEARCH_ANSWER = {
+  single: searchScene("One long run name", "single", onlyRuns),
+  disabled: searchScene("A run without a page", "disabled", onlyRuns),
+  missing: searchScene("Runs and spreadsheets unavailable", "missing", opening, 'text="Could not load runs or spreadsheets"'),
   results: searchScene("Search with runs, workflows and spreadsheets", "results", opening),
   "more-runs": searchScene("Search with more runs than it lists", "more-runs", opening, 'text="Show all 23 runs"'),
   loading: { ...searchScene("Search waiting for the served runs", "loading", opening, '[aria-label="Loading runs"]'), slowFetch: { region: '[aria-label="Loading runs"]' } },

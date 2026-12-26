@@ -4,6 +4,7 @@ import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
 import { afterEach, expect, it, vi } from "vitest";
+import { paletteSections } from "../../../../../src/dashboard/surfaces/shell/search/search-palette-model.js";
 import { RailSearch } from "../../../../../src/dashboard/surfaces/shell/search/navbar-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -88,6 +89,19 @@ it("opens the selected spreadsheet by its library key", async () => {
 });
 
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done", status: "verifiedDone" as const });
+
+it("formats only the five visible run results in All and none under Actions", () => {
+  const read = vi.fn(() => "Person Lookup");
+  const runs = Array.from({ length: 23 }, (_, index) => ({ ...run(index), get workflow() { return read(); } }));
+  const data = { runs, query: "", totalMatches: 23, sheets: [], workflows: [] };
+  paletteSections({ ...data, filter: "actions" });
+  assert.equal(read.mock.calls.length, 0);
+  const rows = paletteSections({ ...data, filter: "all" }).find(section => section.id === "runs")?.rows;
+  assert.equal(rows?.length, 6);
+  assert.equal(rows?.at(-1)?.label, "Show all 23 runs");
+  assert.equal(read.mock.calls.length, 5);
+});
+
 async function openWithMore(more: () => void) {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);

@@ -50,6 +50,7 @@ export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, cat
     return serverClock.now;
   }), [boot.serverClock.now, client]);
   const today = useClockView(clock, boot.serverClock.now, now => serverLocalDay({ ...boot.serverClock, now }));
+  const checking = useClockView(clock, boot.serverClock.now, clock.checking);
   const selection = resolveDateSelection(route.day, today);
   const day = selection.state === "valid" ? selection.day : selection.requested;
   const requested = requestedDay(selection, catalog);
@@ -63,7 +64,7 @@ export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, cat
   const { served, kept } = dayFrames(resource, day);
   const shown = served ?? kept;
   knownRows.current = shown?.queueSurfaces;
-  return { clock, today, day, valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
+  return { clock, today, day, checking: checking && route.day === undefined, valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
     loading: resource.state === "loading", failed: resource.state === "failed", failureText, served, kept, shown,
     streamDown: state.connection.state === "stopped" || state.connection.state === "reconnecting" };
 }

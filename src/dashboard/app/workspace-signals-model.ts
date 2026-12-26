@@ -1,14 +1,13 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { preloadable } from "../lib/preloadable.js";
 import type { DashboardClient } from "../client/index.js";
 import { readWithDeadline } from "../client/read-deadline.js";
 import { observeResource } from "../state/async-resource.js";
 import { buildSettingsNav, resolveSettingsSection } from "../surfaces/settings/settings-model.js";
 import { assistantNeeds } from "../surfaces/shell/assistant-launcher-model.js";
-import { preflightAttentionToast } from "./commands/preflight-attention-toast.js";
+import { preflightAttention } from "./commands/preflight-attention.js";
 import type { ActiveTakeover, AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
-import type { ShowToast } from "./workspace-input.js";
 
 const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object.freeze({ archive: "Archive", activity: "Analytics", explore: "Explorer" });
 
@@ -58,24 +57,24 @@ export function useSetupCode(wanted: boolean): SetupCode {
   return useSyncExternalStore(wanted ? code.subscribe : subscribeToNothing, code.snapshot);
 }
 
-export function usePreflightAttention(client: DashboardClient, toast: ShowToast): void {
-  const shown = useRef(new Set<string>());
+export function usePreflightAttention(client: DashboardClient) {
+  const [notice, setNotice] = useState<{ client: DashboardClient; sentence: string }>();
   useEffect(() => {
     let active = true;
     void (async () => {
       let wire: Awaited<ReturnType<typeof client.readPreflight>>;
       try { wire = await client.readPreflight(); }
-      catch { return; }
+      catch {
+        if (active) setNotice({ client, sentence: "Could not load checks" });
+        return;
+      }
       if (!active || wire.state !== "present") return;
-      const attention = preflightAttentionToast(wire.report);
-      if (attention === undefined) return;
-      const key = `${wire.report.configFingerprint}:${wire.report.descriptorFingerprint ?? ""}:${wire.report.checkedAt}`;
-      if (shown.current.has(key)) return;
-      shown.current.add(key);
-      toast(attention);
+      const attention = preflightAttention(wire.report);
+      if (attention) setNotice({ client, ...attention });
     })();
     return () => { active = false; };
-  }, [client, toast]);
+  }, [client]);
+  return notice?.client === client ? { sentence: notice.sentence, onDismiss: () => setNotice(undefined) } : undefined;
 }
 
 export function useWindowSignals(page: string, priorityNotifications: number): void {

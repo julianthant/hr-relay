@@ -32,6 +32,7 @@ it("a failed lifecycle read has its own notice and never claims Relay is unreach
   try {
     const text = host.ownerDocument.body.textContent ?? "";
     assert.ok(text.includes("Reopen the app to pause or quit Relay"));
+    assert.ok([...host.querySelectorAll("[data-notice]")].some(row => row.textContent === "Reopen the app to pause or quit Relay"));
     assert.ok(!text.includes("Could not reach Relay"));
   } finally { await close(); }
 });

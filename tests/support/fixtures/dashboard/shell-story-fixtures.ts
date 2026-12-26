@@ -26,6 +26,9 @@ const SEARCH_TODAY = QUEUE_STORY_DAY;
 const served = buildWorkspaceSearchData({ today: SEARCH_TODAY, day: QUEUE_STORY_DAY, rows: ROWS, workflowLabel: () => "Person Lookup" });
 
 export const SEARCH_STORY_DATA = Object.freeze({
+  single: Object.freeze<NavbarData>({ ...served, results: [{ ...served.results[0], subject: "Morgan Rivera Anderson Campbell Montgomery Ellis Cooper Walker Taylor" }] }),
+  disabled: Object.freeze<NavbarData>({ ...served, results: [{ ...served.results[0], unopenable: true }] }),
+  missing: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], unavailable: "Runs", sheetsUnavailable: "Spreadsheets" }),
   results: Object.freeze<NavbarData>({ ...served, sheets: SHEETS }),
   "more-runs": Object.freeze<NavbarData>({ ...served, totalMatches: 23, sheets: SHEETS }),
   loading: Object.freeze<NavbarData>({ today: SEARCH_TODAY, counts: {}, results: [], loading: true }),

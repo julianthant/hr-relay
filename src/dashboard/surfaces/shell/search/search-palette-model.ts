@@ -22,8 +22,6 @@ const ACTIONS: readonly Extract<PaletteRow, { kind: "action" }>[] = [
 ];
 const ALL_LIMIT = { actions: 6, runs: 5, workflows: 3, spreadsheets: 3 } as const;
 
-const matches = (query: string, text: string) => query.split(/\s+/u).filter(Boolean).every(word => text.toLocaleLowerCase("en-US").includes(word));
-
 const runText = (run: NavbarSearchResult) => `${run.subject} ${run.workflow} ${run.state} ${run.publicId ?? ""} ${run.id}`;
 const runTag = (run: NavbarSearchResult) =>
   `${run.workflow} · ${run.unopenable ? UNOPENABLE_RUN_TAG : `${run.state.charAt(0).toLocaleUpperCase("en-US")}${run.state.slice(1)}`}`;
@@ -33,18 +31,32 @@ export function paletteSections(input: {
   query: string; filter: PaletteFilter; runs: readonly NavbarSearchResult[]; totalMatches?: number | undefined;
   workflows: readonly PaletteWorkflow[]; sheets: readonly PaletteSheet[];
 }): readonly PaletteSection[] {
-  const query = input.query.toLocaleLowerCase("en-US").trim();
-  const trim = <T,>(id: keyof typeof ALL_LIMIT, rows: readonly T[]) => input.filter === "all" ? rows.slice(0, ALL_LIMIT[id]) : rows;
-  const more: readonly PaletteRow[] = input.filter === "all" && input.totalMatches !== undefined && input.totalMatches > Math.min(input.runs.length, ALL_LIMIT.runs)
-    ? [{ kind: "more", id: "runs", label: `Show all ${input.totalMatches} runs` }] : [];
-  const runs = input.runs.filter(run => input.totalMatches !== undefined || matches(query, runText(run))).map(runRow);
+  const words = input.query.toLocaleLowerCase("en-US").trim().split(/\s+/u).filter(Boolean);
+  function visible<T>(id: keyof typeof ALL_LIMIT, source: readonly T[], text?: (item: T) => string): T[] {
+    if (input.filter !== "all" && input.filter !== id) return [];
+    const rows: T[] = [];
+    for (const item of source) {
+      if (text && words.length) {
+        const label = text(item).toLocaleLowerCase("en-US");
+        if (!words.every(word => label.includes(word))) continue;
+      }
+      rows.push(item);
+      if (input.filter === "all" && rows.length === ALL_LIMIT[id]) break;
+    }
+    return rows;
+  }
+  const runs = visible("runs", input.runs, input.totalMatches === undefined ? runText : undefined).map(runRow);
+  if (input.filter === "all" && input.totalMatches !== undefined && input.totalMatches > runs.length) {
+    runs.push({ kind: "more", id: "runs", label: `Show all ${input.totalMatches} runs` });
+  }
   const sections: PaletteSection[] = [
-    { id: "actions", label: "Quick actions", rows: trim("actions", ACTIONS.filter(row => matches(query, row.label))) },
-    { id: "runs", label: "Runs", rows: [...trim("runs", runs), ...more] },
-    { id: "workflows", label: "Workflows", rows: trim("workflows", input.workflows.filter(flow => matches(query, flow.label)).map((flow): PaletteRow => ({ kind: "workflow", id: flow.id, label: flow.label, icon: flow.icon }))) },
-    { id: "spreadsheets", label: "Spreadsheets", rows: trim("spreadsheets", input.sheets.filter(sheet => matches(query, sheet.name)).map((sheet): PaletteRow => ({ kind: "sheet", id: sheet.id, label: sheet.name, tag: sheet.detail }))) },
+    { id: "actions", label: "Quick actions", rows: visible("actions", ACTIONS, row => row.label) },
+    { id: "runs", label: "Runs", rows: runs },
+    { id: "workflows", label: "Workflows", rows: visible("workflows", input.workflows, flow => flow.label).map(flow => ({ ...flow, kind: "workflow" })) },
+    { id: "spreadsheets", label: "Spreadsheets", rows: visible("spreadsheets", input.sheets, sheet => sheet.name)
+      .map(sheet => ({ kind: "sheet", id: sheet.id, label: sheet.name, tag: sheet.detail })) },
   ];
-  return sections.filter(section => (input.filter === "all" || section.id === input.filter) && section.rows.length > 0);
+  return sections.filter(section => section.rows.length > 0);
 }
 
 export const paletteRowValue = (row: PaletteRow) => `${row.kind}:${row.id}`;

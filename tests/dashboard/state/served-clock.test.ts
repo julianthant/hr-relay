@@ -180,7 +180,7 @@ it("reads the server instant once after the laptop slept, and not on an ordinary
   } finally { laptop.end(); }
 });
 
-it("shows the previous day after sleep across midnight until the server answers", async () => {
+it("marks Today pending after sleep across midnight until the server answers", async () => {
   const reply = Promise.withResolvers<string>();
   const read = vi.fn(() => reply.promise);
   const laptop = sleepingLaptop(read);
@@ -190,12 +190,14 @@ it("shows the previous day after sleep across midnight until the server answers"
     laptop.sleep(17 * 3_600_000);
     visibility.mockReturnValue("visible");
     await laptop.show();
+    assert.equal(laptop.clock.checking(), true);
     assert.equal(laptop.clock.current(), BOOTSTRAP_INSTANT);
     await laptop.awake(1000);
     assert.equal(laptop.clock.current(), "2026-08-20T15:03:33.000Z");
     assert.equal(read.mock.calls.length, 1);
     reply.resolve("2026-08-21T08:03:32.000Z");
     await laptop.awake(0);
+    assert.equal(laptop.clock.checking(), false);
     assert.equal(laptop.clock.current(), "2026-08-21T08:03:33.000Z");
   } finally { laptop.end(); }
 });

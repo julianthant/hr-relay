@@ -57,24 +57,28 @@ export function visibleInterval(tickMs: number, advance: () => void, onReturn?: 
   };
 }
 
-export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>): ServedClock {
+export function createServedClock(servedInstant: string, tickMs: number = SERVED_CLOCK_TICK_MS, readInstant?: () => Promise<string>): ServedClock & { checking: () => boolean } {
   let reading = servedReading(servedInstant);
   let rereading: "idle" | "pending" | "failed" = "idle";
   const now = (): string => reading.now();
   let current = now();
   const listeners = new Set<() => void>();
   let stop: (() => void) | undefined;
-  const advance = (): void => {
-    current = now();
-    for (const listener of listeners) listener();
+  const refresh = (): void => {
     if (readInstant === undefined || rereading !== "idle" || !reading.drifted()) return;
     rereading = "pending";
     const origins = clockOrigins();
     void readInstant().then(instant => {
       reading = servedReading(instant, origins);
       rereading = "idle";
+    }, () => { rereading = "failed"; }).then(() => {
       if (stop !== undefined && document.visibilityState === "visible") advance();
-    }, () => { rereading = "failed"; });
+    });
+  };
+  const advance = (): void => {
+    refresh();
+    current = now();
+    for (const listener of listeners) listener();
   };
   const returned = (): void => {
     if (rereading === "failed") rereading = "idle";
@@ -82,6 +86,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
   };
   return {
     now,
+    checking: () => rereading === "pending",
     current: () => current,
     subscribe: (listener) => {
       listeners.add(listener);
