@@ -73,7 +73,7 @@ const TABLE_OWNERS: Owners = {
   gate_results: [MIGRATIONS],
   history_command_order: [`${SQLITE}isolated-history-store.ts`],
   history_header: [`${SQLITE}isolated-history-store.ts`],
-  live_runs: [`${SQLITE}log-database-reconcile.ts`],
+  terminal_runs: [`${SQLITE}log-database-reconcile.ts`],
   log_owner: [`${SQLITE}profile-local-databases.ts`],
   log_position: [`${SQLITE}profile-local-databases.ts`],
   notification_states: [MIGRATIONS],

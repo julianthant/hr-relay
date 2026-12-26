@@ -4,12 +4,14 @@ import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_EVIDENCE_SQL, timelineEventFromRow } from "./timeline-repository.js";
+import type { LogMutation } from "../events/log-mutations.js";
+import { readIntPragma } from "./authority-connection.js";
 import type { Sidecar } from "./profile-local-databases.js";
 
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 export const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
 const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
-const LiveRunSchema = z.strictObject({ id: z.string() });
+const TerminalRunSchema = z.strictObject({ id: z.string() });
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
@@ -107,13 +109,30 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-const refreshLiveRuns = (state: DatabaseSync, db: DatabaseSync) => {
-  db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.live_runs");
-  const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
-  for (const raw of state.prepare("SELECT id FROM main.runs WHERE state<>'terminal'").iterate()) insert.run(LiveRunSchema.parse(raw).id);
+export function writeLogBatch(state: DatabaseSync, transaction: (apply: () => void) => void, write: () => void, mutations: readonly LogMutation[]) {
+  if (state.isTransaction) return transaction(write);
+  const changed = new Error("log-prune-owner-changed");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      transaction(() => {
+        const version = readIntPragma(state, "data_version");
+        write();
+        if (readIntPragma(state, "data_version") !== version) throw changed;
+      });
+      return;
+    } catch (error) {
+      if (error !== changed || mutations.some(mutation => mutation.kind !== "prune")) throw error;
+    }
+  }
+}
+
+const refreshTerminalRuns = (state: DatabaseSync, db: DatabaseSync) => {
+  db.exec("CREATE TEMP TABLE IF NOT EXISTS terminal_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.terminal_runs");
+  const insert = db.prepare("INSERT INTO temp.terminal_runs(id) VALUES(?)");
+  for (const raw of state.prepare("SELECT id FROM main.runs WHERE state='terminal'").iterate()) insert.run(TerminalRunSchema.parse(raw).id);
 };
 export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, timelineLog.db);
+  refreshTerminalRuns(state, timelineLog.db);
   const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
   timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
     WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
@@ -141,12 +160,12 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
     )
     DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
       AND kind <> 'gate.resolved'
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))
+      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))
       AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
   } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
 };
 export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, dashboardLog.db);
+  refreshTerminalRuns(state, dashboardLog.db);
   dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
       SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
       FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
@@ -156,5 +175,5 @@ export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: s
     )
     DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
       AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))`).run(before);
+      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))`).run(before);
 };

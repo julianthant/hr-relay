@@ -17,7 +17,8 @@ import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { ProfileDatabaseBindingSchema, type ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
-import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns, loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema } from "./log-database-reconcile.js";
+import { appendNext, inTransaction, LogPositionSchema, LogStateSchema, pruneDebug, pruneTimeline, purgeDeletedRuns,
+  loggedRunEvidence, purgeLogRuns, reconcileHistory, replayRunEvidence, rowKeySchema, writeLogBatch } from "./log-database-reconcile.js";
 import { requireDatabaseSourcePath } from "./recovery-admission.js";
 import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { attachHistoryArchive, historyArchivePath } from "./isolated-history-store.js";
@@ -95,7 +96,6 @@ function captureProfileDatabaseBinding(path: string) {
     const assertUnchanged = () => {
       snapshot.assertUnchanged();
       const after = fileStatus(path);
-      // An owner image is one point in time, so only the file identity must hold.
       const contentChanged = snapshot.pointInTime !== true && (before.size !== after.size || fileModified(before) !== fileModified(after) || fileChanged(before) !== fileChanged(after));
       if (before.dev !== after.dev || before.ino !== after.ino || contentChanged || (after.nlink !== 1 && after.nlink !== 1n)) throw new Error("profile-database-identity-changed");
     };
@@ -177,7 +177,6 @@ export function assertProfileRestoreDatabaseBinding(path: string, expected: Prof
   assertCanonicalProfileBinding(path, expected);
 }
 
-// Source SQLite descriptors belong to the observer process, never a live writer process.
 const liveBindingScript = `
 const { DatabaseSync } = require("node:sqlite");
 const { constants, openSync, closeSync, lstatSync, fstatSync, readSync } = require("node:fs");
@@ -238,13 +237,11 @@ const readBinding = source => {
     database.exec("COMMIT"); return read;
   } finally { database.close(); }
 };
-// A plain read-only open of a closed WAL file leaves -wal/-shm behind and rewrites any -shm, which a guarded snapshot counts as a change; with no WAL frames the main file is the whole database.
 const settled = () => { const wal = inspect(path + "-wal"), main = inspect(path); return wal === undefined || wal.size === 0n ? \`\${main?.size}:\${main?.mtimeNs}:\${wal?.mtimeNs}\` : undefined; };
 let descriptor, result;
 try {
   try {
     check(); descriptor = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW); check(descriptor);
-    // A writer can hold a transaction over an empty WAL, so only the caller's stopped custody reads immutable; a main file or WAL that changed during that read is read normally.
     const before = custody === "stopped" ? settled() : undefined; let read;
     if (before !== undefined) { try { read = readBinding(new URL("?immutable=1", pathToFileURL(path))); } catch (error) { if (settled() === before) throw error; } }
     if (read === undefined || settled() !== before) read = readBinding(path);
@@ -486,7 +483,6 @@ export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBind
   visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): void {
   const spanTypes: z.input<typeof TimelinePageRequestSchema>["spanTypes"] = ["run.queued", "run.claimed", "run.requeued",
     "span.started", "span.ended", "gate.opened", "gate.resolved", "transaction.previewed", "transaction.fenced", "data.observed"];
-  // Opening the stopped log directly lets SQLite create journal companions in the inspected profile.
   withReadonlyAuthoritySnapshot(join(root, timeline.file), image => {
     const log = openLogReader(root, binding, timeline, { timeout, readImage: image });
     const scan = (through: number, each: (record: TimelineEventRecord) => void, runId?: string): void => {
@@ -695,7 +691,6 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      /** `replay` also suits a stopped backup's private copy: no writer holds evidence in transit. */
       reconcile: (replay = liveWriter) => {
         reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
@@ -707,7 +702,6 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
             if (runOwner.get(z.object({ run_id: z.string() }).parse(row).run_id) === undefined) throw new Error("backup-log-boundary-unproved");
           }
         }
-        // Committed evidence can be durable in state before its IPC append reaches the paused writer.
         for (const evidence of loggedRunEvidence(state, timelineLog)) {
           const logged = timelineLog.byId.get(evidence.eventId);
           if (logged === undefined || timelineAppendContent(timelineLog.read(logged)) !== canonicalJsonStringify(evidence)) {
@@ -720,7 +714,9 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
         const results: (LogAppendResult | undefined)[] = [];
         const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
         const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
-        const writeBatch = (sidecar: Sidecar, write: () => void) => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write);
+        const pruning = mutations.some(mutation => mutation.kind === "prune");
+        const writeBatch = (sidecar: Sidecar, write: () => void) =>
+          writeLogBatch(state, apply => inTransaction(sidecar.db, "BEGIN IMMEDIATE", apply), write, mutations);
         const outcome = (append: () => LogAppendResult): LogAppendResult => {
           try { return append(); }
           catch (error) {
@@ -729,7 +725,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
             throw error;
           }
         };
-        inTransaction(state, "BEGIN", () => {
+        const writeLogs = () => {
           if (timelineEntries.length > 0) writeBatch(timelineLog, () => {
             for (const [index, mutation] of timelineEntries) {
               if (mutation.kind === "append") results[index] = outcome(() => {
@@ -758,7 +754,9 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
               } else for (const runId of mutation.runIds) dashboardLog.removeRun.run(runId);
             }
           });
-        });
+        };
+        if (pruning) writeLogs();
+        else inTransaction(state, "BEGIN", writeLogs);
         return { notes: notes.length <= LOG_BATCH_SIZE ? notes : [], results };
       },
       close,
