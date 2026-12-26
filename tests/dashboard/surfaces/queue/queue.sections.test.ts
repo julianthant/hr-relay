@@ -161,7 +161,7 @@ it("counts the people of a batch and keeps the count apart from what went wrong"
   const [unloaded] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"], ["Cy", "cancelled"]]);
   assert.ok(unloaded);
   await render([unloaded]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 finished · 1 failed");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed");
 });
 
 it.each([
@@ -339,7 +339,7 @@ it.each([
 it("places a finished group whose people are not loaded by its count of failed people", async () => {
   await render(group(10, "Contact form", "done", [["Ann", "failed"], ["Ben", "done"]]).slice(0, 1));
   assert.deepEqual(sections(), ["# failed", "Contact form"]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 finished · 1 failed");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 ended · 1 failed");
 });
 
 it.each([

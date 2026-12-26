@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import { listedItems, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
+import { listedItems, noticeTitle, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -110,7 +110,7 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   };
 }
 function alertLine({ title, subject }: NotificationItem): { title: string; name?: string } {
-  const event = title.replace(/\.$/u, "");
+  const event = noticeTitle(title).replace(/\.$/u, "");
   return subject === "" ? { title: event } : { title: `${event}: ${subject}`, name: subject };
 }
 function playNotificationSound(): void {

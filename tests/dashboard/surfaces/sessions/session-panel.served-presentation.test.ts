@@ -158,7 +158,7 @@ it("shows the served last values of a settled worker, sign-in, wait activity, un
 
   for (const state of ["paused", "running"] as const) assert.notEqual(parse([{ ...card, state, currentRun: { state: "absent", reason: "none" } }])[0].action, "");
   const [idle] = parse([{ ...card, state: "idle", currentRun: { state: "absent", reason: "none" }, lastRun: { state: "present", runId: row.runId, traceId: row.traceId, outcome: "done", endedAt: now } }]);
-  assert.equal(idle.problem, "Last run finished.");
+  assert.equal(idle.problem, "Last run · Done");
 
   const sibling = { member: { ...card.member, workerId: "person-lookup-worker-2", ordinal: 2, poolIndex: 2 }, workerId: "person-lookup-worker-2", availability: { state: "unavailable", reason: "worker-card-unavailable" } };
   const workers = parse([card], { unavailableWorkerCards: [UnavailableWorkerCardWireSchema.parse(sibling)] });

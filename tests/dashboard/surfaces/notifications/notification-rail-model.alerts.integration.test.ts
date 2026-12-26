@@ -69,7 +69,7 @@ describe("served notification alerts", () => {
     await show(ready(item("new", "Run completed", "positive"), before));
     assert.deepEqual(probe.alerts, [{ id: "new", sound: true }]);
     assert.equal(probe.sounds, 1);
-    assert.match(document.body.textContent ?? "", /Run completed/);
+    assert.match(document.body.textContent ?? "", /Done: Subject /);
     assert.match(document.body.textContent ?? "", /: Subject new/);
   });
 
@@ -137,7 +137,7 @@ describe("served notification alerts", () => {
     await publish(item("done", "Run completed", "positive"));
     assert.deepEqual(probe.alerts, [{ id: "done", sound: false }]);
     assert.equal(probe.sounds, 0);
-    assert.match(document.body.textContent ?? "", /Run completed/);
+    assert.match(document.body.textContent ?? "", /Done: Subject /);
   });
 
   it("leaves the unread count and list identical with every switch off", async () => {

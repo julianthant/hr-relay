@@ -163,7 +163,7 @@ type Rollup = Readonly<{ total: number; terminal: number; failed: number; interr
 
 export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled }: Rollup): CardRollup {
   const rest = [[failed, "failed"], [interrupted, "interrupted"], [cancelled ?? 0, "cancelled"]] as const;
-  return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} finished` : `${String(terminal - failed - interrupted - cancelled)} of ${String(total)} done`,
+  return { done: cancelled === undefined ? `${String(terminal)} of ${String(total)} ended` : `${String(terminal - failed - interrupted - cancelled)} of ${String(total)} done`,
     rest: rest.flatMap(([count, word]) => count > 0 ? [`${String(count)} ${word}`] : []) };
 }
 
