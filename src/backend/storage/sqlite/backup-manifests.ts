@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { close, createReadStream, open, read } from "node:fs";
 import { pipeline } from "node:stream/promises";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { readPrivateFile } from "../configuration/credential-safe-file.js";
@@ -14,6 +14,20 @@ import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
 import { StoppedAuthorityBackupManifestSchema, type AuthorityBackupManifest, type StoppedAuthorityBackupManifest } from "./recovery-contracts.js";
 
 export const sqliteCompanions = ["-wal", "-shm", "-journal"] as const;
+
+export function shutdownManifestToken(path: string) {
+  return /^authority-g\d+-\d+-([a-f0-9-]{36})\.shutdown\.sqlite\.manifest\.json(?:\.retiring)?$/iu.exec(basename(path))?.[1].toLowerCase();
+}
+
+export function backupCounts(path: string): boolean {
+  if (process.platform !== "win32") return true;
+  const token = shutdownManifestToken(path);
+  return !token || fileStatus(join(dirname(path), ".authority-" + token + ".attempt"), true) === undefined;
+}
+
+export function requireCompletedBackup(path: string) {
+  if (!backupCounts(path)) throw new Error("windows-backup-pending");
+}
 
 export async function sha256File(path: string): Promise<string> {
   const hash = createHash("sha256");
@@ -76,6 +90,7 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
   const admission = requireRuntimeAdmission(admissionInput), manifestPath = resolve(manifestPathInput);
   admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
   admission.checks.assertStateRoot(manifestPath);
+  requireCompletedBackup(manifestPath);
   const file = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
   if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
   const manifest = parseCurrentBackupManifest(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));

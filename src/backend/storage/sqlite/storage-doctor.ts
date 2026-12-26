@@ -3,8 +3,8 @@ import { existsSync, readdirSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { CredentialStore } from "../../../models/config/credential-store.js";
-import type { Clock } from "../../../rules/time/clock.js";
-import { systemClock } from "../../../rules/time/clock.js";
+import { backupCounts } from "./backup-manifests.js";
+import { systemClock, type Clock } from "../../../rules/time/clock.js";
 import { requireRuntimeAdmission } from "../admission/admission-identity.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
 import { withOperationProof } from "../configuration/credential-safe-file.js";
@@ -89,7 +89,7 @@ async function inspectCandidates(
   requireDatabaseSourcePath(join(directory, "probe"));
   try { fileStatus(directory); } catch (error) { if (errnoCode(error) === "ENOENT") return []; throw error; }
   const manifestNames = readdirSync(directory, { withFileTypes: true })
-    .filter((entry) => entry.name.endsWith(".manifest.json"))
+    .filter((entry) => entry.name.endsWith(".manifest.json") && backupCounts(join(directory, entry.name)))
     .map(({ name }) => name)
     .sort();
   const candidates: CandidateWithMtime[] = [];

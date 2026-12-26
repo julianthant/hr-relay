@@ -1,5 +1,6 @@
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeBackupEntry, verifyWindowsBackup } from "./windows-backup-custody.js";
+import { backupCounts, requireCompletedBackup } from "../sqlite/backup-manifests.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -28,7 +29,7 @@ function retirementPaths(root: string): string[] {
   return readdirSync(directory).filter(name => name.endsWith(Retiring)).map(name => {
     if (!ShutdownManifest.test(name.slice(0, -Retiring.length))) throw new Error("shutdown-backup-retirement-unowned");
     return join(directory, name);
-  }).sort();
+  }).filter(backupCounts).sort();
 }
 
 export function hasPendingShutdownBackupRetirement(root: string): boolean { return retirementPaths(root).length !== 0; }
@@ -54,6 +55,7 @@ async function shutdownBackups(admission: RuntimeAdmission, known: readonly Chec
   const checked: CheckedShutdownBackup[] = [];
   for (const name of readdirSync(directory).filter(name => ShutdownManifest.test(name))) {
     const manifestPath = join(directory, name), backupPath = join(directory, name.slice(0, -".manifest.json".length));
+    if (!backupCounts(manifestPath)) continue;
     const logFiles = parseBackupManifestFile(manifestPath).logFiles;
     const files = [manifestPath, backupPath, ...(logFiles === undefined ? [] : backupLogPaths(backupPath))].map(inventoryFileIdentity);
     const prior = known.find(value => value.manifestPath === join(directory, name) && canonicalJsonStringify(value.files) === canonicalJsonStringify(files));
@@ -122,15 +124,13 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     verifyWindowsBackup();
     assertFilesUnchanged(members);
     for (const member of members) {
-      checkRetirementFile(path, file);
-      for (const value of current) assertFilesUnchanged(value.files);
+      checkRetirementFile(path, file, current);
       assertFilesUnchanged([member]);
       admission.upgrade.assertAuthorityBackupWrite(directory);
       removeBackupEntry(member.path, member);
       fsyncPath(directory);
     }
-    checkRetirementFile(path, file);
-    for (const value of current) assertFilesUnchanged(value.files);
+    checkRetirementFile(path, file, current);
     admission.upgrade.assertAuthorityBackupWrite(directory);
     removeBackupEntry(path, file.identity);
     fsyncPath(directory);
@@ -152,6 +152,7 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
     const target = `${previous.manifestPath}${Retiring}`;
     if (existsSync(target)) throw new Error("shutdown-backup-retirement-busy");
     verifyWindowsBackup();
+    for (const keeper of checked) requireCompletedBackup(keeper.manifestPath);
     assertFilesUnchanged(previous.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
     if (process.platform === "win32") publishWindowsPrivateFile(previous.manifestPath, target);
@@ -161,7 +162,12 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
   }
 }
 
-function checkRetirementFile(path: string, file: ReturnType<typeof retirementManifest>["file"]) {
+function checkRetirementFile(path: string, file: ReturnType<typeof retirementManifest>["file"], current: CheckedShutdownBackup[]) {
+  requireCompletedBackup(path);
+  for (const keeper of current) {
+    requireCompletedBackup(keeper.manifestPath);
+    assertFilesUnchanged(keeper.files);
+  }
   const observed = readPrivateFile(path, { label: "lock", maxBytes: 64_000 });
   if (observed === undefined || !observed.bytes.equals(file.bytes)
     || observed.identity.device !== file.identity.device || observed.identity.inode !== file.identity.inode) throw new Error("shutdown-backup-retirement-changed");
