@@ -1,6 +1,5 @@
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
-import { ucpathPendingTransactionSetDigest } from "../../../../models/systems/ucpath/delete-pending-terminations.js";
-import { UcpathPendingSweepSettlementProofSchema, UcpathPendingSweepTargetSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { emptySweepAfterCorrection } from "../empty-sweep-preview.js";
 import { deriveSchemaHash } from "../../../../models/validation/schema-bound-value.js";
 import { containsDryRunSample, DryRunSampleSchema } from "../../../../models/workflow/dry-run.js";
 import { repeatEvidenceDigest, repeatProofDigest } from "../../../../models/run/rerun.js";
@@ -249,16 +248,6 @@ function previewExistingEffect(deps: PreviewDeps, state: PreviewState, verdict: 
   });
 }
 
-function emptySweepAfterCorrection(state: PreviewState, verdict: PresentVerdict) {
-  if (state.commitContract.id !== "ucpath/delete-pending-terminations" || state.source?.source.failureCorrection === undefined
-    || state.source.warnings.length !== 0 || state.durable !== undefined) return false;
-  const { emplId, observedSet } = UcpathPendingSweepTargetSchema.parse(state.commitInput);
-  const proof = UcpathPendingSweepSettlementProofSchema.parse(verdict.proof);
-  return observedSet.eligible.length === 0 && observedSet.protected.length === 0 && proof.emplId === emplId
-    && proof.scannedRowCount === 0 && proof.selectedTransactionIds === "none" && proof.protectedTransactionIds === "none"
-    && proof.setDigest === ucpathPendingTransactionSetDigest(observedSet);
-}
-
 function previewRepeatEffect(state: PreviewState, verdict: PresentVerdict, source: NonNullable<PreviewState["source"]>): ProbeObservation {
   const { consent, repeatBindings, proofSchemaHash, outputSchemaHash } = state;
   const settled = presentFromProbe(state, verdict);
@@ -380,6 +369,9 @@ export async function executeTransactionPreview(
   }
   const verdict = await readPreviewProbe(services, state);
   if (verdict.state === "absent") return stagePreview(deps, services, input, previewAbsence(state, verdict));
-  if (source === undefined || emptySweepAfterCorrection(state, verdict)) return previewExistingEffect(deps, state, verdict);
+  if (source === undefined || emptySweepAfterCorrection({
+    workflow: envelope.workflow, nodeId: node.id, taskId: state.commitContract.id, binding: source,
+    hasDurable: durable !== undefined, input: context.run.input.parsed.value, commitInput: state.commitInput, proof: verdict.proof,
+  }, deps.authority.authority)) return previewExistingEffect(deps, state, verdict);
   return stagePreview(deps, services, input, previewRepeatEffect(state, verdict, source));
 }

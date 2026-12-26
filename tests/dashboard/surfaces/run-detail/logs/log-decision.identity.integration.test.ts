@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
+import { ucpathPendingTransactionSetDigest } from "../../../../../src/models/systems/ucpath/delete-pending-terminations.js";
 import { readRunPreviewResult, RunResultRecordSchema } from "../../../../../src/models/run/result.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
-import { COMPOSITION_DOCUMENT, COMPOSITION_EID } from "../../../../support/helpers/separations-composition-data.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, compositionPendingSet } from "../../../../support/helpers/separations-composition-data.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
 const world = createRunJourneyWorld();
@@ -26,6 +27,8 @@ async function runWaitingOnPerson() {
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
   await relay.ends(failedRunId, "failed");
+  assert.deepEqual(relay.stored.failures().filter(row => row.runId === failedRunId).map(({ nodeId, code }) => ({ nodeId, code })),
+    [{ nodeId: "job-summary", code: "EMPLOYEE_NOT_FOUND" }]);
   relay.repairUcpath();
   await relay.show(failedRunId);
   const failed = await relay.waitFor(failureCard, "the failure card");
@@ -77,6 +80,7 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.ok(sweep?.state === "transaction-preview");
     assert.deepEqual(sweep.preview.outcome, { state: "already-present", proofSource: "live-probe" });
     assert.partialDeepStrictEqual(sweep.preview.probe, { state: "present", proof: { value: {
+      setDigest: ucpathPendingTransactionSetDigest(compositionPendingSet([])),
       emplId: COMPOSITION_EID, selectedTransactionIds: "none", protectedTransactionIds: "none", scannedRowCount: 0,
     } } });
     assert.deepEqual(relay.ucpath.clicks(), []);
