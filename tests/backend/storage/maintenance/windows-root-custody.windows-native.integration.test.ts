@@ -148,6 +148,35 @@ function failFinalQuery(fault: string, work: Error) {
 }
 
 describe.skipIf(process.platform !== "win32")("Windows stopped root custody", () => {
+  it("proves the fixture command census with the real Windows query", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { workspace, run } = await setup(resources);
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    const steps = new Map<number, string>([
+      [0, "clear output"], [1, "PowerShell invocation"], [10, "decode input"], [11, "empty root"],
+      [12, "query drive"], [13, "drive count"], [14, "drive type"], [15, "drive provider"],
+      [16, "list processes"], [17, "process name"], [18, "process identity"], [19, "read session"],
+      [20, "owner lookup threw"], [21, "owner result"], [22, "missing SID"], [23, "own command unavailable"],
+      [24, "refresh processes"], [25, "refresh incomplete"], [26, "compare command"], [27, "command match"],
+      [28, "query process missing"], [29, "write result"],
+    ]);
+    try {
+      run(() => undefined);
+    } finally {
+      for (const result of calls.mock.results) {
+        assert.ok(result.type === "return");
+        const { status, signal, error, stderr, stdout } = result.value;
+        const code = error && "code" in error ? error.code : null;
+        const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
+        const excerpt = (stderr ?? "").toString().replaceAll(workspace, "[fixture]").replaceAll(workspace.replaceAll("\\", "/"), "[fixture]").slice(0, 300);
+        assert.ok(!error && signal === null && stderr === "" && status === 0 && stdout === "clear",
+          JSON.stringify({ status, signal, code, step, stderr: excerpt }));
+      }
+    }
+    assert.ok(calls.mock.calls.length >= 4);
+  });
+
   it.each([
     ["reader", "file"], ["writer", "file"], ["directory", "folder"], ["mapping", "file"], ["command", "file"],
     ["read", "file"], ["write", "file"], ["append", "file"], ["execute", "file"], ["delete", "file"],
