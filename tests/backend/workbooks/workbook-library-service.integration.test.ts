@@ -12,10 +12,9 @@ import { prepareSpreadsheetColumns } from '../../../src/rules/spreadsheets/colum
 import { selectSpreadsheetColumns, spreadsheetColumnErrors, spreadsheetColumnValueIssues } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-column-import-model.js';
 import { CANONICAL_FIELDS } from '../../../src/models/fields/registry.js';
 import { defineIntakeProjection } from '../../../src/models/intake/projection.js';
-import { confirmBinding, detectColumns, ColumnMappingSchema, headerFingerprint } from '../../../src/models/intake/mapping.js';
-import { validateIntakeRows } from '../../../src/models/intake/validate.js';
+import { detectColumns, ColumnMappingSchema, headerFingerprint } from '../../../src/models/intake/mapping.js';
+import { spreadsheetValueMatches } from '../../../src/dashboard/surfaces/spreadsheets/spreadsheet-fields-model.js';
 import { parseSpreadsheetGrid } from '../../../src/backend/processing/spreadsheet/spreadsheet-grid.js';
-import { ItemIdSchema, IntakeTargetFieldIdSchema } from '../../../src/rules/identity/ids.js';
 import type { EditableWorkbook } from "../../../src/models/dashboard/workbooks.js";
 import { DatabaseSync } from "node:sqlite";
 import { Workbook, writeXlsx } from "@shbernal/ts-xlsx";
@@ -261,11 +260,12 @@ it('roundtrips a wide multi-sheet roster as raw library data while execution rej
   const grid = await parseSpreadsheetGrid({ bytes: Buffer.from(exported), artifactId: 'synthetic', mediaType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', sheet: first.name });
   if (grid.state !== 'parsed') throw new Error('Synthetic exported grid refused');
   const projection = defineIntakeProjection(z.strictObject({ eid: CANONICAL_FIELDS.eid.schema, email: CANONICAL_FIELDS.email.schema, hireDate: CANONICAL_FIELDS.hireDate.schema }), { eid: CANONICAL_FIELDS.eid, email: CANONICAL_FIELDS.email, hireDate: CANONICAL_FIELDS.hireDate });
-  const detected = detectColumns(grid.grid[0]);
-  const result = validateIntakeRows({ workflow: 'synthetic', sourceSha256: 'ab'.repeat(32), projection, detected,
-    bindings: [['eid', 2], ['email', 3], ['hireDate', 4]].map(([field, column]) => confirmBinding({ projection, detected, targetFieldId: IntakeTargetFieldIdSchema.parse(field), sourceColumnId: detected[Number(column)].sourceColumnId, confirmedAt: saved.savedAt })),
-    rows: grid.grid.slice(1), readAt: saved.savedAt, deriveItemId: () => ItemIdSchema.parse('11111111-2222-4333-8444-555555555555') });
-  expect(result.valid).toHaveLength(1);
+  const valid = grid.grid.slice(1).filter(row => ['eid', 'email', 'hireDate'].every((field, index) => {
+    const value = row[index + 2];
+    return value.trim() !== '' && spreadsheetValueMatches(field, value);
+  }));
+  expect(valid).toHaveLength(1);
+  expect(valid[0][2]).toBe(rosterEids[0][0]);
   const rosterColumns = detectColumns(prepared.sheets[1].rows[4].cells.map(cell => String(cell.value ?? '')));
   const rosterMapping = ColumnMappingSchema.parse({ workflow: 'person-lookup', intakeProjectionFingerprint: projection.fingerprint, fingerprint: headerFingerprint(rosterColumns), savedAt: saved.savedAt, headerRowIndex: 4,
     columns: rosterColumns.map(({ samples: _samples, ...column }) => column),

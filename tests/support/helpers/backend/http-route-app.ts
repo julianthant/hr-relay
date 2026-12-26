@@ -49,7 +49,7 @@ function routeCommands({ database, clock, ids }: Storage,
   { descriptors, spans, projection }: ReturnType<typeof routeProjection>,
   { settingsFile, credentials }: ReturnType<typeof routeSettings>, options: RouteOptions) {
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: (run, publication) => {
+    lifecycle: new RunRecordService({ database: database, clock: clock, ids: options.ids ?? sequentialIdFactory("e"), publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("command-created run lacks queue presentation");
       spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: PublicationActorIdSchema.parse(publication.actorId) }));
     } }),

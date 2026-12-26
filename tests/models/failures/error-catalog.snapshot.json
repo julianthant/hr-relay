@@ -501,7 +501,7 @@
   {"code":"WORKBOOK_CAPTURE_LIMIT_EXCEEDED","text":"The worksheets exceed 32 sources or 250,000 cells. Select fewer.","parameterKeys":[]},
   {"code":"WORKBOOK_FIELDS_DUPLICATE","text":"A Library worksheet maps a required field twice. Review its column mappings.","parameterKeys":[]},
   {"code":"WORKBOOK_FIELDS_MISSING","text":"A Library worksheet lacks fields this workflow needs. Review its column mappings.","parameterKeys":[]},
-  {"code":"WORKBOOK_INTAKE_SOURCE_CONFLICT","text":"An active intake uses this file from another source. Finish it first.","parameterKeys":[]},
+  {"code":"WORKBOOK_INTAKE_SOURCE_CONFLICT","text":"The file came from a different source than the one recorded for this import.","parameterKeys":[]},
   {"code":"WORKBOOK_INVALID","text":"The workbook is malformed and cannot be saved.","parameterKeys":[]},
   {"code":"WORKBOOK_LIBRARY_EMPTY","text":"Import a Library spreadsheet before choosing a source.","parameterKeys":[]},
   {"code":"WORKBOOK_LIBRARY_IN_USE","text":"A run or pending change uses this spreadsheet. Finish that first.","parameterKeys":[]},

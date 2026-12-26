@@ -145,7 +145,7 @@ function children(h: Harness, run: RunRecord) {
 
 function startWorkflow(descriptor: AnyWorkflowDescriptor): RunStartWorkflow {
   return { workflowId: descriptor.id, version: descriptor.version, label: descriptor.label, categoryId: descriptor.category, role: { kind: "standalone" },
-    icon: descriptor.icon, enqueue: descriptor.enqueue, spreadsheetIntake: false, requiredWorkbookFields: [],
+    icon: descriptor.icon, enqueue: descriptor.enqueue, requiredWorkbookFields: [],
     inputRun: { state: "absent", reason: "upload" }, steps: projectWorkflowStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire) };
 }
 

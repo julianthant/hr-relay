@@ -267,7 +267,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/worker-stub-cli.ts` | worker stub cli |
 | `helpers/browser/session-factory-fixtures.ts` | fresh browser factory and worker session runtime |
 | `helpers/workflow/flow-task-fixtures.ts` | flow, graph and scenario task contracts |
-| `helpers/intake/work-study-fixtures.ts` | WorkStudy projection and manifest input |
+| `fixtures/intake-manifest.ts` | Historical import manifests |
 | `helpers/dashboard/activity-report-fixtures.ts` | empty and populated Activity report input |
 
 | `helpers/credential-persistence-fixtures.ts` | fresh protected credential request and crash fixtures |

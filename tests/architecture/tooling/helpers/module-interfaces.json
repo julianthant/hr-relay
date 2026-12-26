@@ -2435,8 +2435,8 @@
     },
     {
       "folder": "src/models/intake",
-      "interfaces": ["src/models/intake/manifest.ts", "src/models/intake/mapping.ts", "src/models/intake/validate.ts"],
-      "private": ["src/models/intake/manifest-rerun.ts", "src/models/intake/mapping-snapshot.ts", "src/models/intake/binding-resolution.ts", "src/models/intake/row-cells.ts"],
+      "interfaces": ["src/models/intake/manifest.ts", "src/models/intake/mapping.ts"],
+      "private": ["src/models/intake/mapping-snapshot.ts"],
       "frozenImports": []
     },
     {

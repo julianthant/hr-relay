@@ -19,7 +19,7 @@ const IntakeTargetSchema = z.strictObject({
   required: z.boolean(),
   schemaHash: FingerprintSchema,
 });
-export type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
+type IntakeTarget = z.infer<typeof IntakeTargetSchema>;
 
 export interface IntakeProjection {
   readonly inputSchema: z.ZodType;

@@ -122,7 +122,6 @@
       },
       "supportsDryRun": true
     },
-    "spreadsheetIntake": false,
     "requiredWorkbookFields": [
       "email",
       "fullName",

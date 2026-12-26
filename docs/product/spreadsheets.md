@@ -1,10 +1,10 @@
-# Spreadsheets and intake
+# Spreadsheets
 
-How Relay stores my team's spreadsheets and turns a roster into runs.
+How Relay stores my team's spreadsheets and starts runs from saved rows.
 
 My team tracks work in spreadsheets, so Relay keeps them in one library instead of scattered files.
 
-![A file or a synced SharePoint link becomes a spreadsheet in the library. A workflow run captures the content it starts with, writes result cells back with a receipt and can produce a results workbook or a ZIP. The intake service maps a roster's columns, validates every row and puts one run per valid row on the run queue.](../images/spreadsheets.svg)
+![Import a file or sync a SharePoint workbook into the library. Map its columns and select saved rows in the Run dialog. Relay checks the start plan before it queues the runs. A run can write result cells with a receipt and produce a results workbook or ZIP.](../images/spreadsheets.svg)
 
 ![The Spreadsheets page in Settings lists seven sample workbooks. Two are pinned at the top. Each row shows when the workbook was updated, its tags and its source: six are marked Imported and one, tagged Person Lookup, is marked Run output. Each row has a tag button, a pin and a menu.](../images/screen-spreadsheets.png)
 
@@ -53,16 +53,14 @@ includes all retained dates for that workflow, result and search, even when the 
 Downloads use the same workflow names, result labels and action words as Records. Records is read-only.
 Employee names and job numbers appear in Records and its downloads.
 
-## Intake
+## Start from saved rows
 
-Intake turns a roster into runs:
+1. In Settings → Spreadsheets, import an XLSX or CSV file or sync a SharePoint workbook.
+2. Check the header row and map the columns the workflow needs. Save the spreadsheet.
+3. Open the Run dialog for a workflow that supports saved rows, such as Person Lookup.
+   Choose the spreadsheet and worksheet, then select the rows to run.
+4. Review the selected inputs and start the runs. Relay checks the saved revision again
+   when it confirms the start plan.
 
-1. Map the roster's columns to canonical fields.
-2. Validate every row.
-3. Build a manifest. A rejected row has to be corrected or excluded before anything is queued.
-4. Enqueue one run per valid row.
-
-The owners are [`src/backend/workbooks/`](../../src/backend/workbooks),
-[`src/rules/spreadsheets/`](../../src/rules/spreadsheets) and
-[`src/rules/intake/`](../../src/rules/intake). The
-[data intake reference](../reference/data-intake-and-edit-data.md) has the contract.
+See [Saved workbook reference data](../reference/data-intake-and-edit-data.md#saved-workbook-reference-data)
+for worksheet and row requirements.

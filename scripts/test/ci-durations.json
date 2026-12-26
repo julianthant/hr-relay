@@ -1554,7 +1554,6 @@
   "tests/models/intake/manifest.test.ts": 0,
   "tests/models/intake/mapping.test.ts": 0,
   "tests/models/intake/projection.test.ts": 0,
-  "tests/models/intake/validate.test.ts": 0,
   "tests/models/ocr/extraction.test.ts": 0.1,
   "tests/models/ocr/instruction.test.ts": 0,
   "tests/models/ocr/review.operator-records.test.ts": 0.3,

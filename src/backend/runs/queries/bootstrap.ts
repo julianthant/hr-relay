@@ -21,8 +21,6 @@ import { defineLaneRead, type DashboardReadLanes } from "../../storage/sqlite/da
 interface BootstrapModuleView {
   readonly descriptor: AnyWorkflowDescriptor;
   readonly role: WorkflowModuleRole;
-
-  readonly intake?: unknown;
 }
 
 export interface BootstrapQueryDeps {
@@ -108,7 +106,7 @@ export function projectWorkflowStartReadiness(workflow: WorkbookReferenceWorkflo
 }
 
 function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: WorkbookCompatibility) {
-  return deps.modules.map(({ descriptor, role, intake }) => ({
+  return deps.modules.map(({ descriptor, role }) => ({
     id: descriptor.id,
     code: descriptor.code,
     label: descriptor.label,
@@ -131,7 +129,6 @@ function bootstrapWorkflows(deps: BootstrapQueryDeps, workbookCompatibility: Wor
         : { inputRun: descriptor.surfaces.inputRun }),
       ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" } }),
 
-      spreadsheetIntake: intake !== undefined,
       requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
       ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
       ...(descriptor.workbookCheck === undefined ? {} : { workbookCheck: descriptor.workbookCheck }),
