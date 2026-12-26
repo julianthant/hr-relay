@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
+import { z } from "zod";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createRunRecordServiceTestWorld } from "../support/helpers/backend/run-record-service-world.js";
 import { attemptingOwnedWrite } from "../support/helpers/backend/worker-lifetime-world.js";
@@ -37,7 +38,7 @@ async function shell(problem = "", root = folder()) {
   });
   const kill = vi.fn(() => true);
   const start = vi.fn(() => ({ child, kill, reconcileExit: vi.fn(), wasForced: () => false }));
-  const question = vi.fn(async () => ({ response: 0 }));
+  const question = vi.fn<(...args: unknown[]) => Promise<{ response: number }>>(async () => ({ response: 0 }));
   const power = { start: vi.fn(() => 0), stop: vi.fn(() => true) };
   const menu: { label: string; click: () => void }[] = [];
   const pending = Promise.withResolvers<string>();
@@ -106,7 +107,8 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
     expect(event.preventDefault).toHaveBeenCalledTimes(2);
     expect(window.restore).toHaveBeenCalledTimes(4);
     expect(window.focus).toHaveBeenCalledTimes(4);
-    expect(question).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("not responding") }));
+    const notice = z.strictObject({ type: z.literal("info"), message: z.string() }).parse(question.mock.calls[0][0]);
+    expect(notice.message).toContain("not responding");
     expect(start).toHaveBeenCalledOnce();
     expect(child.send).not.toHaveBeenCalled();
   });

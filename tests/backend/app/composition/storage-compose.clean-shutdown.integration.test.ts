@@ -9,6 +9,7 @@ import { it, vi } from "vitest";
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { backupRegisteredPeopleAtCleanShutdown, dashboardShutdownBackup, detachedShutdownBackup } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
+import { RUNTIME_PROFILE_ENV } from "../../../../src/models/config/secrets.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -100,7 +101,7 @@ it("finishes an interrupted shutdown backup retirement at the next startup befor
 const shutdownManifestCount = (directory: string) => existsSync(directory)
   ? readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json")).length : 0;
 
-it.each(["development", "staging"] as const)("finishes a Windows %s copy backup before dashboard stop resolves", async profile => {
+it.each(["development", "staging", "production"] as const)("finishes a Windows %s backup before dashboard stop resolves", async profile => {
   const f = await createBoundProfileFixture();
   const profileId = f.admission.profileBinding.profileId;
   const directory = join(f.stateRoot, "backups", "authority");
@@ -108,7 +109,9 @@ it.each(["development", "staging"] as const)("finishes a Windows %s copy backup 
     const application = await composeDashboardApplication({
       lifetimeLock: f.lifetime, admission: f.machine, isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(),
       backendPortOverride: 0, frontendPortOverride: 0, env: {}, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      ...dashboardShutdownBackup("win32", profile, { command: "no-detached-finisher", prefixArgs: [], environment: {}, cwd: f.workspace }),
+      ...dashboardShutdownBackup("win32", {
+        command: "no-detached-finisher", prefixArgs: [], environment: { [RUNTIME_PROFILE_ENV]: profile }, cwd: f.workspace,
+      }),
     });
     const stopping = application.stop();
     assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([profileId]));

@@ -1592,7 +1592,7 @@ and report roots outside the erased state are preserved.
 
 Backups are automatic. In-session retention stops without deleting any backups if a database or manifest is a symbolic link or has multiple hard links.
 
-Windows development and staging dashboards await the backup in the backend because its Windows job
+All Windows dashboards await the backup in the backend because its Windows job
 ends with the backend. The existing stop deadline applies. Where storage custody is available, a
 deadline that interrupts the backup leaves the pending record for startup. Windows currently refuses
 backup custody before recording people or copying data.

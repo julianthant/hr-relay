@@ -257,7 +257,7 @@ else if (updateStartup !== "failed") {
       sessionCredential = credential;
       updater?.offer();
     } });
-    if (windowsBackend && shell) desktop = shell.installWindowsTray(window, windowsBackend.iconPath, quit, () => {
+    if (windowsBackend && shell) desktop = shell.installWindowsTray(window, windowsBackend.iconPath, () => { void quit(); }, () => {
       if (backend) stopBackend(backend);
       else void quit();
     });

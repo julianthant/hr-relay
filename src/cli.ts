@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { rebuildRuntimeIsolation, runtimeProfile } from "./backend/app/config/runtime-isolation.js";
+import { rebuildRuntimeIsolation } from "./backend/app/config/runtime-isolation.js";
 import {
   registerDashboardComposer,
   registerExplainComposer,
@@ -43,7 +43,7 @@ export async function runCli(admission: RuntimeAdmission, acceptDashboardAdmissi
     const { composeDashboardApplication } = await import("./backend/app/composition/dashboard/compose.js");
     const application = await composeDashboardApplication({ admission, isolation: runtimeIsolation, repoRoot: REPOSITORY_ROOT, frontend: options.frontend,
       lifetimeLock: lifetime.lock, copySignin: lifetime.copySignin, profileSettingsProcesses: createProfileSettingsProcesses,
-      ...dashboardShutdownBackup(process.platform, runtimeProfile, productionWorkerLaunch(REPOSITORY_ROOT, undefined, options.frontend === "vite-dev")) });
+      ...dashboardShutdownBackup(process.platform, productionWorkerLaunch(REPOSITORY_ROOT, undefined, options.frontend === "vite-dev")) });
     acceptDashboardAdmission?.();
     return application;
   });
