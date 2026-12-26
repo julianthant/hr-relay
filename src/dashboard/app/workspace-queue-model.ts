@@ -57,7 +57,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     else selectRun(entry.runId);
   }, [entries, openQueueMember, selectRun]);
   useGlobalKeys({
-    queueVisible: activeTakeover(route) === "none" && dayView.served !== undefined, onStartRun: launch.openStart,
+    queueVisible: activeTakeover(route) === "none" && dayView.served !== undefined && !dayView.checking, onStartRun: launch.openStart,
     visibleQueueKeys: visibleKeys, attentionQueueKeys: attentionKeys,
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });

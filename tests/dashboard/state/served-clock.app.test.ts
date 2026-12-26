@@ -14,7 +14,7 @@ import { createServedClock, ServedClockContext } from "../../../src/dashboard/st
 import { SessionPanel } from "../../support/helpers/dashboard/sessions-host.js";
 import { NotificationsPopover } from "../../../src/dashboard/surfaces/notifications/notifications-popover.js";
 import { NotificationWireSchema } from "../../../src/models/dashboard/notification-wire.js";
-import { FIXTURE_DAY_WIRE, FIXTURE_NOW } from "../../support/helpers/dashboard/mock-world/fixture-day.js";
+import { FIXTURE_DAY_WIRE, FIXTURE_IDS, FIXTURE_NOW } from "../../support/helpers/dashboard/mock-world/fixture-day.js";
 import { FIXTURE_START_PICKER_BOOTSTRAP } from "../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 import { launchWorkflows } from "../../../src/dashboard/surfaces/run-start/run-launch-model.js";
@@ -159,11 +159,12 @@ it.each([undefined, "2026-08-18"])("keeps the mounted draft through a failed wak
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   const boot = await transport.bootstrap();
   const days: string[] = [];
+  const wake = Promise.withResolvers<never>();
   let reads = 0;
   let stream: Parameters<typeof transport.subscribeDay>[0] | undefined;
   const client = { ...transport, bootstrap: async () => {
     reads += 1;
-    if (reads === 2) throw new Error("offline");
+    if (reads === 2) return wake.promise;
     const now = reads === 1 ? "2026-08-20T06:59:00.000Z" : "2026-08-20T07:01:00.000Z";
     return { ...boot, serverClock: { ...boot.serverClock, now: IsoInstantSchema.parse(now) } };
   }, subscribeDay: (input: Parameters<typeof transport.subscribeDay>[0]) => {
@@ -174,7 +175,7 @@ it.each([undefined, "2026-08-18"])("keeps the mounted draft through a failed wak
     return { select() {}, close() {} };
   } };
   vi.spyOn(logColumn, "WorkspaceLogColumn").mockImplementation(() => createElement("input", { "aria-label": "Draft" }));
-  if (day) window.history.replaceState(null, "", "/?day=" + day);
+  window.history.replaceState(null, "", day ? "/?day=" + day : "/?run=" + FIXTURE_IDS.doneRun);
   fakeClock();
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
@@ -186,15 +187,32 @@ it.each([undefined, "2026-08-18"])("keeps the mounted draft through a failed wak
   assert.ok(draft);
   draft.value = "draft";
   draft.dispatchEvent(new Event("input", { bubbles: true }));
+  const selected = () => new URL(window.location.href).searchParams.get("run");
+  const shortcut = async (key: string, handled: boolean) => {
+    const event = new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true });
+    await act(async () => { window.dispatchEvent(event); });
+    assert.equal(event.defaultPrevented, handled);
+  };
+  const checkHidden = async () => {
+    assert.equal(columns.getAttribute("aria-busy"), "true");
+    for (const key of ["j", "k", "n", "r"]) await shortcut(key, false);
+    assert.equal(selected(), FIXTURE_IDS.doneRun);
+    assert.ok(draft.isConnected);
+    assert.equal(draft.value, "draft");
+  };
   const wall = Date.now();
   vi.mocked(Date.now).mockImplementation(() => wall + 120_000 + monotonic);
   await act(async () => { window.dispatchEvent(new Event("focus")); });
+  if (!day) await checkHidden();
+  assert.ok(!host.textContent?.includes("Could not check the date"));
+  await act(async () => { wake.reject(new Error("offline")); });
   await tick(3000);
   await act(async () => stream?.onState({ state: "live" }));
   assert.equal(reads, 2);
   assert.equal(columns.getAttribute("aria-busy"), String(!day));
   assert.equal(host.textContent?.includes("Could not check the date"), !day);
   assert.equal(Boolean(host.querySelector('button[aria-label="Retry"]')), !day);
+  if (!day) await checkHidden();
   await act(async () => stream?.onState({ state: "reconnecting" }));
   await act(async () => stream?.onState({ state: "live" }));
   assert.equal(reads, 3);
@@ -202,4 +220,8 @@ it.each([undefined, "2026-08-18"])("keeps the mounted draft through a failed wak
   assert.equal(columns.getAttribute("aria-busy"), "false");
   assert.ok(host.querySelector(".dashboard-panel-columns") === columns && draft.isConnected);
   assert.equal(draft.value, "draft");
+  if (!day) {
+    await shortcut("n", true);
+    assert.ok(selected() && selected() !== FIXTURE_IDS.doneRun);
+  }
 });
