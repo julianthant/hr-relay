@@ -15,6 +15,9 @@ import { compensationExecutorFixture } from "../../support/fixtures/comp-update/
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { workflowPreflightScope } from "../../../src/backend/runs/start/preflight-scope.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+import { notificationDisplayContext } from "../../../src/backend/runs/queries/notification-display.js";
+import { notificationRecordOf } from "../../support/helpers/backend/dashboard-harness.js";
+import { readFixtureTimeline } from "../../support/helpers/storage/captured-logs.js";
 
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
@@ -76,6 +79,47 @@ it("prepares both tabs in dry run without any reservation or submit", async () =
   assert.equal(run.intents.length, 0);
   assert.equal(f.events.includes("prepare"), true);
   assert.equal(f.events.includes("submit"), false);
+});
+
+it("keeps compensation values in the plan and only their provenance in dry-run spans", async () => {
+  const f = await setup({ preview: true });
+  const { run } = await f.run(true);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const plan = f.database.authority.runCheckpoints.latest("comp-update", run.envelope.itemId, "compensation-plan");
+  const stored = JSON.stringify(plan?.output.value);
+  assert.match(stored, /10000001/u);
+  assert.match(stored, /Lee, Jordan/u);
+  assert.match(stored, /"oldRate":18[,}]/u);
+  assert.match(stored, /"newRate":18\.25/u);
+  assert.match(stored, /Pay Increase to/u);
+  const records = readFixtureTimeline(f.database);
+  const observations = records.flatMap(({ payload }) => payload.kind === "span" && payload.event.t === "data.observed" ? [payload.event] : []);
+  for (const [task, field] of [
+    ["ucpath/read-compensation-eligibility", "emplId"], ["new-kronos/read-compensation-work-history", "expectedName"],
+    ["workflow:comp-update/read-transaction-plan", "target.oldRate"], ["workflow:comp-update/read-transaction-plan", "target.newRate"],
+    ["workflow:comp-update/read-transaction-plan", "target.comments"], ["ucpath/stage-compensation", "staged.displayedName"],
+  ]) {
+    const observation = observations.find(event => event.taskId === task && event.points.some(point => point.field === field));
+    assert.ok(observation?.observedAt && observation.spanPath && observation.nodeId);
+    const value = observation.points.find(point => point.field === field)?.values[0];
+    assert.ok(value?.state === "redacted" && value.transform === "drop" && value.key === field);
+  }
+  assert.doesNotMatch(JSON.stringify(records), /10000001|Lee, Jordan|18\.25|Pay Increase to|"value":18[,}]/u);
+});
+
+it.each([undefined, "Lee, Jordan"])("hides the failed compensation dry-run subject with display name %s", async displayName => {
+  const f = await setup({ lastDateWorked: "08/04/2026" });
+  const { run } = await f.run(true);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+  const notice = notificationRecordOf({ seed: 1, title: "Run failed", lastSeenAt: run.updatedAt });
+  const context = notificationDisplayContext({ ...notice, links: [{ kind: "run", runId: run.envelope.runId }] }, {
+    read: () => ({ state: "present", disposition: "live", run: { ...run, displayName } }),
+    descriptor: () => descriptor, receipt: () => undefined, command: () => undefined,
+    checkpoints: f.database.authority.runCheckpoints, runStateFacts: f.database.authority.runStateFacts,
+    presentation: { listCheckpoints: () => [], listGateResults: () => [] },
+  });
+  const workflow = run.runNumber === undefined ? descriptor.label : `${descriptor.label} ${run.runNumber}`;
+  assert.deepEqual(context, { state: "workflow-only", workflow });
 });
 
 it.each(["lost", "missing", "wrong-detail", "verify-wrong-detail"] as const)("parks an uncertain post-submit %s outcome and refuses another click", async afterSubmit => {
