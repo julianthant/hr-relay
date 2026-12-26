@@ -118,9 +118,12 @@ describe("retained UCPath findings", () => {
     const deps = { ...f.deps, canonical } as unknown as RunDetailQueryDeps;
     assert.deepEqual(retainedUcpathFindings(deps, f.run, f.intent, f.record as unknown as CommandAuditRecord), { state: "unavailable" });
   });
-  it("hides findings from an older implementation only after verifying the evidence", () => {
+  it.each(["input", "output"])("hides older %s findings only after verifying the evidence", schema => {
     const f = fixture();
     assert.ok(f.ack.findingsIdentity);
+    if (schema === "output") {
+      f.ack.evidence = SchemaBoundCanonicalValueSchema.parse({ schemaHash: "b".repeat(64), value: { state: "legacy" } });
+    }
     Object.assign(f.ack.findingsIdentity, { implFingerprint: "a".repeat(64) });
     refuses(() => read(f));
     f.seal();
