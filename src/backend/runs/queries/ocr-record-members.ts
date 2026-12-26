@@ -87,11 +87,18 @@ export function readOcrRecordBindings(repositories: AuthorityRepositories, runId
   return source === undefined ? undefined : { seed: source.seed,bindings: source.bindings };
 }
 
-export function endedUnfinished(run: RunRecord): boolean {
+function endedUnfinished(run: RunRecord): boolean {
   return run.lifecycle.state === "terminal" && ["cancelled", "discarded", "superseded"].includes(run.lifecycle.outcome);
 }
 
-export function offeredOcrReview(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
+export function offeredOcrReview(authority: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
+  run: RunRecord, resolve: WorkflowResolver): ReturnType<typeof readOcrReviewAuthority> {
+  const repositories = displayMembers(authority, run);
+  const ocr = run.envelope.workflow === "ocr" ? run : hostedOcrRun(repositories, run);
+  return ocr === undefined || endedUnfinished(run) ? undefined : reviewForOcr(repositories, reader, ocr, resolve);
+}
+
+function reviewForOcr(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   ocr: RunRecord, resolve: WorkflowResolver): ReturnType<typeof readOcrReviewAuthority> {
   return endedUnfinished(ocr) || ocrReviewDescriptor(repositories, ocr, resolve) === undefined
     ? undefined : readOcrReviewAuthority(repositories, reader, ocr.envelope.runId);
@@ -190,12 +197,14 @@ function readOcrRecordPresentation(repositories: AuthorityRepositories, reader: 
 
 export function readOcrQueueMembers(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   runId: string, resolve: WorkflowResolver): QueueRecordMembers | undefined {
-  return readOcrRecordPresentation(repositories,reader,runId, { resolve, applyLookupVisibility: true })?.members;
+  const run = repositories.runs.get(runId);
+  if (run === undefined) throw new OcrReviewRefusedError();
+  return readOcrRecordPresentation(displayMembers(repositories, run), reader, runId, { resolve, applyLookupVisibility: true })?.members;
 }
 
 export function hostedOcrRun(repositories: AuthorityRepositories, host: RunRecord): RunRecord | undefined {
   if (host.envelope.workflow === "ocr" || !repositories.runs.listChildren(host.envelope.runId).some(child => child.envelope.workflow === "ocr")) return undefined;
-  const hosted = displayMembers(repositories, host).dependencies.groups(host.envelope.runId).filter(({ manifest }) => manifest.policy.visibility !== "inline")
+  const hosted = repositories.dependencies.groups(host.envelope.runId).filter(({ manifest }) => manifest.policy.visibility !== "inline")
     .flatMap(({ group }) => group.children.filter(member => member.child.envelope.workflow === "ocr"));
   return hosted.length === 1 ? hosted[0]?.child : undefined;
 }
@@ -203,7 +212,7 @@ export function hostedOcrRun(repositories: AuthorityRepositories, host: RunRecor
 export function ocrHostRun(repositories: AuthorityRepositories, ocr: RunRecord): RunRecord | undefined {
   const hostId = ocr.envelope.workflow === "ocr" ? ocr.envelope.parent?.runId : undefined;
   const host = hostId === undefined ? undefined : repositories.runs.get(hostId);
-  return host !== undefined && hostedOcrRun(repositories, host)?.envelope.runId === ocr.envelope.runId ? host : undefined;
+  return host !== undefined && hostedOcrRun(displayMembers(repositories, host), host)?.envelope.runId === ocr.envelope.runId ? host : undefined;
 }
 
 type QueueInput = { repositories: AuthorityRepositories; reader: Pick<RunRecordService, "read">; includeFacts?: boolean; records?: WorkflowRecords };
@@ -251,7 +260,7 @@ function memberApproval({ repositories, reader, resolve, run }: QueueContext, me
     ? OcrApprovalReferenceSchema.nullable().parse(retainedField(member.terminal.result.result.value, "approvedSnapshot")) : null;
   if (approval !== null && approval.sourceRunId !== member.child.envelope.runId) throw new OcrReviewRefusedError();
   const reading = OcrCanonicalInputSchema.shape.approval.parse(retainedField(member.child.input.parsed.value, "approval")) === "release" && approval === null
-    && (endedUnfinished(run) || offeredOcrReview(repositories, reader, member.child, resolve) === undefined);
+    && (endedUnfinished(run) || reviewForOcr(repositories, reader, member.child, resolve) === undefined);
   return { approval, reading };
 }
 

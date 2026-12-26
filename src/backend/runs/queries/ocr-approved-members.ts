@@ -17,14 +17,31 @@ import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
-export function displayMembers(repositories: AuthorityRepositories, parent: RunRecord): AuthorityRepositories {
-  if (!parent.envelope.dryRun) return repositories;
+const displayHosts = new WeakMap<ReturnType<typeof newDelegationAuthenticationMemo>, Map<string, AuthorityRepositories>>();
+
+export function displayMembers(repositories: AuthorityRepositories, run: RunRecord): AuthorityRepositories {
+  const { envelope } = run;
+  const host = envelope.workflow === "ocr" && envelope.parent !== undefined ? repositories.runs.get(envelope.parent.runId) : run;
+  if (!host?.envelope.dryRun) return repositories;
+  const hostId = host.envelope.runId;
+  const snapshot = repositories.dependencies.snapshotMemo(repositories);
+  if (snapshot === undefined) return hostDisplay(repositories, hostId);
+  const hosts = displayHosts.get(snapshot) ?? new Map<string, AuthorityRepositories>();
+  const cached = hosts.get(hostId);
+  if (cached !== undefined) return cached;
+  const display = hostDisplay(repositories, hostId);
+  hosts.set(hostId, display);
+  displayHosts.set(snapshot, hosts);
+  return display;
+}
+
+function hostDisplay(repositories: AuthorityRepositories, hostId: string): AuthorityRepositories {
   const { dependencies } = repositories;
   const memo = newDelegationAuthenticationMemo(true);
-  const authenticateGroup: typeof dependencies.authenticateGroup = manifest => manifest.parentRunId === parent.envelope.runId
+  const authenticateGroup: typeof dependencies.authenticateGroup = manifest => manifest.parentRunId === hostId
     ? authenticateDelegationGroup(repositories, manifest, new Set(), memo) : dependencies.authenticateGroup(manifest);
   return { ...repositories, dependencies: { ...dependencies, authenticateGroup,
-    groups: (id, selection) => dependencies.groups(id, selection, id === parent.envelope.runId ? memo : undefined) } };
+    groups: (id, selection) => dependencies.groups(id, selection, id === hostId ? memo : undefined) } };
 }
 
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {

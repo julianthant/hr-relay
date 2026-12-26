@@ -1,3 +1,4 @@
+import { composeQueueSummaries } from "../../../src/backend/app/composition/dashboard/queue-summaries.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
@@ -16,7 +17,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
 import { DatabaseSync, StatementSync } from "node:sqlite";
-import { editStoredProof } from "../../support/helpers/backend/stored-proof-edit.js";
+import { editOpenStore, editStoredProof } from "../../support/helpers/backend/stored-proof-edit.js";
 import { QueueRow } from "../../../src/dashboard/surfaces/queue/queue-row.js";
 import { WORKFLOW_RECORDS } from "../../../src/backend/app/registries/workflow-descriptors.js";
 import { readQueueRecordMembers, readQueueRecordPresentation } from "../../../src/backend/runs/queries/ocr-record-members.js";
@@ -367,7 +368,9 @@ function servedProjection(f: Fixture) {
   const stateRoot = f.harness.authority.stateRoot;
   const reader = f.canonical.lifecycle;
   const descriptors = { resolve };
-  const projection = createOperatorProjection({ database, stateRoot, clock, reader, descriptors, appVersion: "0.1.0",
+  const servedReader = { read: reader.read.bind(reader), list: reader.list.bind(reader), withRunTreeSnapshot: reader.withRunTreeSnapshot.bind(reader),
+    summaries: { ...composeQueueSummaries(database), activity: () => { throw new Error("Unexpected Activity read"); } } };
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader: servedReader, descriptors, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.authority) });
   projection.ingestFromTimeline();
   expect(projection.health().state).toBe("live");
@@ -385,14 +388,21 @@ function servedDay(f: Fixture, target: string, unrelated: string) {
   expect(row(unrelated)?.runId).toBe(unrelated);
   const members = parent.recordMembers?.members;
   expect(members).toHaveLength(f.count);
-  expect(members?.find(member => member.target.runId === target)?.previewState).toBe("unavailable");
-  if (f.count === 2) expect(members?.find(member => member.target.runId !== target)?.previewState).toBe("previewed");
+  expect(members?.find(member => member.target.runId === target)).toMatchObject({ previewState: "unavailable" });
+  if (f.count === 2) expect(members?.find(member => member.target.runId !== target)).toMatchObject({ previewState: "previewed" });
+  for (const child of f.members()) {
+    const id = child.envelope.runId;
+    const logs = database.withAuthorityReadSnapshot(() => buildRunSection(deps, id, "logs"));
+    expect(logs).toMatchObject({ section: "logs", payload: { runId: id, dryRunPreview: id === target
+      ? { state: "unavailable", reason: "save-preview-unavailable" } : { state: "available" } } });
+  }
   for (const id of [f.id, f.run.envelope.runId]) {
     const surface = row(id);
     assert.ok(surface?.surfaceKind === "operation");
     expect(surface.availableSections).toContain("review");
     expect(database.withAuthorityReadSnapshot(() => buildRunDetail(deps, id)).ocrRecordCount).toBe(f.count);
     expect(database.withAuthorityReadSnapshot(() => buildRunSection(deps, id, "logs")).section).toBe("logs");
+    expect(database.withAuthorityReadSnapshot(() => buildRunSection(deps, id, "review")).section).toBe("review");
   }
 }
 
@@ -406,19 +416,16 @@ it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
     const unrelated = f.canonical.start(workflowModuleOf("oath-signature").descriptor, { emplId: "10000003" }, { dryRun: true });
     const target = previewScreen(f).rows.members.at(-1)?.target.runId;
     assert.ok(target);
-    const raw = new DatabaseSync(f.path);
-    try {
+    editOpenStore(DatabaseSync, f.harness.authority, raw => {
       if (fault === "missing") editStoredProof(raw, "run_results_owner_delete", "DELETE FROM run_results WHERE run_id=?", [target]);
       else editStoredProof(raw, "run_results_immutable", "UPDATE run_results SET payload_json='{}' WHERE run_id=?", [target]);
-    } finally {
-      raw.close();
-    }
+    });
     servedDay(f, target, unrelated.envelope.runId);
     const strict = () => expect(() => f.authority.dependencies.groups(f.id))
       .toThrow(fault === "damaged" ? "run-result-payload-invalid" : "delegation-child-terminal-evidence-unavailable");
     f.database.withAuthorityReadSnapshot(() => {
       strict();
-      expect(previewScreen(f).rows.members.at(-1)?.previewState).toBe("unavailable");
+      expect(previewScreen(f).rows.members.at(-1)).toMatchObject({ previewState: "unavailable" });
       strict();
     });
     const children = f.authority.runs.listChildren(f.id);
@@ -464,7 +471,7 @@ it("propagates damaged standalone Oath Signature results in Logs", async () => {
   const f = await release([], undefined, 1);
   await dispatchSigners(f);
   await settleSignersAndParent(f);
-  const root = f.canonical.start(workflowModuleOf("oath-signature").descriptor, OATH_TARGET, { dryRun: true });
+  const root = f.canonical.start(workflowModuleOf("oath-signature").descriptor, { emplId: OATH_TARGET.emplId }, { dryRun: true });
   const { run } = await f.canonical.execute(root, f.signal);
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
   assert.equal(run.envelope.parent, undefined);
@@ -508,7 +515,7 @@ it("shares the dry host display proof across a healthy Queue day", async () => {
       const statement = get.mock.contexts[index];
       return statement instanceof StatementSync && statement.sourceSQL.startsWith("SELECT settlement_version FROM run_results");
     });
-    for (const id of ids) expect(reads.filter(([key]) => key === id)).toHaveLength(2);
+    for (const id of ids) expect(reads.filter((parameters: readonly unknown[]) => parameters.includes(id))).toHaveLength(2);
   } finally {
     get.mockRestore();
   }

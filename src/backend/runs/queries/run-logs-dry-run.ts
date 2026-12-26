@@ -129,7 +129,7 @@ function stageSave(step: PreviewStep, save: ReturnType<typeof savePreviewOf>, pr
 function logResult(run: RunRecord, descriptor: AnyWorkflowDescriptor, repositories: Repositories) {
   if (!runResultCurrent(run)) return {};
   const read = () => repositories.runResults.get(run.envelope.runId);
-  const saveOnly = descriptor.presentation?.savePreview !== undefined && run.lifecycle.outcome === "done";
+  const saveOnly = run.envelope.parent?.edgeId === "approved-records" && descriptor.presentation?.savePreview !== undefined && run.lifecycle.outcome === "done";
   const result = saveOnly ? displayResult(read) : read();
   const preview = result === undefined ? undefined : saveOnly ? displayPreview(result) : readRunPreviewResult(result);
   return { result, preview, saveOnly };

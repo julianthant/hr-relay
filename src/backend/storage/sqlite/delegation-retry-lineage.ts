@@ -38,6 +38,10 @@ function previewMember(child: RunRecord, dependency: DependencyRecord) {
   return child.envelope.dryRun && child.completion?.kind === "done" && dependency.state === "satisfied";
 }
 
+function matchesCompletion(child: RunRecord, appliedVersion: number) {
+  return child.completion !== undefined && child.completion.expectedVersion + 1 === appliedVersion;
+}
+
 export function memberSettlement(repositories: AuthorityRepositories, child: RunRecord, dependency: DependencyRecord, display: boolean) {
   const { runId } = child.envelope;
   const optional = display && previewMember(child, dependency);
@@ -45,7 +49,9 @@ export function memberSettlement(repositories: AuthorityRepositories, child: Run
     : repositories.runResults.getSettlement(runId, dependency.settlement.appliedVersion);
   const retained = dependency.state === "active" ? undefined : optional ? displayResult(read) : read();
   const settledRun = retained?.run ?? child;
-  if (dependency.settlement !== undefined && ((!optional && retained === undefined) || settledRun.delegationRefresh?.commandId !== dependency.settlement.commandId)) {
+  const settlement = dependency.settlement;
+  if (settlement !== undefined && (settledRun.delegationRefresh?.commandId !== settlement.commandId
+    || retained === undefined && (!optional || !matchesCompletion(child, settlement.appliedVersion)))) {
     throw new Error("delegation-dependency-settlement-unavailable");
   }
   authenticateDelegationRefresh(repositories, settledRun);

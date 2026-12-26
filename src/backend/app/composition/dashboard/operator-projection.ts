@@ -8,7 +8,7 @@ import type { CopySamples } from "./copy-samples.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import { hasUnresolvedWrite } from "../../../runs/projections/queue-row-actions.js";
 import { createRunQueueProjection, type DashboardDayLane } from "../../../runs/projections/run-queue-projection.js";
-import { endedUnfinished, hostedOcrRun, offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
+import { offeredOcrReview, readQueueRecordMembers } from "../../../runs/queries/ocr-record-members.js";
 import { workflowQueueCapabilities } from "../../registries/workflow-descriptors.js";
 import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
 
@@ -78,9 +78,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
       const current = input.reader.read(runId);
       if (current.state !== "present" || current.disposition !== "live") return false;
       if (descriptors.resolve(current.run.envelope.workflow) === undefined) return false;
-      const ocr = current.run.envelope.workflow === "ocr" ? current.run : hostedOcrRun(database.authority, current.run);
-      return ocr !== undefined && !endedUnfinished(current.run)
-        && offeredOcrReview(database.authority, input.reader, ocr, id => descriptors.resolve(id)) !== undefined;
+      return offeredOcrReview(database.authority, input.reader, current.run, id => descriptors.resolve(id)) !== undefined;
     }),
     readRunResult: runId => database.authority.runResults.get(runId),
     readReplayEvent: (eventId, runId) => database.authority.timelineEvents.get(eventId, runId),
