@@ -43,7 +43,8 @@ function fixture(registered = true, fullText = false) {
   if (registered) index.register([{ workflow: QUEUED_RUN.envelope.workflow, version: 1, contractFingerprint: QUEUED_RUN.envelope.contractFingerprint, subjectProjection: null }], QUEUED_RUN.createdAt);
   const add = (sequence: number, date: string, workflow = QUEUED_RUN.envelope.workflow) => {
     const row = runRecordColumns(RunRecordSchema.parse({ ...QUEUED_RUN,
-      envelope: { ...QUEUED_RUN.envelope, workflow, runId: `10000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, itemId: `20000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, enqueuedAt: date },
+      envelope: { ...QUEUED_RUN.envelope, workflow, runId: `10000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`,
+        itemId: `20000000-0000-4000-8000-${String(sequence).padStart(12, "0")}`, enqueuedAt: date },
       createdAt: date, updatedAt: date }));
     db.prepare(`INSERT INTO runs (${Object.keys(row).join(",")}) VALUES (${Object.keys(row).map(() => "?").join(",")})`).run(...Object.values(row));
     return row.id;
