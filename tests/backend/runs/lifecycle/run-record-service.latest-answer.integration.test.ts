@@ -80,8 +80,10 @@ it.each(["later check", "cross-run check", "missing link", "damaged audit", "sha
   const row = queueFor(h).buildDashboardDayWire(h.clock.todayLocal()).queueSurfaces[0];
   assert.equal(row?.status, "blocked");
   assert.match(row.cardLine ?? "", /do not save again/iu);
+  assert.equal(row.cardLine, "Save unverified. Do not save again");
   assert.equal(row.liveMessage.state, "present");
   assert.match(row.liveMessage.value, /do not save again/iu);
+  assert.equal(row.liveMessage.value, "Relay cannot verify the latest save answer. Ask support to check the record. Do not save again.");
   assert.deepEqual(row.actions.map(action => action.key), ["rename"]);
   assert.equal(runs.claimNext({ workflow, workerId: WRITE_FIXTURE_WORKER_ID, now: WRITE_FIXTURE_NOW }).state, "idle");
   assert.deepEqual((await h.resume()).outcomes, []);
