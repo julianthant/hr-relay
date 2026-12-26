@@ -1,3 +1,9 @@
+import { createOnboardingWriteWorld } from "../../../../support/helpers/backend/onboarding-write-world.js";
+import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../../../src/models/ui/ucpath-hire.js";
+import { projectCandidates } from "../../../../../src/backend/runs/projections/read-model/notification-view.js";
+import { projectEvent } from "../../../../../src/rules/notifications/notification-content.js";
+import { readEarlierSave } from "../../../../../src/backend/runtime/execution/run-execution-write.js";
+import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { withTriggersDropped } from "../../../../support/fixtures/storage/predecessor-worker-custody.js";
@@ -56,11 +62,13 @@ async function refusedRun(harness: Harness, dryRun: boolean) {
   return { runId, failure };
 }
 
-function served({ database, clock, profile }: Harness, runId: string, change: (deps: RunDetailQueryDeps) => RunDetailQueryDeps = deps => deps) {
+type DetailHarness = Pick<Harness, "database" | "clock" | "profile"> & { descriptor?: AnyWorkflowDescriptor };
+
+function served({ database, clock, profile, descriptor: workflow = descriptor }: DetailHarness, runId: string, change: (deps: RunDetailQueryDeps) => RunDetailQueryDeps = deps => deps) {
   const reader = testRunService(database, clock);
-  const descriptors = { resolve: () => descriptor };
+  const descriptors = { resolve: () => workflow };
   const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
-    appVersion: "0.1.0", descriptorSetHash: descriptor.contractFingerprint,
+    appVersion: "0.1.0", descriptorSetHash: workflow.contractFingerprint,
     ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
   const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
     canonical: { database, reader, descriptors }, trust: { getFailure: id => database.authority.failures.get(id),
@@ -254,4 +262,54 @@ it("never lists saves or reads plans for Queue rows naming earlier hires", async
   assert.deepEqual(calls, []);
   assert.deepEqual(queueEarlierSave({ database, reader }, failure), { runId: WRITE_FIXTURE_RUN_ID, blocksRetry: false });
   assert.deepEqual(calls, ["get"]);
+});
+
+const hireWorld = createOnboardingWriteWorld();
+afterEach(hireWorld.cleanup);
+
+it.each([false, true])("keeps a damaged observed hire proof private on same-key reuse, preview %s", async dryRun => {
+  const { kind: _kind, source: _source, ...row } = UCPATH_HIRE_PROOF_EXAMPLE;
+  const h = await hireWorld.harness({}, { rows: [row] });
+  await h.run();
+  const { writeIntents, failures } = h.database.authority;
+  const [save] = writeIntents.listBySystem("ucpath", "recorded");
+  assert.ok(save?.status === "observed-present");
+  const secret = "invented-private-nested-quill";
+  const raw = new DatabaseSync(h.path);
+  try {
+    withTriggersDropped(raw, ["write_intents"], () => {
+      const update = raw.prepare("UPDATE write_intents SET payload_json=json_set(payload_json, ?, 1) WHERE id=?");
+      assert.equal(update.run(`$.observedProof.value."${secret}"`, save.writeIntentId).changes, 1);
+    });
+  } finally {
+    raw.close();
+  }
+  const damaged = writeIntents.get(save.writeIntentId);
+  assert.ok(damaged?.status === "observed-present");
+  assert.throws(() => UcpathCreateHire.writeSafety.completion.proofSchema.parse(damaged.observedProof.value), new RegExp(secret, "u"));
+  const run = await h.run(dryRun);
+  const { runId } = run.envelope;
+  const [failure] = failures.listByRun(runId);
+  assert.ok(failure);
+  assert.equal(failure.code, "EARLIER_HIRE_UNREADABLE");
+  assert.equal(failure.earlierWriteIntentId, save.writeIntentId);
+  assert.deepEqual(failure.debug?.causes, []);
+  assert.equal(failure.transient, false);
+  const { observations } = projectCandidates([{ run, failures: [failure], receipt: undefined }], [], false);
+  const notice = observations.find(({ event }) => event.kind === "run-failed");
+  assert.ok(notice);
+  const detail = served({ ...h, descriptor: h.combinedDescriptor }, runId);
+  assert.equal(detail.retry, undefined);
+  assert.match(detail.decision?.context ?? "", /^Relay could not read earlier hire history\. Ask support to repair it before starting this hire again\./u);
+  assert.equal(JSON.stringify([failure, h.logs(), h.spans(), notice, projectEvent(notice.event), detail]).includes(secret), false);
+  assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 0);
+});
+
+it("preserves the SQLite error code when an earlier save query fails", () => {
+  const database = new DatabaseSync(":memory:");
+  try {
+    assert.throws(() => readEarlierSave(UcpathCreateHire.id, () => database.prepare("SELECT * FROM missing_saves").get()), { code: "ERR_SQLITE_ERROR" });
+  } finally {
+    database.close();
+  }
 });

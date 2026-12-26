@@ -196,7 +196,7 @@ export function createOnboardingWriteWorld() {
       const current = database.authority.runs.get(runId); assert.ok(current);
       return current;
     }
-    return { database, clock, driver, hire, captures, run, example, logs: logger.entries, path: profile.path };
+    return { database, clock, driver, hire, captures, run, example, logs: logger.entries, spans: emitter.events, path: profile.path, profile, combinedDescriptor };
   }
   return { harness, cleanup: async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); } };
 }
