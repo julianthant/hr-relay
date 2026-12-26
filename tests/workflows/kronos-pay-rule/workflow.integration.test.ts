@@ -34,7 +34,6 @@ const older = { code: "SX-8-OT-30", effectiveDate: "2024-07-01" };
 const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
 type Outcome = "ended" | "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
-
 type Recovery = { visible: boolean; history?: typeof before[]; rows?: typeof before[]; onSave?: () => Promise<void>; wrongProbe?: boolean; probeRows?: typeof before[]; unavailable?: boolean };
 
 function requirePeople(recovery: Recovery) {
@@ -45,6 +44,7 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
   const current = reverse ? { ...before, code: saved.code } : before;
   const proposed = reverse ? { ...saved, code: before.code } : saved;
   const readHistory = () => recovery.history ?? [older, current];
+  const assignmentEnd = (bound: boolean) => outcome === "ended" && !bound ? "2026-06-30" : "2026-12-31";
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
     searchEmployee: async () => assert.fail("unexpected timecard search"),
@@ -64,7 +64,7 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
       const history = readHistory();
       const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [...history, proposed] : history;
       return PayRuleReadSchema.parse({ emplId: bound && recovery.wrongProbe ? "10000002" : input.emplId, observedAt: "2026-08-01T12:00:00.000Z",
-        assignment: { start: "2024-01-01", end: outcome === "ended" && !bound ? "2026-06-30" : "2026-12-31" },
+        assignment: { start: "2024-01-01", end: assignmentEnd(bound) },
         rows: bound ? recovery.probeRows ?? rows : rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
