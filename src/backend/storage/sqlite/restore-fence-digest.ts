@@ -88,6 +88,19 @@ function orderedRoot(index: Index) {
   return root;
 }
 
+type FenceBuild = { root?: Node | undefined; index?: Index };
+
+function appendLeaf(build: FenceBuild, leaf: Node | undefined) {
+  if (!leaf) return;
+  if (build.index) return spill(build.index, leaf);
+  build.root = replace(build.root, leaf.prefix, leaf);
+  if (build.root && build.root.leaves > leafLimit) {
+    build.index = createRestoreFenceIndex();
+    spill(build.index, build.root);
+    build.root = undefined;
+  }
+}
+
 export function readFenceTree(source: FenceSource): Tree {
   const evidence = evidenceTable(sql => source.prepare(sql).iterate());
   const names = Tables.map((name): FenceTable => name === "run_evidence" ? evidence : name);
@@ -96,25 +109,23 @@ export function readFenceTree(source: FenceSource): Tree {
   }
   const column = source.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0");
   const tables = names.map(name => ({ name, key: primary.parse(column.all(name))[0].name }));
-  let root: Node | undefined;
-  using overflow: { index?: Index; [Symbol.dispose](): void } = {
-    [Symbol.dispose]() { this.index?.dispose(); },
-  };
-  for (const { name, key } of tables) {
-    for (const row of pages(source, `SELECT * FROM ${name}`, key)) {
-      const path = sha(JSON.stringify([name, rowKey.parse(row[key])]));
-      const leaf = rowLeaf(name, path, row);
-      if (!leaf) continue;
-      if (overflow.index) { spill(overflow.index, leaf); continue; }
-      root = replace(root, path, leaf);
-      if (root && root.leaves > leafLimit) {
-        overflow.index = createRestoreFenceIndex();
-        spill(overflow.index, root);
-        root = undefined;
+  const build: FenceBuild = {};
+  let result: Tree;
+  try {
+    for (const { name, key } of tables) {
+      for (const row of pages(source, `SELECT * FROM ${name}`, key)) {
+        const path = sha(JSON.stringify([name, rowKey.parse(row[key])]));
+        appendLeaf(build, rowLeaf(name, path, row));
       }
     }
+    result = tree(tables, build.index ? orderedRoot(build.index) : build.root);
+  } catch (error) {
+    try { build.index?.dispose(); }
+    catch (cleanup) { throw new AggregateError([error, cleanup], "restore-fence-digest-failed", { cause: cleanup }); }
+    throw error;
   }
-  return tree(tables, overflow.index ? orderedRoot(overflow.index) : root);
+  build.index?.dispose();
+  return result;
 }
 
 export function witnessDigest(database: FenceSource, version: 1 | 2) {
