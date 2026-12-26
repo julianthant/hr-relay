@@ -78,6 +78,7 @@ it.for(["parallel", "staggered"] as const)("measures workspace opening after a c
     const state = await openWorkspace();
     const workspaceActiveMs = systemClock.monotonicMs() - started, used = process.cpuUsage(cpu);
     assert.equal(state.state, "active");
+    assert.deepEqual(await openWorkspace(), state);
 
     assert.equal(laneStart.hosts.length, 1);
     const [host] = laneStart.hosts;
