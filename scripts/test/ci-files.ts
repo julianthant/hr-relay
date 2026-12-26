@@ -15,6 +15,8 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/storage/maintenance/protected-settings-upgrade.integration.test.ts",
   "tests/electron/backend-launch.windows-native.integration.test.ts",
   "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
+  "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
+  "tests/scripts/build/windows-browser.windows-native.integration.test.ts",
   "tests/electron/forced-stop.windows-native.integration.test.ts",
   "tests/scripts/build/windows-runtime.windows-native.integration.test.ts",
   "tests/scripts/dev/relay.windows-native.integration.test.ts",
