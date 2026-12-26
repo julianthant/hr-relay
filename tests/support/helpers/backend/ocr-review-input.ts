@@ -110,7 +110,8 @@ export async function startReview(context: Review) {
             return { entry: 1, typeId: REFERENCE_CHECK_ID, libraryId: extra.libraryId, sheetId: "sheet", expectedVersion: workbooks.read(extra.libraryId).version };
           })];
   const submission = root.descriptor.id === "onbase-import" || root.descriptor.id === "onbase-import-members"
-    ? { document: request.document, readingId: request.readingId, roster: request.roster, reading: request.reading }
+    ? { document: request.document, readingId: request.readingId, roster: request.roster, reading: request.reading,
+      ...(options.fileName === undefined ? {} : { fileName: options.fileName }) }
     : root.descriptor.id === "oath-upload" ? { document: request.document, fileName: "source.pdf", readingId: request.readingId,
     roster: request.roster, reading: request.reading } : coordinator === undefined ? request : EmergencyContactInputSchema.parse({
     document: request.document, ...(options.fileName === undefined ? {} : { fileName: options.fileName }), readingId: request.readingId, roster: request.roster, reading: request.reading,

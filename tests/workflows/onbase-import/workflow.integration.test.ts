@@ -1,8 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { stepProofModuleOf } from "../../../src/backend/app/registries/step-proof-modules.js";
-import { workflowModuleOf, childWorkflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { lifecycleCommandId } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { requireCurrentOcrSnapshot } from "../../../src/backend/runs/lifecycle/ocr-review-authority.js";
@@ -12,59 +10,14 @@ import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js"
 import { runClaim, type RunRecord } from "../../../src/models/run/record.js";
 import { terminalEvidenceResult } from "../../../src/models/run/result.js";
 import type { WriteIntentRecord } from "../../../src/rules/write-safety/write-safety.js";
-import { OnbaseImportInputSchema } from "../../../src/models/workflows/onbase-import/input.js";
 import { ReadOnbaseImportResult } from "../../../src/models/workflows/onbase-import/read-result.js";
 import { approvedOnbasePage } from "../../../src/models/workflows/onbase-import/approved-page.js";
-import { reviewCommands } from "../../support/helpers/backend/ocr-review-input.js";
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
-import { SearchPersonOrgOutputSchema } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../src/models/workflows/onbase/input.js";
-import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
 import { onbaseFilingFixture } from "../../support/helpers/backend/onbase-filing-fixture.js";
-import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
+import { cleanup, fixture, reopenReview } from "../../support/helpers/backend/onbase-import-world.js";
 
-const world = createOcrReviewWorld();
-afterEach(world.cleanup);
-
-const people = [
-  { emplId: "10800000", name: "Example, Avery" },
-  { emplId: "10800001", name: "Example, Riley" },
-] as const;
-
-function lookupDriver() {
-  const refuseContact = () => { throw new Error("Standalone import reached a UCPath contact operation"); };
-  return { ...healthyUcpathDriver(), readEmergencyContacts: refuseContact, stageEmergencyContact: refuseContact, saveEmergencyContact: refuseContact,
-    async searchPersonOrg(input: Parameters<ReturnType<typeof healthyUcpathDriver>["searchPersonOrg"]>[0]) {
-      const person = people.find(entry => input.kind === "by-name" ? entry.name === input.name : "emplId" in input && entry.emplId === input.emplId);
-      assert.ok(person);
-      const candidate = { ...person, department: "Housing Dining Hospitality", jobTitle: "Fixture employee", employeeStatus: "active", hdh: true,
-        hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
-      return SearchPersonOrgOutputSchema.parse({ results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [person.emplId] } });
-    },
-  };
-}
-
-async function fixture(dryRun = false, proof = false) {
-  const filing = await onbaseFilingFixture();
-  let clock: Parameters<typeof filing.session>[0] = () => { throw new Error("Fixture clock unavailable"); };
-  const parent = proof ? stepProofModuleOf("onbase-import-members") : workflowModuleOf("onbase-import");
-  assert.ok(parent);
-  const member = childWorkflowModuleOf("onbase-import", "onbase");
-  const f = await world.fixture({
-    parent, member, release: true, record: true, pageCount: 2, dryRun, documentBytes: filing.bytes,
-    employeeIds: people.map(person => person.emplId), lookupNames: people.map(person => person.name),
-    sessions: sessionFactoryHarness({ onbase: filing.session(() => clock()), ucpath: lookupDriver, crm: healthyCrmDriver }),
-    onHarness: harness => { clock = () => harness.authority.clock; },
-  });
-  const { database, parentRun, run } = f;
-  const children = () => database.authority.runs.listChildren(parentRun.envelope.runId);
-  assert.deepEqual(children().map(child => child.envelope.workflow), ["ocr"]);
-  assert.equal(filing.pages.length, 0);
-  const review = database.authority.ocrReviews.latest(run.envelope.runId);
-  assert.ok(review);
-  assert.equal(review.records.length, 2);
-  return { ...f, filing, children, review };
-}
+afterEach(cleanup);
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 const signal = () => new AbortController().signal;
@@ -109,20 +62,8 @@ function receiptsOf(f: Fixture) {
 }
 
 async function reapprove(f: Fixture, ids?: readonly string[]) {
-  const original = OnbaseImportInputSchema.parse(f.parentRun.input.raw);
-  assert.ok(f.workbookReferences);
-  const restart = f.canonical.start(f.root.descriptor, { ...original, roster: null, readingId: randomUUID() },
-    { dryRun: false, workbookReferences: f.workbookReferences });
-  const waiting = await f.canonical.execute(restart, signal());
-  assert.equal(waiting.outcomes.at(-1)?.state, "parked-gate");
-  const ocr = f.database.authority.runs.listChildren(restart.envelope.runId).find(child => child.envelope.workflow === "ocr");
-  assert.ok(ocr);
-  const review = f.database.authority.ocrReviews.latest(ocr.envelope.runId);
-  assert.ok(review);
-  assert.notEqual(review.seed.review.accounting.readingId, f.review.seed.review.accounting.readingId);
-  assert.deepEqual(review.seed.review.accounting.manifest, f.review.seed.review.accounting.manifest);
-  assert.deepEqual(review.records, f.review.records);
-  assert.equal(f.canonical.kernel.execute(reviewCommands(f, ocr, f.readings).approval(ids)).state, "applied");
+  const { restart, approval } = await reopenReview(f);
+  assert.equal(f.canonical.kernel.execute(approval(ids)).state, "applied");
   return restart;
 }
 
@@ -358,7 +299,8 @@ it("onbase-import/ambiguous-page — refuses a substituted PDF or two approved p
   const document = review.accounting.manifest.document;
   assert.ok(approvedOnbasePage(document, first, review, [first, second]));
   for (const invalid of [{ assertedEid: null }, { discarded: true }, { assertedEid: second.assertedEid }]) {
-    assert.equal(approvedOnbasePage(document, { ...first, ...invalid }, review, [first]), undefined);
+    const changed = { ...first, ...invalid };
+    assert.equal(approvedOnbasePage(document, changed, review, [changed]), undefined);
   }
   const another = await onbaseFilingFixture(1);
   assert.equal(approvedOnbasePage(another.document, first, review, [first]), undefined);
