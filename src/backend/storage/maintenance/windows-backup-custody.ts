@@ -7,8 +7,8 @@ import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js"
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
-import { backupIdentity, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
-import { windowsClosureCensus } from "./windows-root-custody.js";
+import { backupIdentity, linkedAttempt, recoverWindowsAttempts, windowsAttempt } from "./windows-backup-attempt.js";
+import { LinkedCustodyFileError, windowsClosureCensus } from "./windows-root-custody.js";
 
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
   if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
@@ -40,6 +40,7 @@ type Scope = {
   root: string;
   held: () => void;
   census: () => void;
+  checkFolder: (path: string) => void;
   sources: Map<string, (publish?: () => void) => void>;
   probed?: true;
   createLog?: (path: string) => void;
@@ -61,7 +62,8 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
   if (process.platform !== "win32") return work();
   const operation = machine.machine.maintenanceOperation();
   const root = join(machine.stateRoot, "profiles", profileId);
-  const census = () => windowsClosureCensus(machine, operation, [root])();
+  const checkFolder = (path: string) => windowsClosureCensus(machine, operation, [path])();
+  const census = () => checkFolder(root);
   let checked = false;
   const held = () => {
     machine.machine.assertOfflineMaintenance(operation);
@@ -71,7 +73,7 @@ export async function withWindowsBackupCustody<T>(machine: RuntimeAdmission, pro
       checked = true;
     }
   };
-  const scope: Scope = { root, active: true, held, census, sources: new Map() };
+  const scope: Scope = { root, active: true, held, census, checkFolder, sources: new Map() };
   try {
     return await backup.run(scope, work);
   } catch (error) {
@@ -147,10 +149,21 @@ export function reconcileWindowsBackups(directory: string, assertHeld: () => voi
 
 function reconcileAttempts(directory: string, assertHeld: () => void) {
   try {
-    const recovered = recoverWindowsAttempts(directory, () => {
+    const scope = backup.getStore();
+    if (!scope?.active || directory !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
+    let isolated = false;
+    const held = () => {
       assertHeld();
-      const scope = windowsBackupScope();
-      if (!scope || directory !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
+      if (!scope.active) throw new Error("windows-backup-custody-required");
+      if (isolated) return;
+      try { scope.held(); }
+      catch (error) {
+        if (!(error instanceof LinkedCustodyFileError) || !linkedAttempt(directory, error.path)) throw error;
+        isolated = true;
+      }
+    };
+    const recovered = recoverWindowsAttempts(directory, held, folder => {
+      if (isolated) scope.checkFolder(folder);
     });
     return { recovered };
   } catch (error) {

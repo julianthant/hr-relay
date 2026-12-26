@@ -96,12 +96,19 @@ function setAsideManifest(prefix: string, ids: Map<Kind, string>, outside: boole
   if (backupIdentity(stage) !== expected) throw changed();
 }
 
-function recover(prefix: string, held: () => void, outside: boolean) {
+export function linkedAttempt(directory: string, path: string) {
+  const parent = dirname(path);
+  if (parent === directory) return attemptName.test(basename(path));
+  return dirname(parent) === directory && attemptName.test(basename(parent)) && parent.endsWith(".logs.tmp");
+}
+
+function recover(prefix: string, held: () => void, outside: boolean, checkFolder: (folder: string) => void) {
   const path = prefix + ".attempt";
   const { note, ids } = readAttempt(path);
   const root = prefix + ".logs.tmp";
   const native = loadCustodyNative();
   if (lstatSync(root, { throwIfNoEntry: false })) {
+    checkFolder(root);
     const folder = ids.get("logs.tmp");
     if (!folder || backupIdentity(root) !== folder) throw changed();
     for (const name of readdirSync(root)) {
@@ -146,7 +153,7 @@ function reportAttempt(prefix: string, failures: unknown[]) {
   process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
 }
 
-export function recoverWindowsAttempts(directory: string, held: () => void) {
+export function recoverWindowsAttempts(directory: string, held: () => void, checkFolder: (folder: string) => void) {
   if (!noSymlinkAncestry(directory, new Map())) return 0;
   statDirectory(directory, "authority backup", 0o700);
   let count = 0;
@@ -157,7 +164,7 @@ export function recoverWindowsAttempts(directory: string, held: () => void) {
     const prefix = join(directory, ".authority-" + token);
     try {
       z.uuidv4().parse(token);
-      recover(prefix, held, outside);
+      recover(prefix, held, outside, checkFolder);
       count++;
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;

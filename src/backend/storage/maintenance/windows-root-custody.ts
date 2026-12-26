@@ -15,6 +15,12 @@ class CustodyError extends Error {
   }
 }
 
+export class LinkedCustodyFileError extends CustodyError {
+  constructor(readonly path: string) {
+    super("unproved");
+  }
+}
+
 function requireProof(value: unknown): asserts value {
   if (!value) throw new CustodyError("unproved");
 }
@@ -93,6 +99,7 @@ function inventory(native: Native, root: string, checks: ReturnType<typeof rootC
   function visit(path: string, ancestor: boolean): void {
     const stat = lstatSync(path, { bigint: true });
     requireProof(stat.isDirectory() || stat.isFile() && !ancestor && path !== root);
+    if (stat.isFile() && stat.nlink !== 1n) throw new LinkedCustodyFileError(path);
     const shared = native.custodyProbe(path, false);
     requireProof(shared && shared.device === stat.dev && shared.inode === stat.ino && shared.directory === stat.isDirectory());
     const identity = `${String(shared.device)}/${String(shared.inode)}`;
