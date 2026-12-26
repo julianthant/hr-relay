@@ -1,3 +1,9 @@
+import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { memberSettlement } from "../../../src/backend/storage/sqlite/delegation-retry-lineage.js";
+import { RunRecordSchema } from "../../../src/models/run/record.js";
+import { DependencyRecordSchema } from "../../../src/rules/workflow/dependencies.js";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DryRunPreviewRegion } from "../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
@@ -8,8 +14,8 @@ import { QueueSurfaceWireSchema } from "../../../src/models/dashboard/projection
 import { queueStoryRow, QUEUE_STORY_NOW } from "../../support/fixtures/dashboard/queue-row-story-surfaces.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, expect, it } from "vitest";
-import { DatabaseSync } from "node:sqlite";
+import { afterEach, expect, it, vi } from "vitest";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { editStoredProof } from "../../support/helpers/backend/stored-proof-edit.js";
 import { QueueRow } from "../../../src/dashboard/surfaces/queue/queue-row.js";
 import { WORKFLOW_RECORDS } from "../../../src/backend/app/registries/workflow-descriptors.js";
@@ -25,7 +31,7 @@ import type { UcpathStoreDriver } from "../../../src/models/ui/ucpath-driver.js"
 import { UCPATH_OATH_DISPLAYED_EID } from "../../../src/models/ui/ucpath-oath-signature.js";
 import { signatureBranch } from "../../../src/models/workflows/oath-signature/result.js";
 import { OathSignatureInputSchema } from "../../../src/models/workflows/oath-signature/input.js";
-import { EidSchema, PositiveIntSchema, type Eid } from "../../../src/rules/identity/ids.js";
+import { FingerprintSchema, EidSchema, PositiveIntSchema, type Eid } from "../../../src/rules/identity/ids.js";
 import type { z } from "zod";
 import { OATH_PROFILE, OATH_TARGET, OATH_WITNESS } from "../../support/fixtures/oath-signature.js";
 import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
@@ -356,6 +362,40 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
   expect(() => previewScreen(f, changed("storage"))).toThrow("database unavailable");
 });
 
+function servedProjection(f: Fixture) {
+  const { database, clock, resolve } = f;
+  const stateRoot = f.harness.authority.stateRoot;
+  const reader = f.canonical.lifecycle;
+  const descriptors = { resolve };
+  const projection = createOperatorProjection({ database, stateRoot, clock, reader, descriptors, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(f.authority) });
+  projection.ingestFromTimeline();
+  expect(projection.health().state).toBe("live");
+  const deps = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
+  return { deps, read: () => database.withAuthorityReadSnapshot(() => projection.buildDashboardDayWire(clock.todayLocal())) };
+}
+
+function servedDay(f: Fixture, target: string, unrelated: string) {
+  const { database } = f;
+  const { deps, read } = servedProjection(f);
+  const day = read();
+  const row = (id: string) => day.queueSurfaces.find(entry => entry.runId === id);
+  const parent = row(f.id);
+  assert.ok(parent?.surfaceKind === "operation");
+  expect(row(unrelated)?.runId).toBe(unrelated);
+  const members = parent.recordMembers?.members;
+  expect(members).toHaveLength(f.count);
+  expect(members?.find(member => member.target.runId === target)?.previewState).toBe("unavailable");
+  if (f.count === 2) expect(members?.find(member => member.target.runId !== target)?.previewState).toBe("previewed");
+  for (const id of [f.id, f.run.envelope.runId]) {
+    const surface = row(id);
+    assert.ok(surface?.surfaceKind === "operation");
+    expect(surface.availableSections).toContain("review");
+    expect(database.withAuthorityReadSnapshot(() => buildRunDetail(deps, id)).ocrRecordCount).toBe(f.count);
+    expect(database.withAuthorityReadSnapshot(() => buildRunSection(deps, id, "logs")).section).toBe("logs");
+  }
+}
+
 it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
   "isolates a %s stored signer result across Queue, Records and Logs for %i signers", async (fault, count) => {
     const f = await release([], undefined, count);
@@ -363,6 +403,7 @@ it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
     await settleSignersAndParent(f);
     const parent = f.authority.runs.get(f.id);
     assert.ok(parent);
+    const unrelated = f.canonical.start(workflowModuleOf("oath-signature").descriptor, { emplId: "10000003" }, { dryRun: true });
     const target = previewScreen(f).rows.members.at(-1)?.target.runId;
     assert.ok(target);
     const raw = new DatabaseSync(f.path);
@@ -372,6 +413,14 @@ it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
     } finally {
       raw.close();
     }
+    servedDay(f, target, unrelated.envelope.runId);
+    const strict = () => expect(() => f.authority.dependencies.groups(f.id))
+      .toThrow(fault === "damaged" ? "run-result-payload-invalid" : "delegation-child-terminal-evidence-unavailable");
+    f.database.withAuthorityReadSnapshot(() => {
+      strict();
+      expect(previewScreen(f).rows.members.at(-1)?.previewState).toBe("unavailable");
+      strict();
+    });
     const children = f.authority.runs.listChildren(f.id);
     f.database.withAuthorityReadSnapshot(() => {
       const { rows, surface, queue } = previewScreen(f);
@@ -398,7 +447,7 @@ it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
           expect(markup).toContain("Proposed oath date");
         }
       }
-      expect(() => f.authority.dependencies.groups(f.id)).toThrow(fault === "damaged" ? "run-result-payload-invalid" : "delegation-child-terminal-evidence-unavailable");
+      strict();
       expect(f.authority.runs.get(f.id)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
     });
   });
@@ -408,5 +457,59 @@ it("freezes the upload and signer presentation facts at definition and compilati
     const workflow = workflowModuleOf(id);
     expect(Object.isFrozen(workflow.definition.presentation)).toBe(true);
     expect(Object.isFrozen(workflow.descriptor.presentation)).toBe(true);
+  }
+});
+
+it("propagates damaged standalone Oath Signature results in Logs", async () => {
+  const f = await release([], undefined, 1);
+  await dispatchSigners(f);
+  await settleSignersAndParent(f);
+  const root = f.canonical.start(workflowModuleOf("oath-signature").descriptor, OATH_TARGET, { dryRun: true });
+  const { run } = await f.canonical.execute(root, f.signal);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  assert.equal(run.envelope.parent, undefined);
+  const raw = new DatabaseSync(f.path);
+  try {
+    editStoredProof(raw, "run_results_immutable", "UPDATE run_results SET payload_json='{}' WHERE run_id=?", [run.envelope.runId]);
+  } finally {
+    raw.close();
+  }
+  expect(() => dryRunPreviewForLogs({ canonical: { database: f.database, descriptors: { resolve: f.resolve } },
+    authority: { getRun: id => f.authority.runs.get(id) } }, run, undefined)).toThrow("run-result-payload-invalid");
+});
+
+it("refuses a missing refreshed result when the completion expectedVersion was lowered", async () => {
+  const f = await release([], undefined, 1);
+  await dispatchSigners(f);
+  await settleSignersAndParent(f);
+  const [child] = f.members();
+  assert.ok(child?.completion?.kind === "done");
+  const dependency = f.authority.dependencies.listByParentRun(f.id).find(entry => entry.childRunId === child.envelope.runId);
+  assert.ok(dependency);
+  const commandId = randomUUID();
+  const changed = RunRecordSchema.parse({ ...child, completion: { ...child.completion, expectedVersion: child.completion.expectedVersion - 1 },
+    delegationRefresh: { commandId, nodeId: "members", phase: "settled", retryCommandIds: [randomUUID()] } });
+  const refreshed = DependencyRecordSchema.parse({ ...dependency, settlement: { commandId, appliedVersion: child.completion.expectedVersion + 1 } });
+  const repositories = { ...f.authority, runResults: { ...f.authority.runResults, getSettlement: () => undefined } };
+  expect(() => memberSettlement(repositories, changed, refreshed, true)).toThrow("delegation-dependency-settlement-unavailable");
+});
+
+it("shares the dry host display proof across a healthy Queue day", async () => {
+  const f = await release();
+  await dispatchSigners(f);
+  await settleSignersAndParent(f);
+  const { read } = servedProjection(f);
+  const ids = f.members().map(child => child.envelope.runId);
+  const get = vi.spyOn(StatementSync.prototype, "get");
+  try {
+    const day = read();
+    expect(day.queueSurfaces.some(row => row.runId === f.id)).toBe(true);
+    const reads = get.mock.calls.filter((_, index) => {
+      const statement = get.mock.contexts[index];
+      return statement instanceof StatementSync && statement.sourceSQL.startsWith("SELECT settlement_version FROM run_results");
+    });
+    for (const id of ids) expect(reads.filter(([key]) => key === id)).toHaveLength(2);
+  } finally {
+    get.mockRestore();
   }
 });
