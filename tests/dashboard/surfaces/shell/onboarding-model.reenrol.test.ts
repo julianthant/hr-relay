@@ -193,6 +193,7 @@ it("ends a waiting switch when a read says the draft is gone, and switches nothi
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
+    assert.equal(f.reenrol().port?.reenrolSwitch?.feedback, "Switches after 1 run and 2 files");
     await tick();
     assert.equal(f.reenrol().port?.unavailable, true);
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);

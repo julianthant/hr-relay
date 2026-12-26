@@ -236,7 +236,7 @@ it("selects the security key card and blocks selection while it is pending or bu
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("opening the setup browser spins the button without adding an instruction", async () => {
+it("opening the setup browser spins the button and keeps the same next step", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const idle = { state: "idle" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
   const draft = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: idle } };
@@ -252,7 +252,7 @@ it("opening the setup browser spins the button without adding an instruction", a
   try {
     await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port })));
     const before = instruction();
-    assert.equal(before, undefined);
+    assert.equal(before, "In Duo, open Other options, then Manage devices");
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Setup window is open");
     assert.equal(show()?.getAttribute("aria-busy"), null);
     await act(async () => show()!.click());
