@@ -102,7 +102,12 @@ const combinedDescriptor = defineWorkflowDescriptor({ ...descriptorBase, id: "on
     commit: { uses: UcpathCreateHire, bind: ({ input, outputs }) => hireTarget(input, outputs["remote-create"].output.receipt.profileId) },
     previewBind: ({ input, dryRun }) => {
       const prior = dryRun?.transactions.find(step => step.nodeId === "remote-create");
-      if (prior?.preview.outcome.state !== "would-prepare") return undefined;
+      if (prior?.preview.outcome.state !== "would-prepare") {
+        const probe = prior?.preview.probe;
+        if (probe?.state !== "present" && probe?.state !== "durable-intent") return undefined;
+        const target = hireTarget(input, I9CreateRemoteRecord.output.parse(probe.output.value).receipt.profileId);
+        return { prepare: target, commit: target, samples: [] };
+      }
       const target = hireTarget(input, DRY_RUN_I9_PROFILE_ID);
       return { prepare: target, commit: target, samples: [{ label: "dry-run sample", sourceNodeId: NodeIdSchema.parse("remote-create"),
         field: "Tracker Profile ID", value: DRY_RUN_I9_PROFILE_ID }] };
