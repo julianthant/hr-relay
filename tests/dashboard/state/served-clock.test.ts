@@ -190,30 +190,30 @@ it("shows the previous day after sleep across midnight until the server answers"
     laptop.sleep(17 * 3_600_000);
     visibility.mockReturnValue("visible");
     await laptop.show();
-    assert.equal(laptop.clock.checking(), true);
+    assert.equal(laptop.clock.checking(), "pending");
     assert.equal(laptop.clock.current(), BOOTSTRAP_INSTANT);
     await laptop.awake(1000);
     assert.equal(laptop.clock.current(), "2026-08-20T15:03:33.000Z");
     assert.equal(read.mock.calls.length, 1);
     reply.resolve("2026-08-21T08:03:32.000Z");
     await laptop.awake(0);
-    assert.equal(laptop.clock.checking(), false);
+    assert.equal(laptop.clock.checking(), "idle");
     assert.equal(laptop.clock.current(), "2026-08-21T08:03:33.000Z");
   } finally { laptop.end(); }
 });
 
-it("publishes the pending date check on wake and clears it on a failed read", async () => {
+it("publishes the pending date check on wake and holds it on a failed read", async () => {
   const reply = Promise.withResolvers<string>();
   const laptop = sleepingLaptop(() => reply.promise);
-  const seen: boolean[] = [];
+  const seen: string[] = [];
   const stop = laptop.clock.subscribe(() => seen.push(laptop.clock.checking()));
   try {
     laptop.sleep(17 * 3_600_000);
     await laptop.focus();
-    assert.deepEqual(seen, [true]);
+    assert.deepEqual(seen, ["pending"]);
     reply.reject(new Error("offline"));
     await laptop.awake(0);
-    assert.deepEqual(seen, [true, false]);
+    assert.deepEqual(seen, ["pending", "failed"]);
   } finally {
     stop();
     laptop.end();

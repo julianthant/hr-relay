@@ -57,13 +57,14 @@ function WorkspaceFeedback({ workspace: { commands, bulk, navigation, openNotifi
 }
 
 function WorkspaceColumns({ workspace }: { workspace: Workspace }) {
-  return <div className="flex min-h-0 flex-1 flex-col">
-    <div className="relative min-h-0 min-w-0 flex-1">
-      {workspace.dayView.checking && <div className="absolute inset-0 grid place-items-center"><DelayedSpinner label="Checking date" /></div>}
-      <div className="dashboard-panel-columns aria-busy:invisible" aria-busy={workspace.dayView.checking}>
-        <WorkspaceQueueColumn workspace={workspace} />
-        <WorkspaceLogColumn workspace={workspace} />
-      </div>
+  const { checking, dateFailed, clock } = workspace.dayView;
+  return <div className="relative min-h-0 min-w-0 flex-1">
+    {checking && <div className="absolute inset-0 grid place-items-center">
+      {dateFailed ? <FailureNotice form="row" sentence="Could not check the date" action={{ label: "Retry", onClick: clock.retry }} /> : <DelayedSpinner label="Checking date" />}
+    </div>}
+    <div className="dashboard-panel-columns aria-busy:invisible" aria-busy={checking}>
+      <WorkspaceQueueColumn workspace={workspace} />
+      <WorkspaceLogColumn workspace={workspace} />
     </div>
   </div>;
 }

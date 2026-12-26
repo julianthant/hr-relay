@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, Profiler } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import * as logColumn from "../../../src/dashboard/app/workspace-log-column.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { PRODUCT_WORKFLOW_COMPOSITION, workflowComposition } from "../../../src/dashboard/app/workflow-sources.js";
 import { CommandExecutor, type CommandExecutionScope } from "../../../src/dashboard/app/commands/command-executor.js";
@@ -22,7 +23,7 @@ import { buildWorkflowCatalog } from "../../../src/dashboard/surfaces/workflows/
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { createRowStore } from "../../../src/dashboard/client/index.js";
 import { serveNotificationList, serveReadyNotificationStatus } from "../../support/helpers/dashboard/serve-run-panel.js";
-import { LocalDateSchema } from "../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LocalDateSchema } from "../../../src/rules/identity/ids.js";
 
 const appRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock("../../../src/dashboard/app/navigation/date-state-model.js", async importOriginal => {
@@ -151,4 +152,54 @@ it("an updated notification shows its new age at once, even when the label it ha
   assert.deepEqual(age(), ["1m", "1 min ago"]);
   await tick(40_000);
   assert.deepEqual(age(), ["2m", "2 min ago"]);
+});
+
+it.each([undefined, "2026-08-18"])("keeps the mounted draft through a failed wake check and reconnect on day %s", async day => {
+  const { app } = createFixtureBff();
+  const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const boot = await transport.bootstrap();
+  const days: string[] = [];
+  let reads = 0;
+  let stream: Parameters<typeof transport.subscribeDay>[0] | undefined;
+  const client = { ...transport, bootstrap: async () => {
+    reads += 1;
+    if (reads === 2) throw new Error("offline");
+    const now = reads === 1 ? "2026-08-20T06:59:00.000Z" : "2026-08-20T07:01:00.000Z";
+    return { ...boot, serverClock: { ...boot.serverClock, now: IsoInstantSchema.parse(now) } };
+  }, subscribeDay: (input: Parameters<typeof transport.subscribeDay>[0]) => {
+    stream = input;
+    days.push(input.day);
+    input.onDay({ ...FIXTURE_DAY_WIRE, day: LocalDateSchema.parse(input.day) });
+    input.onState({ state: "live" });
+    return { select() {}, close() {} };
+  } };
+  vi.spyOn(logColumn, "WorkspaceLogColumn").mockImplementation(() => createElement("input", { "aria-label": "Draft" }));
+  if (day) window.history.replaceState(null, "", "/?day=" + day);
+  fakeClock();
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const dashboard = createElement(DashboardApp, { workflowComposition: () => workflowComposition(PRODUCT_WORKFLOW_COMPOSITION.sources) });
+  await act(async () => root?.render(createElement(DashboardClientProvider, { client, children: dashboard })));
+  const columns = host.querySelector(".dashboard-panel-columns");
+  assert.ok(columns && stream);
+  const draft = columns.querySelector<HTMLInputElement>('input[aria-label="Draft"]');
+  assert.ok(draft);
+  draft.value = "draft";
+  draft.dispatchEvent(new Event("input", { bubbles: true }));
+  const wall = Date.now();
+  vi.mocked(Date.now).mockImplementation(() => wall + 120_000 + monotonic);
+  await act(async () => { window.dispatchEvent(new Event("focus")); });
+  await tick(3000);
+  await act(async () => stream?.onState({ state: "live" }));
+  assert.equal(reads, 2);
+  assert.equal(columns.getAttribute("aria-busy"), String(!day));
+  assert.equal(host.textContent?.includes("Could not check the date"), !day);
+  assert.equal(Boolean(host.querySelector('button[aria-label="Retry"]')), !day);
+  await act(async () => stream?.onState({ state: "reconnecting" }));
+  await act(async () => stream?.onState({ state: "live" }));
+  assert.equal(reads, 3);
+  assert.equal(days.at(-1), day ?? "2026-08-20");
+  assert.equal(columns.getAttribute("aria-busy"), "false");
+  assert.ok(host.querySelector(".dashboard-panel-columns") === columns && draft.isConnected);
+  assert.equal(draft.value, "draft");
 });

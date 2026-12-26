@@ -222,7 +222,7 @@ describe("logs kept after a failed refresh", () => {
     const { epoch } = h.binding.authority;
     let current: ReturnType<typeof useRunWiring> | undefined;
     function Probe({ day }: { day: string }) {
-      const dayState = useDashboardDay(day, epoch, h.binding.scope.actorId, RUN);
+      const dayState = useDashboardDay(day, epoch, h.binding.scope.actorId, { run: RUN });
       current = useRunWiring(client, selection(), { ...h.binding, authority: { ...h.binding.authority, day, dayState } });
       return null;
     }

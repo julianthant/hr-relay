@@ -56,15 +56,16 @@ export function useWorkspaceDay(epoch: WorkspaceEpoch, route: AppRouteState, cat
   const requested = requestedDay(selection, catalog);
   const knownRows = useRef<readonly QueueSurfaceWire[] | undefined>(undefined);
   const priorRows = knownRows.current ?? (requested === undefined ? undefined : keptDayFrame(client, epoch, actorId, requested)?.queueSurfaces);
-  const state = useDashboardDay(requested, epoch, actorId, servedPanelRun(route.run, harness, priorRows));
+  const state = useDashboardDay(requested, epoch, actorId, { run: servedPanelRun(route.run, harness, priorRows), onLive: clock.retry });
   const inboxDay = requested === undefined && harness?.useInbox === undefined ? today : undefined;
-  const inboxState = useDashboardDay(inboxDay, epoch, actorId);
+  const inboxState = useDashboardDay(inboxDay, epoch, actorId, { onLive: clock.retry });
   const resource = state.day;
   const failureText = useMemo(() => dayFailureText(resource), [resource]);
   const { served, kept } = dayFrames(resource, day);
   const shown = served ?? kept;
   knownRows.current = shown?.queueSurfaces;
-  return { clock, today, day, checking: checking && route.day === undefined, valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
+  return { clock, today, day, checking: route.day === undefined && checking !== "idle", dateFailed: checking === "failed",
+    valid: selection.state === "valid", problem: dateProblem(selection, today), requested, state, inboxDay, inboxState,
     loading: resource.state === "loading", failed: resource.state === "failed", failureText, served, kept, shown,
     streamDown: state.connection.state === "stopped" || state.connection.state === "reconnecting" };
 }
