@@ -15,6 +15,8 @@ import {
   UcpathPendingTransactionSetSchema,
   UcpathTerminationEmploymentRecordObservationSchema,
   isUcpathTerminationAction,
+  isClassifiedTransaction,
+  holdsTerminationFiling,
   isUcpathTerminationInProgress,
   ucpathPendingTransactionIdList,
 } from "../../../models/ui/ucpath-smart-hr-termination.js";
@@ -87,19 +89,44 @@ function sameRows(
     && left.every((row, index) => JSON.stringify(rowFacts(row)) === JSON.stringify(rowFacts(right[index])));
 }
 
-function hasExactEmploymentRecord(
-  scan: Extract<UcpathTransactionScan, { readonly state: "read" }>,
-  transactionId: string,
-  expectedEmplRecord: string,
-): boolean {
-  const observations = scan.employmentRecords?.filter((record) => record.transactionId === transactionId);
-  if (observations?.length !== 1) return false;
+type ExpectedJob = {
+  emplRecord: string;
+  positionNumber?: string | undefined;
+  initiatorComments?: string | undefined;
+};
+
+function hasExactEmploymentRecord(scan: ReadScan, row: UcpathTransactionRow, expected: ExpectedJob, checkComments = true): boolean {
+  const observations = scan.employmentRecords?.filter(record => record.transactionId === row.transactionId);
+  if (observations?.length !== 1 || expected.positionNumber === undefined) return false;
   const observation = UcpathTerminationEmploymentRecordObservationSchema.safeParse(observations[0]);
-  return observation.success && observation.data.emplRecord === expectedEmplRecord;
+  if (!observation.success) return false;
+  const detail = observation.data;
+  return row.emplId === scan.emplId && detail.emplRecord === expected.emplRecord && detail.positionNumber === expected.positionNumber
+    && (!checkComments || (expected.initiatorComments !== undefined && detail.comments === expected.initiatorComments
+      && detail.initiatorComments === expected.initiatorComments));
 }
 
 const EMPLOYMENT_RECORD_UNPROVEN =
-  "the SS Smart HR detail did not prove the expected employment record for the exact termination T-number";
+  "Review the termination and selected job in UCPath.";
+
+function sweepRefusal(target: UcpathPendingSweepTarget, scan: ReadScan, current: UcpathPendingTransactionSet) {
+  if (scan.scannedRowCount !== scan.rows.length || scan.emplId !== target.emplId) return "UCPath did not prove the complete transaction set for the selected person";
+  if (scan.rows.some(row => holdsTerminationFiling(row) && !isUcpathTerminationAction(row.action))) return "PENDING_TERMINATIONS";
+  const filing = target.filing;
+  if (filing && scan.rows.some(row => !isClassifiedTransaction(row, filing.effectiveDate))) {
+    return "Review the transaction action in UCPath.";
+  }
+  if (current.eligible.length === 0) return undefined;
+  const gridIds = scan.pendingGridIds?.slice().sort();
+  if (!gridIds || gridIds.length !== current.eligible.length || current.eligible.some((row, index) => row.transactionId !== gridIds[index])) {
+    return "PENDING_TERMINATIONS";
+  }
+  if (!filing || current.eligible.some(row => !hasExactEmploymentRecord(scan, row, filing, false))
+    || scan.rows.some(row => row.startDate === filing.effectiveDate && isUcpathTerminationAction(row.action))) {
+    return "PENDING_TERMINATIONS";
+  }
+  return undefined;
+}
 
 export function ucpathTerminationVerdict(
   target: UcpathTerminationTarget,
@@ -115,7 +142,10 @@ export function ucpathTerminationVerdict(
   const matches = scan.rows.filter(
     (row) => isUcpathTerminationAction(row.action) && row.startDate === target.effectiveDate,
   );
-  if (matches.some((row) => !hasExactEmploymentRecord(scan, row.transactionId, target.emplRecord))) {
+  if (scan.emplId !== target.emplId || scan.scannedRowCount !== scan.rows.length
+    || new Set(scan.rows.map(row => row.transactionId)).size !== scan.rows.length
+    || scan.rows.some(row => !isClassifiedTransaction(row, target.effectiveDate))
+    || matches.some(row => !hasExactEmploymentRecord(scan, row, target))) {
     return UcpathTerminationVerdictSchema.parse({
       state: "unknown",
       reason: EMPLOYMENT_RECORD_UNPROVEN,
@@ -196,6 +226,10 @@ export function ucpathPendingSweepVerdict(
       observedAt: scan.observedAt,
     });
   }
+  const refusal = sweepRefusal(target, scan, current);
+  if (refusal !== undefined) {
+    return UcpathPendingSweepVerdictSchema.parse({ state: "unknown", reason: refusal, observedAt: scan.observedAt });
+  }
   return compareSweepSet(target, scan, current);
 }
 
@@ -269,7 +303,7 @@ export type UcpathTerminationFilingPresenceVerdict =
 export function ucpathTerminationFilingPresence(
   receipt: TerminationReceipt,
   scan: UcpathTransactionScan,
-  expectedEmplRecord?: string,
+  expectedJob?: ExpectedJob,
 ): UcpathTerminationFilingPresenceVerdict {
   if (scan.state === "unreadable") {
     return { state: "unknown", reason: scan.reason, observedAt: scan.observedAt };
@@ -280,6 +314,9 @@ export function ucpathTerminationFilingPresence(
       reason: "the fresh UCPath filing search was for a different EID than the durable receipt",
       observedAt: scan.observedAt,
     };
+  }
+  if (scan.scannedRowCount !== scan.rows.length || scan.rows.some(row => !isClassifiedTransaction(row, receipt.effectiveDate))) {
+    return { state: "unknown", reason: EMPLOYMENT_RECORD_UNPROVEN, observedAt: scan.observedAt };
   }
   const matches = scan.rows.filter((row) => row.transactionId === receipt.transactionNumber);
   if (matches.length !== 1) {
@@ -293,14 +330,14 @@ export function ucpathTerminationFilingPresence(
   }
   const [row] = matches;
   if (row === undefined) throw new Error("one exact filing match disappeared while it was being verified");
-  return verifyFilingRow(receipt, scan, row, expectedEmplRecord);
+  return verifyFilingRow(receipt, scan, row, expectedJob);
 }
 
 function verifyFilingRow(
   receipt: TerminationReceipt,
   scan: ReadScan,
   row: UcpathTransactionRow,
-  expectedEmplRecord?: string,
+  expectedJob?: ExpectedJob,
 ): UcpathTerminationFilingPresenceVerdict {
   if (row.emplId !== receipt.emplId
     || row.startDate !== receipt.effectiveDate
@@ -313,10 +350,10 @@ function verifyFilingRow(
       observedAt: scan.observedAt,
     };
   }
-  if (expectedEmplRecord === undefined || !hasExactEmploymentRecord(scan, row.transactionId, expectedEmplRecord)) {
+  if (expectedJob === undefined || !hasExactEmploymentRecord(scan, row, expectedJob)) {
     return {
       state: "unknown",
-      reason: expectedEmplRecord === undefined
+      reason: expectedJob === undefined
         ? "the run has no independently established expected employment record for the UCPath filing"
         : EMPLOYMENT_RECORD_UNPROVEN,
       observedAt: scan.observedAt,

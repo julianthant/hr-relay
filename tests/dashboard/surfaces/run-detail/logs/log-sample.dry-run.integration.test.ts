@@ -27,7 +27,9 @@ async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
 describe("the logs of a separations dry run", () => {
   it("end with what the run filled in and never submitted", async () => {
     const relay = await world.open();
+    relay.ucpath.startWithNoTransactions();
     const before = relay.ucpath.transactions();
+    assert.deepEqual(before, []);
     const runId = await dryRunSeparation(relay);
     await relay.ends(runId, "done");
     await relay.show(runId);
@@ -38,10 +40,12 @@ describe("the logs of a separations dry run", () => {
     assert.ok(exercised >= 3, text);
     assert.equal(text.match(/Skipped/gu)?.length ?? 0, skipped);
     assert.equal(text.match(/Unavailable/gu)?.length ?? 0, unavailable, "every stage that needs a real submit says so");
-    assert.equal(text.match(/Not clicked/gu)?.length, 3, text);
+    assert.equal(text.match(/Not clicked/gu)?.length, 2, text);
     assert.ok(preview.querySelector('[aria-label="Dry-run sample"]'), "a made-up transaction number is marked as a sample");
     const details = [...preview.querySelectorAll("dt span")].map(span => span.textContent);
-    assert.equal(details.filter(detail => detail === "Filled, verified and captured without submitting").length, 3);
+    assert.equal(details.filter(detail => detail === "Filled, verified and captured without submitting").length, 2);
+    assert.equal(details.filter(detail => detail === "Already in UCPath; the form was not staged.").length, 1);
+    assert.equal(preview.querySelector('[aria-label="Check Pending Terminations"] dd')?.textContent, "Done");
     const lastTime = [...feed()?.querySelectorAll("time") ?? []].at(-1);
     assert.ok(lastTime);
     assert.equal(lastTime.compareDocumentPosition(preview), Node.DOCUMENT_POSITION_FOLLOWING, "the result comes after the last step");

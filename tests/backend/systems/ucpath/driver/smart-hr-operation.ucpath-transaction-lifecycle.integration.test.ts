@@ -25,6 +25,8 @@ function indeterminateSearchPage(
   const locator = (selector: string) => {
     const value = {
       first: () => value,
+      inputValue: async () => selector.endsWith("EMPLID") ? EID : selector.includes("$op") ? "2" : "",
+      locator: () => ({ innerText: async () => "Equals" }),
       fill: async () => undefined,
       selectOption: async () => [],
       click: async () => undefined,
@@ -44,6 +46,7 @@ function indeterminateSearchPage(
   return {
     goto: async () => null,
     locator,
+    getByRole: () => ({ click: async () => undefined, isChecked: async () => false }),
     getByText: () => {
       const value = {
         first: () => value,
@@ -66,15 +69,27 @@ describe("SS Smart HR transaction scan", () => {
       "--import", "tsx", "--input-type=module", "-e", `
         import { scanTerminationTransactionsOnPage } from "./src/backend/systems/ucpath/driver/smart-hr-operation.ts";
         let captured;
+        let checkedCase = false;
         const locator = {
           first() { return this; }, async waitFor() {}, async fill() {},
           async selectOption() {}, async click() {}, async count() { return 0; },
           async isVisible() { return false; },
         };
         await scanTerminationTransactionsOnPage(() => undefined, {
-          async goto() {}, locator() { return locator; }, getByText() { return locator; },
+          async goto() {},
+          getByRole(role, options) {
+            return { ...locator, async isChecked() {
+              checkedCase = role === "checkbox" && options.name === "Case Sensitive";
+              return false;
+            } };
+          },
+          locator(selector) { return { ...locator,
+            async inputValue() { return selector.endsWith("EMPLID") ? "10800000" : selector.includes("$op") ? "2" : ""; },
+            locator() { return { async innerText() { return "Equals"; } }; },
+          }; }, getByText() { return locator; },
           async waitForFunction(callback) { captured = callback.toString(); throw Error("captured"); },
         }, { emplId: "10800000" }, "2026-09-07T00:00:00.000Z");
+        if (!checkedCase) throw Error("the employee search did not verify Case Sensitive");
         if (captured === undefined) throw Error("settlement callback was not reached");
         process.stdout.write(JSON.stringify(captured));
       `,

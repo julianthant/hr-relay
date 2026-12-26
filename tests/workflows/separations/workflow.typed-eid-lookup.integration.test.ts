@@ -97,7 +97,7 @@ async function failRun(h: Harness, queued: RunRecord, eid: string, outcome: Outc
     terminal: { failure, authorization: buildTerminalAuthorization({ run, authorizedAt: now, consequence: { kind: "failed", failure } }) },
   }, separationsDescriptor);
   assert.equal(terminal.state, "applied");
-  return failure;
+  return { failure, message: error.message };
 }
 
 function servedRun(deps: ReturnType<typeof createOperatorRunDetail>, runId: string) {
@@ -147,7 +147,8 @@ it.each<Readonly<{ outcome: Outcome; code: string; prefilled: boolean }>>([
   const replacement = h.database.authority.runs.listByWorkflow(separationsDescriptor.id).find(run => run.envelope.runId !== source.envelope.runId);
   assert.ok(replacement);
   assert.equal((replacement.input.parsed.value as Record<string, unknown>).operatorEmployeeId, TYPED);
-  const failure = await failRun(h, replacement, TYPED, outcome);
+  const { failure, message } = await failRun(h, replacement, TYPED, outcome);
+  if (outcome === "unknown-id") assert.match(message, /no record for EID ••••0002 /u);
 
   const sourceServed = servedRun(served(), source.envelope.runId);
   const replacementServed = servedRun(served(), replacement.envelope.runId);

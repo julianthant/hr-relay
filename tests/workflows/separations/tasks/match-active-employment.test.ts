@@ -3,7 +3,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { matchActiveEmploymentTask } from "../../../../src/workflows/separations/tasks/match-active-employment.js";
 
-const { DOCUMENT, taskContext, cell, jobRow, jobSummary } = createSeparationTaskFixtures();
+import { filingJob } from "../../../../src/workflows/separations/steps/ucpath-transaction/filing-job.js";
+import { IDENTITY_CHECK_OMISSION } from "../../../../src/workflows/separations/steps/identity-check/step.js";
+import { MatchActiveEmploymentOutputSchema } from "../../../../src/models/workflows/separations/match-active-employment.js";
+
+const { EID, NOW, DOCUMENT, taskContext, cell, jobRow, jobSummary } = createSeparationTaskFixtures();
 const BLANK_REQUEST = {
   studentTitleCode: { state: "present", value: "- - -" },
   additionalComments: { state: "absent", reason: "the field rendered empty" },
@@ -20,6 +24,7 @@ describe("separations workflow task wrappers", () => {
     const expected = {
       rowIndex: 0,
       emplRecord: "0",
+      positionNumber: "40012345",
       hrStatus: "Active",
       businessUnit: "SDCMP",
       deptId: cell("000412"),
@@ -48,4 +53,23 @@ describe("separations workflow task wrappers", () => {
     }), (error: unknown) => error instanceof TaskRefusal && error.code === "no-active-employment");
     assert.deepEqual(refusal.records, []);
   });
+});
+
+it("carries a manually selected inactive record without calling it active", () => {
+  const facts = { emplId: EID, emplRecord: "0", department: "000412 - Housing/Dining/Hospitality", payrollTitleCode: "004921", payrollTitle: "STDT 2" };
+  const summary = jobSummary([jobRow({ hrStatus: cell("Terminated") })]);
+  const produce = IDENTITY_CHECK_OMISSION.produces["employment"];
+  assert.ok(produce);
+  const output = produce({ facts, scope: { input: {}, outputs: {} }, assertedAt: NOW });
+  const employment = MatchActiveEmploymentOutputSchema.parse(output);
+  assert.equal(employment.hrStatus, "Not shown");
+  assert.equal(employment.positionNumber, undefined);
+  const selected = filingJob(summary, EID, employment);
+  assert.equal(selected?.typedJob.hrStatus, "Terminated");
+  assert.equal(selected?.positionNumber, "40012345");
+  assert.equal(filingJob(jobSummary([jobRow(), jobRow({ rowIndex: 1 })]), EID, employment), undefined);
+  const blank = { state: "absent", reason: "blank" } as const;
+  for (const key of ["positionNumber", "deptId", "jobCode", "hrStatus"]) {
+    assert.equal(filingJob(jobSummary([jobRow({ [key]: blank })]), EID, employment), undefined, key);
+  }
 });

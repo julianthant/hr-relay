@@ -137,7 +137,10 @@ export function createTypedRecheckWorld() {
     const running = claimRecheck(h, original.run);
     h.ucpath.rows.splice(0, h.ucpath.rows.length, ...rows);
     h.ucpath.employmentRecords.splice(0, h.ucpath.employmentRecords.length,
-      ...rows.map(row => ({ transactionId: row.transactionId, emplRecord: COMPOSITION_SCOPE_OUTPUTS.employment.emplRecord })));
+      ...rows.map(row => ({
+        transactionId: row.transactionId, emplRecord: COMPOSITION_SCOPE_OUTPUTS.employment.emplRecord,
+        positionNumber: "40012345", comments: COMPOSITION_SCOPE_OUTPUTS.dates.terminationComments, initiatorComments: COMPOSITION_SCOPE_OUTPUTS.dates.terminationComments,
+      })));
     h.ucpath.events.length = 0;
     const { sessions, leases, closes, captures } = recheckSessions(h, rows, options);
     const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(h.database, h.clock), stores: taskStoreRegistry,

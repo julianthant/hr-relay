@@ -4,7 +4,7 @@ import { ReadSeparationPlanOutputSchema } from "../../../../models/workflows/sep
 import { SeparationsMatchSeparationSubject } from "../../../../models/workflows/separations/match-separation-subject.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { kualiDepartmentOptionCode, kualiDepartmentOptionDescription } from "../../../../rules/separations/index.js";
+import { classifyJobStatus, kualiDepartmentOptionCode, kualiDepartmentOptionDescription } from "../../../../rules/separations/index.js";
 import { classifyNameSimilarity } from "../../../../rules/matching/name-match.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -44,7 +44,7 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       const typed = IdentityCheckFactsSchema.parse(facts);
       const department = typedDepartment(typed);
       return {
-        rowIndex: 0, emplRecord: typed.emplRecord, hrStatus: "Active", businessUnit: SEPARATION_BUSINESS_UNIT,
+        rowIndex: 0, emplRecord: typed.emplRecord, hrStatus: "Not shown", businessUnit: SEPARATION_BUSINESS_UNIT,
         deptId: { state: "present", value: department.code }, department: { state: "present", value: department.description },
         payrollTitleCode: typed.payrollTitleCode, payrollTitle: typed.payrollTitle,
         effectiveDate: { state: "absent", reason: "typed by the operator" }, rowCount: 1,
@@ -82,6 +82,8 @@ export const IDENTITY_REVIEW_OMISSION: StepManualDeclaration = {
       const employment = MatchActiveEmploymentOutputSchema.parse(scope.outputs[EMPLOYMENT_NODE]);
       const { emplId } = SeparationsMatchSeparationSubject.output.parse(scope.outputs[SUBJECT_NODE]);
       if (typed.emplId !== emplId) throw new Error("the typed Employee ID is not the run's Employee ID; nothing was written");
+      const tier = classifyJobStatus(employment.hrStatus === "Not shown"
+        ? { state: "absent", reason: employment.hrStatus } : { state: "present", value: employment.hrStatus });
       const cell = (value: typeof employment.department) => value.state === "present" ? value.value : `(unreadable: ${value.reason})`;
       return {
         documentNumber: plan.documentNumber,
@@ -91,9 +93,11 @@ export const IDENTITY_REVIEW_OMISSION: StepManualDeclaration = {
           nameTier: classifyNameSimilarity(plan.employeeName, typed.ucpathName), approvalShape: "type-the-eid",
         },
         jobs: {
-          disposition: "single-active-job", rowCount: 1, activeRowCount: 1, inactiveRowCount: 0, unknownRowCount: 0,
+          disposition: tier === "active" ? "single-active-job" : tier === "inactive" ? "no-active-job" : "indeterminate-status",
+          rowCount: 1, activeRowCount: Number(tier === "active"), inactiveRowCount: Number(tier === "inactive"),
+          unknownRowCount: Number(tier === "unknown" || tier === "not-shown"),
           rows: [{
-            rowIndex: employment.rowIndex, emplRecord: employment.emplRecord, hrStatus: employment.hrStatus, tier: "active",
+            rowIndex: employment.rowIndex, emplRecord: employment.emplRecord, hrStatus: employment.hrStatus, tier,
             department: cell(employment.department), jobTitle: employment.payrollTitle, effectiveDate: cell(employment.effectiveDate),
           }],
           unreadableCells: [],

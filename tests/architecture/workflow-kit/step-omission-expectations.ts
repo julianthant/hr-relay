@@ -203,7 +203,7 @@ export const PRODUCTION_PLANS: Readonly<Record<string, Readonly<{ asserted: read
   "separations::kronos-timecard": { asserted: ["dates"], omitted: ["timecard", "timecard-search"] },
   "separations::identity-review": { asserted: ["approval"], omitted: ["comparison", "identity-approval"] },
   "separations::pending-termination": { asserted: [], omitted: ["clear-pending", "pending-set"] },
-  "separations::ucpath-transaction": { asserted: ["receipt"], omitted: ["file-termination"] },
+  "separations::ucpath-transaction": { asserted: ["receipt"], omitted: ["file-termination", "filing-job"] },
   "separations::kuali-finalization": { asserted: [], omitted: ["filing-presence", "finalize-kuali"] },
   "person-lookup::searching": { asserted: ["matching", "search-identity", "searching"], omitted: [] },
   "person-lookup::cross-verify": { asserted: ["crm-identity"], omitted: ["cross-verify"] },
@@ -239,7 +239,7 @@ export const PRODUCTION_WHOLE_DESCRIPTOR_PLANS: Readonly<Record<string, Readonly
   },
   [SEPARATIONS_ID]: {
     asserted: ["approval", "dates", "department-option", "employment", "plan", "receipt", "subject", "termination-type"],
-    omitted: ["clear-pending", "comparison", "document", "file-termination", "filing-presence", "finalize-kuali", "identity-approval",
+    omitted: ["clear-pending", "comparison", "document", "file-termination", "filing-job", "filing-presence", "finalize-kuali", "identity-approval",
       "job-summary", "name-search", "pending-set", "resolve-action", "timecard", "timecard-search"],
   },
   [PERSON_LOOKUP_ID]: {

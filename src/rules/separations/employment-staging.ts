@@ -23,6 +23,7 @@ export type EmploymentSelectionRefusalCode = z.infer<typeof EmploymentSelectionR
 export const SelectedEmploymentSchema = z.strictObject({
   rowIndex: z.number().int().nonnegative(),
   emplRecord: z.string().min(1),
+  positionNumber: z.string().min(1).optional(),
   hrStatus: z.string().min(1),
   businessUnit: z.string().min(1),
   deptId: UcpathJobCellSchema,
@@ -75,6 +76,7 @@ export function stageEmployment(active: UcpathJobRow, rowCount: number): Employm
     employment: {
       rowIndex: active.rowIndex,
       emplRecord: active.emplRecord,
+      ...(active.positionNumber.state === "present" ? { positionNumber: active.positionNumber.value } : {}),
       hrStatus: active.hrStatus.state === "present" ? active.hrStatus.value : `Not shown (${active.hrStatus.reason})`,
       businessUnit: active.businessUnit,
       deptId: active.deptId,

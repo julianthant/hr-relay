@@ -370,8 +370,14 @@ Ambiguity remains an explicit selection outcome.
 `src/backend/systems/ucpath/task-registry.ts` binds both families to one driver.
 `termination-verdict.ts` beside it folds one transaction scan into distinct probe questions.
 
-Deleting pending terminations is its own commit and transaction, with its own key, probe, and verifier.
-It is not an action hidden in prepare. Filing a termination is a separate transaction.
+The pending check keeps its transaction key, probe and verifier for stored receipts. The browser
+holds pending terminations for review. The filing probe repeats the check even when the operator
+skips the pending step. An unfamiliar Pending or Pushed Back action stops filing on any date.
+Before staging a new filing, the probe reads Job Summary as of the termination effective date
+and checks the approved employee, record and position. For typed identity, the filing step first
+binds the position and HR status from one effective-date record matching the typed title and
+department codes. The probe checks those facts again before preparing the form.
+After submission, the verifier checks the saved filing independently.
 `driver/transaction-findings-operation.ts` binds the server-returned employee ID and name on each
 result row to that row's stable transaction ID, then verifies the ID and name on its detail page.
 `ucpath/read-transaction-findings` retains those facts, the detail's actual Requested text and explicit
@@ -380,7 +386,9 @@ The shared scan reads every reported row; 300 results remain incomplete. Operati
 only complete findings, and unreadable or capped scans grant no settlement authority. Candidate
 findings selectors retain unconfirmed live match counts and visibility until a read-only verification pass.
 `isUcpathTerminationAction` accepts the supported `TER` and termination-label forms.
-Unmatched values remain unmatched.
+Run Detail marks an unrecognized action on the requested date as ambiguous. The same holds
+for unfamiliar pending actions on other dates. Stored sweep partitions still recognize the older
+`Terminate` label. That label cannot prove a successful filing.
 
 ### 2.13 UCPath emergency contacts
 

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { EidSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
+import { DateOnlySchema, EidSchema, IsoInstantSchema } from "../../rules/identity/ids.js";
 import { UcpathUsDateSchema } from "../../rules/separations/index.js";
 import { UcpathApprovalStatusSchema, UcpathTransactionReceiptSchema } from "./ucpath-ss-smart-hr.js";
 import { TerminationReceiptDispositionSchema } from "../write-safety/write-resolution.js";
@@ -52,6 +52,12 @@ export const UcpathPendingSweepTargetSchema = z.strictObject({
   emplId: EidSchema,
   expectedName: z.string().min(1),
   observedSet: UcpathPendingTransactionSetSchema,
+  filing: z.strictObject({
+    emplRecord: z.string().regex(/^\d+$/u),
+    positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+    effectiveDate: UcpathUsDateSchema,
+    initiatorComments: z.string().min(1),
+  }).optional(),
 }).superRefine((target, ctx) => {
   if (target.observedSet.emplId !== target.emplId) {
     ctx.addIssue({ code: "custom", message: "the pending transaction set belongs to another EID" });
@@ -85,6 +91,9 @@ export type UcpathSsSmartHrSettlementDiagnostic = z.infer<
 
 export const UcpathTerminationEmploymentRecordObservationSchema = z.strictObject({
   transactionId: UcpathTransactionReceiptSchema,
+  positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+  comments: z.string().optional(),
+  initiatorComments: z.string().optional(),
   emplRecord: z.string().regex(/^\d+$/u),
 });
 export type UcpathTerminationEmploymentRecordObservation =
@@ -95,6 +104,7 @@ export const UcpathTransactionScanSchema = z.discriminatedUnion("state", [
     state: z.literal("read"),
     emplId: EidSchema,
     rows: z.array(UcpathTransactionRowSchema),
+    pendingGridIds: z.array(UcpathTransactionReceiptSchema).optional(),
     employmentRecords: z.array(UcpathTerminationEmploymentRecordObservationSchema).optional(),
     scannedRowCount: z.number().int().min(0),
     observedAt: IsoInstantSchema,
@@ -137,10 +147,24 @@ export type UcpathTerminationFilingPresenceProof = z.infer<
 >;
 export function isUcpathTerminationAction(action: string): boolean {
   const normalized = action.trim().toLowerCase();
-  return normalized === "ter" || normalized.startsWith("terminat");
+  return ["ter", "terminatn", "termination", "terminat"].includes(normalized);
+}
+
+function unrelatedAction(action: string): boolean {
+  return /^(?:HIR|Hire|REH|Rehire|XFR|Transfer)$/iu.test(action.trim());
+}
+
+export function holdsTerminationFiling(row: UcpathTransactionRow): boolean {
+  return (row.approvalStatus === "Pending" || row.approvalStatus === "Pushed Back") && !unrelatedAction(row.action);
+}
+
+export function isClassifiedTransaction(row: UcpathTransactionRow, effectiveDate: string): boolean {
+  const [month, day, year] = row.startDate.split("/");
+  if (!DateOnlySchema.safeParse(`${year}-${month}-${day}`).success || !UcpathUsDateSchema.safeParse(row.startDate).success) return false;
+  return isUcpathTerminationAction(row.action) || unrelatedAction(row.action)
+    || (row.startDate !== effectiveDate && !holdsTerminationFiling(row));
 }
 
 export function isUcpathTerminationInProgress(row: UcpathTransactionRow): boolean {
-  return isUcpathTerminationAction(row.action)
-    && (row.approvalStatus === "Pending" || row.approvalStatus === "Pushed Back");
+  return holdsTerminationFiling(row) && /^(?:ter$|terminat)/iu.test(row.action.trim());
 }

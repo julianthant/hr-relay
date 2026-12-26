@@ -1,3 +1,4 @@
+import { ucpathPendingSweepVerdict } from "../termination-verdict.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
 import { UiActionProofSchema } from "../../../../models/ui/driver.js";
 import type { MutationCapability, UiActionProof } from "../../../../models/ui/driver.js";
@@ -6,36 +7,29 @@ import {
   UCPATH_SMART_HR_DELETE_SELECTED_BUTTON,
   UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON,
   UCPATH_SMART_HR_TERMINATION_STAGED,
-  isUcpathTerminationInProgress,
   UcpathCommitRefusedError,
   UcpathPendingSweepStagingSchema,
+  isUcpathTerminationInProgress,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import type { UcpathTransactionRow } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSmartHrFakeWorld } from "./smart-hr-fake.js";
+
+export function worldPendingIds(world: UcpathSmartHrFakeWorld) {
+  return world.rows.filter(isUcpathTerminationInProgress).map(row => row.transactionId);
+}
 
 export function worldSweep(world: UcpathSmartHrFakeWorld, half: string, observedAt: () => string):
   Pick<UcpathStoreDriver, "stagePendingTerminationSweep"> {
   return {
     async stagePendingTerminationSweep(input) {
-      const ordered = [...world.rows].sort((left, right) =>
-        left.transactionId.localeCompare(right.transactionId));
-      const eligible = ordered.filter(isUcpathTerminationInProgress);
-      const protectedRows = ordered.filter((row) => !isUcpathTerminationInProgress(row));
-      const facts = (rows: readonly UcpathTransactionRow[]): string => JSON.stringify(rows.map((row) => [
-        row.transactionId,
-        row.emplId,
-        row.action,
-        row.approvalStatus,
-        row.startDate,
-        row.displayedName,
-      ]));
-      if (facts(eligible) !== facts(input.observedSet.eligible)
-        || facts(protectedRows) !== facts(input.observedSet.protected)) {
-        throw new Error(
-          `${half} current rows do not exactly match the machine-observed pending set; refusing before selection`,
-        );
+      const verdict = ucpathPendingSweepVerdict(input, {
+        state: "read", emplId: world.emplId, rows: world.rows, scannedRowCount: world.rows.length,
+        observedAt: input.observedSet.observedAt, pendingGridIds: worldPendingIds(world),
+        ...(world.employmentRecordsReadable ? { employmentRecords: world.employmentRecords } : {}),
+      });
+      if (verdict.state !== "absent") {
+        throw new Error(`${half} current rows do not exactly match the machine-observed pending set; refusing before selection`);
       }
-      const selected = eligible.map((row) => ({
+      const selected = input.observedSet.eligible.map((row) => ({
         transactionType: "JOB",
         effectiveDate: row.startDate,
         displayedName: row.displayedName,
@@ -93,7 +87,10 @@ export function worldCommit(world: UcpathSmartHrFakeWorld, half: string):
           startDate: staged.effectiveDate,
           displayedName: world.displayedName,
         }];
-        world.employmentRecords.push({ transactionId: world.nextTransactionId, emplRecord: staged.emplRecord });
+        world.employmentRecords.push({
+          transactionId: world.nextTransactionId, emplRecord: staged.emplRecord, positionNumber: world.effectivePosition,
+          comments: staged.initiatorComments, initiatorComments: staged.initiatorComments,
+        });
       }
       return UiActionProofSchema.parse({ elementId: id, effect: "external-commit", performed: true });
     },

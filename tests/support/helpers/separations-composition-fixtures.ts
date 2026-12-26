@@ -1,3 +1,4 @@
+import { FINALIZATION_JOB_SUMMARY_READ } from "./kuali-finalization-data.js";
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
 import { admitProtectedInput } from "../../../src/backend/runs/start/protected-input.js";
 import { protectedSecretSource } from "./protected-secret-source.js";
@@ -152,7 +153,10 @@ function compositionWorlds(options: NonNullable<Parameters<typeof compositionHar
 
 async function compositionSessions(database: AuthorityDatabase, clock: TestClock, { ucpath, kuali }: ReturnType<typeof compositionWorlds>) {
   const sessions = sessionFactoryHarness({
-    ucpath: () => createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now()),
+    ucpath: () => ({
+      ...createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now()),
+      readJobSummary: async () => structuredClone(FINALIZATION_JOB_SUMMARY_READ),
+    }),
     kuali: () => createDeterministicKualiDriver(kuali, clock),
   });
   return new WorkerSessionManager({

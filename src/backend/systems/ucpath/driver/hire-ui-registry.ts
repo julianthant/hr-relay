@@ -33,7 +33,9 @@ export const UCPATH_HIRE_UI = deepFreeze({
   personMatch: (page: Page) => page.getByText("Person Match Found", { exact: true }),
   selectAction: (page: Page) => page.getByText("Select an Action", { exact: true }),
   personConfirmation: (page: Page) => page.getByText(/^Person ID \d{8} already exists in the system\b/u),
-  searchFilters: (page: Page) => ["UC_TRANSACT_ID", "EMPLID", "ACTION", "APPR_STATUS", "BUSINESS_UNIT"].map(field => page.locator(`#UC_SS_TBH_DVW_${field}`)),
+  searchFilters: (page: Page) => ["UC_TRANSACT_ID", "ACTION", "APPR_STATUS", "BUSINESS_UNIT"].map(field => page.locator(`#UC_SS_TBH_DVW_${field}`)),
+  searchEid: (page: Page) => page.locator("#UC_SS_TBH_DVW_EMPLID"),
+  clearSearch: (page: Page) => page.getByRole("button", { name: "Clear", exact: true }),
   nameOperator: (page: Page) => page.locator('[id="UC_SS_TBH_DVW_NAME$op"]'),
   caseSensitive: (page: Page) => page.getByRole("checkbox", { name: "Case Sensitive", exact: true }),
   searchName: (page: Page) => page.locator("#UC_SS_TBH_DVW_NAME"),
@@ -51,3 +53,13 @@ export const UCPATH_HIRE_UI = deepFreeze({
   detailStartDate: (page: Page) => page.locator('[id="UC_SS_TBH_VW_START_DT$0"]'),
   routing: (page: Page) => page.getByText(/^Transaction:\s*T\d+/u),
 });
+
+export async function requireSearchCriteria(page: Page, eid: string, name: string) {
+  for (const filter of UCPATH_HIRE_UI.searchFilters(page)) {
+    if (await filter.inputValue() !== "") throw new Error("ucpath-hire-search-filter-not-cleared");
+  }
+  if (await UCPATH_HIRE_UI.searchEid(page).inputValue() !== eid || await UCPATH_HIRE_UI.searchName(page).inputValue() !== name) {
+    throw new Error("ucpath-hire-search-filter-not-cleared");
+  }
+  if (await UCPATH_HIRE_UI.caseSensitive(page).isChecked()) throw new Error("ucpath-hire-search-operator-refused");
+}

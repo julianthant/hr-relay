@@ -4,7 +4,7 @@
   "label": "Separations",
   "icon": "ShieldCheck",
   "categoryId": "separation",
-  "descriptorFingerprint": "19e46cfca6117ca14b6af7e6262eeb2c50d4cd4cbabb6c2c1f321eb3cfc3f4e3",
+  "descriptorFingerprint": "5b036f6f9c0034bdce55074254300fd8792d87cc2a90293d04431353fb5e84b9",
   "availability": {
     "state": "available"
   },
@@ -16,7 +16,7 @@
       "scope": "workbook-sources",
       "state": "ready"
     },
-    "summary": "The composition: ONE Kuali RRSS separation document becomes ONE terminated employee across three systems. It reads Kuali, UCPath and Kronos, reconciles the dates against what the timecard actually shows, establishes identity from supplied-EID read-back or the name-only gate, then clears any pending termination, files the termination, verifies the receipt, and finalizes the Kuali document.",
+    "summary": "Check identity, dates and pending terminations before filing in UCPath and updating Kuali.",
     "enqueue": "reject-active",
     "version": 1,
     "inputRun": {

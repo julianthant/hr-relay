@@ -272,7 +272,7 @@ it("names dry-run and read-only confirmation actions without promising a filing"
   const dry = world();
   const { draft } = await dry.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
   const rendered = JSON.stringify(assistantProposalParts(draft));
-  assert.match(rendered, /Stops before the commit: Clear Pending Terminations\./u);
+  assert.match(rendered, /Stops before the commit: Check Pending Terminations\./u);
   assert.match(rendered, /Reply yes to start this dry run, or tell me what to change\./u);
   assert.equal(dry.f.submitted.length, 0);
   const read = world();
@@ -284,7 +284,7 @@ it("names dry-run and read-only confirmation actions without promising a filing"
 it("binds the yes to every value the proposal shows, and says each one in the message", async () => {
   const w = world();
   const { draft, record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502"], dryRun: true });
-  assert.deepEqual(draft.effect, { label: "Saves", value: "Nothing", line: "Stops before the commit: Clear Pending Terminations." });
+  assert.deepEqual(draft.effect, { label: "Saves", value: "Nothing", line: "Stops before the commit: Check Pending Terminations." });
   const { facts = [] } = record.snapshot;
   assert.deepEqual(facts.map(({ label }) => label), ["Saves", "Browser", "Screenshots"]);
   const parts = assistantProposalParts(draft);

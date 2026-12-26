@@ -283,7 +283,7 @@ read groups needed by its target step and reuses the exact input, canonical sche
 
 ## 6 · Separations: shared steps, gates and transactions
 
-Read `src/workflows/separations/workflow.ts` for the composition. It builds Kuali extraction, identity and Job Summary, timecard, identity review, pending-termination cleanup, UCPath termination, and Kuali finalization. Job Summary is wired in the identity-check step module. The six proofs in `src/workflows/separations/index.ts` include Reference check.
+Read `src/workflows/separations/workflow.ts` for the composition. It builds Kuali extraction, identity and Job Summary, timecard, identity review, pending-termination review, UCPath termination, and Kuali finalization. Job Summary is wired in the identity-check step module. The six proofs in `src/workflows/separations/index.ts` include Reference check.
 
 ### 6.1 Shared step identities
 

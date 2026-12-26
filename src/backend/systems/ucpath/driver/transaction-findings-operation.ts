@@ -6,7 +6,10 @@ import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
-import { UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { assertSingleSubject, readTerminationJob } from "./termination-job.js";
+import {
+  UcpathTransactionScanSchema, holdsTerminationFiling, isClassifiedTransaction, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation,
+} from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
   UCPATH_SS_SMART_HR_RECEIPT_DISPLAY,
@@ -39,7 +42,7 @@ import {
 import type { UcpathTransactionFindings, UcpathTransactionFinding } from "../../../../models/ui/ucpath-transaction-findings.js";
 import {
   DRIVER_ANCHOR, NO_RESULTS_MARKER, SCAN_BOUND_MS, NOT_INDETERMINATE_SETTLEMENT,
-  FindingReadRefusal, failureReason, searchFindings,
+  FindingReadRefusal, failureReason, requireEmployeeQuery, searchFindings,
 } from "./transaction-search.js";
 
 const TRANSACTION_ID = /^T\d{6,}$/u;
@@ -165,7 +168,7 @@ const findingSet = (rows: readonly FindingBinding[]): string => JSON.stringify(
 );
 const normalizedName = (name: string): string => name.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
 
-async function returnToFindingList(assertCurrent: () => void, page: Page): Promise<void> {
+async function returnToFindingList(assertCurrent: () => void, page: Page, emplId: Eid): Promise<void> {
   const back = resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_RETURN_TO_LIST);
   await visibleText(assertCurrent, back);
   assertCurrent();
@@ -174,6 +177,8 @@ async function returnToFindingList(assertCurrent: () => void, page: Page): Promi
   recordBrowserAction("clicked", UCPATH_SS_SMART_HR_RETURN_TO_LIST);
   await waitForUcpathFindingState(assertCurrent, page, UCPATH_SS_SMART_HR_FINDINGS_LIST_READY);
   await page.locator(DRIVER_ANCHOR.searchResultRow).first().waitFor({ state: "visible", timeout: SCAN_BOUND_MS });
+  assertCurrent();
+  await requireEmployeeQuery(page, emplId);
   assertCurrent();
 }
 
@@ -248,12 +253,28 @@ function unreadableFindings(
   });
 }
 
+type JobRead = { effectiveDate: string; records: UcpathTerminationEmploymentRecordObservation[] };
+
+async function leaveFindingDetail(
+  assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, job?: JobRead,
+) {
+  if (!job) return returnToFindingList(assertCurrent, page, row.emplId);
+  await assertSingleSubject(assertCurrent, page);
+  if (!isClassifiedTransaction(row, job.effectiveDate)) throw new Error("Review the UCPath transaction date and action.");
+  if (row.startDate !== job.effectiveDate || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page, row.emplId);
+  job.records.push(await readTerminationJob(assertCurrent, page, row));
+  const refreshed = await searchFindings(assertCurrent, page, row.emplId);
+  if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page, row.emplId);
+  else if (refreshed.state !== "rows") throw new Error("Review the UCPath transaction list.");
+}
+
 export async function readTransactionFindingsOnPage(
   assertCurrent: () => void,
   page: Page,
-  input: Readonly<{ emplId: Eid }>,
+  input: Readonly<{ emplId: Eid; job?: JobRead }>,
   observedAt: string,
 ): Promise<UcpathTransactionFindings> {
+  const rows: UcpathTransactionFinding[] = [];
   try {
     const search = await searchFindings(assertCurrent, page, input.emplId);
     if (search.state === "unreadable") return unreadableFindings(input, observedAt, search.reason, search.diagnostic);
@@ -265,13 +286,13 @@ export async function readTransactionFindingsOnPage(
         observedAt, source: "ss-smart-hr-list-and-detail",
       });
     }
-    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page);
+    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page, input.emplId);
     const initial = await readFindingList(assertCurrent, page, input.emplId);
     const originalSet = findingSet(initial.bindings);
-    const rows: UcpathTransactionFinding[] = [];
     for (const binding of initial.bindings) {
-      rows.push(await readFindingDetail(assertCurrent, page, binding));
-      await returnToFindingList(assertCurrent, page);
+      const row = await readFindingDetail(assertCurrent, page, binding);
+      rows.push(row);
+      await leaveFindingDetail(assertCurrent, page, row, input.job);
       await ensureCompleteFindingList(assertCurrent, page, initial.reported);
     }
     const final = await readFindingList(assertCurrent, page, input.emplId, initial.reported);
@@ -288,7 +309,8 @@ export async function readTransactionFindingsOnPage(
     });
   } catch (error) {
     assertCurrent();
-    return unreadableFindings(input, observedAt, failureReason(error), NOT_INDETERMINATE_SETTLEMENT);
+    const reason = input.job && rows.some(holdsTerminationFiling) ? "PENDING_TERMINATIONS" : failureReason(error);
+    return unreadableFindings(input, observedAt, reason, NOT_INDETERMINATE_SETTLEMENT);
   }
 }
 
@@ -318,7 +340,7 @@ export async function readExactTransactionOnPage(
     if (search.state === "unreadable") return search;
     if (search.state === "empty") return { state: "transaction-not-found" };
     pageFailureReason = "the SS Smart HR result list could not be read";
-    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page);
+    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page, emplId);
     const { reported, bindings } = await readFindingList(assertCurrent, page, emplId);
     const match = bindings.find(row => row.transactionId === transactionNumber);
     if (match === undefined) {
@@ -338,10 +360,13 @@ export async function readExactTransactionOnPage(
 export async function scanTerminationTransactionsOnPage(
   assertCurrent: () => void,
   page: Page,
-  input: Readonly<{ emplId: Eid; transactionId?: string }>,
+  input: Readonly<{ emplId: Eid; transactionId?: string; effectiveDate?: string }>,
   observedAt: string,
 ): Promise<UcpathTransactionScan> {
-  const findings = await readTransactionFindingsOnPage(assertCurrent, page, { emplId: input.emplId }, observedAt);
+  const records: UcpathTerminationEmploymentRecordObservation[] = [];
+  const query = input.effectiveDate === undefined ? { emplId: input.emplId }
+    : { emplId: input.emplId, job: { effectiveDate: input.effectiveDate, records } };
+  const findings = await readTransactionFindingsOnPage(assertCurrent, page, query, observedAt);
   if (findings.state === "unreadable") return UcpathTransactionScanSchema.parse(findings);
   if (findings.completeness.state !== "complete") {
     return UcpathTransactionScanSchema.parse({ state: "unreadable", emplId: input.emplId,
@@ -350,5 +375,8 @@ export async function scanTerminationTransactionsOnPage(
   }
   const rows = findings.rows.filter(row => input.transactionId === undefined || row.transactionId === input.transactionId)
     .map(({ transactionId, emplId, displayedName, action, approvalStatus, startDate }) => ({ transactionId, emplId, displayedName, action, approvalStatus, startDate }));
-  return UcpathTransactionScanSchema.parse({ state: "read", emplId: input.emplId, rows, scannedRowCount: rows.length, observedAt });
+  return UcpathTransactionScanSchema.parse({
+    state: "read", emplId: input.emplId, rows, scannedRowCount: rows.length, observedAt,
+    ...(records.length === 0 ? {} : { employmentRecords: records }),
+  });
 }

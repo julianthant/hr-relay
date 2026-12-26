@@ -1,4 +1,5 @@
 import { SeparationsProtectedInputBindingsSchema } from "../../../../models/write-safety/protected-input.js";
+import { parseKualiFormDate } from "../../../../models/ui/kuali-separation-document.js";
 import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import type { WorkflowAuthor, WorkflowEntryScope } from "../../../../workflow-kit/workflow-definition.js";
 import { requireFact } from "../../../../workflow-kit/workflow.js";
@@ -56,11 +57,11 @@ export function resolveSubject({ task }: Author, extraction: Extraction) {
 
 export function readJobs({ task, group }: Author, extraction: Extraction, resolved: Subject) {
   const { document } = extraction, { eidSearch, subject } = resolved;
-  const jobSummary = task(jobSummaryNode, [document, subject], ({ outputs }) => {
-    const separationDate = outputs["document"].separation.separationDate;
+  const jobSummary = task(jobSummaryNode, [extraction.plan, subject], ({ outputs }) => {
+    const separationDate = parseKualiFormDate(outputs["plan"].kualiSeparationDate);
     return {
       emplId: outputs[SUBJECT_NODE].emplId,
-      ...(separationDate.state === "present" ? { asOf: LocalDateSchema.parse(separationDate.value) } : {}),
+      asOf: LocalDateSchema.parse(separationDate),
     };
   });
   const employment = task(employmentNode, [document, jobSummary], ({ input, outputs }) => ({

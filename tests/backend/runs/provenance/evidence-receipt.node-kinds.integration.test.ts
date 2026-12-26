@@ -28,14 +28,12 @@ import {
 } from "../../../support/helpers/registered-workflows.js";
 
 function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string): void {
-  // Hash the canonical receipt so every field and the order of every lane are pinned.
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
 }
 
 function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
   assert.ok(result, "the settled fixture must have a result");
-  // The SQLite fixture hashes host paths into its config fingerprint.
   return {
     run: { ...run, envelope: { ...run.envelope, configFingerprint: CONFIG_FINGERPRINT } },
     result: { ...result, configFingerprint: CONFIG_FINGERPRINT },
@@ -49,7 +47,7 @@ it("pins the whole receipt for a verified write", () => {
   });
 
   assert.equal(receipt.actions.find(action => action.kind === "commit")?.writeState, "verified");
-  assertWholeReceipt(receipt, "b32fb885776eac65baa522653d18bd6a2000df271dac3c11291ac4ae445a1d45");
+  assertWholeReceipt(receipt, "2f26e1b2158c58eb845375dbb4909181aa73d63aa70e89335f45f0f4a59efdaa");
 });
 
 it("pins the whole receipt for an operator-approved gate", () => {
@@ -59,7 +57,7 @@ it("pins the whole receipt for an operator-approved gate", () => {
   });
 
   assert.equal(receipt.decisions.find(decision => decision.kind === "gate")?.outcome, "approved");
-  assertWholeReceipt(receipt, "ffd1247844952453281d5d10908cad0012ff272775b543193c0ea648debb4344");
+  assertWholeReceipt(receipt, "407b742bb58630f71035e27ceaf994912bcf4d01d6aad850ee4ebb0ebd2a551f");
 });
 
 it("pins the whole receipt for an operator-asserted node", async () => {
@@ -133,7 +131,7 @@ it("pins the whole receipt when a declared obligation finds a mismatch", () => {
   const obligation = receipt.verification.find(row => row.obligation === "write.timekeeper-matches-request");
   assert.equal(obligation?.verdict, "ambiguous");
   assert.equal(receipt.result, "partial");
-  assertWholeReceipt(receipt, "b738676b5df41e459e60a6fa3e33c0660c2ce99646540cf1777e9753e4fcb772");
+  assertWholeReceipt(receipt, "b7b0b40a1a2650373300c9fc3c8b336bf41cce470b69c2d25e0ab39e14de8401");
 });
 
 it("refuses a malformed stored run before reading other evidence or inserting a receipt", () => {

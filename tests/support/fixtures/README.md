@@ -100,6 +100,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
+| `fixtures/kuali-finalization-queries.ts` | Kuali Action List and Save queries for finalization tests |
 | `fixtures/kuali-receipt-fixture.ts` | committed Kuali receipt evidence and retained contract variants |
 | `fixtures/kuali-receipt-write.ts` | paired Kuali write intent and committed attempt |
 | `fixtures/ledger-projection-fixtures.ts` | ledger projection fixtures |

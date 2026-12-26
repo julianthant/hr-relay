@@ -62,7 +62,7 @@ it("all switches on plans no omission and keeps today's steps and node ids", () 
     ["kronos-timecard", ["timecard-search", "timecard", "dates"]],
     ["identity-review", ["comparison", "identity-approval", "approval"]],
     ["pending-termination", ["pending-set", "clear-pending"]],
-    ["ucpath-transaction", ["file-termination", "receipt"]],
+    ["ucpath-transaction", ["filing-job", "file-termination", "receipt"]],
     ["kuali-finalization", ["filing-presence", "finalize-kuali"]],
   ]);
 });

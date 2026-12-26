@@ -31,7 +31,7 @@ const fixtureUcpathStore = defineBrowserStore("ucpath", ucpathStore.driver, ucpa
   verifyTerminationFilingPresent: defineTask(ucpathStore.driver, filingTask.contract, {
     ...filingTask.impl,
     run: ({ input, ctx }) => filingTask.impl.run({
-      input: { ...input, expectedEmplRecord: FINALIZATION_EMPL_RECORD },
+      input: { ...input, expectedEmplRecord: FINALIZATION_EMPL_RECORD, positionNumber: "40012345", initiatorComments: "Synthetic request" },
       ctx,
     }),
   }),

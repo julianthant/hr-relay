@@ -144,6 +144,7 @@ export const COMPOSITION_SCOPE_OUTPUTS = Object.freeze({
   employment: {
     rowIndex: 0,
     emplRecord: "0",
+    positionNumber: "40012345",
     hrStatus: "Active",
     businessUnit: "SDCMP",
     deptId: { state: "present" as const, value: "000412" },

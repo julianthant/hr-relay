@@ -15,15 +15,16 @@ import { separationsWorkflow } from "../../../src/workflows/separations/workflow
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createSeparationsSessionDrivers, KRONOS_DONE_BY_HAND } from "../../support/helpers/separations-session-drivers.js";
+import { createSeparationsSessionDrivers, KRONOS_DONE_BY_HAND, referenceUcpathDriver, type SeparationSessionOptions } from "../../support/helpers/separations-session-drivers.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { registeredModule, separationsDescriptor } from "../../support/helpers/registered-workflows.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
-import { parsePersonOrgGridRows, searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { parsePersonOrgGridRows, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
+const operatorComments = "Termination eff 06/20/2026. Last Day Worked 06/12/2026. Kuali form #4444.";
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
 const proof = stepProofModuleOf("separations-reference-check");
@@ -70,7 +71,6 @@ describe("Separations reference spreadsheet check", () => {
     }
     assert.equal(upstreamOf(APPROVAL_GATE).has("clear-pending"), false, "the review comes before the first write");
   });
-
   it("skips the check with no spreadsheet picked and asks nothing", async () => {
     const f = await fixture(), run = await f.execute(f.start(INPUT, []));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
@@ -78,20 +78,17 @@ describe("Separations reference spreadsheet check", () => {
     assert.deepEqual(f.nodeSpans(run, START_GATE), [["skipped", "condition-false"]]);
     assert.deepEqual(f.checkLines(run), []);
   });
-
   it("separations/reference-check — goes on without asking when the picked spreadsheet holds the person", async () => {
     const f = await fixture(), run = await f.execute(f.start(INPUT, [f.holding()]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
     assert.deepEqual(f.checkLines(run), ["People, row 3: Employee ID matches", "People, row 3: Legal name matches"]);
     assert.deepEqual(f.nodeSpans(run, START_GATE), [["skipped", "condition-false"]]);
   });
-
   it("separations-reference-check/reference-check — logs an absent row and continues", async () => {
     const f = await fixture(), done = await f.execute(f.start(INPUT, [f.missing()]));
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
     assert.deepEqual(f.checkLines(done), ["Not in Issued"]);
   });
-
   it("stops with the same card when the name differs, with the row value visible only in review, and Cancel run ends it", async () => {
     const f = await fixture(), started = f.start(INPUT, [f.renamed()]);
     assert.equal((await f.execute(started)).lifecycle.state, "parked-gate");
@@ -109,7 +106,6 @@ describe("Separations reference spreadsheet check", () => {
     const cancelled = f.current(started);
     assert.ok(cancelled.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
   });
-
   it("keeps the standalone proof's dry-run capability unchanged", async () => {
     const f = await fixture();
     assert.throws(() => f.start(INPUT, [f.missing()], true), /dry-run-unsupported/u);
@@ -120,8 +116,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const REFERENCE_GATE = "reference-field-review-document";
   const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
-  async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
+  async function composition(options: SeparationSessionOptions = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const drivers = createSeparationsSessionDrivers(clock, options.documentEid), { kuali, ucpath } = drivers;
     const searches: Parameters<ReturnType<typeof createDeterministicUcpathPersonOrgDriver>["searchPersonOrg"]>[0][] = [];
@@ -133,34 +128,7 @@ describe("Separations composition with a reference spreadsheet", () => {
           return driver.stageSeparationFinalization(input);
         } };
       },
-      ucpath: () => {
-        const driver = drivers.ucpathDriver();
-        return { ...driver,
-          commit: async (id: never, capability: never) => {
-            if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return driver.commit(id, capability);
-            ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
-            throw new Error("Synthetic lost UCPath submission");
-          },
-          readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
-            if (options.personMissing?.() === true) {
-              return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
-            }
-            const title = options.onJobSummary?.();
-            const read = await driver.readJobSummary(input);
-            if (title === undefined || read.state !== "read") return read;
-            return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };
-          },
-          searchPersonOrg: (input: typeof searches[number]) => {
-            searches.push(input);
-            const outcome = options.searchOutcome;
-            if (outcome === undefined) return driver.searchPersonOrg(input);
-            return searchPersonOrgWithPagePort(() => undefined, {
-              search: async () => outcome,
-              drill: async () => assert.fail("a nonmatching row must never be opened"),
-              returnToResults: async () => assert.fail("a nonmatching row must never be opened"),
-            }, input);
-          } };
-      },
+      ucpath: () => referenceUcpathDriver(drivers, options, searches),
     });
     const f = await world.fixture(separationsDescriptor, sessions);
     const commits = () => [...kuali.events, ...ucpath.events].filter(event => event.startsWith("commit:"));
@@ -175,6 +143,133 @@ describe("Separations composition with a reference spreadsheet", () => {
     return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
 
+  it.each(["", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
+    "stops before UCPath when the checklist is %j", async instruction => {
+      const c = await composition();
+      c.kuali.checklist = instruction;
+      const run = await c.execute(c.begin([]));
+      assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+      assert.deepEqual(c.searches, []);
+      assert.deepEqual(c.writeIntents(run), []);
+      assert.deepEqual(c.commits(), []);
+      assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    },
+  );
+
+  it.each(["matching", "foreign", "missing", "mixed", "approved with stale", "wrong position", "wrong comments", "duplicate"])(
+    "holds a %s pending filing before selection or submission", async variant => {
+      const c = await composition();
+      const exact = variant !== "foreign" && variant !== "missing";
+      const row = { transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending" as const,
+        startDate: exact ? COMPOSITION_EFFECTIVE_DATE : "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME };
+      c.ucpath.rows.push(variant === "approved with stale" ? { ...row, approvalStatus: "Approved" } : row);
+      const detail = { transactionId: row.transactionId, emplRecord: exact ? "0" : "1", positionNumber: variant === "wrong position" ? "40012346" : "40012345",
+        comments: variant === "wrong comments" ? "Other request" : operatorComments, initiatorComments: operatorComments };
+      if (variant !== "missing") c.ucpath.employmentRecords.push(detail);
+      if (variant === "duplicate") c.ucpath.employmentRecords.push(detail);
+      if (variant === "mixed" || variant === "approved with stale") {
+        c.ucpath.rows.push({ ...row, transactionId: "T009000777", startDate: "06/15/2026" });
+        c.ucpath.employmentRecords.push({ ...detail, transactionId: "T009000777", emplRecord: variant === "mixed" ? "1" : "0" });
+      }
+      const run = await c.execute(c.begin([]));
+      assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+      assert.deepEqual(c.writeIntents(run), []);
+      assert.deepEqual(c.commits(), []);
+      const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+      assert.equal(failure?.nodeId, "clear-pending");
+      assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
+      assert.deepEqual(c.ucpath.events.filter(event => /^(select|stage):/u.test(event)), []);
+      assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    },
+  );
+
+  it.each(["same date", "other date", "pushed back", "after sweep"])("holds pending work at filing with %s", async variant => {
+    let inserted = false;
+    const c = await composition({ beforeScan: input => {
+      if (inserted || input.effectiveDate === undefined) return;
+      inserted = true;
+      c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER",
+        approvalStatus: variant === "pushed back" ? "Pushed Back" : "Pending", displayedName: COMPOSITION_UCPATH_NAME,
+        startDate: variant === "same date" ? COMPOSITION_EFFECTIVE_DATE : "06/15/2026" });
+      c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345",
+        comments: operatorComments, initiatorComments: operatorComments });
+    } });
+    const run = await c.execute(c.begin([], false, variant === "after sweep" ? OMIT_KRONOS : [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+  });
+
+  const typedIdentity = (changes: Record<string, string> = {}) => [...OMIT_KRONOS, { step: "identity-check", facts: {
+    emplId: COMPOSITION_EID, emplRecord: "0", department: "000412 - Housing/Dining/Hospitality", payrollTitleCode: "004921", payrollTitle: "STDT 2", ...changes,
+  } }, { step: "identity-review", facts: { emplId: COMPOSITION_EID, ucpathName: COMPOSITION_UCPATH_NAME } }];
+  it.each([
+    ["changed", OMIT_KRONOS], ["missing", OMIT_KRONOS], ["different title", typedIdentity({ payrollTitleCode: "004922" })],
+    ["different department", typedIdentity({ department: "000413 - Housing/Dining/Hospitality" })], ["wrong record", typedIdentity({ emplRecord: "1" })],
+    ["no employee", typedIdentity()],
+  ] as const)("stops before filing when the same record has a %s position on the effective date", async (variant, omissions) => {
+    const c = await composition({ missingEffectiveJob: variant === "missing" || variant === "no employee" });
+    c.ucpath.effectivePosition = "40012346";
+    const run = await c.execute(c.begin([], false, omissions));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, variant === "no employee" ? "filing-job" : "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Check the position for the selected UCPath job.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+    assert.equal(c.ucpath.staged, undefined);
+  });
+  it.each([
+    ["Pending", true], ["Pending", false], ["Pushed Back", true], ["Pushed Back", false],
+  ] as const)("holds an earlier unclassified %s action with sweep included %s", async (approvalStatus, sweep) => {
+    const c = await composition();
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: sweep ? "Terminate" : "TRMN",
+      approvalStatus, displayedName: COMPOSITION_UCPATH_NAME, startDate: "06/15/2026" });
+    const run = await c.execute(c.begin([], false, sweep ? OMIT_KRONOS : [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, sweep ? "clear-pending" : "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+  });
+  it("previews one manually selected filing with the effective position and no submit", async () => {
+    const c = await composition();
+    c.ucpath.effectivePosition = "40012346";
+    const run = await c.execute(c.begin([], true, typedIdentity()));
+    assert.deepEqual(c.nodeSpans(run, "job-summary"), [["skipped", "step-omitted"]]);
+    assert.deepEqual(c.ucpath.events.filter(event => event.startsWith("stage:")), ["stage:06/20/2026"]);
+    assert.equal(c.ucpath.staged?.positionNumber, "40012346");
+    assert.equal(c.ucpath.staged?.typedJob?.hrStatus, "Active");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+  });
+  it("reads the manually selected job and verifies one filing through Task 1", async () => {
+    const c = await composition();
+    const run = await c.execute(c.begin([], false, typedIdentity()));
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
+    assert.deepEqual(c.searches, []);
+    assert.equal(c.nodeSpans(run, "job-summary").length, 1);
+    assert.equal(c.ucpath.employmentRecords[0]?.positionNumber, "40012345");
+    assert.equal(c.ucpath.rows[0]?.transactionId, COMPOSITION_RECEIPT);
+    assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"]);
+  });
+  it("leaves both systems unchanged when Kuali advances after the filing check", async () => {
+    const c = await composition({ beforeKualiFinalization: () => {
+      c.kuali.checklist = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+    } });
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved",
+      startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
+    const run = await c.execute(c.begin([]));
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.match(c.kuali.checklist, /Task 2/u);
+    assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    assert.deepEqual(c.writeIntents(run), []);
+    assert.deepEqual(c.commits(), []);
+  });
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
     const c = await composition({ documentEid: "" });
     const run = await c.execute(c.begin([], true));
@@ -220,7 +315,6 @@ describe("Separations composition with a reference spreadsheet", () => {
     });
     assert.deepEqual(searchedValues, [COMPOSITION_EID]);
   });
-
   it("logs the absent row and files each write once", async () => {
     const c = await composition(), started = c.begin([c.missing()]);
     const run = await c.execute(started);
@@ -270,7 +364,9 @@ describe("Separations composition with a reference spreadsheet", () => {
   it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", async () => {
     const c = await composition();
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved", startDate: "06/22/2026", displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
     const run = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} },
       { step: "ucpath-transaction", facts: { transactionNumber: COMPOSITION_RECEIPT, approvalStatus: "Approved", effectiveDate: "06/22/2026" } }]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
@@ -353,7 +449,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" });
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
@@ -378,7 +474,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" });
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
@@ -388,7 +484,9 @@ describe("Separations composition with a reference spreadsheet", () => {
     const filed = c.ucpath.events.filter(event => event.startsWith("commit:"));
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
     c.clock.advanceWall(waitedMs);
     c.systemClock.setWall(c.clock.now());
     assert.equal(c.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");
