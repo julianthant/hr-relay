@@ -49,10 +49,10 @@ it.each([["darwin", true], ["win32", false]] as const)("leaves room for the wind
 it.each([
   ["https://chatgpt.com/settings/usage", true],
   ["https://auth.openai.com/api/accounts/authorize?example=1", true],
-  ["https://example.sharepoint.com/docs", true],
-  ["https://example.sharepoint.com.invalid/docs", false],
+  ["https://sharepoint.com/docs", true],
+  ["https://sharepoint.com.invalid/docs", false],
   ["https://chatgpt.com/elsewhere", false],
-  ["http://example.sharepoint.com/docs", false],
+  ["http://sharepoint.com/docs", false],
   ["about:blank", false],
   ["file:///example", false],
   ["invalid", false],
@@ -60,5 +60,14 @@ it.each([
   optionsOn("darwin");
   const handler = electron.register.mock.calls[0][0];
   expect(handler({ url })).toEqual({ action: "deny" });
-  expect(electron.openExternal.mock.calls).toEqual(allowed ? [[url]] : []);
+  const expected: string[][] = allowed ? [[url]] : [];
+  if (URL.canParse(url)) {
+    const child = new URL(url);
+    if (child.hostname) {
+      child.hostname = `example.${child.hostname}`;
+      expect(handler({ url: child.href })).toEqual({ action: "deny" });
+      if (allowed && child.hostname.endsWith(".sharepoint.com")) expected.push([child.href]);
+    }
+  }
+  expect(electron.openExternal.mock.calls).toEqual(expected);
 });
