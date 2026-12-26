@@ -6,13 +6,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness, inspectStartupStore, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { captureRestoreWriteFenceProof } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { restoreSchema56LogTables } from "../../../support/fixtures/storage/historical-recent-schema.js";
+import { createBoundProfileFixture, withOfflineMaintenanceSync } from "../../../support/helpers/admission-fixture.js";
 
 function witnessFiles(store: ReturnType<typeof storeOwner>) {
   const machine = join(store.stateRoot, "machine"), name = `stopped-store-${store.binding.profileId}`;
@@ -254,8 +255,8 @@ it("reads the summary again after a second writer changed a table the first writ
   } finally { await fixture.close(); }
 });
 
-it("authenticates the predecessor on a synthetic store before upgrading once and refusing replay", async () => {
-  const fixture = await createBoundProfileFixture({ sharedMachine: true });
+it.each(["current", "schema 56"])("authenticates the predecessor on %s before upgrading once and refusing replay", async schema => {
+  const fixture = await createBoundProfileFixture();
   try {
     const { admission, path } = fixture;
     const store = storeOwner(admission, admission.profileBinding.profileId);
@@ -263,6 +264,7 @@ it("authenticates the predecessor on a synthetic store before upgrading once and
     const image = requireStoreWitness(store, path);
     const seed = () => {
       using database = new DatabaseSync(path);
+      if (schema === "schema 56") restoreSchema56LogTables(database);
       database.exec(`INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
         VALUES('retained','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')`);
       return readFenceTree(database).digest;
@@ -272,13 +274,16 @@ it("authenticates the predecessor on a synthetic store before upgrading once and
     const legacy = () => {
       using database = new DatabaseSync(path, { readOnly: true });
       using proof = captureRestoreWriteFenceProof(read => read(database));
-      return { ...image, version: 1, fences: proof.digest };
+      return { ...image, schemaVersion: readMetaRow(database).schema_version, version: 1, fences: proof.digest };
     };
     const publish = (role: "pin" | "witness", value: unknown) => {
       const mac = createHmac("sha256", key).update(`relay:stopped-store:${role}:v1\0`).update(canonicalJsonStringify(value)).digest("hex");
       writeFileSync(files[role], canonicalJsonStringify({ value, mac }));
     };
     const predecessor = legacy();
+    const startup = () => withOfflineMaintenanceSync(fixture.machine, () => inspectStartupStore(fixture.machine, image.profileId, {
+      schemaVersion: predecessor.schemaVersion, authorityGeneration: predecessor.generation, authorityContentFingerprint: "b".repeat(64),
+    }));
     const replay = (value: typeof predecessor) => {
       publish("pin", { current: value });
       publish("witness", value);
@@ -297,15 +302,24 @@ it("authenticates the predecessor on a synthetic store before upgrading once and
       if (target === files.enrolled) throw stop;
     });
     try {
-      assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment", stop));
+      assert.throws(startup, witnessRefusal("enrollment", stop));
     } finally { hook.mockRestore(); }
     assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
-    inspectStoppedStore(store, "enroll");
+    const pending = evidenceBytes([files.pin, files.witness, files.enrolled]);
+    publish("pin", { current: { ...predecessor, fences: "c".repeat(64) },
+      pending: { ...predecessor, version: 2, publication: randomUUID(), fences: expected } });
+    publish("witness", { ...predecessor, fences: "c".repeat(64) });
+    assert.throws(startup, witnessRefusal("generation"));
+    const [pin, witness] = pending;
+    assert.ok(pin && witness);
+    writeFileSync(files.pin, pin);
+    writeFileSync(files.witness, witness);
+    startup();
     const current = requireStoreWitness(store, path);
     assert.equal(current.version, 2);
     assert.equal(current.fences, expected);
     assert.notEqual(current.publication, image.publication);
-    inspectStoppedStore(store, "enroll");
+    startup();
     assert.deepEqual(requireStoreWitness(store, path), current);
     replay(predecessor);
     assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment"));

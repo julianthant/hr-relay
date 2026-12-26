@@ -5,6 +5,7 @@ import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { composeProfileActivity } from "../../../../src/backend/profiles/profile-runtime.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import * as witness from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { inspectStoppedStore, requireStoreWitness, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { deriveBulkChildCommand } from "../../../../src/rules/commands/command-groups.js";
 import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint } from "../../../../src/rules/commands/commands.js";
@@ -88,7 +89,8 @@ async function countReads(work: () => unknown) {
     const count = (start: string) => executed.filter(sql => sql.startsWith(start)).length;
     return {
       runProofs: count('SELECT * FROM runs ORDER BY "id" LIMIT 256'),
-      writeSummaries: count("SELECT * FROM write_intents ORDER BY"),
+      writeSummaries: count('SELECT * FROM write_intents ORDER BY "id" LIMIT 256'),
+      activity: executed.filter(sql => sql === "SELECT * FROM write_intents ORDER BY id").length,
       bulkParents: count("SELECT request_json AS payload_json FROM commands WHERE family = 'bulk-parent'"),
       admissions: count("SELECT id AS commandId,"),
     };
@@ -134,10 +136,10 @@ it("keeps the save proof and the reserved ids right from the first save through 
       commands.acceptBulk(ACCEPTANCE);
       commands.insert(command());
       commands.insert(command());
-    })), { runProofs: 1, writeSummaries: 1, bulkParents: 2, admissions: 0 });
+    })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 2, admissions: 0 });
     assertFullProof(store, path);
 
-    const laterSave = { runProofs: 0, writeSummaries: 0, bulkParents: 1, admissions: 0 };
+    const laterSave = { runProofs: 0, writeSummaries: 0, activity: 0, bulkParents: 1, admissions: 0 };
     assert.deepEqual(await countReads(() => database.authority.commands.insert(command())), laterSave);
     assertFullProof(store, path);
 
@@ -164,7 +166,7 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.notEqual(beforeStop, beforeRollback);
 
     const lifecycle = lifecycleOf(fixture);
-    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, bulkParents: 1, admissions: 2 });
+    assert.deepEqual(await countReads(() => stop(fixture, lifecycle)), { runProofs: 0, writeSummaries: 0, activity: 1, bulkParents: 1, admissions: 2 });
     assert.deepEqual(pausedRuns(database), OPEN.map(uuidOf));
     assert.notEqual(assertFullProof(store, path), beforeStop);
     database.close();
@@ -187,7 +189,7 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.deepEqual(await countReads(() => restarted.withAuthorityTransaction(({ commands }) => {
       assert.throws(() => commands.assertIdentity(WAITING_CHILD), RESERVED);
       commands.insert(command());
-    })), { runProofs: 1, writeSummaries: 1, bulkParents: 1, admissions: 0 });
+    })), { runProofs: 1, writeSummaries: 1, activity: 0, bulkParents: 1, admissions: 0 });
     assertFullProof(store, path);
     restarted.close();
     inspectStoppedStore(store, "stop");
@@ -202,6 +204,36 @@ it("keeps the save proof and the reserved ids right from the first save through 
     assert.throws(() => inspectStoppedStore(store, "stop"), CHANGED);
   } finally {
     reopened?.close();
+    await fixture.dispose();
+  }
+});
+
+it("rebuilds the witness at a change-log gap and starts the next save cold", async () => {
+  const fixture = await openStore();
+  const { database, profile, path } = fixture;
+  const store = storeOwner(profile.admission, profile.admission.profileBinding.profileId);
+  const begin = vi.spyOn(witness, "beginStoreWitness");
+  try {
+    seedRuns(fixture);
+    const before = assertFullProof(store, path);
+    const gap = await countReads(() => database.withAuthorityTransaction(({ commands }) => {
+      const call = begin.mock.calls.at(-1);
+      assert.ok(call);
+      const [{ database: raw }, cursor] = call;
+      commands.insert(command());
+      commands.insert(command());
+      assert.equal(raw.prepare("DELETE FROM authority_changes WHERE seq=?").run(cursor + 1).changes, 1);
+    }));
+    assert.equal(gap.runProofs, 1);
+    assert.equal(gap.writeSummaries, 1);
+    assert.notEqual(assertFullProof(store, path), before);
+    const save = () => countReads(() => database.authority.commands.insert(command()));
+    assert.equal((await save()).runProofs, 1);
+    assertFullProof(store, path);
+    assert.equal((await save()).runProofs, 0);
+    assertFullProof(store, path);
+  } finally {
+    begin.mockRestore();
     await fixture.dispose();
   }
 });

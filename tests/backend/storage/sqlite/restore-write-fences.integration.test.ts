@@ -492,3 +492,45 @@ it("rebuilds the complete tree when a capture trigger disappears during a save",
   assert.equal(next.digest, readFenceTree(db).digest);
   assert.notEqual(next.digest, prior.digest);
 });
+
+it("reads final keys after a savepoint rollback inside a committed write", () => {
+  using db = authority();
+  retainEvidence(db);
+  const prior = readFenceTree(db);
+  db.exec("BEGIN IMMEDIATE");
+  const finish = trackFenceRows(db, prior);
+  db.exec(`UPDATE run_results SET payload_json='outer';
+    SAVEPOINT nested;
+    UPDATE run_results SET id='discarded', payload_json='inner';
+    DELETE FROM commands;
+    ROLLBACK TO nested;
+    RELEASE nested;
+    INSERT INTO run_batches VALUES ('kept','{}')`);
+  const { rows, source } = countedRows(db);
+  const next = finish(source);
+  db.exec("COMMIT");
+  assert.deepEqual(Object.fromEntries(rows), { run_results: 2, commands: 2, run_batches: 1 });
+  assert.notEqual(next.digest, prior.digest);
+  assert.equal(next.digest, readFenceTree(db).digest);
+});
+
+it("drops an oversized tree without dropping any protected rows", () => {
+  using db = authority();
+  retainEvidence(db);
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<8192)
+    INSERT INTO run_batches SELECT CAST(i AS TEXT),'{}' FROM n`);
+  const prior = readFenceTree(db);
+  assert.equal(prior.root, undefined);
+  const finish = trackFenceRows(db, prior);
+  db.exec("UPDATE run_batches SET payload_json='changed' WHERE id='8192'");
+  const { rows, source } = countedRows(db);
+  const next = finish(source);
+  assert.equal(rows.get("run_batches"), 8192);
+  assert.notEqual(next.digest, prior.digest);
+  assert.equal(next.digest, readFenceTree(db).digest);
+  const shrink = trackFenceRows(db, next);
+  db.exec("DELETE FROM run_batches WHERE CAST(id AS INTEGER)>8000");
+  const small = shrink();
+  assert.ok(small.root);
+  assert.equal(small.digest, readFenceTree(db).digest);
+});
