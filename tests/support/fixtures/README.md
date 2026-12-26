@@ -135,6 +135,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/workflow/step-omission-terminal-fixtures.ts` | step omission terminal fixtures |
 | `fixtures/workflow-definition-fixtures.ts` | workflow definition fixtures |
 | `fixtures/workflow-layout-fixtures.ts` | Synthetic workflow trees, step helper imports and layout violations. |
+| `fixtures/work-study-drivers.ts` | Synthetic Work-Study UCPath Person Org, caller-supplied PayPath and New Kronos punch drivers for workflow, executor, eligibility, planner and served-fixture tests. |
 | `fixtures/write-prerequisite-fixtures.ts` | Write workflow prerequisites with checkpoint and always-rerun policies |
 | `fixtures/write-sequencer-contracts.ts` | Write task contracts and probe outcomes |
 | `fixtures/write-sequencer-descriptors.ts` | Write workflow variants and queued runs |

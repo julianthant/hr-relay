@@ -147,6 +147,7 @@ export const NewKronosTimecardGridSchema = z.strictObject({
   daysCovered: z.number().int().positive(),
   populatedRows: z.number().int().nonnegative(),
   lastPunchDate: TimecardDateSchema.nullable(),
+  inPunchDates: z.array(TimecardDateSchema).optional(),
   punchDates: z.array(TimecardDateSchema),
   sickDates: z.array(TimecardDateSchema),
   holidayDates: z.array(TimecardDateSchema),

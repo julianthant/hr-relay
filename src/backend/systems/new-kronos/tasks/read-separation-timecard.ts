@@ -51,7 +51,8 @@ export const readSeparationTimecardTask = defineTask(
         );
       }
 
-      const output = ReadSeparationTimecardOutputSchema.parse({ subject: read.subject, range: read.range, grid: read.grid });
+      const { inPunchDates: _workStudyInPunches, ...grid } = read.grid;
+      const output = ReadSeparationTimecardOutputSchema.parse({ subject: read.subject, range: read.range, grid });
       ctx.recordData([
         { direction: "read", field: "subject", value: output.subject },
         { direction: "read", field: "range", value: output.range },

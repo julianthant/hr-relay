@@ -305,7 +305,7 @@ async function searchJobs(assertCurrent: () => void, page: Page, eid: Eid): Prom
   return { kind: "grid", rows: parsed };
 }
 
-function createPlaywrightWorkforceJobSummaryPage(assertCurrent: () => void, page: Page): WorkforceJobSummaryPagePort {
+export function createPlaywrightWorkforceJobSummaryPage(assertCurrent: () => void, page: Page): WorkforceJobSummaryPagePort {
   const waitForDetail = async () => {
     assertCurrent();
     await ui.personName(page).waitFor({ state: "visible", timeout: BOUND_MS });

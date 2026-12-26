@@ -1,6 +1,7 @@
 import { crmDocDownloadModule, emergencyContactModule, i9CheckStartModule, onboardingModule, personLookupModule, registeredModule, separationsModule } from "../../../support/helpers/registered-workflows.js";
 import { describe,expect,it } from "vitest";
-import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, SERVER_REGISTRY, WORKFLOW_MODULES, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { CHILD_ONLY_WORKFLOW_MODULES, childWorkflowModuleOf, createWorkflowRegistry, DESCRIPTORS, listedWorkflowModules,
+  SERVER_REGISTRY, WORKFLOW_MODULES, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { composeWorkflowModule } from "../../../../src/workflow-kit/workflow-definition.js";
@@ -138,4 +139,10 @@ describe("workflow descriptor registry", () => {
       expect(SERVER_REGISTRY[module.descriptor.id]).toBeUndefined();
     }
   });
+});
+
+it.each(["production", "staging", "development"] as const)("lists Work-Study only in development on %s", profile => {
+  const listed = listedWorkflowModules(WORKFLOW_MODULES, profile);
+  expect(listed.some(module => module.descriptor.id === "work-study")).toBe(profile === "development");
+  expect(listed.filter(module => module.descriptor.id !== "work-study")).toEqual(WORKFLOW_MODULES.filter(module => module.descriptor.id !== "work-study"));
 });

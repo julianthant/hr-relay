@@ -155,6 +155,8 @@ it("reads the employee and body grid in one visit when a result overlaps the no-
     const [pinned, body] = document.querySelectorAll(".ui-grid-viewport");
     assert.ok(pinned && body);
     Object.defineProperties(body, { clientHeight: { value: 60 }, scrollHeight: { value: 60 } });
+    const out = body.querySelectorAll("[role=gridcell]").item(2);
+    out.textContent = "5:00 PM";
     const page = timecardPage((read, position) => {
       trace.push(position === undefined ? "harvest" : "scroll");
       if (position !== undefined) {
@@ -170,9 +172,11 @@ it("reads the employee and body grid in one visit when a result overlaps the no-
     }, { trace, sentinelCount: () => 1 });
     const driver = createNewKronosTimecardDriver(() => undefined, page, manualClock(new Date("2026-08-27T18:00:00.000Z")));
     const read = await driver.readSeparationTimecard({ employeeId: EMPLOYEE_ID, rangeStart: RANGE, rangeEnd: RANGE });
-    assert.deepEqual(trace, ["open timecard", "close search", "read employee", "apply range", "harvest", "scroll", "harvest"]);
+    assert.deepEqual(trace, ["open timecard", "close search", "read employee", "apply range", "harvest", "scroll", "harvest", "read employee"]);
     assert.deepEqual(read.grid.columnHeaders, GRID_HEADERS);
     assert.equal(read.grid.daysCovered, 1);
+    assert.deepEqual(read.grid.punchDates, ["06/01/2026"]);
+    assert.deepEqual(read.grid.inPunchDates, []);
   } finally {
     document.body.replaceChildren();
     vi.unstubAllGlobals();

@@ -1,3 +1,4 @@
+import { workStudyJourneyDrivers } from "../fixtures/work-study-drivers.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -74,6 +75,7 @@ try {
     };
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
+      : args[0] === "work-study" ? sessionFactoryHarness(workStudyJourneyDrivers(failing()))
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,

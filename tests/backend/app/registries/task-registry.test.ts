@@ -37,6 +37,7 @@ describe("Person Lookup task implementations", () => {
         "kuali/verify-separation-finalization",
 
         "new-kronos/read-separation-timecard",
+        "new-kronos/read-work-study-clock-in",
         "new-kronos/search-employee",
 
         "normalization/read-contact-advice",
@@ -78,6 +79,7 @@ describe("Person Lookup task implementations", () => {
         "ucpath/read-paypath-position",
         "ucpath/read-pending-termination-set",
         "ucpath/read-transaction-findings",
+        "ucpath/read-work-study-assignment",
         "ucpath/save-emergency-contact",
         "ucpath/save-oath-signature",
         "ucpath/search-person-match",

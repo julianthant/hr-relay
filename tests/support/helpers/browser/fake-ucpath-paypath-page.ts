@@ -27,7 +27,7 @@ function payPathState(options: PayPathOptions) {
   const gotos: string[] = [];
   let searched = false, saved = false, pressed: string | undefined;
   const values: Record<string, string> = {
-    name: options.name ?? "Lee, Jordan", "empl-id-display": options.headerEmplId ?? "10000001",
+    "empl-record": "0", name: options.name ?? "Lee, Jordan", "empl-id-display": options.headerEmplId ?? "10000001",
     "effective-date": "07/01/2026", "position-change-reason": "", "position-pool": "", "position-number": "40012345",
     "job-data-comments": "", "initiator-comments": "",
   };
@@ -113,7 +113,7 @@ const labels: Record<string, string> = { "Effective Date:": "effective-date-labe
 const tabs: Record<string, string> = { "Position Data": "position-data-tab", "Job Data": "job-data-tab", "Additional Pay Data": "additional-pay-tab" };
 const frameSelectors: Record<string, string> = {
   "body > *": "body", "#UC_E102_PP_SRCH_EMPLID": "empl-id-input", "#PTS_CFG_CL_WRK_PTS_SRCH_BTN": "search", 'tr[id^="trPTS_CFG_CL_STD_RSL"]': "rows",
-  [HEADER("NAME_DISPLAY")]: "name", [HEADER("EMPLID")]: "empl-id-display",
+  [HEADER("EMPL_RCD")]: "empl-record", [HEADER("NAME_DISPLAY")]: "name", [HEADER("EMPLID")]: "empl-id-display",
   '[id="UC_E102_PP_WRK_SUBMIT_BTN"]': "save", "#WAIT_win0": "busy",
 };
 

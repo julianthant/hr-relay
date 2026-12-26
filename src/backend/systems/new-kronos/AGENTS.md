@@ -1,6 +1,6 @@
 # New Kronos store
 
-This store only reads employee search and the separation timecard. It has no commit capability or
+This store reads employee search and timecards for separations and Work-Study. It has no commit capability or
 external-commit registry elements. Raw browser operations stay in `driver/`; tasks use the one
 task-safe declaration. Search is one page visit; opening/proving/ranging/reading the timecard is
 another. Do not split one inseparable visit into tasks that assume an unproven browser state.
@@ -19,6 +19,8 @@ another. Do not split one inseparable visit into tasks that assume an unproven b
   bounds may cause refusal; none permits a partial answer.
 - Bind columns by unique header names from the data container, not by ordinal or pinned-column
   headers. Refuse ambiguous controls and header/cell count disagreement.
+- Keep In punches distinct from Out punches. Work-Study needs a verified In punch on the matched
+  timecard in the current Pacific month, on or after both the hire and effective dates through today.
 - Return unknown pay codes explicitly; do not drop or classify them by guess. Locator fallbacks,
   range entry, session proof, and top-level/frame search contexts require their recorded live proof.
 - Prove replacement on a prefilled range field as well as an empty one; synchronous DOM writes alone do not prove framework settlement.

@@ -1,5 +1,5 @@
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-import { identifierDigest, open, person, population, privateHr, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
+import { gateResult, identifierDigest, open, person, population, privateHr, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
 import type { EvidenceValueScope } from "../evidence-classification.js";
 
 import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/approved-ocr-leaves.js";
@@ -21,6 +21,15 @@ function workStudyProofLeaves(scope: EvidenceValueScope, prefix: string): unknow
 const WORK_STUDY_STAGED_FIELDS = ["effectiveDate", "positionChangeReason", "positionPool", "jobDataComments", "initiatorComments"] as const;
 
 const workStudyRows: readonly unknown[] = deepFreeze([
+  ...person(taskOutput("ucpath/read-work-study-assignment"), "emplId", "expectedName"),
+  ...privateHr(taskOutput("ucpath/read-work-study-assignment"), "emplRecord", "positionNumber", "requestedDate", "hireDate"),
+  ...open(taskOutput("ucpath/read-work-study-assignment"), "observedAt", "correction", "source"),
+  { scope: taskOutput("ucpath/read-work-study-assignment"), path: "alertText", classification: "direct-identifier", transform: "drop" },
+  ...privateHr(taskOutput("new-kronos/read-work-study-clock-in"), "rangeStart", "rangeEnd", "punchDate"),
+  ...["work-study", "work-study-transaction"].flatMap(id => {
+    const scope = gateResult(id, "review-work-study-date");
+    return [...open(scope, "decision"), ...identifierDigest(scope, "evidenceDigest")];
+  }),
   ...payPathReadLeaves(taskOutput("ucpath/read-paypath-position"), ""),
   ...person(taskOutput("ucpath/stage-paypath-work-study"), "staged.emplId", "staged.displayedName"),
   ...open(taskOutput("ucpath/stage-paypath-work-study"), "stagedPageState", "staged.pageStateId", "staged.observedAt",
