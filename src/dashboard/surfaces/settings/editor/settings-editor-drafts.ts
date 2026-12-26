@@ -44,7 +44,10 @@ export function useSettingsDrafts(editable: boolean, document: EditableSettingsW
       if (editable) saveAtOnce.current = immediate;
       edit(path, (previous, leaf, coupled) => withUpdate(previous, leaf, coupled, raw));
     },
-    clear: (path: string): void => edit(path, (previous, _leaf, coupled) => ({ ...previous, ...Object.fromEntries(coupled.map(value => [value.path, { kind: "clear" as const }])) })),
+    clear: (path: string): void => {
+      if (editable) saveAtOnce.current = false;
+      edit(path, (previous, _leaf, coupled) => ({ ...previous, ...Object.fromEntries(coupled.map(value => [value.path, { kind: "clear" as const }])) }));
+    },
     reset: (path: string): void => edit(path, withReset),
     fieldLeft: (): void => { if (saveAtOnce.current === "when-left") saveAtOnce.current = true; },
     discard: (): void => setDraft({}) }, saveAtOnce, settle] as const;

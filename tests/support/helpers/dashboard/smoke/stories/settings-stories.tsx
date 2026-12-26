@@ -14,7 +14,7 @@ type Section = "general" | "account" | "keyboard";
 type RuntimeState = EditableSettingsWire["runtimeStatus"]["state"];
 type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
-type SearchState = "results" | "none" | "reading" | "unavailable";
+type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
@@ -148,6 +148,11 @@ const CONNECTION = {
     async page => { await page.getByText("API key", { exact: true }).click(); }),
   "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-too-long": connection("An overlong key rejected locally", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
+    await page.getByText("API key", { exact: true }).click();
+    await page.locator('input[type="password"]').fill("x".repeat(4097));
+    await page.getByRole("button", { name: "Save API key" }).click();
+  }),
   "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
     await page.getByText("API key", { exact: true }).click();
     await page.locator('input[type="password"]').fill("synthetic-story-key");
@@ -164,7 +169,7 @@ const CONNECTION = {
     await page.getByRole("button", { name: "Remove API key", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-too-long" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
@@ -185,6 +190,8 @@ const DELETE = {
 
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
 const SEARCH = {
+  "no-shortcuts": scene("Keyboard without a matching command", { section: "keyboard",
+    play: async page => { await page.getByLabel("Search shortcuts").fill("zzzz"); }, story: { ready: 'text="No shortcuts found"' } }),
   results: scene("Search with matching settings", { play: then(loaded, find("browser")), story: { ready: '[role="status"]:has-text("found")' } }),
   none: scene("Search with no matching setting", { play: then(loaded, find("zzzz")), story: { ready: 'text="No settings found"' } }),
   reading: scene("Search while settings are still being read", { server: { read: "never" }, play: find("zzzz"), story: { ready: 'text="Reading settings…"', slowFetch: { region: ".settings-content" } } }),

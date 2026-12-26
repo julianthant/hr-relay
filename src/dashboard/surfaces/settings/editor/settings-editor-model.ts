@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { usePersonPreferences } from "../../../lib/person-preferences.js";
 import { deriveSettingsPatchFingerprint } from "../../../../models/config/settings.js";
 import type { EditableSettingsLeafWire, EditableSettingsWire } from "../../../../models/dashboard/settings-editor.js";
 import { SettingsCommandRequestSchema } from "../../../../rules/commands/commands.js";
@@ -18,7 +19,6 @@ import { patchFromSettingsDraft, type SettingsDraft } from "./settings-draft-mod
 import { useSettingsDrafts } from "./settings-editor-drafts.js";
 import { runOrdinarySave, type EditorPorts } from "./settings-editor-save.js";
 import { currentDocument, editorShowing, failureText, INITIAL_READ_UNAVAILABLE, useEditorObservation, type EditableSettingsState } from "./settings-editor-reads.js";
-
 export type { SettingsSaveState } from "./settings-attempt-model.js";
 export type { EditableSettingsState } from "./settings-editor-reads.js";
 
@@ -179,7 +179,7 @@ export function useEditableSettings(input: EditorInput) {
   const protectedEditor = useProtectedSettings({ ...input, readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
-  const ready = installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  const ready = usePersonPreferences().state !== "saving" && installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
   const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {

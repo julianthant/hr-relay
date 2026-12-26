@@ -75,6 +75,24 @@ describe("Settings > General groups", () => {
     await settingsAction(() => saved?.click());
     assert.equal(leafValue(h.authority, path), false);
   });
+  it("saves the edited date against the revision returned by Full access", async () => {
+    const h = await setup(true);
+    const pending = Promise.withResolvers<void>();
+    const path = "annualDates.FY2027.jobEndDate";
+    const toggle = h.host.querySelector<HTMLInputElement>('[data-settings-path="assistant.fullAccess"] input');
+    assert.ok(toggle);
+    h.ports.execute = async request => {
+      await pending.promise;
+      return h.authority.execute(request);
+    };
+    await settingsAction(() => toggle.click());
+    await settingsAction(() => h.controller().update(path, "6/29/2027", true));
+    assert.equal(h.commands.length, 1);
+    await settingsAction(() => pending.resolve());
+    assert.equal(leafValue(h.authority, path), "6/29/2027");
+    assert.equal(leafValue(h.authority, "preferences.assistantFullAccess"), true);
+    assert.deepEqual(h.problems, []);
+  });
   it("finds the ChatGPT card and Full access through the page's search", async () => {
     const h = await setup();
     const document = h.authority.read();

@@ -90,6 +90,35 @@ it('removes one of two keys, moves to its empty field and keeps the other', asyn
   } finally { done(); }
 });
 
+it('keeps a newer binding when an old draft is saved', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Previous run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await act(async () => { await port.change({ 'preferences.shortcuts.bindings.previous': { set: ['p', 'ArrowUp'] } }); });
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.previous).toEqual(['p', 'ArrowUp']);
+    expect(keyFields()[0].value).toBe('x');
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('Shortcut changed in another window');
+  } finally { done(); }
+});
+
+it('leaves a reopened shortcut alone when the earlier save finishes', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const port = createPersonPreferences('preview');
+  const { host, done } = await mountKeyboard([], { ...port, change: () => pending.promise });
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await click(dialogButton('Save'));
+    await click(dialogButton('Cancel'));
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'y' });
+    await act(async () => pending.resolve(true));
+    expect(keyFields()[0].value).toBe('y');
+  } finally { done(); }
+});
+
 it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil', async way => {
   const { port, host, done } = await mountKeyboard([]);
   try {

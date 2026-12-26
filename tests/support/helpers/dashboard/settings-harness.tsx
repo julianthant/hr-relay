@@ -97,10 +97,16 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
     editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSaved: notice => notices.push(notice), onSaveProblem: notice => problems.push(notice) });
     const page = ["credentials", "protected-store", "provider-env", "runtime-isolation"].includes(sectionId)
       ? createElement(SettingsAuthoritySection, { profileName: "Synthetic Operator", editor, sectionId }) : createElement(EditableSettingsSection, { editor, sectionId });
-    return createElement(PersonPreferencesContext.Provider, { value: preferences }, page);
+    return page;
   }
   let shown = section;
-  const render = async (sectionId: string, show = true, requestKey = 0, stopped = false): Promise<void> => { shown = sectionId; await act(async () => { root.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", requestKey, rows, stopped, children: show ? createElement(Harness, { sectionId }) : null }) })); }); };
+  const render = async (sectionId: string, show = true, requestKey = 0, stopped = false): Promise<void> => {
+    shown = sectionId;
+    await act(async () => {
+      const children = show ? createElement(PersonPreferencesContext.Provider, { value: preferences }, createElement(Harness, { sectionId })) : null;
+      root.render(createElement(DashboardClientProvider, { client, children: createElement(FixtureCommandBinding, { actorId: "local-operator", requestKey, rows, stopped, children }) }));
+    });
+  };
   await render(section);
 
   const stop = (): Promise<void> => render(shown, true, 0, true);

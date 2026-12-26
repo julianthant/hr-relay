@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { afterEach,describe,it } from "vitest";
+import { afterEach,describe,it,vi } from "vitest";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { fixtureSettingsDocument } from "../../../../support/fixtures/dashboard/fixture-settings.js";
 import { mountSettingsHarness,settingsAction,syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
@@ -128,6 +128,18 @@ describe("typed Settings catalog controls", () => {
     await settingsAction(() => h.controller().submit());
     assert.equal(h.authority.read().sections[0].leaves[0].settingsValue, undefined);
     assert.equal(h.controller().dirtyCount, 0);
+  });
+  it("autosaves Restore standard after a deferred edit", async () => {
+    const h = await setup("general");
+    await settingsAction(() => h.controller().update("actor.label", "Sample", true));
+    vi.useFakeTimers();
+    try {
+      await settingsAction(() => h.controller().update("actor.label", "Draft", "when-left"));
+      await settingsAction(() => h.controller().clear("actor.label"));
+      await settingsAction(() => { vi.advanceTimersByTime(700); });
+      assert.equal(h.commands.length, 2);
+      assert.equal(h.authority.read().sections[0].leaves[0].settingsValue, undefined);
+    } finally { vi.useRealTimers(); }
   });
   it("resets one coupled leaf without discarding the other deliberate edit", async () => {
     const h = await setup("display");

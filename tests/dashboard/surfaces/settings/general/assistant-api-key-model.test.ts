@@ -126,6 +126,16 @@ it("clears the field before the answer arrives and then shows only that a key is
   assert.equal(JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(key), false);
 });
 
+it("rejects an overlong key before sending it", async () => {
+  const { changes } = await mount(NO_KEY, async () => USING_KEY);
+  await pick("api-key");
+  type("x".repeat(4097));
+  await press("Save API key");
+  assert.deepEqual(changes, []);
+  assert.equal(alertText(), "This key did not work");
+  assert.equal(field()?.value, "");
+});
+
 it("saves with Enter and sends nothing for an empty field", async () => {
   const { changes } = await mount(NO_KEY, async () => USING_KEY);
   await pick("api-key");
