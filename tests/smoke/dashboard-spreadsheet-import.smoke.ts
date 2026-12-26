@@ -277,11 +277,12 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await expect(grid).toHaveAttribute("tabindex", "0");
   await page.keyboard.press("Shift+ArrowRight");
   await expect(grid.locator('[data-cell="1:1"]')).toBeFocused();
-  await expect(grid.locator("[aria-live]")).toHaveText("A1 to B2 selected");
+  const announcement = page.getByRole("region", { name: "Preview", exact: true }).locator('[aria-live="polite"]');
+  await expect(announcement).toHaveText("A1 to B2 selected");
   await page.mouse.wheel(0, 1000);
   await expect(grid.locator("[data-selected]")).toHaveCount(0);
   await page.keyboard.press("Escape");
-  await expect(grid.locator("[aria-live]")).toBeEmpty();
+  await expect(announcement).toBeEmpty();
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
   await page.keyboard.press("Tab");
   await expect(field).toBeFocused();
