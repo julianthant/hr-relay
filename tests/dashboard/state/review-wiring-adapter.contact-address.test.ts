@@ -4,7 +4,6 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, it, vi } from "vitest";
 import { button, changeInput, editorWorld, mountEditorHost, saveEdits, stubEditorGlobals } from "../../support/helpers/dashboard/ocr-review-editor-world.js";
-
 let root: Root | undefined;
 beforeEach(stubEditorGlobals);
 afterEach(async () => {
@@ -15,13 +14,11 @@ afterEach(async () => {
   vi.unstubAllGlobals();
 });
 const mountEditor = (world: ReturnType<typeof editorWorld>) => mountEditorHost(world, host => (root = createRoot(host)));
-
 function addressMode(host: HTMLElement) {
   const trigger = host.querySelector<HTMLButtonElement>('button[aria-label="Contact address mode"]');
   assert.ok(trigger);
   return trigger;
 }
-
 async function chooseAddressMode(host: HTMLElement, kind: "explicit" | "same-as-employee") {
   await act(async () => addressMode(host).click());
   const option = document.querySelector<HTMLElement>(`[data-slot="select-content"][data-open] [role="option"][data-value="${kind}"]`);
@@ -33,9 +30,7 @@ async function chooseAddressMode(host: HTMLElement, kind: "explicit" | "same-as-
   });
   assert.equal(addressMode(host).dataset.value, kind);
 }
-
 const chooseSeparateAddress = (host: HTMLElement) => chooseAddressMode(host, "explicit");
-
 it.each(["text first", "mode first"] as const)("keeps a conflicting address repair local with %s", async order => {
   const world = editorWorld(false, true, undefined, true), host = await mountEditor(world);
   await act(async () => world.externalChange({ "contact.address1": "2 Example Street" }));
@@ -61,7 +56,6 @@ it.each(["text first", "mode first"] as const)("keeps a conflicting address repa
   assert.equal(request.payload.contactAddress?.kind, "explicit");
   assert.equal(request.payload.contactAddress.fields.address1, "2 Example Street");
 });
-
 it.each([
   { startingMode: "no saved mode", savedMode: "", repairPath: "contact.address1", repairedAddress: "1 Example Street" },
   { startingMode: "a saved separate address", savedMode: "explicit", repairPath: "contact.address1", repairedAddress: "1 Example Street" },
@@ -170,7 +164,7 @@ it("recovers a phone-only lost reply with the original address and restores it o
   const request = world.commands[0];
   assert.ok(request.family === "ocr-review" && request.type === "correct-ocr-record");
   assert.deepEqual(request.payload.contactAddress, { kind: "explicit", fields: { address1: "1 Example Street", address2: "Unit 2", city: null, state: null, postalCode: null, country: "Canada" } });
-  assert.equal(addressMode(host).disabled, true);
+  assertFixedMode(host, "explicit");
   await act(async () => root?.unmount());
   root = undefined;
   host.remove();
@@ -343,8 +337,14 @@ const MODE_SWITCHES = [
     } },
 ];
 
-function assertShown(row: HTMLElement, { kind, ...fields }: ShownAddress) {
-  assert.equal(addressMode(row).dataset.value, kind);
+function assertFixedMode(row: HTMLElement, kind: ShownAddress["kind"]) {
+  assert.ok(row.querySelector('button[aria-label="Contact address mode"]') === null);
+  const mode = [...row.querySelectorAll("dt")].find(label => label.textContent === "Contact address mode");
+  assert.equal(mode?.nextElementSibling?.textContent, kind === "explicit" ? "Separate contact address" : "Use employee address");
+}
+function assertShown(row: HTMLElement, { kind, ...fields }: ShownAddress, fixed = false) {
+  if (fixed) assertFixedMode(row, kind);
+  else assert.equal(addressMode(row).dataset.value, kind);
   for (const [key, value] of Object.entries(fields)) assert.equal(row.querySelector<HTMLInputElement>(`input[name="contactAddress.fields.${key}"]`)?.value, value);
 }
 
@@ -362,7 +362,7 @@ it.each(MODE_SWITCHES.flatMap(change => (["confirmed", "refused", "unknown"] as 
     assertShown(row, shown);
     await act(async () => release());
     await saveEdits();
-    assertShown(row, shown);
+    assertShown(row, shown, reply === "unknown");
     assert.equal(world.commands.length, 1);
     if (reply === "unknown") await act(async () => button(host, "Check result").click());
     await act(async () => world.resumeRefresh());
