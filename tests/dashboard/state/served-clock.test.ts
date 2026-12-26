@@ -89,7 +89,7 @@ it("shows the frozen instant when no clock is mounted", async () => {
   } finally { await act(async () => root.unmount()); }
 });
 
-it("stops ticking while the window is hidden, and at once and every second on return", () => {
+it("stops ticking while hidden and resumes immediately and every second on return", () => {
   let monotonic = 0;
   let visibility: DocumentVisibilityState = "visible";
   const performanceNow = vi.spyOn(performance, "now").mockImplementation(() => monotonic);

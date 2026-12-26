@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from 'node:assert/strict';
-import { act, createElement, Fragment, startTransition, type ComponentProps } from 'react';
+import { act, createElement, Fragment, startTransition, use, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
@@ -87,8 +87,8 @@ describe('compact run headers', () => {
       const root = createRoot(host);
       try {
         const nextAction = vi.fn();
-        const pending = new Promise<void>(() => {});
-        const suspend = vi.fn((): never => { throw pending; });
+        const { promise } = Promise.withResolvers<null>();
+        const suspend = vi.fn(function Pending() { return use(promise); });
         const view = (next: boolean) => createElement(Fragment, null,
           sample({ selection: { row, workflowLabel: 'Person lookup' }, onAction: next ? nextAction : onAction }),
           next ? createElement(suspend) : null);

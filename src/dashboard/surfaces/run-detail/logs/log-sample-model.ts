@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
@@ -110,7 +110,7 @@ function unconfirmedAnswer(command: RunResource["command"], replay: RunResource[
 
 function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
   const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
-  return writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
+  return writable && cancel !== undefined && onAction !== undefined ? () => { void onAction(withoutConfirm(cancel), target); } : undefined;
 }
 
 export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
@@ -120,13 +120,6 @@ export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunRes
   if (unread && !same) setFailed({ runId, snapshot });
   if (!unread && failed !== undefined) setFailed(undefined);
   return unread && snapshot !== undefined;
-}
-
-function useStable<A extends unknown[]>(run: ((...args: A) => void) | undefined) {
-  const latest = useRef(run);
-  latest.current = run;
-  const stable = useCallback((...args: A) => latest.current?.(...args), []);
-  return run && stable;
 }
 
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
@@ -142,29 +135,32 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const blocked = rerun === undefined ? failure?.failureId : undefined;
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
-  const { command, commandEntryId, replay } = resource;
+  const { command, commandEntryId, replay, onDecision } = resource;
   const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
   const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
     : { state: command.state, feedback: command.feedback }),
     [visibleSteps, commandEntryId, command]);
-  const decide = useStable<Parameters<LogDecisionHandler>>((id, option, answer) => {
+  const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
       return;
     }
     if (!writable) return;
-    if (option.send.via !== "row-action") { resource.onDecision?.(id, option, answer); return; }
+    if (option.send.via !== "row-action") {
+      onDecision?.(id, option, answer);
+      return;
+    }
     const key = option.send.actionKey;
     const action = row.actions.find(candidate => candidate.key === key);
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  });
+  }, [failure, rerun, writable, onDecision, row.actions, onAction, target]);
   const retryRun = useCallback(() => {
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
     decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, unconfirmed,
     retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
-    cancelRun: useStable(cancelRunOf(row, writable, onAction, target)),
+    cancelRun: useMemo(() => cancelRunOf(row, writable, onAction, target), [row, writable, onAction, target]),
   };
 }
 

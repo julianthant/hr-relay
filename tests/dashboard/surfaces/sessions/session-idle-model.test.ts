@@ -17,7 +17,7 @@ import type { SessionsViewState } from '../../../../src/dashboard/surfaces/sessi
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { createServedClock, ServedClockContext } from '../../../../src/dashboard/state/served-clock.js';
 import { WorkerCard } from '../../../../src/dashboard/surfaces/sessions/worker-card.js';
-import { manualClock } from '../../../../src/rules/time/clock.js';
+import { manualClock, systemClock } from '../../../../src/rules/time/clock.js';
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 it('waits five minutes, refreshes only idle ready sessions, and rearms only after acknowledgment', () => {
@@ -73,6 +73,7 @@ it('uses injected wall time for countdown and confirmed refresh without advancin
     assert.equal(requests.length, 0);
     clock.advanceWall(1);
     await act(async () => { window.dispatchEvent(new Event("focus")); });
+    assert.equal(requests.length, 1);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal(requests.length, 1);
     assert.equal(idle?.countdowns['sample-worker-4'].waiting, true);
@@ -195,8 +196,9 @@ it("refreshes an overdue idle session on the first visible clock gap without a f
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const requests: SessionPreviewRequest[] = [];
   const data = sessionsSample("active");
-  const served = createServedClock(new Date().toISOString(), 1000, async () => new Date().toISOString());
+  const served = createServedClock(systemClock.now().toISOString(), 1000, async () => systemClock.now().toISOString());
   const stop = served.subscribe(() => {});
+  const due = vi.spyOn(IdleSessionSchedule.prototype, "due");
   const root = createRoot(document.createElement("div"));
   function Panel() {
     useIdleSessionRefresh(data, {}, async request => { requests.push(request); });
@@ -204,12 +206,15 @@ it("refreshes an overdue idle session on the first visible clock gap without a f
   }
   try {
     await act(async () => root.render(createElement(ServedClockContext.Provider, { value: served }, createElement(Panel))));
-    vi.setSystemTime(Date.now() + IDLE_REFRESH_MS);
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    assert.equal(due.mock.calls.length, 0);
+    vi.setSystemTime(systemClock.nowMs() + IDLE_REFRESH_MS);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal(requests.length, 1);
     await act(async () => vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS));
     assert.equal(requests.length, 1);
   } finally {
+    due.mockRestore();
     stop();
     await act(async () => root.unmount());
   }

@@ -121,7 +121,7 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
-While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
+The display clock stops while hidden. On return it updates immediately, including any change of day.
 The browser's monotonic time stops while the computer sleeps. When the clock finds itself 5 seconds
 or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
 old instant and is tried again when the window next becomes visible or gets the focus.
@@ -646,6 +646,10 @@ the shared toast; the bell opens the inbox.
 The mounted inbox reads the canonical notification snapshot and resolves targets through the typed client. Read state is persisted by the notification command owner. The search adapter reads cross-date results.
 
 ## Sessions and workers
+
+Relay schedules one timer for the earliest eligible idle session refresh. It checks the deadline
+again on focus, visibility changes and clock gaps after sleep. A refresh waits for confirmation
+before the next five-minute countdown starts.
 
 The read-only sample shows retained session cards with worker actions and idle refreshes unavailable. Workflow selection stays local while navigating through Settings and the queue. Sample keyboard, appearance, General and Account changes are unavailable. Account and connection controls, credential editors, and native path selection require a confirmed installed environment. A failed environment read leaves these controls unavailable until Retry succeeds.
 
