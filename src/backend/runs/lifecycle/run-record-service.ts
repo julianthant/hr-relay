@@ -171,8 +171,9 @@ export class RunRecordService extends RunDelegation {
 
   #replayClaim(journal: Extract<LifecycleJournalInspection, { state: "replay" }>, workerId: string, repositories: AuthorityRepositories) {
     const replayed = this.replayRun(journal.result);
-    if (replayed.state !== "refused" && "run" in replayed && "workerId" in replayed.run.lifecycle
-      && (replayed.run.lifecycle.workerId !== workerId || holdsWriteAnswer(repositories, replayed.run))) return refused({ reason: "none-eligible" });
+    if (replayed.state !== "refused" && "run" in replayed
+      && (("workerId" in replayed.run.lifecycle && replayed.run.lifecycle.workerId !== workerId)
+        || holdsWriteAnswer(repositories, replayed.run, "claim-replay"))) return refused({ reason: "none-eligible" });
     return replayed;
   }
 

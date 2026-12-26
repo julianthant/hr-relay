@@ -140,8 +140,8 @@ function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
     && soleOwner(repositories, answer.intent) && latestAnswer(repositories, run, answer.intent);
 }
 
-export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
-  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed") return false;
+export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, replay?: "claim-replay"): boolean {
+  if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed" && (replay === undefined || runClaim(run) === undefined)) return false;
   try {
     const saves = repositories.writeIntents.listByRun(run.envelope.runId);
     const parked = saves.find(intent => intent.status === "parked");
@@ -238,8 +238,7 @@ export function actsOnNotSaved(repositories: AuthorityRepositories, run: RunReco
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {
   if (run.lifecycle.state !== "queued" || run.cancelRequested !== true || run.claimGeneration === 0 || run.pause !== undefined
     || run.delegationRefresh?.phase === "waiting" || intent.recheck === undefined || run.version !== intent.recheck.expectedRunVersion + 1) return false;
-  const answer = writeAnswerVersion(repositories, run, intent.recheck.commandId);
-  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) && answer.version === run.version;
+  return !holdsWriteAnswer(repositories, run);
 }
 
 export function canCancelWaitingSave(repositories: Pick<AuthorityRepositories, "writeIntents" | "writeAttempts">, run: RunRecord) {
