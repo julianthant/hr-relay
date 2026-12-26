@@ -8,7 +8,7 @@ import { z } from "zod";
 import { FingerprintSchema, IsoInstantSchema, PositiveIntSchema, RunIdSchema } from "../../rules/identity/ids.js";
 import { NativeRunEventWireSchema } from "./run-detail/timeline.js";
 import { refineDecisionActions } from "./run-detail/decision-actions.js";
-import { WorkbookRowResolutionReasonSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookRowResolutionReasonSchema } from "./workbook-vocabulary.js";
 
 export const WorkbookReferenceRowCandidateWireSchema = z.strictObject({
   sheetId: z.string().min(1), rowId: z.string().min(1), label: z.string().min(1),

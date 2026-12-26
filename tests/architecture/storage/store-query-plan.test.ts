@@ -150,6 +150,8 @@ const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN 
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
+  [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
+    /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
   [/^SELECT \* FROM run_state_facts WHERE run_id=\? ORDER BY cursor$/u,

@@ -1,5 +1,90 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { watchListTop } from "../support/helpers/dashboard/smoke/review-layout.js";
+
+for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
+  test(`review keeps the list still after a failed refresh at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("run-panel/review-notice/refresh-failed");
+    const review = page.getByRole("dialog", { name: "Review records" });
+    const check = review.getByRole("button", { name: "Check result" });
+    await expect(review.getByText("Save unclear · Could not refresh review", { exact: true })).toBeVisible();
+    await check.hover();
+    const checkTop = await watchListTop(review);
+    await check.click();
+    await expect(check).toHaveCount(0);
+    await checkTop();
+  });
+}
+
+const instruction = "Make Reviewed contact address match the address under Emergency Information or Employee";
+
+async function checkConflict(review: Locator, record: number, scrolls: boolean) {
+  const action = review.getByRole("button", { name: "Discard changes", exact: true });
+  const message = review.getByRole("alert").getByText(`Record ${record}: ${instruction}`, { exact: true });
+  await expect(message).toBeInViewport({ ratio: 1 });
+  expect(await message.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(40);
+  await action.hover();
+  const before = await action.boundingBox();
+  if (scrolls) {
+    await action.focus();
+    await action.press("Shift+Tab");
+    await expect(message).toBeFocused();
+    await message.press("End");
+    await expect.poll(() => message.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+    await message.press("Tab");
+    await expect(action).toBeFocused();
+    await message.evaluate(node => { node.scrollTop = 0; });
+    await expect.poll(() => message.evaluate(node => node.scrollTop)).toBe(0);
+  } else {
+    await review.getByRole("button", { name: "Close", exact: true }).press("Tab");
+  }
+  await expect(action).toBeFocused();
+  await action.press("ArrowDown");
+  await expect(action).toBeFocused();
+  await expect(action).toBeInViewport({ ratio: 1 });
+  expect(await action.boundingBox()).toEqual(before);
+  expect(await action.evaluate(node => {
+    const box = node.getBoundingClientRect();
+    const row = node.closest("[role=alert]")?.getBoundingClientRect();
+    return row && node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px"
+      && box.top >= row.top + 3 && box.bottom <= row.bottom - 3 && box.right <= row.right - 3;
+  })).toBe(true);
+}
+
+for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
+  for (const story of ["conflict", "refreshing", "unlisted", "second", "conflict-stale"] as const) {
+    test(`review keeps Discard visible during an address conflict: ${story} at ${viewport.width}`, async ({ mount, page }) => {
+      await page.setViewportSize(viewport);
+      await mount(`run-panel/review-notice/${story}`);
+      const review = page.getByRole("dialog", { name: "Review records" });
+      const record = story === "second" ? 2 : 1;
+      const refreshing = story === "refreshing" || story === "unlisted";
+      await expect(review.getByText("Refreshing", { exact: true })).toHaveCount(refreshing ? 1 : 0);
+      if (story !== "unlisted") {
+        await expect(review.getByRole("region", { name: "Record 1" }).getByText(instruction)).toBeVisible();
+        if (record === 2) await expect(review.getByRole("region", { name: "Record 2" }).getByText(instruction)).toBeVisible();
+      }
+      const stale = story === "conflict-stale";
+      await expect(review.getByText("Refresh failed", { exact: true })).toHaveCount(stale ? 1 : 0);
+      const scrolls = viewport.width === 512 || refreshing || stale;
+      const checkTop = await watchListTop(review);
+      await checkConflict(review, record, scrolls);
+      await checkTop();
+      await review.getByRole("button", { name: "Full screen", exact: true }).nth(record - 1).click();
+      await expect(review.getByLabel("Record review cards")).toBeHidden();
+      const exit = review.getByRole("button", { name: "Exit full screen" });
+      await expect(exit).toBeFocused();
+      await checkConflict(review, record, scrolls);
+      await exit.click();
+      const checkRecovery = await watchListTop(review);
+      const action = review.getByRole("button", { name: "Discard changes", exact: true });
+      await action.click();
+      await expect(action).toHaveCount(0);
+      await checkRecovery();
+    });
+  }
+}
 
 const WIDTHS = [1024, 1280, 1440] as const;
 const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;

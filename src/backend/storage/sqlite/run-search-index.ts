@@ -13,12 +13,13 @@ import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js
 import { TimelineEventRecordSchema } from "../../../models/events/timeline.js";
 import { ActorIdSchema, ErrorCodeSchema, IsoInstantSchema, LocalDateSchema, NodeIdSchema, RunIdSchema, WorkflowIdSchema } from "../../../rules/identity/ids.js";
 import { type PredecessorRunRecord } from "../../../models/run/record.js";
-import { RunCheckpointRecordSchema } from "../../../models/workflow/checkpoint.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import { nativeOrdinaryRecordFromRow } from "./native-record-row.js";
+import { isStoredRecordIntegrityFailure } from "./authority-errors.js";
 import { FailureRecordSchema } from "../../../models/trust/failure.js";
 import { CROSS_DATE_SEARCH_MATCH_ORDER, CROSS_DATE_SEARCH_QUERY_LIMIT, SearchMetadataSchema } from "../../../models/dashboard/search.js";
 import { RunSearchDeclarationSchema, RunSearchIndexRecordSchema, RunSearchPublicationSchema, RunSearchReadRequestSchema, RunSearchRebuildRequestSchema } from "../../../models/dashboard/search-index.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
-
 import { runRecordFromRow } from "./run-record-row.js";
 import { CommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import { runStateFactFromRow, type RunAdmissionFact } from "./run-state-facts.js";
@@ -106,7 +107,6 @@ export function runSearchIndexFromRow(input: unknown, run: PredecessorRunRecord,
   }
   return record;
 }
-
 function runSearchColumns(run: PredecessorRunRecord, metadata: z.infer<typeof SearchMetadataSchema>,
   generation: number, declaration: z.infer<typeof RunSearchDeclarationSchema> | null, sources: z.infer<typeof ActorSourcesSchema>,
   createdAt: string, updatedAt: string) {
@@ -122,7 +122,6 @@ function runSearchColumns(run: PredecessorRunRecord, metadata: z.infer<typeof Se
     actor_source_json: sources.length === 0 ? null : canonicalJsonStringify(sources),
     metadata_json: canonicalJsonStringify(record), created_at: createdAt, updated_at: updatedAt };
 }
-
 export function copySeedSearchColumns(run: PredecessorRunRecord, admission: RunAdmissionFact, failureCode: string | null) {
   const sources = ActorSourcesSchema.parse([{ kind: "admission", runId: run.envelope.runId, actorId: admission.actorId }]);
   const [actor] = sourceActors(sources, run);
@@ -137,7 +136,6 @@ function declarationKey(run: PredecessorRunRecord): string {
   return `${run.envelope.workflow}:${String(run.envelope.descriptorVersion)}:${run.envelope.contractFingerprint}`;
 }
 type SearchQueries = Pick<DatabaseSync, "prepare">;
-
 function prepareCoverageQueries(database: DatabaseSync): SearchQueries {
   const statements = new Map<string, ReturnType<DatabaseSync["prepare"]>>();
   return {
@@ -150,42 +148,44 @@ function prepareCoverageQueries(database: DatabaseSync): SearchQueries {
     },
   };
 }
-
 function safeSubject(database: SearchQueries, run: PredecessorRunRecord, declaration: z.infer<typeof RunSearchDeclarationSchema> | null): z.infer<typeof SearchMetadataSchema>["subject"] {
   if (declaration === null) return { state: "unavailable", reason: "declaration-unavailable" };
   const { subjectProjection } = declaration;
   if (subjectProjection === null) return { state: "unavailable", reason: "subject-unavailable" };
-  const checkpoint = database.prepare(`SELECT payload_json FROM run_checkpoints WHERE run_id=? AND node_id=? ORDER BY attempt DESC,claim_generation DESC LIMIT 1`)
+  const checkpoint = database.prepare(`SELECT * FROM run_checkpoints WHERE run_id=? AND node_id=? ORDER BY attempt DESC,claim_generation DESC LIMIT 1`)
     .get(run.envelope.runId, subjectProjection.nodeId);
   if (checkpoint === undefined) return { state: "unavailable", reason: "subject-unavailable" };
-  const stored = parse(RunCheckpointRecordSchema, checkpoint);
+  let stored: RunCheckpointRecord;
+  try { stored = nativeOrdinaryRecordFromRow("run_checkpoints", checkpoint); }
+  catch (error) {
+    if (!isStoredRecordIntegrityFailure(error)) throw error;
+    return { state: "unavailable", reason: "subject-unavailable" };
+  }
   if (stored.descriptorVersion !== run.envelope.descriptorVersion || stored.contractFingerprint !== run.envelope.contractFingerprint) return { state: "unavailable", reason: "declaration-unavailable" };
-  let value: unknown = stored.output.value;
-  for (const part of subjectProjection.fieldPath.split(".")) {
+  return projectedSubject(stored.output.value, subjectProjection.fieldPath);
+}
+function projectedSubject(value: unknown, fieldPath: string): z.infer<typeof SearchMetadataSchema>["subject"] {
+  for (const part of fieldPath.split(".")) {
     if (value === null || typeof value !== "object" || Array.isArray(value) || !Object.hasOwn(value, part)) return { state: "unavailable", reason: "subject-unavailable" };
     value = Reflect.get(value, part);
   }
   if (typeof value !== "string" || value.trim().length === 0 || value.length > 500) throw new Error("run-search-subject-invalid");
   return { state: "available", value: value.trim() };
 }
-
 const OCR_SUBJECT_STRENGTH = deepFreeze({ exact: 0, prefix: 1, contains: 2 });
 const OCR_UNFINISHED_OUTCOMES = deepFreeze(["cancelled", "discarded", "superseded"]);
 const OCR_UNFINISHED_SQL = OCR_UNFINISHED_OUTCOMES.map(outcome => `'${outcome}'`).join(",");
 const FTS_FIELDS = { all: "{run_id trace workflow subject actor}", run: "run_id", trace: "trace",
   workflow: "workflow", subject: "subject", actor: "actor" } as const;
-
 function ftsSubjectMatch(field: string, query: string, ocrDigest: string | undefined): string | undefined {
   const phrase = query.split("\0").find(part => [...part].length >= 3);
   if (phrase === undefined) return undefined;
   const plain = `${field}:"${phrase.replaceAll('"', '""')}"`;
   return ocrDigest === undefined ? plain : `(${plain} OR ocr_subject_terms:"|${ocrDigest}|")`;
 }
-
 function ocrSubjectDigest(term: string): string {
   return hash("sha256", Buffer.from(`relay:run-search-ocr-subject:v1\0${term}`, "utf16le"), "base64url");
 }
-
 const OcrSearchRecordsSchema = z.strictObject({ records_json: z.string() });
 
 function ocrSubjectWithheld(subject: z.infer<typeof SearchMetadataSchema>["subject"] | undefined): boolean {

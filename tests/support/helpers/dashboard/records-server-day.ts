@@ -6,7 +6,7 @@ import { DashboardClientProvider } from "../../../../src/dashboard/state/client-
 import { createServedClock, ServedClockContext, type ServedClock } from "../../../../src/dashboard/state/served-clock.js";
 import { DailyRecords } from "../../../../src/dashboard/surfaces/spreadsheets/design/daily-records.js";
 import type { DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
-import { dailyRecordsFixture, RECORDS_FUTURE } from "../../fixtures/dashboard/daily-records-fixture.js";
+import { dailyRecordsFixture, futureRecords } from "../../fixtures/dashboard/daily-records-fixture.js";
 import { sheetsStoryServer } from "../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { chooseRecordDates } from "./records-dates.js";
 
@@ -64,7 +64,7 @@ export async function withServerDay(clockDay: string, firstServerDay: string, ru
   let answered = Promise.resolve();
   const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => {
     await answered;
-    if (query.to > serverDay) throw RECORDS_FUTURE;
+    if (query.to > serverDay) throw futureRecords(serverDay);
     if (failing && query.to === serverDay) throw new Error("read failed");
     const fixture = dailyRecordsFixture(query);
     return { ...fixture, coverage: { ...fixture.coverage, firstDay: "2026-12-01" }, today: serverDay };

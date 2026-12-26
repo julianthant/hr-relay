@@ -341,9 +341,7 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
     checkIdentities(local, false);
   } finally { local.close(); }
 }
-
 type ArchiveAttach = "upgrade" | "validate";
-
 function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   assertArchiveFile(path);
   if (mode === "upgrade") upgradeHistoryArchive(database, path, binding);
@@ -410,9 +408,12 @@ function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDa
       && missingNativeIndexes(native, probe).length === 0;
   } finally { probe.close(); }
 }
-
 function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): void {
-  if (archiveIsCurrent(native, path, binding)) return;
+  try {
+    if (archiveIsCurrent(native, path, binding)) return;
+  } catch (error) {
+    if (typeof error !== "object" || error === null || !("errcode" in error) || error.errcode !== 776) throw error;
+  }
   const archive = new DatabaseSync(path);
   try {
     archive.exec("BEGIN IMMEDIATE");
@@ -437,7 +438,6 @@ function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: Prof
     } catch (error) { archive.exec("ROLLBACK"); throw error; }
   } finally { archive.close(); }
 }
-
 export function attachHistoryArchive(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   attach(database, path, binding, mode);
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(

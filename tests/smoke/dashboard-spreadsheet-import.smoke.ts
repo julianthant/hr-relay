@@ -1,6 +1,6 @@
 import type { Locator, Page, Route } from "@playwright/test";
-import { failMappingReadback, mappingFocusCsv } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
-import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { failMappingReadback, mappingFocusCsv, selectFilteredRows } from "../support/fixtures/dashboard/spreadsheet-focus-fixtures.js";
+import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 test.use({ actionTimeout: 10_000, scenario: "live-lifecycle" });
@@ -291,4 +291,10 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   }
   await page.keyboard.press("Tab");
   await expect(field).toBeFocused();
+});
+
+for (const viewport of DESKTOP_VIEWPORTS) test(`selects filtered source rows by keyboard at ${viewport.width}px`, async ({ dashboard, page }) => {
+  await page.setViewportSize(viewport);
+  await openMappingWorkbook(page, dashboard, "Filtered selection", true);
+  await selectFilteredRows(page);
 });
