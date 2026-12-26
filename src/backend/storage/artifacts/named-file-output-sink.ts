@@ -199,13 +199,18 @@ async function stageFiles({ options, target, request, custody }: {
   return staged;
 }
 
+async function failStageClaim(directory: string, error: unknown): Promise<never> {
+  try { await rmdir(directory); }
+  catch (cleanup) { throw new AggregateError([error, cleanup], String(error), { cause: error }); }
+  throw error;
+}
+
 async function removeStage(file: StagedFile, links: number, changed: Error) {
   const directory = await mkdtemp(`${file.stage}.claim-`);
   const claimed = join(directory, "stage");
   try { await rename(file.stage, claimed); }
   catch (error) {
-    await rmdir(directory);
-    throw error;
+    return failStageClaim(directory, error);
   }
   try {
     const current = await asyncFileStatus(claimed);
@@ -219,8 +224,7 @@ async function removeStage(file: StagedFile, links: number, changed: Error) {
     } catch (restore) {
       throw new AggregateError([error, restore], String(error), { cause: error });
     }
-    await rmdir(directory);
-    throw error;
+    return failStageClaim(directory, error);
   }
   await rmdir(directory);
 }
