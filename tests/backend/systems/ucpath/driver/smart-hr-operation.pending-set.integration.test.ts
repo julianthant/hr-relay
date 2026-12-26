@@ -65,6 +65,20 @@ describe("Transactions in Progress subject", () => {
   });
 });
 
+function jobTemplate(row: UcpathTransactionRow, detail: string) {
+  return `<template id="job">
+      ${detail.endsWith("blocked") ? '<div role="dialog">Access denied</div>' : ""}
+      ${detail === "malformed" ? "Employee Record: invalid" : ""}
+      <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${detail === "different receipt" ? "T009999999" : row.transactionId}</span>
+      Employee ID: ${row.emplId} Employee Record: ${detail === "foreign" ? "1" : "0"} (Fixture)
+      Effective Date: ${row.startDate}
+      ${detail === "missing" ? "" : "40012345 Position Number"}
+      ${detail === "ambiguous" ? "Employee Record: 1 (Fixture)" : ""}
+      <textarea id="HR_TBH_WRK_DESCRLONG_NOTES">${detail === "comments" ? "Other" : "Synthetic request"}</textarea>
+      <textarea id="UC_SS_TRANSACT_COMMENTS">Synthetic request</textarea>
+    </template>`;
+}
+
 async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "exact"): Promise<void> {
   const row = transactionRow(detail === "blocked" ? { approvalStatus: "Approved" } : {});
   const result = `
@@ -105,17 +119,7 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
       <select aria-label="Employment Record Number"><option>0</option></select>
       <button onclick="advance('job')">Continue</button>
     </template>
-    <template id="job">
-      ${detail.endsWith("blocked") ? '<div role="dialog">Access denied</div>' : ""}
-      ${detail === "malformed" ? "Employee Record: invalid" : ""}
-      <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${detail === "different receipt" ? "T009999999" : row.transactionId}</span>
-      Employee ID: ${row.emplId} Employee Record: ${detail === "foreign" ? "1" : "0"} (Fixture)
-      Effective Date: ${row.startDate}
-      ${detail === "missing" ? "" : "40012345 Position Number"}
-      ${detail === "ambiguous" ? "Employee Record: 1 (Fixture)" : ""}
-      <textarea id="HR_TBH_WRK_DESCRLONG_NOTES">${detail === "comments" ? "Other" : "Synthetic request"}</textarea>
-      <textarea id="UC_SS_TRANSACT_COMMENTS">Synthetic request</textarea>
-    </template>
+    ${jobTemplate(row, detail)}
     <div id="surface"></div>
     <script>function advance(id) {
       document.getElementById('surface').insertAdjacentHTML('beforeend', '<div id="WAIT_win0">Processing</div>');
