@@ -171,12 +171,13 @@ src/
 │           preflight,processing,profiles,providers,run,runtime,sessions,storage,systems,task,trust,
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
-│          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
+│          notifications,onboarding,preflight,process-eid,redaction,runs,separations,sessions,spreadsheets,
 │          comp-update,salary-cost-transfer,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-import,onbase-lookup,onboarding,person-lookup,
-│              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
+│              oath-signature,oath-upload,process-eid,process-eid-row,process-eid-results,
+│              separations,standalone-ocr,ucpath-check,ucpath-transaction-lookup,
 │              comp-update,salary-cost-transfer,work-study}/
 └── cli.ts
 ```
@@ -233,7 +234,7 @@ Paths in this table are relative to `src/backend/`.
 | `app/registries/` | `workflow-descriptors.ts` compiles every registered workflow from `src/workflows/registry.ts` with its built fingerprint and resolves public, readable and step proof descriptors, queue capabilities, Records declarations and the descriptor set hash without loading task stores, so the dashboard model lane stays light. `workflow-bindings.ts` composes modules from those compiled workflows. `workflow-registry.ts` exposes the registry and audits task bindings. `task-registry.ts` composes system, processing, and workflow task stores. `test-target-registry.ts` validates and freezes subjects using `test-target-schema.ts`. `test-target-resolution.ts` resolves workflow inputs or reports why a subject is blocked. |
 | `logs/` | Spans, observed data, artifacts, and diagnostics. `debug-events.ts` owns repository-backed debug persistence and redaction. `emergency-faults.ts` constructs boot faults for the native local timeline spool. `duo-diagnostics.ts` writes closed Duo codes and timings under the admitted machine root’s `logs/`, rotating four files of at most 256 KiB each; request and profile identifiers never enter these files. |
 | `logs/diagnostics/` | Diagnostic capture and retention. |
-| `processing/` | Extraction, normalization, OCR, provider calls, roster processing, and spreadsheets. Task families register beside their implementations. `providers/nominatim-owner.ts` owns the parent serial geocode queue and worker IPC client; `providers/geocode-adapters.ts` owns provider request/response mapping. `ocr/tasks/read-approved-records.ts` exposes that read to workflow graphs. `providers/chatgpt-ocr-adapter.ts` owns the fixed OCR model and scoped page reader shared by the canonical provider adapter and the fixed Settings diagnostic. |
+| `processing/` | Extraction, normalization, OCR, provider calls, roster processing, and spreadsheets. Task families register beside their implementations. `providers/nominatim-owner.ts` owns the parent serial geocode queue and worker IPC client; `providers/geocode-adapters.ts` owns provider request/response mapping. `ocr/tasks/read-approved-records.ts` exposes that read to workflow graphs. `providers/chatgpt-ocr-policy.ts` defines the fixed OCR model. `providers/chatgpt-ocr-adapter.ts` owns the scoped page reader shared by the canonical provider adapter and the fixed Settings diagnostic. |
 | `profiles/` | Control-authenticated registry, credential inventory and session authority. `profile-runtime.ts` composes selected-profile storage and work activity. Private `profile-runtime-storage.ts` binds settings, credentials and account access to the selected profile. `session-sign-up.ts` publishes and activates the recorded workspace or creates one under the profile lock when the installation is empty. `session-authority.ts` checks the active session before updating account details. `profile-runtime-drain.ts` blocks deletion on unreadable save records, stops commands, runs and workers, and verifies the drain before account revocation. `profile-runtime-logout.ts` owns settlement, cold continuation, and shutdown custody. `logout-activity.ts` handles activity and storage closure. `selected-context-preparation.ts` opens the selected profile's authority without blocking the event loop and holds the in-flight opening until the context is composed. `profile-session.ts` binds the private `session-*` modules for admission, workspace opening, closure, recovery, Duo re-enrolment, authority snapshots and protected file reads. `profile-onboarding.ts` and `onboarding-attempts.ts` own issued draft attempts and verified method receipts for historical setup recovery and Duo re-enrolment, and `onboarding-duo.ts` defines the provider capability contract. Browser enrollment lives in `runtime/browser/onboarding-duo-provider.ts`. `profile-errors.ts` owns shared profile refusals. `storage/admission/installation/profile-control-preflight.ts` orders stopped recovery. `storage/admission/installation/profile-registry-evidence.ts` validates publication evidence and registry witnesses. Browser-safe schemas live in `models/profiles/`. |
 | `runs/lifecycle/startup-crash-recovery.ts` | Startup process-closure receipts, dead-worker run reconciliation, previous-day pristine queue cancellation before work admission, and closure of an interrupted cancelled-save answer. |
 | `runs/lifecycle/system-paused-runs.ts` | Applies Resume to eligible shutdown pauses after startup recovery. The run record service exposes the startup operation. |
@@ -445,13 +446,14 @@ and `read-idocs.ts` files own their task contracts and Explorer source links.
 `src/models/trust/evidence-classification/kronos-pay-rule.ts`. Separations reference fields live in
 `src/models/trust/evidence-classification/separations.ts`.
 
-`src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet.
+`src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet with downloaded PDFs.
 `src/backend/runs/start/crm-rerun.ts` binds the source batch to the new run.
 `src/models/trust/evidence-classification/support/crm-document-leaves.ts` classifies CRM document evidence.
 `src/rules/crm-doc-download/readable-pdf.ts` checks pages during acquisition and packaging.
 `src/backend/storage/artifacts/crm-archive-stages.ts` removes interrupted stages by writer and file identity.
 The workflow task `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection.
-`steps/package-worksheets/step.ts` binds that task and owns its proof. The workflow publishes
+`steps/package-worksheets/step.ts` binds that task and owns its proof. For an empty batch, the step skips packaging and produces no collection.
+Otherwise, the workflow publishes
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept
 lookup keys while the native run owner supplies the exact retained library and named version.
@@ -552,10 +554,11 @@ The local `ocr.approved-snapshot` and `ocr.review` capabilities are issued by
 `worker/run-resources.ts`; they have no endpoint or configurable provider.
 
 `src/workflows/ucpath-transaction-lookup/workflow.ts` composes the Smart HR lookup.
+Its `steps/search/step.ts` module wires the step, result and retained proof, and `tasks/search-transactions.ts` binds the UCPath store read.
 `src/workflows/process-eid/` captures saved worksheets through `src/rules/process-eid/roster.ts`.
 `src/workflows/process-eid-row/` checks the transaction and both names.
 `src/workflows/process-eid-results/` publishes the ordered result table.
-Its `steps/search/step.ts` module wires the step, result and retained proof, and `tasks/search-transactions.ts` binds the UCPath store read.
+Its `steps/publication/step.ts` binds `tasks/publish-results.ts` to publish the table as a new workbook.
 
 `src/workflows/onboarding/` composes snapshot-bound CRM planning, UCPath identity search, delegated I-9 lookup, complete transaction findings and an operator hire-path gate, protected profile/remote-record creation, hire filing and fresh receipt verification, and run-bound master result cells. Its five retained proofs cover CRM data, UCPath search, I-9 search, the write sequence and the roster reference check.
 Onboarding uses served data under the [dashboard workflow source policy](../../config/dashboard-workflow-sources.json).
