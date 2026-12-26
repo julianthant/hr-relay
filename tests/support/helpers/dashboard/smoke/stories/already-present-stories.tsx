@@ -89,6 +89,8 @@ const preview = (title: string, stages: readonly DryRunPreviewStage[]): Story =>
 export const ALREADY_PRESENT_STORIES = defineSurface("already-present", {
   queue: {
     people: queueStory("Emergency Contact dry run with every person previewed", batch(DRY_RUN_PEOPLE, "done", { dryRun: true })),
+    "filing-waiting": queueStory("Two saved records with a filing waiting", batch(livePeople(["filed", "retry-queued"]), "done"), true),
+    "filing-damaged": queueStory("One saved record with damaged filing evidence", batch(livePeople(["damaged"]), "done")),
     "filing-states": queueStory("Every OnBase state of a saved person", batch(livePeople(LIVE_FILING_STATES), "running"), true),
     "filing-exception": queueStory("Finished batch with one OnBase filing that failed", batch(livePeople(["filed", "failed", "filed-after-stop"]), "done",
       { outcome: { label: "Done with a filing exception", tone: "warning" } })),
