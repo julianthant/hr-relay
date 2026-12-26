@@ -361,8 +361,11 @@ it.each(["500", "SSE", "daily", "stop", "retry"])("runs one composed dashboard s
     const runId = record.envelope.runId;
     database.authority.runStateFacts.admit(runId, { kind: "admitted", actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Retention fixture", subtitle: null });
     const now = clock.now().toISOString();
-    assert.equal(database.authority.runs.transition({ runId, expectedVersion: record.version, now,
+    const lifecycle = new RunRecordService({ database, clock, ids: { uuid: randomUUID }, publishQueued() {} });
+    assert.equal(lifecycle.transition({ commandId: randomUUID(), runId, expectedVersion: record.version,
       lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state, "applied");
+    assert.deepEqual(database.authority.runResults.getSettlement(runId, record.version + 1)?.run.lifecycle,
+      { state: "terminal", outcome: "cancelled", endedAt: now });
     const capture = await captures({ database, profile: { admission }, world: { clock } });
     const bundle = await operatorRequestedCapture(capture.request(runId, '{"composed":true}'));
     const path = capture.path(bundle);
