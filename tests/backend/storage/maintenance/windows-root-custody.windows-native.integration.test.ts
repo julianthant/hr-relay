@@ -536,6 +536,35 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     lifetime.assertRuntimeAvailable();
   });
 
+  it("cannot combine a read-share-only source handle with an exclusive SQLite transaction in either order", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { file } = await setup(resources);
+    const { kernel } = windowsPath.loadNative();
+    const open = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
+    const close = kernel.func("int __stdcall CloseHandle(void *)");
+    const lastError = kernel.func("uint32 __stdcall GetLastError()");
+    const hold = (): unknown => open(file, 0x80000000, 1, null, 3, 0, null);
+    const handle = hold();
+    assert.ok(handle && handle !== -1n && handle !== 0xffffffffffffffffn);
+    try {
+      assert.throws(() => new DatabaseSync(file).close(), { code: "ERR_SQLITE_ERROR", errcode: 14 });
+      using reader = new DatabaseSync(file, { readOnly: true });
+      assert.equal(reader.prepare("SELECT count(*) AS n FROM sample").get()?.n, 0);
+      reader.exec("PRAGMA locking_mode=EXCLUSIVE; BEGIN EXCLUSIVE");
+      assert.throws(() => reader.exec("INSERT INTO sample VALUES(1)"), { code: "ERR_SQLITE_ERROR", errcode: 8 });
+    } finally {
+      assert.equal(close(handle), 1);
+    }
+    using writer = new DatabaseSync(file);
+    writer.exec("PRAGMA locking_mode=EXCLUSIVE");
+    writer.exec("BEGIN EXCLUSIVE");
+    const denied = hold();
+    const error: unknown = lastError();
+    if (denied !== -1n && denied !== 0xffffffffffffffffn) resources.defer(() => assert.equal(close(denied), 1));
+    assert.ok(denied === -1n || denied === 0xffffffffffffffffn);
+    assert.equal(error, 32);
+  });
+
   it("holds Relay locks across SQLite, repeats the census and releases after an exception", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
