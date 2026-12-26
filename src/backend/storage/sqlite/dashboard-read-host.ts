@@ -17,7 +17,7 @@ import { createModelConnection, type RunViewWarmer } from "./read-model/model-co
 import type { ReadModel } from "./read-model/read-model.js";
 import { closeReadLane, createLaneActivity } from "./dashboard-read-lane-close.js";
 import { prepareReadLaneStart, readLaneSourceIdentity, type ReadLaneName, type ReadLaneStart } from "./read-lane-admission.js";
-export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError } from "./dashboard-read-protocol.js";
+export { defineLaneRead, ReadLaneClosedError, ReadLaneReadError, ReadLaneRestartedError, ReadLaneStartError, ReadSupersededError, RequestSchema } from "./dashboard-read-protocol.js";
 export type { LaneReadContext, LaneReadDefinition, LaneWarmContext, ReadPosition } from "./dashboard-read-protocol.js";
 const requestKey = (name: string, key: string) => name === "activity" ? sha256Hex(key) : key;
 const { GATE_FLAG, GATE_LENGTH, laneIndex, readingAt } = laneGate;

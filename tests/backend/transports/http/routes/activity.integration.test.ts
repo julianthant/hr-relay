@@ -2,7 +2,7 @@ import { debugEventLevel } from "../../../../../src/models/events/timeline.js";
 
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
-import { RequestSchema } from "../../../../../src/backend/storage/sqlite/dashboard-read-protocol.js";
+import { RequestSchema } from "../../../../../src/backend/storage/sqlite/dashboard-read-host.js";
 import { afterEach, describe, it, vi } from "vitest";
 import {
   ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
