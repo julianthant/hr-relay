@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog } from "electron";
+import { BrowserWindow, dialog, shell } from "electron";
 import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../src/models/runtime/dashboard-control.ts";
 
 const LIFECYCLE_TIMEOUT_MS = 5_000;
@@ -19,6 +19,16 @@ export function noticePage(title: string, detail: string): string {
 <p style="white-space:pre-wrap">${escape(detail)}</p></body>`)}`;
 }
 
+function openMacLink(url: string): void {
+  if (process.platform !== "darwin" || !URL.canParse(url)) return;
+  const link = new URL(url);
+  if (link.protocol !== "https:" || link.username || link.password || link.port || link.hash) return;
+  if (link.href !== "https://chatgpt.com/settings/usage"
+    && !(link.hostname === "auth.openai.com" && link.pathname === "/api/accounts/authorize")
+    && link.hostname !== "sharepoint.com" && !link.hostname.endsWith(".sharepoint.com")) return;
+  void shell.openExternal(link.href).catch(() => dialog.showErrorBox("Relay", "Could not open the link"));
+}
+
 export function openDashboardWindow({ show, origin, onCredential }: DashboardWindowOptions): BrowserWindow {
   const window = new BrowserWindow({ width: 1280, height: 800, title: "Relay", show, ...(process.platform === "darwin" ? MAC_FRAME : {}),
     webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true } });
@@ -29,7 +39,10 @@ export function openDashboardWindow({ show, origin, onCredential }: DashboardWin
   const guard = (event: Electron.Event, url: string) => { if (outside(url)) event.preventDefault(); };
   window.webContents.on("will-navigate", guard);
   window.webContents.on("will-redirect", guard);
-  window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openMacLink(url);
+    return { action: "deny" };
+  });
   window.webContents.session.webRequest.onSendHeaders(({ url, requestHeaders }) => {
     if (outside(url)) return;
     const credential = Object.entries(requestHeaders).find(([name]) => name.toLowerCase() === "x-relay-session")?.[1];

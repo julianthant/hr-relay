@@ -2,11 +2,12 @@ import { afterEach, expect, it, vi } from "vitest";
 import { noticePage, openDashboardWindow } from "../../electron/dashboard-window.ts";
 
 const { platform } = process;
-const electron = vi.hoisted(() => ({ options: [] as unknown[] }));
+const electron = vi.hoisted(() => ({ options: [] as unknown[], openExternal: vi.fn(async (_url: string) => undefined),
+  register: vi.fn<(handler: (details: { url: string }) => { action: string }) => void>() }));
 vi.mock("electron", () => ({
-  dialog: {},
+  dialog: {}, shell: { openExternal: electron.openExternal },
   BrowserWindow: class {
-    webContents = { on: () => undefined, setWindowOpenHandler: () => undefined, session: { webRequest: { onSendHeaders: () => undefined } } };
+    webContents = { on: () => undefined, setWindowOpenHandler: electron.register, session: { webRequest: { onSendHeaders: () => undefined } } };
     on = () => undefined;
     constructor(options: unknown) { electron.options.push(options); }
   },
@@ -14,6 +15,7 @@ vi.mock("electron", () => ({
 
 afterEach(() => {
   electron.options.length = 0;
+  vi.clearAllMocks();
   Object.defineProperty(process, "platform", { value: platform });
 });
 
@@ -42,4 +44,21 @@ it.each([["darwin", true], ["win32", false]] as const)("leaves room for the wind
   const page = decodeURIComponent(noticePage("Relay is starting", "This takes a few seconds."));
   expect(page.includes("-webkit-app-region:drag")).toBe(room);
   expect(page.includes(room ? "margin:68px 40px 40px;" : "margin:40px;")).toBe(true);
+});
+
+it.each([
+  ["https://chatgpt.com/settings/usage", true],
+  ["https://auth.openai.com/api/accounts/authorize?example=1", true],
+  ["https://example.sharepoint.com/docs", true],
+  ["https://example.sharepoint.com.invalid/docs", false],
+  ["https://chatgpt.com/elsewhere", false],
+  ["http://example.sharepoint.com/docs", false],
+  ["about:blank", false],
+  ["file:///example", false],
+  ["invalid", false],
+] as const)("keeps new windows denied and handles the Mac link %s", (url, allowed) => {
+  optionsOn("darwin");
+  const handler = electron.register.mock.calls[0][0];
+  expect(handler({ url })).toEqual({ action: "deny" });
+  expect(electron.openExternal.mock.calls).toEqual(allowed ? [[url]] : []);
 });
