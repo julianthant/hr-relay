@@ -127,11 +127,15 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
-Work-Study checks active employment and the reviewed position before staging. New Kronos must show an In punch
-for that employee this Pacific month, on or after the hire and effective dates and no later than today.
+Work-Study requires one active assignment for the reviewed position with no termination date or reason.
+PayPath must show the same employee ID, name, record and position before and after the date check.
+New Kronos must show an In punch for that employee this Pacific month, on or after the hire and effective
+dates and no later than today. An unreadable nonempty In cell blocks the check even if another punch qualifies.
 A refused date stops live runs. A dry run can preview the displayed hire date or the latest Hire for the
-same employment record in Workforce Job Summary. The operator reviews both dates after the original search
-shows no transaction. The preview checks both dates for duplicates and rechecks the employee, record and position.
+same employment record in Workforce Job Summary. Each action row must identify its frozen row through
+`aria-labelledby`. Missing or shifted links block the preview. The operator reviews both dates after the
+original search shows no transaction. Diagnostic evidence omits the hire date and comments that contain it.
+The preview checks both dates for duplicates and rechecks the employee, record and position.
 A second rejection stops the preview. A corrected preview cannot be submitted.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in

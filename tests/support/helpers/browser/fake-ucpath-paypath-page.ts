@@ -17,7 +17,8 @@ function recordField(key: string) {
   return key === "name" || key === "empl-id-display" || key.endsWith("-label") || key.endsWith("-tab") || key === "save";
 }
 
-function recordVisible(key: string, outcome: FakePayPathOutcome) {
+function recordVisible(key: string, outcome: FakePayPathOutcome, options: PayPathOptions) {
+  if (outcome === "alert" && options.alertAfterFill !== undefined && options.outcome === undefined) return true;
   return outcome === "record" || outcome === "already-dated" && !positionBoxes.has(key) || outcome === "alert" && key === "save";
 }
 
@@ -32,7 +33,10 @@ function payPathState(options: PayPathOptions) {
     "effective-date": "07/01/2026", "position-change-reason": "", "position-pool": "", "position-number": "40012345",
     "job-data-comments": "", "initiator-comments": "",
   };
-  const alertNow = (text: string) => { outcome = "alert"; alertText = text; };
+  const alertNow = (text: string) => {
+    outcome = "alert";
+    alertText = text;
+  };
   return { options, actions, gotos, values,
     get outcome() { return outcome; }, get alertText() { return alertText; },
     get saved() { return saved; },
@@ -57,7 +61,7 @@ function payPathState(options: PayPathOptions) {
     shown(key: string) {
       if (key === "busy" || key === options.missing) return false;
       if (recordField(key) || key in values) {
-        return searched && (recordVisible(key, outcome) || outcome === "alert" && options.alertAfterFill !== undefined && options.outcome === undefined);
+        return searched && recordVisible(key, outcome, options);
       }
       if (key === "alert-ok" || key === "alert-text") return searched && outcome === "alert";
       if (key === "no-results") return searched && outcome === "no-results";
@@ -148,7 +152,10 @@ export function fakeUcpathPayPathPage(options: PayPathOptions = {}) {
   const page: Page = {
     waitForEvent: waitForFixturePageClose,
     url: () => "https://ucphrprdpub.universityofcalifornia.edu/",
-    goto: async (destination: string) => { gotos.push(destination); return null; },
+    goto: async (destination: string) => {
+      gotos.push(destination);
+      return null;
+    },
     waitForLoadState: async () => state.settle(),
     frameLocator: () => frame,
     getByRole: (role: string, input: { name: string | RegExp }) => {

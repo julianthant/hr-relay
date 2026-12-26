@@ -5,9 +5,11 @@ import { createPlaywrightWorkforceJobSummaryPage, FrozenGridSchema, pairJobSumma
 import { sameRows } from "./workforce-job-grid.js";
 import { UCPATH_WORKFORCE_JOB_SUMMARY_UI as ui } from "./workforce-job-summary-ui-registry.js";
 
-function actionOf(cells: string[] | undefined) {
-  if (!cells || !(cells.length === 4 || (cells.length === 5 && cells[4] === ""))) return;
-  return cells[0];
+function actionOf(cells: string[], row: string[]) {
+  const [identity, action, ...rest] = cells;
+  if (rest.length !== 3 && !(rest.length === 4 && rest[3] === "")) return;
+  if (identity !== JSON.stringify(row)) return;
+  return action;
 }
 
 export function latestHire(history: FrozenGrid, job: FrozenGrid, record: string) {
@@ -16,7 +18,7 @@ export function latestHire(history: FrozenGrid, job: FrozenGrid, record: string)
   let latest: string | undefined;
   for (const [index, row] of history.left.entries()) {
     const [, id, date, sequence] = row;
-    const action = actionOf(history.right[index]);
+    const action = actionOf(history.right[index], row);
     if (!id || !date || !sequence || !/^\d+$/u.test(sequence) || !action) return;
     const key = JSON.stringify([id, date, Number(sequence)]);
     if (keys.has(key)) return;
@@ -47,9 +49,17 @@ export async function readHireHistory(assertCurrent: () => void, page: Page, tar
   await ui.actionHeader(page).waitFor({ state: "visible", timeout: 10_000 });
   assertCurrent();
   const grid = await page.evaluate(({ left, right }) => {
-    const rows = (id: string) => Array.from(document.getElementById(id)?.querySelectorAll("tr") ?? [],
-      row => Array.from(row.cells, cell => cell.innerText.trim()));
-    return { left: rows(left), right: rows(right) };
+    const rows = (id: string) => Array.from(document.getElementById(id)?.querySelectorAll("tr") ?? []);
+    const cells = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.innerText.trim());
+    const frozen = rows(left);
+    const actions = rows(right).map(row => {
+      const label = row.getAttribute("aria-labelledby");
+      if (!label) return [];
+      const matches = frozen.filter(candidate => candidate.id === label);
+      if (matches.length !== 1) return [];
+      return [JSON.stringify(cells(matches[0])), ...cells(row)];
+    });
+    return { left: frozen.map(cells), right: actions };
   }, { left: ui.frozenLeftTableId, right: ui.frozenRightTableId });
   assertCurrent();
   const range = (await ui.historyRange(page).innerText({ timeout: 5_000 })).trim();

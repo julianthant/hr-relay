@@ -253,8 +253,9 @@ describe("timecard grid structural completeness", () => {
     assert.equal(read.grid.daysCovered, 2);
     assert.deepEqual(read.grid.punchDates, ["06/02/2026"]);
     assert.equal(read.grid.inPunchDates, undefined);
+    const complete = await readGrid({ headers, dateRows, dataRows: [{ key: "day-1", cells: empty }, dataRows[1]] });
+    assert.deepEqual(complete.grid.inPunchDates, ["06/02/2026"]);
   });
-
   it.each([false, true])("keeps a last-day punch when the data pane rotates (virtualized: %s)", async virtualizedGrid => {
     const dataRows = dateRows.map(({ key }) => ({ key, cells: empty }));
     const opening = { headers, dateRows, dataRows };

@@ -12,6 +12,7 @@ it("joins the latest Hire by exact record and refuses shifted or duplicate histo
   expect(latestHire({ left, right: swapped }, history, "0")).toBeUndefined();
   const unpaired = history.right.map(([, ...cells]) => ["", ...cells]);
   expect(latestHire({ left, right: unpaired }, history, "0")).toBeUndefined();
+  expect(latestHire({ left, right: left.map(() => ["", "Hire", "", "", ""]) }, history, "0")).toBeUndefined();
   const duplicate = { left: [...left.slice(0, 3), left[0]], right: [...history.right.slice(0, 3), history.right[0]] };
   expect(latestHire(duplicate, duplicate, "0")).toBeUndefined();
 });

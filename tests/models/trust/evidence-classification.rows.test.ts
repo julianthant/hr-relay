@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "f14d495bc2cdbe766d49c140c5e54260bb564ad32c5d768ba0fd463b62a3c9c1";
+const EXPECTED_DIGEST = "45fd016215fcad5b7c3202a02a9592cbc14b3883a6f3f5b3065dc7c92982cd90";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -155,6 +155,10 @@ it("protects signer identities, dates and captured OCR fields", () => {
 });
 it("drops the Work-Study hire date and its copies in plans, staged comments and transaction evidence", () => {
   const dropped = ["sensitive-hr", "drop"];
+  for (const field of ["effectiveDate", "comments"]) {
+    assert.deepEqual(classification("task-output:workflow:work-study/read-transaction-plan", field), dropped);
+  }
+  assert.deepEqual(classification("task-output:ucpath/submit-paypath-work-study", "receipt.effectiveDate"), dropped);
   for (const field of ["effectiveDate", "jobDataComments", "initiatorComments"]) {
     assert.deepEqual(classification("task-output:ucpath/stage-paypath-work-study", "staged.values." + field), dropped);
   }

@@ -15,6 +15,7 @@ export function activeAssignment(rows: readonly UcpathCandidate[], target: Ucpat
   if (matches.length !== 1 || !row?.emplRecord || !/^\d+$/u.test(row.emplRecord)
     || rows.filter(other => other.emplRecord === row.emplRecord).length !== 1
     || row.employeeStatus !== "active" || !/^active$/iu.test(row.hrStatus.trim())) return;
+  if (row.terminationDate !== "" || row.terminationReason !== "") return;
   return { emplRecord: row.emplRecord, hireDate: row.startDate };
 }
 

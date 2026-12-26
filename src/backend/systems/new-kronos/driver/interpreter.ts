@@ -1,3 +1,4 @@
+import type { TimecardGridRow } from "../../../../rules/kronos/separation-timecard.js";
 import { formatTimecardDate } from "../../../../rules/time/timecard-period.js";
 import type { Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -27,6 +28,18 @@ async function confirmTimecard(visit: KronosVisit, input: TimecardInput, observe
   if (await readPeriodLabel(visit) !== label) throw new NewKronosRowPairingError("Timecard range changed during the read");
 }
 
+function readInPunches(rows: readonly TimecardGridRow[], resolution: ReturnType<typeof periodAlignedResolutionRange>, punchDates: readonly string[]) {
+  const dates: string[] = [];
+  for (const row of rows) {
+    const value = row.punchIn.trim();
+    if (!value) continue;
+    if (!/^(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)$/iu.test(value)) return;
+    const date = formatTimecardDate(row.month, row.day, resolution);
+    if (punchDates.includes(date)) dates.push(date);
+  }
+  return dates;
+}
+
 async function readSeparationTimecard(visit: KronosVisit, input: TimecardInput): Promise<NewKronosTimecardRead> {
   const { assertCurrent, page, nowIso } = visit;
   const { observedEmployeeId, observedDisplayName, requested, applied } = await visitTimecard(visit, input);
@@ -37,8 +50,7 @@ async function readSeparationTimecard(visit: KronosVisit, input: TimecardInput):
   const fold = foldSeparationTimecard(rows, applied.parsed);
   await confirmTimecard(visit, input, observedDisplayName, applied.label);
   const resolution = periodAlignedResolutionRange(applied.parsed);
-  const inPunchDates = rows.filter(row => /^(?:0?[1-9]|1[0-2]):[0-5]\d\s*(?:AM|PM)$/iu.test(row.punchIn.trim()))
-    .map(row => formatTimecardDate(row.month, row.day, resolution)).filter(date => fold.punchDates.includes(date));
+  const inPunchDates = readInPunches(rows, resolution, fold.punchDates);
   const coverage = timecardRangeCoverage(rows, applied.parsed);
   const daysCovered = coverage.expected.filter(day => coverage.observed.has(day)).length;
   const populatedRows = rows.filter((row) =>

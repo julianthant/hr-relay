@@ -11,14 +11,16 @@ function payPathReadLeaves(scope: EvidenceValueScope, prefix: string): unknown[]
 }
 function workStudyPlanLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...person(scope, `${prefix}emplId`, `${prefix}name`),
-    ...open(scope, ...["effectiveDate", "positionChangeReason", "positionPool", "comments"].map(field => `${prefix}${field}`),
+    ...privateHr(scope, `${prefix}effectiveDate`, `${prefix}comments`),
+    ...open(scope, ...["positionChangeReason", "positionPool"].map(field => `${prefix}${field}`),
       ...PAYPATH_POSITION_FIELDS.map(field => `${prefix}current.${field}`))];
 }
 function workStudyProofLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...person(scope, `${prefix}emplId`, `${prefix}displayedName`),
-    ...open(scope, ...["kind", "effectiveDate", "transactionId", "action", "approvalStatus", "source"].map(field => `${prefix}${field}`))];
+    ...privateHr(scope, `${prefix}effectiveDate`),
+    ...open(scope, ...["kind", "transactionId", "action", "approvalStatus", "source"].map(field => `${prefix}${field}`))];
 }
-const WORK_STUDY_STAGED_FIELDS = ["effectiveDate", "positionChangeReason", "positionPool", "jobDataComments", "initiatorComments"] as const;
+const stage = taskOutput("ucpath/stage-paypath-work-study");
 
 const workStudyRows: readonly unknown[] = deepFreeze([
   ...person(taskOutput("ucpath/read-work-study-assignment"), "emplId", "expectedName"),
@@ -31,9 +33,9 @@ const workStudyRows: readonly unknown[] = deepFreeze([
     return [...open(scope, "decision"), ...identifierDigest(scope, "evidenceDigest")];
   }),
   ...payPathReadLeaves(taskOutput("ucpath/read-paypath-position"), ""),
-  ...person(taskOutput("ucpath/stage-paypath-work-study"), "staged.emplId", "staged.displayedName"),
-  ...open(taskOutput("ucpath/stage-paypath-work-study"), "stagedPageState", "staged.pageStateId", "staged.observedAt",
-    ...WORK_STUDY_STAGED_FIELDS.map(field => `staged.values.${field}`)),
+  ...person(stage, "staged.emplId", "staged.displayedName"),
+  ...open(stage, "stagedPageState", "staged.pageStateId", "staged.observedAt", "staged.values.positionChangeReason", "staged.values.positionPool"),
+  ...privateHr(stage, "staged.values.effectiveDate", "staged.values.jobDataComments", "staged.values.initiatorComments"),
   ...["stage", "submit"].map(verb => ({ scope: taskOutput(`ucpath/${verb}-paypath-work-study`), path: "alertText", classification: "direct-identifier", transform: "drop" })),
   ...workStudyProofLeaves(taskOutput("ucpath/submit-paypath-work-study"), "receipt."),
   ...workStudyProofLeaves(writeProof("ucpath/submit-paypath-work-study"), ""),

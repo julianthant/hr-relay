@@ -209,16 +209,21 @@ function dateReader(controls: Controls, clock: Clock, clear: () => void): Ucpath
     clear();
     const { frame } = await openRecord(controls, input.emplId);
     const fields = payPathFields(controls);
-    const emplRecord = await assertAssignment(controls, input, clock);
+    await assertAssignment(controls, input, clock);
     await fields.assertPosition(frame, input.positionNumber);
     if (await ui.alertOk(controls.page).isVisible()) throw new UcpathPayPathRefusedError("unexpected-page-state");
     controls.assertCurrent();
+    let alert: string | undefined;
     try {
       await fields.fillField(frame, ui.effectiveDate(frame), input.effectiveDate, "ucpath.paypath.effective-date");
     } catch (error) {
       controls.assertCurrent();
       if (!(error instanceof UcpathPayPathRefusedError) || error.code !== "paypath-alert-shown" || !error.alertText) throw error;
-      const alert = error.alertText;
+      alert = error.alertText;
+    }
+    const emplRecord = await assertAssignment(controls, input, clock);
+    await fields.assertPosition(frame, input.positionNumber);
+    if (alert !== undefined) {
       const historyDate = /position['’]s first effective date\.?$/iu.test(alert)
         ? await readHireHistory(controls.assertCurrent, controls.page, input) : undefined;
       return { emplRecord, observedAt: clock.now().toISOString(), alert, ...(historyDate === undefined ? {} : { historyDate }) };
