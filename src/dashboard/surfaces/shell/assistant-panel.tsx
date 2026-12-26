@@ -150,11 +150,10 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     const shell = panel.current?.closest<HTMLElement>("#hub-shell-assistant");
     if (shell && document.activeElement === shell) focusAssistantPanel(shell);
   }, [conversation, state, transcript, atLatest, notice?.title, queueEdit.edit, shown]);
-  const bare = !historyFailed && messages.length === 0 && queued.length === 0;
   const changedFiles = historyFailed ? [] : conversation.files.filter(file => file.status !== 'Attached');
   const thread = () => <>
     {historyFailed && <ChatUnavailable onRetry={onRetry} />}
-    {bare && <EmptyChat />}
+    {!historyFailed && messages.length === 0 && queued.length === 0 && <EmptyChat />}
     <AssistantTranscript messages={shownMessages} active={waiting} sessions={sessions} currentOrigin={served.currentOrigin} onOpen={onOpen} />
     {changedFiles.length > 0 && <ul className="hub-files" aria-label="Spreadsheets">
       {changedFiles.map(({ id, name, status }) => <FileTile key={id} name={name} preview={{ detail: `${status} spreadsheet` }} />)}

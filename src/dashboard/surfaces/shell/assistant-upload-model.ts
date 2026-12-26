@@ -38,8 +38,8 @@ async function readBytes(source: File): Promise<ArrayBuffer> {
   try {
     return await source.arrayBuffer();
   } catch (cause) {
-    if (cause instanceof DOMException && cause.name === 'NotFoundError') throw new Error(FILE_MISSING);
-    throw new Error(FILE_UNREADABLE, { cause });
+    const missing = cause instanceof DOMException && cause.name === 'NotFoundError';
+    throw new Error(missing ? FILE_MISSING : FILE_UNREADABLE, { cause });
   }
 }
 

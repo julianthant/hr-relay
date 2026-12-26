@@ -50,9 +50,10 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   chat.draft.retain({ text: 'Check these', files });
   const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
   function Harness({ away }: { away: boolean }) {
-    const { draft, conversationPort, attach } = away ? other : chat;
+    const session = away ? other : chat;
+    const { draft, conversationPort } = session;
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
-    return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? attach(file) : Promise.resolve(null), served: {
+    return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
       ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
       stageAttachment: ({ name }) => {
         uploaded.push(name);
@@ -73,6 +74,10 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   };
   const press = (label: string) => act(async () => { button(label).click(); });
   return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+}
+
+function fileStatus(removeButton: HTMLButtonElement) {
+  return removeButton.closest('.hub-file')?.querySelector('[role="status"]')?.textContent;
 }
 
 const type = (host: HTMLElement, text: string) => act(async () => {
@@ -203,7 +208,7 @@ it.each([
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
   expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
-  expect(panel.button('Remove attachment b.pdf').closest('.hub-file')?.querySelector('[role="status"]')?.textContent).toBe('File not found');
+  expect(fileStatus(panel.button('Remove attachment b.pdf'))).toBe('File not found');
   await type(panel.host, 'Check again');
   expect(panel.button('Send message').disabled).toBe(true);
   await panel.press('Remove attachment b.pdf');
@@ -316,7 +321,7 @@ it.each(['Steer', 'Remove', 'Edit', 'switch chats', 'fail while away'])('keeps a
     }
     expect(panel.change).toHaveBeenCalledTimes(1);
   }
-  expect(panel.button('Remove attachment report.pdf').closest('.hub-file')?.querySelector('[role="status"]')?.textContent).toBe('File not found');
+  expect(fileStatus(panel.button('Remove attachment report.pdf'))).toBe('File not found');
   expect(panel.button('Send message').disabled).toBe(true);
   expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
   expect(panel.queued).not.toHaveBeenCalled();
