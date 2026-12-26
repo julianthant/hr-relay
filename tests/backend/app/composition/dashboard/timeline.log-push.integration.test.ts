@@ -32,7 +32,15 @@ import { trustWorld } from "../../../../support/helpers/backend/trust-authority-
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
-function interrupt({ database, workerId, world }: Awaited<ReturnType<typeof trustWorld>>) {
+const states = ["queued", "cancelled", "interrupted"] as const;
+
+function prepareRun(fixture: Awaited<ReturnType<typeof trustWorld>>, state: typeof states[number]) {
+  const { database, workerId, world } = fixture;
+  const queued = fixture.create(824);
+  const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: world.clock });
+  timeline.emit(runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
+  if (state === "queued") return { run: queued, timeline };
+  if (state === "cancelled") return { run: fixture.cancel(queued, 825), timeline };
   const now = world.clock.now().toISOString();
   const claimed = database.authority.runs.claimNext({ workflow: personLookupDescriptor.id, workerId, now });
   assert.ok(claimed.state === "claimed");
@@ -42,10 +50,11 @@ function interrupt({ database, workerId, world }: Awaited<ReturnType<typeof trus
     lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now },
   });
   assert.ok(ended.state === "applied");
-  return ended.run;
+  assert.equal(ended.run.envelope.runId, queued.envelope.runId);
+  return { run: ended.run, timeline };
 }
 
-it.each(["queued", "cancelled", "interrupted"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
+it.each(states)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
@@ -56,14 +65,7 @@ it.each(["queued", "cancelled", "interrupted"] as const)("delivers a committed w
   child.attach(message => receiver.receive(message));
   const unbind = database.bindLogPublisher(child.publish);
   try {
-    const queued = fixture.create(824);
-    const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
-    timeline.emit(
-      runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
-    let run = queued;
-    if (state === "cancelled") run = fixture.cancel(queued, 825);
-    if (state === "interrupted") run = interrupt(fixture);
-    assert.equal(run.envelope.runId, queued.envelope.runId);
+    const { run, timeline } = prepareRun(fixture, state);
     assert.equal(run.lifecycle.state === "terminal" ? run.lifecycle.outcome : run.lifecycle.state, state);
     const fullReads = state === "cancelled" ? 1 : 0;
     assert.equal(run.envelope.dryRun, true);
