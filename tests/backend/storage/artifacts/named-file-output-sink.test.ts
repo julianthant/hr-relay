@@ -2,10 +2,11 @@ import { NamedFileArtifactOutputSchema } from "../../../../src/models/artifacts/
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { ArtifactSinkConflictError } from "../../../../src/backend/storage/artifacts/artifact-sink.js";
@@ -200,7 +201,6 @@ it("refuses changed staging before preparing or publishing the output", async ()
   } finally { f.close(); }
 });
 
-
 it.skipIf(process.platform !== "linux")("publishes named output with exact high file and directory IDs", async () => {
   const f = await fixture(), restore = forceExactFileMetadata(f.directory);
   try {
@@ -224,4 +224,177 @@ for (const target of ["directory", "stage"] as const) it.skipIf(process.platform
     await assert.rejects(f.sink.project(f.request), target === "directory" ? /directory-custody-changed/u : /staged-bytes-changed/u);
     assert.equal(existsSync(f.path), false); assert.equal(f.prepared(), undefined);
   } finally { restore(); f.close(); }
+});
+
+it("refuses a linked CRM run folder before staging or publishing outside the configured root", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const outside = join(f.root, "outside");
+    mkdirSync(outside);
+    symlinkSync(outside, join(f.directory, row.sourceRunId), "junction");
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /directory-custody-changed/u);
+    assert.deepEqual(readdirSync(outside), []);
+    assert.deepEqual(readdirSync(f.directory), [row.sourceRunId]);
+    assert.equal(f.prepared(), undefined);
+  } finally { f.close(); }
+});
+
+it.each(["prepare", "published"] as const)("removes CRM stages after a %s failure without unlinking a published ZIP", async point => {
+  const f = await collectionFixture(observed => {
+    if (observed === point) throw new Error("interrupted");
+  });
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const request = { ...f.request, row, lockPath: await f.sink.writerLockPath(row) };
+    if (point === "prepare") request.prepare = () => { throw new Error("interrupted"); };
+    await assert.rejects(f.sink.project(request), /interrupted/u);
+    assert.deepEqual(readdirSync(f.directory).filter(name => name.endsWith(".tmp")), []);
+    const first = join(f.directory, row.sourceRunId, "July 6", "July 6.zip");
+    assert.equal(existsSync(first), point === "published");
+    if (point === "published") assert.deepEqual(readFileSync(first), f.bytes);
+    assert.equal(existsSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), false);
+  } finally { f.close(); }
+});
+
+it.each([false, true])("reclaims a dead CRM writer's stages on restart with a published link present %s", async linked => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const lock = await f.sink.writerLockPath(row);
+    const stages = [f.bytes, f.secondBytes].map((bytes, index) => {
+      const path = join(f.directory, `.relay-${row.outboxId}-${String(index)}.tmp`);
+      writeFileSync(path, bytes, { mode: 0o600 });
+      const { dev, ino } = lstatSync(path);
+      return { path, entry: `${String(dev)}:${String(ino)}` };
+    });
+    const first = stages[0];
+    assert.ok(first);
+    const published = join(f.directory, row.sourceRunId, "July 6", "July 6.zip");
+    if (linked) {
+      mkdirSync(join(f.directory, row.sourceRunId, "July 6"), { recursive: true });
+      linkSync(first.path, published);
+    }
+    writeFileSync(lock, `2147483647\n2026-11-01T12:00:00.000Z\n${row.outboxId}\n${stages.map(stage => stage.entry).join("\n")}\n`, { mode: 0o600 });
+    const restarted = createNamedFileOutputSink({ artifacts: f.artifacts, documentsDirectory: () => f.directory });
+    await restarted.writerLockPath(row);
+    assert.equal(existsSync(lock), false);
+    assert.ok(stages.every(stage => !existsSync(stage.path)));
+    if (linked) {
+      assert.deepEqual(readFileSync(published), f.bytes);
+      assert.equal(existsSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), false);
+    } else {
+      await restarted.project({ ...f.request, row, lockPath: lock });
+      assert.deepEqual(readFileSync(published), f.bytes);
+    }
+  } finally { f.close(); }
+});
+
+it("refuses a linked CRM output ancestor before creating the configured directory", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const alias = join(f.root, "alias");
+    symlinkSync(f.directory, alias, "junction");
+    const sink = createNamedFileOutputSink({ artifacts: f.artifacts, documentsDirectory: () => join(alias, "new") });
+    await assert.rejects(sink.writerLockPath(row), /symlink|reparse/u);
+    assert.deepEqual(readdirSync(f.directory), []);
+  } finally { f.close(); }
+});
+
+it("leaves a substituted CRM stage intact and removes the other owned stage", async () => {
+  const f = await collectionFixture(point => { if (point === "staged") substitute(); });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const first = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  const substitute = () => {
+    renameSync(first, join(f.root, "moved"));
+    writeFileSync(first, "foreign", { flag: "wx" });
+  };
+  try {
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /staged-bytes-changed/u);
+    assert.equal(readFileSync(first, "utf8"), "foreign");
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+    assert.equal(f.prepared(), undefined);
+  } finally { f.close(); }
+});
+
+it("retains the dead CRM writer lock and cleans later stages when the first was replaced", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const lock = await f.sink.writerLockPath(row);
+    const first = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+    const second = join(f.directory, `.relay-${row.outboxId}-1.tmp`);
+    const entries = [first, second].map(path => {
+      writeFileSync(path, f.bytes, { mode: 0o600 });
+      const { dev, ino } = lstatSync(path, { bigint: true });
+      return `${String(dev)}:${String(ino)}`;
+    });
+    const record = `2147483647\n2026-11-01T12:00:00.000Z\n${row.outboxId}\n${entries.join("\n")}\n`;
+    writeFileSync(lock, record, { mode: 0o600 });
+    renameSync(first, join(f.root, "moved"));
+    writeFileSync(first, "foreign", { flag: "wx" });
+    await assert.rejects(f.sink.writerLockPath(row), /stage-owner-changed/u);
+    assert.equal(readFileSync(first, "utf8"), "foreign");
+    assert.equal(existsSync(second), false);
+    assert.equal(readFileSync(lock, "utf8"), record);
+  } finally { f.close(); }
+});
+
+it.each(["replacement", "extra link"] as const)("refuses a CRM stage %s after publication without removing foreign data", async change => {
+  const f = await collectionFixture(point => {
+    if (point === "published" && !existsSync(other)) changeStage();
+  });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const stage = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  const other = join(f.root, "other");
+  const changeStage = () => {
+    if (change === "replacement") {
+      renameSync(stage, join(f.root, "moved"));
+      writeFileSync(stage, "foreign", { flag: "wx" });
+    }
+    linkSync(stage, other);
+  };
+  try {
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), /destination-collision/u);
+    const expected = change === "replacement" ? Buffer.from("foreign") : f.bytes;
+    assert.deepEqual(readFileSync(stage), expected);
+    assert.deepEqual(readFileSync(other), expected);
+    assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "July 6", "July 6.zip")), f.bytes);
+    assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), f.secondBytes);
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+  } finally { f.close(); }
+});
+
+it.each(["staged", "prepared", "directory-synced"] as const)("preserves a CRM replacement after the last stage stat at %s", async point => {
+  let armed = false;
+  const f = await collectionFixture(observed => {
+    if (observed !== point) return;
+    armed = true;
+    if (point !== "directory-synced") throw new Error("interrupted");
+  });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" }, status = identities.asyncFileStatus;
+  const stage = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  let preserved = stage;
+  const spy = vi.spyOn(identities, "asyncFileStatus").mockImplementation(async path => {
+    const current = await status(path);
+    if (armed && path === stage) {
+      armed = false;
+      renameSync(stage, join(f.root, "moved"));
+      writeFileSync(stage, "foreign", { flag: "wx" });
+      if (point === "directory-synced") linkSync(stage, join(f.root, "second-link"));
+    }
+    if (point === "staged" && path.startsWith(`${stage}.claim-`)) {
+      preserved = path; writeFileSync(stage, "new occupant", { flag: "wx" });
+    }
+    return current;
+  });
+  try {
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), point === "directory-synced" ? /destination-collision/u : /interrupted/u);
+    assert.equal(readFileSync(preserved, "utf8"), "foreign");
+    if (point === "staged") assert.equal(readFileSync(stage, "utf8"), "new occupant");
+    assert.deepEqual(readFileSync(join(f.root, "moved")), f.bytes);
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+    if (point === "directory-synced") assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "July 6", "July 6.zip")), f.bytes);
+  } finally { spy.mockRestore(); f.close(); }
 });

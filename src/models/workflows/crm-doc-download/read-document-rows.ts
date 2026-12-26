@@ -1,3 +1,4 @@
+import { CrmSourceRowsSchema } from "./input.js";
 import { z } from "zod";
 import { defineTaskContract } from "../../task/task-contract.js";
 import { RunWorkbookReferenceSchema, WorkbookCellValuesSchema } from "../../dashboard/workbooks.js";
@@ -23,14 +24,15 @@ export const CrmDocumentRowCandidateSchema = z.strictObject({
   key: z.email(), referenceDigest: FingerprintSchema, row: CrmWorksheetPersonSchema.shape.reference,
 });
 const capturedName = z.strictObject({ firstName: cell, lastName: cell, middleName: cell });
-/** A row the operator may choose: its name cells stay as captured, and the chosen row is validated before it is used. */
 export const CrmDocumentRowCapturedCandidateSchema = CrmDocumentRowCandidateSchema.extend({
   row: CrmWorksheetPersonSchema.shape.reference.extend({ names: z.strictObject({ legalName: capturedName, livedName: capturedName.nullable() }) }),
 });
 export const CrmDocumentRowResolutionSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("resolved"), selected: CrmDocumentRowCandidateSchema }),
-  z.strictObject({ state: z.literal("resolve-required"), reason: WorkbookRowResolutionReasonSchema, candidates: CrmDocumentRowCapturedCandidateSchema.array() })
-    .refine(value => value.reason === "row-missing" ? value.candidates.length === 0 : value.candidates.length > 1),
+  z.strictObject({ state: z.literal("resolve-required"), reason: WorkbookRowResolutionReasonSchema, changed: z.literal(true).optional(),
+    candidates: CrmDocumentRowCapturedCandidateSchema.array() })
+    .refine(value => value.changed ? value.reason === "row-ambiguous" && value.candidates.length > 0
+      : value.reason === "row-missing" ? value.candidates.length === 0 : value.candidates.length > 1),
 ]);
 export const CrmDocumentRowsSchema = z.strictObject({
   referenceDigest: FingerprintSchema, sourceDigests: FingerprintSchema.array().min(1),
@@ -51,7 +53,7 @@ export const CrmDocumentReferenceSourceSchema = z.strictObject({
 });
 export const ReadCrmDocumentRows = defineTaskContract({
   id: taskId("workflow:crm-doc-download/read-document-rows"), title: "Resolve worksheet rows", effect: "read",
-  input: z.strictObject({ records: CrmDocumentRecordsSchema, sources: CrmDocumentReferenceSourceSchema.array().min(1) }),
+  input: z.strictObject({ sourceRows: CrmSourceRowsSchema.optional(), records: CrmDocumentRecordsSchema, sources: CrmDocumentReferenceSourceSchema.array().min(1) }),
   output: CrmDocumentRowsSchema, errorCodes: ["CRM_DOCUMENT_REFERENCE_UNAVAILABLE"],
   subject: { kind: "none", reason: "Binds each verified CRM identity to exact retained reference row membership and legal/lived names" },
   freshness: { defaultMaxAgeMs: Infinity, defaultOverride: "forbidden" }, provenance: { default: "derived" },

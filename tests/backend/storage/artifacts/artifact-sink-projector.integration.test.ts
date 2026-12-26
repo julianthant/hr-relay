@@ -1,8 +1,12 @@
-import { afterAll, describe, it } from "vitest";
+import { afterAll, describe, it, vi } from "vitest";
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
-import { existsSync,lstatSync,readFileSync,rmSync,symlinkSync,writeFileSync } from "node:fs";
+import { existsSync,lstatSync,readFileSync,readdirSync,realpathSync,rmSync,symlinkSync,writeFileSync } from "node:fs";
+import { unlink } from "node:fs/promises";
+import { createNamedFileOutputSink } from "../../../../src/backend/storage/artifacts/named-file-output-sink.js";
+import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
+import { fixtureArtifactCollection } from "../../../support/fixtures/backend/artifact-collection.js";
 import { join } from "node:path";
 import { ArtifactSinkBusyError,createArtifactSinkProjector,type ArtifactSinkProjectorOptions } from "../../../../src/backend/storage/artifacts/artifact-sink-projector.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
@@ -10,6 +14,11 @@ import { createXlsxRetentionSink,type PublicationFaultPoint } from "../../../../
 import type { ArtifactRef } from "../../../../src/models/artifacts/artifacts.js";
 import { foundationFixture,id,NOW,update } from "../../../support/helpers/database-foundation/fixtures.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
+
+vi.mock("node:fs/promises", async original => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, unlink: vi.fn(fs.unlink) };
+});
 
 const profileFixtures = createProfileFixtureSet();
 afterAll(() => profileFixtures.close());
@@ -42,6 +51,63 @@ async function fixture() {
   };
   return { ...f, artifacts, path, make, read, file, seed };
 }
+
+it("recovers a restored public CRM stage after prepare and one cleanup unlink fail", async () => {
+  const f = await fixture();
+  try {
+    const directory = join(realpathSync(f.root), "documents");
+    const artifact = await f.artifacts.put(Buffer.from("archive"), { mediaType: "application/zip" });
+    const value = await fixtureArtifactCollection(f.artifacts, [{ relativePath: "archive.zip", artifact }]);
+    const base = update(), sinkId = `documents-file-${base.sourceRunId}`;
+    const row = { ...base, projectionId: "crm-run-archives", sinkId, payload: { ...base.payload, value } };
+    const { artifactOutbox, artifactSinkHeads, generatedArtifacts } = f.db.authority;
+    artifactOutbox.insert(row);
+    const sink = createNamedFileOutputSink({ artifacts: f.artifacts, documentsDirectory: () => directory });
+    const lock = await sink.writerLockPath(row), stage = join(directory, `.relay-${row.outboxId}-0.tmp`);
+    const foreign = `.relay-${row.outboxId}-0.tmp.backup`, other = ".relay-other-0.tmp";
+    for (const name of [foreign, other]) writeFileSync(join(directory, name), name);
+    const primary = new Error("prepare failed"), cleanup = new Error("cleanup unlink failed");
+    const prepare = vi.fn(generatedArtifacts.publication.prepare).mockImplementationOnce(() => {
+      vi.mocked(unlink).mockImplementationOnce(async path => {
+        assert.ok(String(path).startsWith(`${stage}.claim-`));
+        throw cleanup;
+      });
+      throw primary;
+    });
+    const projector = createArtifactSinkProjector({
+      authority: { artifactOutbox, artifactSinkHeads, generatedArtifacts: {
+        get: generatedArtifacts.get, publication: { ...generatedArtifacts.publication, prepare },
+      } },
+      withAuthorityTransaction: work => f.db.withAuthorityTransaction(work),
+      clock: f.clock, lockDir: join(f.root, "locks"), sinks: { "documents-file": sink },
+    });
+    const project = () => projector.projectOutbox([row.outboxId]);
+    await assert.rejects(project(), error => {
+      assert.ok(error instanceof AggregateError && hasUnprovedSourceClosure(error));
+      const failure: unknown = error.errors[0];
+      assert.ok(failure instanceof AggregateError);
+      assert.deepEqual(failure.errors, [primary, cleanup]);
+      assert.match(String(error.errors[1]), /stage-claim-unresolved/u);
+      return true;
+    });
+    assert.equal(artifactOutbox.get(row.outboxId)?.state, "pending");
+    assert.equal(readFileSync(stage, "utf8"), "archive");
+    assert.equal(readdirSync(directory).some(name => name.includes(".claim-")), false);
+    const { dev, ino } = lstatSync(stage, { bigint: true });
+    const proof = `\n${NOW}\n${row.outboxId}\n${String(dev)}:${String(ino)}\n`;
+    assert.equal(readFileSync(lock, "utf8"), String(process.pid) + proof);
+    await assert.rejects(project(), ArtifactSinkBusyError);
+    writeFileSync(lock, "2147483647" + proof);
+    assert.deepEqual(await project(), { projected: 1 });
+    assert.deepEqual(await project(), { projected: 0 });
+    assert.equal(artifactSinkHeads.get(sinkId)?.generation, 1);
+    assert.deepEqual(readdirSync(directory).sort(), [foreign, other, row.sourceRunId].sort());
+    for (const name of [foreign, other]) assert.equal(readFileSync(join(directory, name), "utf8"), name);
+    const published = join(directory, row.sourceRunId);
+    assert.deepEqual(readdirSync(published), ["archive.zip"]);
+    assert.equal(readFileSync(join(published, "archive.zip"), "utf8"), "archive");
+  } finally { vi.mocked(unlink).mockReset(); await f.dispose(); }
+});
 
 it.skipIf(process.platform !== "linux")("projects with exact high-ID lock and parent custody", async () => {
   const f = await fixture(), lockPath = join(f.root, ".retention.xlsx.writer.lock");

@@ -149,7 +149,27 @@ bind the command audit, checkpoint digest and reference digest. Selections accum
 resuming the gate until every unresolved person has a row. Exact command replay retains its first
 selection. Logs serves each member's native anchor and resolution time. The completed gate value
 must equal the authenticated selections before execution, continuation or receipt derivation.
-Missing rows remain unavailable; the workflow never substitutes a current-head row.
+Missing rows remain unavailable. The workflow never substitutes a current-head row.
+
+An incomplete CRM search stops the batch before downloads. Queue lists the affected entries
+and their reasons. Two people assigned to one roster row stop the batch before downloads.
+Queue names both entries as submitted. Each download produces a file count, an empty result
+or a reason, even when every download fails. Losing the browser or session fails the run.
+The download checkpoint covers the whole batch. An interruption before that checkpoint
+requires reading the batch again.
+
+Each run publishes its worksheet ZIPs together in a separate run folder under the configured
+documents directory. A run with no saved PDFs publishes nothing. Rerun fills the standard
+batch input with failed downloads when a finished run has any. A failed-only Rerun clears
+manual search records and searches again. It compares each match with the source batch,
+including successful entries. A different identity, workbook, row, name or email key, or a key
+chosen for someone else, requires a fresh choice even when only one row remains.
+
+The driver checks the same attached viewer and displayed identity before accepting a response.
+Relay renders every PDF page before retaining the person's files and again before packaging.
+A failed publication removes owned temporary ZIPs. On restart the worker uses the dead writer's
+lock to identify remaining stages. Prepared publications still require reconciliation. Earlier
+archives stay intact.
 
 The `workbooks/read-result` task accepts `patch-reference` with a stable run-local write ID and
 explicit field/value entries. Runs derives its target from the captured reference and journals the

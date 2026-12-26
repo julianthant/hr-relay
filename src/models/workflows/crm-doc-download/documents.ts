@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { ArtifactRefSchema, ArtifactRelativePathSchema, CollectionArtifactOutputSchema, NamedArtifactFileNameSchema } from "../../artifacts/artifacts.js";
-import { CrmRetainedDocumentSchema, CrmDocumentIdentitySchema } from "../../systems/crm/documents.js";
+import { CrmDocumentSubjectSchema, CrmDownloadProblemSchema, CrmRetainedDocumentSchema, CrmDocumentIdentitySchema } from "../../systems/crm/documents.js";
 import { FingerprintSchema } from "../../../rules/identity/ids.js";
 
 export const CRM_DOCUMENT_ROSTER_FIELDS = ["email", "firstName", "lastName", "middleName",
@@ -45,3 +45,14 @@ export const CrmDocumentArchivesSchema = z.strictObject({
     return file?.relativePath === sheet.relativePath && file.artifact.id === sheet.artifact.id && file.artifact.sha256 === sheet.artifact.sha256
       && file.artifact.bytes === sheet.artifact.bytes && file.artifact.mediaType === sheet.artifact.mediaType;
   }), "archive facts must describe the exact published collection");
+
+const outcomes = z.array(z.union([
+  z.strictObject({ subject: CrmDocumentSubjectSchema, files: z.number().int().positive() }),
+  z.strictObject({ subject: CrmDocumentSubjectSchema, problem: CrmDownloadProblemSchema }),
+])).min(1);
+
+export const CrmPublishedDocumentsSchema = CrmDocumentArchivesSchema.safeExtend({ outcomes: outcomes.optional() })
+  .refine(value => value.outcomes === undefined || value.outcomes.filter(person => "files" in person).length === value.personCount
+    && value.outcomes.reduce((total, person) => total + ("files" in person ? person.files : 0), 0) === value.documentCount);
+export const CrmEmptyDocumentsSchema = z.strictObject({ state: z.literal("empty"), outcomes })
+  .refine(value => value.outcomes.every(person => "problem" in person));

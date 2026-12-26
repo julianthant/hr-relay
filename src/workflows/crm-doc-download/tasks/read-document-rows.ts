@@ -14,7 +14,7 @@ export const readCrmDocumentRowsTask = defineTask(ReadCrmDocumentRows, {
     try {
       const sourceDigests = input.sources.map(source => source.referenceDigest);
       const [only] = sourceDigests;
-      const people = resolveCrmDocumentRows(input.records, input.sources);
+      const people = resolveCrmDocumentRows(input.records, input.sources, input.sourceRows);
       output = ReadCrmDocumentRows.output.parse({
         referenceDigest: sourceDigests.length === 1 ? only : sha256Hex(canonicalJsonStringify(sourceDigests)),
         sourceDigests, people,

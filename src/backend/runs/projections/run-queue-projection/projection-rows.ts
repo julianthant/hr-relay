@@ -15,7 +15,7 @@ import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
-  projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
+  projectDocumentResults, projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import { notStarting } from "./projection-row-startup.js";
@@ -288,6 +288,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...cancellationFields(input, row),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
+    ...(row.damaged || descriptor === undefined ? {} : projectDocumentResults(run, input.deps.authority, descriptor)),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: ["logs",

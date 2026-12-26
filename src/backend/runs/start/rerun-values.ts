@@ -83,8 +83,8 @@ function projectedValues(source: ProtectedSource): { state: "available"; snapsho
   const values = mappedValues(source, facts);
   const steps = timelineSteps(source, facts);
   const { children, failedMembers } = childSteps(source);
-  const typed = typedOmissions(source);
-  const sourceInput = projectedInput(source);
+  const input = projectedInput(source);
+  const typed = input.failedDownloads === undefined ? typedOmissions(source) : [];
   const references = run.input.workbookReferences ?? [];
   const spreadsheets = references.flatMap((bound) => {
     const { request: picked, snapshot } = parseRunWorkbookReference(bound);
@@ -94,7 +94,7 @@ function projectedValues(source: ProtectedSource): { state: "available"; snapsho
   const retainedSteps = !older && isInterruptedRerunSource(repositories, run) && run.envelope.parent === undefined
     ? interruptedRetainedSteps(repositories, descriptor, run) : undefined;
   return { state: "available", snapshot: serveRunProjection(RerunValuesSnapshotSchema, {
-    sourceInput,
+    ...input,
     source: { runId: request.runId, version: run.version, workflow: descriptor.id,
       descriptorVersion: run.envelope.descriptorVersion, contractFingerprint: run.envelope.contractFingerprint, outcome: lifecycle.outcome,
       dryRun: run.envelope.dryRun, priority: run.envelope.priority, ...(browserMode === undefined ? {} : { browserMode }) },

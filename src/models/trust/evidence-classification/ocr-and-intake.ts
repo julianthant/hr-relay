@@ -1,3 +1,4 @@
+import { crmDocumentLeaves } from "./support/crm-document-leaves.js";
 import { inquiryRows } from "./support/inquiry-leaves.js";
 import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { gateResult, open, population, privateHr as ocrPrivateLeaves, taskOutput, workflowInput, workflowResult, writeProof } from "./support/row-builders.js";
@@ -7,12 +8,10 @@ import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/a
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
-
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
     ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
-
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrManifestHeadLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}pages`)];
 }
@@ -150,28 +149,7 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...ocrPrivateLeaves(taskOutput("workbooks/read-reference"), "referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId",
     "reference.request.sheetId", "reference.request.keys", "reference.request.selectedRow.sheetId", "reference.request.selectedRow.rowId", "reference.snapshot.libraryId",
     "reference.snapshot.type.id", "reference.snapshot.type.name", "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"),
-  { scope: taskOutput("crm/search-document-records"), path: "records", classification: "direct-identifier", transform: "digest" },
-  { scope: taskOutput("crm/read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
-  ...[taskOutput("workflow:crm-doc-download/read-document-rows"), workflowResult("crm-doc-download-reference")].flatMap(scope => [
-    ...population(scope, "people"), ...open(scope, "state"),
-    ...ocrPrivateLeaves(scope, "referenceDigest", "sourceDigests"),
-  ]),
-  ...[taskOutput("workflow:crm-doc-download/read-worksheet-archives"), workflowResult("crm-doc-download"), workflowResult("crm-doc-download-package-worksheets")].flatMap(scope => [
-    ...population(scope, "worksheets", "collection.files"),
-    ...open(scope, "worksheetCount", "personCount", "documentCount", "collection.artifact.bytes", "collection.artifact.mediaType"),
-    ...["collection.artifact.id", "collection.artifact.sha256"].map(path => ({ scope, path, classification: "sensitive-hr", transform: "drop" })),
-  ]),
-  ...open(workflowResult("crm-doc-download"), "state", "step"),
-  ...open(workflowResult("crm-doc-download-package-worksheets"), "state", "step"),
-  { scope: workflowResult("crm-doc-download-search-records"), path: "records", classification: "direct-identifier", transform: "digest" },
-  { scope: workflowResult("crm-doc-download-read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
-  ...["crm-doc-download", "crm-doc-download-search-records", "crm-doc-download-reference", "crm-doc-download-read-idocs", "crm-doc-download-package-worksheets"].map(id =>
-    ({ scope: workflowInput(id), path: "people", classification: "direct-identifier", transform: "digest" })),
-  ...["crm-doc-download", "crm-doc-download-reference", "crm-doc-download-package-worksheets"].flatMap(id => [
-    ...open(gateResult(id, "document-row-choice"), "state", "decision"), ...population(gateResult(id, "document-row-choice"), "people"),
-    { scope: gateResult(id, "document-row-choice"), path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
-    { scope: gateResult(id, "document-row-choice"), path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
-  ]),
+  ...crmDocumentLeaves,
   ...open(taskOutput("extraction/extract-pdf-pages"), "pageCount"),
   ...ocrPrivateLeaves(taskOutput("extraction/extract-pdf-pages"), "pages"),
   ...ocrManifestHeadLeaves(taskOutput("workflow:ocr/read-source-pages"), "manifest."),

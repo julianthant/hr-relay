@@ -2,7 +2,11 @@ import { z } from "zod";
 import { collapseWhitespace, titleCasePersonName } from "../../models/fields/cell-coercion.js";
 import { NamedArtifactFileNameSchema } from "../../models/artifacts/artifacts.js";
 import { CrmRosterNamesSchema } from "../../models/workflows/crm-doc-download/documents.js";
-import type { CrmDocumentIdentity, CrmDocumentSubject } from "../../models/systems/crm/documents.js";
+import { CrmDownloadIssue, type CrmDocumentIdentity, type CrmDocumentSubject } from "../../models/systems/crm/documents.js";
+
+export function publishesCrmArchives(descriptor: { readonly artifactProjections?: readonly { id: string; sink: string }[] }) {
+  return descriptor.artifactProjections?.some(entry => entry.id === "crm-run-archives" && entry.sink === "documents-file") === true;
+}
 
 export function matchesCrmDocumentSubject(subject: CrmDocumentSubject, identity: CrmDocumentIdentity): boolean {
   return subject.kind === "eid" ? identity.eid === subject.value
@@ -22,14 +26,23 @@ export function crmDocumentFolderName(input: z.input<typeof CrmRosterNamesSchema
   return NamedArtifactFileNameSchema.parse(`${last}, ${first}${lived}${middle} EID`);
 }
 
+export function completeCrmPdf(bytes: Uint8Array): boolean {
+  const decoder = new TextDecoder("latin1");
+  if (decoder.decode(bytes.subarray(0, 5)) !== "%PDF-") return false;
+  const trailer = /startxref\s+(\d+)\s+%%EOF[\s\0]*$/u.exec(decoder.decode(bytes.subarray(-1024)));
+  if (trailer === null) return false;
+  const offset = Number(trailer[1]);
+  return offset > 0 && offset < bytes.length && /^(?:xref\s|\d+\s+\d+\s+obj\b)/u.test(decoder.decode(bytes.subarray(offset, offset + 64)));
+}
+
 export function crmDocumentIndices(total: number, requested?: readonly number[]): readonly number[] {
   z.number().int().positive().parse(total);
   const indices = requested === undefined
     ? total === 9 || total === 11 ? [0, 2] : total === 1 || total === 2 || total === 5 ? [0] : undefined
     : requested;
-  if (indices === undefined) throw new Error("CRM iDocs layout has not been verified");
+  if (indices === undefined) throw new CrmDownloadIssue("selection", "CRM iDocs layout has not been verified");
   const parsed = z.array(z.number().int().nonnegative()).min(1).parse(indices);
-  if (new Set(parsed).size !== parsed.length || parsed.some(index => index >= total)) throw new Error("CRM document selection is invalid for this layout");
+  if (new Set(parsed).size !== parsed.length || parsed.some(index => index >= total)) throw new CrmDownloadIssue("selection", "CRM document selection is invalid for this layout");
   return parsed;
 }
 

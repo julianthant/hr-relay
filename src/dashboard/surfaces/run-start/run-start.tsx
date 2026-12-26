@@ -114,6 +114,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
   const errorId = useId();
   const typedError = typedNotice(dialogView, notice) ? errorId : undefined;
   const view = { ...dialogView, input: { ...dialogView.input, errorId: typedError } };
+  const failed = lifecycle.snapshot?.failedDownloads;
   const launchRefusal = unavailableReason(catalog, workflowId);
   const reportRef = useRunDialogReportRef(assistant, drawn, launchRefusal === undefined && dialogView.showChecks);
   return (
@@ -122,7 +123,7 @@ export function RunStartDialog(props: RunStartDialogProps) {
         onOpenAutoFocus={event => focusOpened(event, isRerun, assistant?.returning() === true)}
         onCloseAutoFocus={closeFocus}
         size="lg"
-        title={isRerun ? "Rerun" : "Start run"}
+        title={!isRerun ? "Start run" : failed ? "Rerun failed downloads" : "Rerun"}
         description={dialogDescription(lifecycle, rerun)}
         className={cn("launch-design launch-dialog", isRerun && "launch-rerun")}
       >

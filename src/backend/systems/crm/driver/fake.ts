@@ -28,6 +28,7 @@ function documentReads(documents: readonly CrmIdocsBytes[] | undefined): Pick<Cr
       const matches = documents?.filter(value => value.identity.recordId === request.recordId && matchesCrmDocumentSubject(request.subject, value.identity));
       if (matches?.length !== 1) throw new Error("CRM fixture requires explicit identity-bound iDocs data");
       const selected = CrmIdocsBytesSchema.parse(matches[0]);
+      if (selected.totalDocuments === 0 && request.docIndices === undefined) return selected;
       return CrmIdocsBytesSchema.parse({ ...selected, documents: crmDocumentIndices(selected.totalDocuments, request.docIndices).map(index => {
         const document = selected.documents.find(value => value.index === index);
         if (document === undefined) throw new Error("CRM fixture has no bytes for the selected document");

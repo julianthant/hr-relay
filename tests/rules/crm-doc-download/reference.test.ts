@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { CrmDownloadedPeopleSchema } from "../../../src/models/systems/crm/documents.js";
 import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../src/models/workflows/crm-doc-download/read-document-rows.js";
-import { bindCrmWorksheetPeople, crmDocumentReferenceKeys, resolveCrmDocumentRows } from "../../../src/rules/crm-doc-download/reference.js";
+import { crmRowBindings, bindCrmWorksheetPeople, crmDocumentReferenceKeys, resolveCrmDocumentRows } from "../../../src/rules/crm-doc-download/reference.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE as records, crmDocumentReferenceFixture as reference } from "../../support/fixtures/crm-doc-download.js";
 
 const digest = "a".repeat(64);
@@ -124,4 +124,50 @@ it("keeps each complete source's coverage and selects one row when sources agree
   ])[0]?.resolution;
   assert.equal(repeated?.state, "resolved");
   assert.equal(repeated.selected.referenceDigest, digest);
+});
+
+it.each([[0, "download"], [1, "download"], [0, "empty"], [1, "empty"]] as const)(
+  "refuses the shared roster row before excluding person %i for %s", (index, problem) => {
+    const people = rowsOf(reference());
+    const [first, second] = people;
+    assert.ok(first && second);
+    second.resolution = first.resolution;
+    const rows = CrmDocumentRowsSchema.parse({ referenceDigest: digest, sourceDigests: [digest], state: "resolved", people });
+    const downloads = CrmDownloadedPeopleSchema.parse({ people: records.records.map((person, position) => index === position
+      ? { ...person, problem, documents: [] }
+      : { ...person, totalDocuments: 1, documents: [{ index: 0, fileName: "Offer.pdf", artifact: {
+        id: "11111111-1111-4111-8111-111111111111", sha256: "a".repeat(64), bytes: 10, mediaType: "application/pdf",
+      } }] }) });
+    assert.throws(() => bindCrmWorksheetPeople(downloads, rows), /repeats a reference row/u);
+  });
+
+it("requires a fresh choice when the failed person's only remaining match belonged to a successful person", () => {
+  const source = reference();
+  const [first, second] = records.records;
+  assert.ok(first && second);
+  const shared = { ...second, identity: { ...second.identity, personalEmail: first.identity.workEmail } };
+  const prior = rowsOf(source);
+  const selected = CrmDocumentRowsSchema.parse({ state: "resolved", referenceDigest: digest, sourceDigests: [digest],
+    people: prior.map(person => person.subject.value === second.subject.value ? { ...person, identity: shared.identity } : person) });
+  const bindings = crmRowBindings(selected, new Map([[digest, source.snapshot.libraryId]]));
+  const [one, two] = source.snapshot.rows;
+  assert.ok(one && two);
+  source.request.keys = [two.key, one.key];
+  source.snapshot.rows = [{ ...two, state: "missing", matches: [] }, one];
+  const people = resolveCrmDocumentRows({ records: [shared] }, [{ referenceDigest: "b".repeat(64), reference: source }], bindings);
+  const result = CrmDocumentRowsSchema.parse({ state: "resolve-required", referenceDigest: "b".repeat(64), sourceDigests: ["b".repeat(64)], people });
+  const choice = result.people[0]?.resolution;
+  assert.ok(choice?.state === "resolve-required");
+  assert.deepEqual(choice.candidates.map(candidate => candidate.key), [one.key]);
+  const match = one.matches[0];
+  assert.ok(match);
+  match.values.firstName = null;
+  const [changed] = CrmDocumentRowsSchema.parse({ ...result,
+    people: resolveCrmDocumentRows({ records: [shared] }, [{ referenceDigest: "b".repeat(64), reference: source }], bindings) }).people;
+  assert.ok(changed?.resolution.state === "resolve-required");
+  const [candidate] = changed.resolution.candidates;
+  assert.ok(candidate);
+  assert.deepEqual(candidate.row.names.legalName, { firstName: null, lastName: "Fixture", middleName: "" });
+  assert.throws(() => CrmDocumentRowChoiceSchema.parse({ ...result, state: "resolved", decision: "selected",
+    people: [{ ...shared, resolution: { state: "resolved", selected: candidate } }] }));
 });

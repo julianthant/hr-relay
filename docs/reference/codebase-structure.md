@@ -446,7 +446,11 @@ and `read-idocs.ts` files own their task contracts and Explorer source links.
 `src/models/trust/evidence-classification/separations.ts`.
 
 `src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet.
-Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection;
+`src/backend/runs/start/crm-rerun.ts` binds the source batch to the new run.
+`src/models/trust/evidence-classification/support/crm-document-leaves.ts` classifies CRM document evidence.
+`src/rules/crm-doc-download/readable-pdf.ts` checks pages during acquisition and packaging.
+`src/backend/storage/artifacts/crm-archive-stages.ts` removes interrupted stages by writer and file identity.
+The workflow task `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection.
 `steps/package-worksheets/step.ts` binds that task and owns its proof. The workflow publishes
 `worksheet-archives.collection` through the existing blocking documents sink. Shared run-bound
 reference reads live in `backend/workbooks/` and the `workbooks.library` provider; tasks accept

@@ -122,7 +122,7 @@ function deriveRow(row: QueueRowProps): RowDerived {
 }
 
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {
-  const total = batch?.items.length ?? (surface.surfaceKind === "operation" ? Math.max(surface.memberRollup.total, surface.recordMembers?.members.length ?? 0) : 0);
+  const total = batch?.items.length ?? surface.personResults?.length ?? (surface.surfaceKind === "operation" ? Math.max(surface.memberRollup.total, surface.recordMembers?.members.length ?? 0) : 0);
   if (solo !== undefined || total === 0) return undefined;
   const key = batch?.key ?? itemGroup?.key ?? String(surface.runId);
   return { key, fold: !openWells.has(key) ? "folded" : openWells.has(allMembersKey(key)) ? "all" : "open" };

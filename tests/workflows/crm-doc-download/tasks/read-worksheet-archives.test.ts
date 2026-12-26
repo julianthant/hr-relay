@@ -1,3 +1,4 @@
+import { crmPdf, damagedCrmPdf } from "../../../support/fixtures/crm-pdf.js";
 import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
@@ -28,7 +29,7 @@ async function fixture() {
   };
   const people: CrmWorksheetPerson[] = [];
   for (const [index, worksheetName, firstName] of [[1, "July 6", "One"], [2, "August 2", "Two"]] as const) {
-    const artifact = await artifacts.put(Buffer.from(`%PDF-1.7 fixture ${index}`), { mediaType: "application/pdf" });
+    const artifact = await artifacts.put(crmPdf(`fixture ${index}`), { mediaType: "application/pdf" });
     people.push(CrmWorksheetPersonSchema.parse({ identity: { recordId: `record-${index}`, eid: `1000000${index}`, workEmail: `person${index}@example.test`, personalEmail: null },
       reference: { referenceDigest: "a".repeat(64), worksheetId: `sheet-${index}`, worksheetName, rowId: `row-${index}`,
         names: { legalName: { firstName, lastName: "Fixture", middleName: "" }, livedName: null } },
@@ -50,7 +51,7 @@ it("packages only each worksheet's people at both approved archive destinations 
     const bytes = f.stored.get(output.artifact.sha256)?.bytes; assert.ok(bytes);
     const zip = await JSZip.loadAsync(bytes), expected = `Fixture, ${person.reference.names.legalName.firstName} EID/Signed Offer Letter.pdf`;
     assert.deepEqual(Object.keys(zip.files), [expected]);
-    assert.equal(await zip.file(expected)?.async("string"), `%PDF-1.7 fixture ${String(index + 1)}`);
+    assert.deepEqual(await zip.file(expected)?.async("nodebuffer"), crmPdf(`fixture ${String(index + 1)}`));
     assert.deepEqual(output.people.map(value => value.rowId), [person.reference.rowId]);
   }
   const replay = await packageCrmWorksheetArchives(f.artifacts, f.people, f.controller.signal);
@@ -126,4 +127,22 @@ it("keeps cancellation and packaging failures from recording or retaining a coll
     assert.deepEqual(f.records, []);
     assert.equal([...f.stored.values()].filter(file => file.ref.mediaType !== "application/pdf").length, 0);
   }
+});
+
+it("refuses a truncated retained PDF even when its digest and size match", async () => {
+  const f = await fixture();
+  const first = f.people[0]?.documents[0];
+  assert.ok(first);
+  first.artifact = await f.artifacts.put(Buffer.from("%PDF-1.7 truncated"), { mediaType: "application/pdf" });
+  await assert.rejects(packageCrmWorksheetArchives(f.artifacts, f.people, f.controller.signal), /bytes changed/u);
+  assert.equal([...f.stored.values()].some(file => file.ref.mediaType === "application/zip"), false);
+});
+
+it("refuses a retained PDF with an invalid page tree and an intact trailer", async () => {
+  const f = await fixture();
+  const first = f.people[0]?.documents[0];
+  assert.ok(first);
+  first.artifact = await f.artifacts.put(damagedCrmPdf(), { mediaType: "application/pdf" });
+  await assert.rejects(packageCrmWorksheetArchives(f.artifacts, f.people, f.controller.signal));
+  assert.equal([...f.stored.values()].some(file => file.ref.mediaType === "application/zip"), false);
 });
