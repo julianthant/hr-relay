@@ -156,7 +156,7 @@ describe("a termination whose Submit did not confirm", () => {
     await checkCancelledQueue(document, relay);
     await relay.waitFor(saveCard, "the save question after Cancel");
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
-    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     await relay.press(confirmDialog, /^It saved$/u);
     await relay.waitFor(() => relay.termination()?.status === "committed" || undefined, "the original save to settle");
     await relay.waitFor(() => !row() || undefined, "the answered run to leave the filter");
@@ -176,7 +176,7 @@ describe("a termination whose Submit did not confirm", () => {
     const before = await relay.queueRow(relay.runId);
     const parked = relay.stored.parkedWrites();
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
-    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
     relay.worker.holdSearch();
     let other: Awaited<ReturnType<typeof relay.secondWindow>>;
     let scope: Element;
