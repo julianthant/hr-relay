@@ -548,24 +548,22 @@ limitation. Mixed numeric/bigint comparisons require exactly equal safe numeric 
 Both isolated SQLite observers import this same policy. Their source descriptors stay in the child;
 parent observations do not claim exclusive Windows source custody.
 
-On Windows, `storage/maintenance/custody-availability.ts` refuses backup/export, restore, backup
-retirement, schema/control upgrade, layout migration and ready-account deletion before their
-source capture or effects. Private-path admission does not establish custody of streams, namespace
-membership or external handles. This is the reason these maintenance boundaries share one refusal.
-Windows also refuses diagnostic cleanup when it finds a staging name. Without one, the check
-does not block current-schema boot or session settlement. Ordinary reads and unpublished signup
-cleanup remain available.
-No pending retirement, no upgrade/continuation and genuinely new layout creation are no-work cases.
+Windows allows a stopped shutdown backup only under the lifetime lock and offline operation.
+The profile must pass the root checks below and the native browser probe. For each of the state,
+timeline and dashboard databases, Relay holds the folder and opens the database, write-ahead log
+and any empty rollback journal with read sharing only. It rejects writers, nonempty journals,
+reparse points and changes to the folder, companion names, file identities, sizes or write times.
+Only database and write-ahead log bytes enter the private image. SQLite rebuilds the shared memory
+index there. It never opens the original for backup.
 
-After the transport, selected runtime, onboarding, profile and machine all close successfully,
-automatic shutdown backup reports `STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE` on Windows and the
-bootstrap releases its lifetime listener. The command fails explicitly; no backup success is
-reported. Any closure failure, mixed aggregate or unproved source custody retains the existing
-uncertain-runtime handling and lifetime. Authenticated account deletion refuses before logout,
-leaving the current session and credentials intact.
+Relay repeats custody and source checks before publishing the manifest. Publication cannot replace
+another file. Startup can reclaim abandoned stages and finish a verified retirement under the same
+offline operation. A failed check leaves the backup pending. The checks sample open handles and
+mapped views. They cannot detect every open and close between samples.
 
-The Windows root and stopped profile checks run only in native tests. No maintenance operation
-uses them. Both platforms take snapshots. Neither detects every open and close between snapshots.
+Windows refuses live export, restore, schema and control upgrades, layout migration, ready-account
+deletion and diagnostic cleanup of staging files. A refused deletion leaves the session and
+credentials intact. Ordinary reads, current-schema boot and unpublished signup cleanup remain available.
 
 `proveWindowsProfileClosed` in `storage/maintenance/profile-inventory.ts` checks a registered
 person under the caller’s offline operation and installation lease. It uses the root check below
@@ -597,7 +595,7 @@ The Windows probe matches process owners from [Windows Terminal Services](https:
 to process IDs and creation times. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
 to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
 to compare file names with the root’s device path. It reads no process memory and requests no file
-changes. An inaccessible same-user process or an uncertain region blocks the check.
+changes. A limited query can confirm that the same process exited. An inaccessible live same-user process or an uncertain region blocks the check.
 
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 
@@ -1638,8 +1636,7 @@ Backups are automatic. In-session retention stops without deleting any backups i
 
 All Windows dashboards await the backup in the backend because its Windows job
 ends with the backend. The existing stop deadline applies. Where storage custody is available, a
-deadline that interrupts the backup leaves the pending record for startup. Windows currently refuses
-backup custody before recording people or copying data.
+deadline that interrupts the backup leaves the pending record for startup. The next start retries the recorded people under the lifetime lock.
 
 On other dashboard launches, after clean application resource closure, the `dashboard` command spawns a detached `storage finish-shutdown-backup <workspace> <profileId>...` finisher and exits; the finisher takes the lifetime lock the dashboard released, obtains stopped exclusive custody and verifies a SQLite backup for each handed READY saved person. An accepted stop first adds the people due a backup to `.tracker/data/shutdown-backup.pending.json`, marked `stopping`, so a stop that skips or fails the backup leaves the record for the next start. A record an earlier quit left unfinished stays unmarked. A start never waits on a record marked `stopping`; handing the people to the finisher clears the mark. A record that cannot be written makes the stop report an error after it finishes. Whoever next holds the lifetime lock completes the record, and only people backed up or no longer in the profile registry leave it. An accepted stop also drops people who are no longer registered. Held and signed-out people stay, and so does every person when the registry cannot be read. The finisher backs up only recorded people and removes the record afterwards, and a starting dashboard that finds the record backs those people up before serving, keeping it if that fails, so an unfinished backup is never lost or counted. Its output goes to `.tracker/data/logs/shutdown-backup.log`. Other compositions take the backup in process before stop resolves. The shutdown backup reuses the stopped source's native authority inspection when the staged copy has the same normalized SQLite image digest and schema. A missing or different digest requires a full inspection of the copy. The copy always passes its own SQLite integrity, file and log checks before the manifest is published. A backup counts only once its manifest exists. Shutdown backups use the `.shutdown.sqlite` filename class. Each person's backup first removes that person's startup receipt. Its last step, after retention, issues a new receipt for the exact source image it fully inspected. The new receipt keeps the removed receipt's evidence-plan claim only when that receipt was authentic for the same build and the claim's input fingerprint matches the inspected source image. The pinned source witness is checked before and after that write, so a crash, kill or failed check leaves no receipt. Retention checks each manifest's binding and its copy's bytes and keeps this quit's verified backup. A shutdown pair can be retired only when this quit's backup and at least three verified backups in total are provably newer. A newer copy must have a creation time and authority generation at least as high as the older copy's, with at least one strictly higher. Ties and conflicting order can leave more than three retained copies. Restore inspects a backup fully before using it. Pre-upgrade backups and the pre-erase flat archive stay protected. Retirement first durably renames the obsolete manifest to `.retiring`. Startup and shutdown finish that exact same-person record before full backup inventory: three provably newer verified shutdown backups must remain even if their timestamps are ahead of the current clock. Before deleting any remaining file, replay verifies the remaining log copies and database, then rechecks their identities, the retirement record and the keepers. Replay accepts files already removed by an interrupted deletion. The record disappears only after copy deletion and directory sync.
 

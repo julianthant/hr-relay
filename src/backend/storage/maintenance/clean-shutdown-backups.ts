@@ -1,3 +1,5 @@
+import { publishWindowsPrivateFile } from "../windows-private-path.js";
+import { verifyWindowsBackup } from "./windows-backup-custody.js";
 import { fileStatus } from "../file-identity.js";
 import { assertMaintenanceCustodyAvailable } from "./custody-availability.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -117,6 +119,7 @@ export async function resumeShutdownBackupRetirement(input: RuntimeAdmission, _c
     const { file, manifest } = retirementManifest(admission, path, current);
     const backupPath = join(directory, manifest.backupFileName);
     const members = await retirementMembers(backupPath, manifest, known);
+    verifyWindowsBackup();
     assertFilesUnchanged(members);
     for (const member of members) {
       checkRetirementFile(path, file);
@@ -147,9 +150,12 @@ export async function retainCleanShutdownBackups(input: RuntimeAdmission, clock:
     if (!isProvenNewer(verified.manifest, previous.manifest) || !hasThreeNewerBackups(checked, previous.manifest)) continue;
     const target = `${previous.manifestPath}${Retiring}`;
     if (existsSync(target)) throw new Error("shutdown-backup-retirement-busy");
+    verifyWindowsBackup();
     assertFilesUnchanged(previous.files);
     admission.upgrade.assertAuthorityBackupWrite(directory);
-    renameSync(previous.manifestPath, target); fsyncPath(directory);
+    if (process.platform === "win32") publishWindowsPrivateFile(previous.manifestPath, target);
+    else renameSync(previous.manifestPath, target);
+    fsyncPath(directory);
     await resumeShutdownBackupRetirement(admission, clock, checked);
   }
 }

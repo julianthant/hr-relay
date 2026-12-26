@@ -11,7 +11,8 @@ import {
 } from "./browser-roots.js";
 import { fileStatus } from "./file-identity.js";
 import { proveProfileRootsUnused } from "./maintenance/process-closure.js";
-import type { ProfileBrowserClosure, RetainedBrowserProfile } from "./maintenance/profile-inventory.js";
+import { windowsBackupScope } from "./maintenance/windows-backup-custody.js";
+import { proveWindowsProfileClosed, type ProfileBrowserClosure, type RetainedBrowserProfile } from "./maintenance/profile-inventory.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "./source-closure.js";
 
 type ClosedRoot = Readonly<{ revision: number; launch: string; source: string }>;
@@ -130,7 +131,11 @@ export function createProfileBrowserClosure(createProbe: BrowserProfileProbeFact
     workerDirectory: workerProfileDirectory,
     async probeClosed({ profiles, timing, clock, signal, owner, flatSource }) {
       const options = createProbe({ ...timing, clock, signal });
-      if ("assertLive" in owner && !owner.checks.isFlatBackup()) await probeAdmittedRoots(requireRuntimeAdmission(owner), profiles, options);
+      const backup = windowsBackupScope();
+      if (backup && "assertLive" in owner && backup.root === owner.stateRoot) {
+        await proveWindowsProfileClosed(requireRuntimeAdmission(owner), owner.machine.maintenanceOperation(), options);
+        backup.probed = true;
+      } else if ("assertLive" in owner && !owner.checks.isFlatBackup()) await probeAdmittedRoots(requireRuntimeAdmission(owner), profiles, options);
       else await probeFlatRoots(owner, profiles, options, flatSource);
     },
   };

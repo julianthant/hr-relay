@@ -1,3 +1,4 @@
+import { backupReader, custodyProbe, logPublisher } from "./windows-backup-handles.js";
 import { lstatSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
@@ -235,20 +236,12 @@ function directoryCreator({ kernel, convert, free, createDirectory }: Bindings, 
   };
 }
 
-function custodyProbe({ kernel, create }: Bindings, handles: Handles, facts: ReturnType<typeof nativeFacts>) {
-  const lastError = kernel.func("uint32 __stdcall GetLastError()");
-  return (path: string, exclusive: boolean) => {
-    handles.assertNativePath(path);
-    const value: unknown = create(path, 0x20080 | (exclusive ? 1 : 0), exclusive ? 0 : 7, null, 3, 0x02200000, null);
-    if (exclusive && (value === -1n || value === 0xffffffffffffffffn) && lastError() === 32) return undefined;
-    return handles.usingHandle(handles.resource(value), handle => {
-      const observed = facts(handle);
-      const directory = observed.security.directory;
-      requireFact(directory || observed.links === 1, "native-link-count-refused");
-      return { directory, device: observed.device, inode: observed.inode };
-    });
-  };
-}
+export type NativePathTools = {
+  bindings: Bindings;
+  handles: Handles;
+  facts: ReturnType<typeof nativeFacts>;
+  inspect: ReturnType<typeof pathInspection>["inspect"];
+};
 
 export function loadNative() {
   const bindings = loadBindings();
@@ -261,6 +254,7 @@ export function loadNative() {
   const { inspect, ancestry } = pathInspection(handles, facts, security.currentUser);
   const securityWitness = nativeWitness(bindings, handles, parseSecurity);
   return {
+    readBackup: backupReader(bindings, handles, facts),
     inspect, securityWitness, custodyProbe: custodyProbe(bindings, handles, facts),
     koffi, kernel,
     pinIdentity(path: string, resources: DisposableStack) {
@@ -282,6 +276,7 @@ export function loadNative() {
         requireFact(after.dev === observed.device && after.ino === observed.inode, "native-flush-identity-changed");
       });
     },
+    publishBackupLog: logPublisher(bindings, inspect),
     publish(stage: string, path: string): void {
       requireFact(dirname(stage) === dirname(path), "native-publication-parent-mismatch");
       requireFact(!inspect(stage, lstatSync(stage, { bigint: true }), "file-0600"), "native-publication-source-unsafe");
