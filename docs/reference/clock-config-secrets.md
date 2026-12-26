@@ -1030,12 +1030,12 @@ to a storage worker. The worker inherits the runtime listener and waits for perm
 admitting the selected profile. Cancellation before permission stops the worker immediately.
 If cancellation arrives during admission, the dashboard waits for the worker to release the
 witness lock and report readiness, then sends only a cancellation. The dashboard verifies
-child closure in either case. The dashboard grants a fresh lock nonce to that worker for the
-selected person. If the worker exits during admission, the observer keeps the failure. On the
-next regular health pass it can start one replacement after proving that the child closed,
-the lock is free or carries that child's nonce and the authenticated witness has no pending
-transition. It checks the witness before removing an abandoned lock, verifies the live
-generation under lock and marks the retained failure proved. Only a successful health pass
+child closure in either case. The worker checks that the active person matches the grant.
+If the worker exits during admission, the observer keeps the failure. On the next regular
+health pass it can start one replacement only after proving that the child closed and
+the witness lock is free. It never removes a lock left behind. Under a newly acquired lock
+it checks enrollment, the authenticated witness, the absence of a pending transition and
+the live generation and schema before marking the failure proved. Only a successful health pass
 allows another recovery. A timeout, failed closure, missing proof or second consecutive
 admission exit blocks health writes and leaves shutdown uncertain.
 The error's causes carry the worker's exit code

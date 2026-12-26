@@ -22,7 +22,6 @@ import { profileRestoreCustody } from "./profile-restore.js";
 type ProfileIssueOptions = Readonly<{
   maintenance?: OfflineMaintenanceOperation;
   publication?: boolean;
-  admissionNonce?: string;
   stoppedPurpose?: "repair" | "backup" | "settings";
 }>;
 
@@ -115,7 +114,7 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
     return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
   } else if (!publication && claim.phase === "runtime") {
     assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
-    if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path, readLiveAuthorityMeta, options.admissionNonce);
+    if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path, readLiveAuthorityMeta);
   } else if (!publication) {
     assertCanonicalProfileBinding(path, binding());
   }
@@ -207,9 +206,9 @@ export type AdmissionProfiles = ReturnType<typeof createProfiles>;
 
 export function createProfiles(self: RuntimeAdmission, issue: IssueAdmission) {
   const profiles = {
-    admitProfile: (profileId: string, admissionNonce?: string) => {
+    admitProfile: (profileId: string) => {
       assertMachineRuntime(self);
-      return admitProfile(self, issue, captureProfileAccess(self, profileId), { admissionNonce });
+      return admitProfile(self, issue, captureProfileAccess(self, profileId));
     },
     admitProfilePublication: (operationId: string) => admitProfilePublication(self, issue, operationId),
     admitProfileAbort: (operationId: string) => admitProfileAbort(self, issue, operationId),

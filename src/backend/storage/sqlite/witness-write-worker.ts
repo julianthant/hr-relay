@@ -39,14 +39,14 @@ async function serve(write: Write) {
   const lifetime = await receiveRuntimeLifetimeLock(port, () => process.exit(1));
   const permission = new Promise<unknown>(resolve => process.once("message", resolve));
   await reply({ kind: "request-admission" });
-  const grant = z.strictObject({ kind: z.literal("admit"), profileId: z.uuid(), nonce: z.uuid() }).parse(await permission);
+  const grant = z.strictObject({ kind: z.literal("admit"), profileId: z.uuid() }).parse(await permission);
   if (fixture) useCopySigninFixtureWorkspace(lifetime.workspace);
   const machine = RuntimeAdmission.issue.acquireWorker(lifetime.workspace, lifetime);
   try {
     const { activeProfileId } = machine.readProfileRegistry();
     if (activeProfileId === null) throw new Error("witness-write-profile-required");
     if (activeProfileId !== grant.profileId) throw new Error("witness-write-owner-mismatch");
-    const admission = machine.profiles.admitProfile(activeProfileId, grant.nonce);
+    const admission = machine.profiles.admitProfile(activeProfileId);
     try { return await writeOnce(admission, write); }
     finally { admission.release(); }
   } finally { machine.release(); }

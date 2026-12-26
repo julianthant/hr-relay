@@ -1,13 +1,12 @@
 import { fork, type ChildProcess } from "node:child_process";
-import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { z } from "zod";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { ProfileDatabaseBindingSchema } from "../../../models/profiles/profile.js";
 import { copySigninFixtureWorkspace } from "../../app/config/runtime-isolation.js";
 import { BACKEND_BUNDLE, backendEntry, workerExecArgv } from "../../app/host/backend-entry.js";
-import { assertReadableStore, requireStoreWitness, storeOwner } from "../admission/stopped-store-witness.js";
-import { capturePriorPrivateFileLock } from "../configuration/credential-safe-file.js";
+import { requireStoreWitness, storeOwner } from "../admission/stopped-store-witness.js";
+import { lstatMaybe } from "../admission/process-root.js";
 import { readLiveAuthorityMeta } from "./live-authority-read.js";
 import { assertSourceClosuresProved, createBrowserSourceRecovery, retainAuthoritySourceClosure } from "../source-closure.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
@@ -35,7 +34,6 @@ function exitCause(child: ChildProcess, causes: readonly string[]): Error {
 }
 
 type Exchange = {
-  nonce: string;
   phase: "starting" | "admitting" | "ready" | "sent";
   generation?: number;
   failure?: Error;
@@ -58,7 +56,7 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
         if (state.failure !== undefined) return;
         if (state.phase !== "starting") throw unknown();
         state.phase = "admitting";
-        child.send({ kind: "admit", profileId: admission.profileBinding.profileId, nonce: state.nonce }, error => {
+        child.send({ kind: "admit", profileId: admission.profileBinding.profileId }, error => {
           if (error !== null) options.fail(error);
         });
         return;
@@ -83,7 +81,7 @@ function receive(child: ChildProcess, admission: RuntimeAdmission, state: Exchan
 
 function exchange(child: ChildProcess, admission: RuntimeAdmission, payload: object, { signal, onReady }: WriteOptions) {
   const ready = Promise.withResolvers<void>();
-  const state: Exchange = { phase: "starting", nonce: randomUUID(), helperCauses: [] };
+  const state: Exchange = { phase: "starting", helperCauses: [] };
   const fail = (error: unknown) => {
     if (state.failure !== undefined) return;
     state.failure = error instanceof Error ? error : new Error("witness-write-channel-failed", { cause: error });
@@ -172,17 +170,15 @@ async function proveHealthAdmissionExit(closures: Set<unknown>) {
   }
 }
 
-function retainAdmissionExit(failures: unknown[], child: ChildProcess, admission: RuntimeAdmission, nonce: string) {
+function retainAdmissionExit(failures: unknown[], child: ChildProcess, admission: RuntimeAdmission) {
   const failure = retainAuthoritySourceClosure(failures, { nativeResource: child });
   const recovery = createBrowserSourceRecovery();
   recovery.retain(failure);
   admissionProofs.set(failure, () => recovery.prove(async () => {
     admission.assertProfileRuntime();
     const store = storeOwner(admission, admission.profileBinding.profileId);
-    const remove = capturePriorPrivateFileLock(store.control, `stopped-store-${store.binding.profileId}.lock`, nonce);
-    if (remove) {
-      assertReadableStore(store);
-      remove();
+    if (lstatMaybe(join(store.control, `stopped-store-${store.binding.profileId}.lock`))) {
+      throw new Error("witness-write-admission-lock-present");
     }
     requireStoreWitness(store, join(admission.stateRoot, "state.db"), readLiveAuthorityMeta);
   }));
@@ -206,7 +202,7 @@ function finishExchange(child: ChildProcess, state: Exchange, lifetime: RuntimeL
       throw retainAuthoritySourceClosure([...failures, error], { nativeResource: child });
     }
     if (interruptedAdmission(state)) {
-      throw retainAdmissionExit(failures, child, options.admission, state.nonce);
+      throw retainAdmissionExit(failures, child, options.admission);
     }
     if (state.phase === "starting" || state.phase === "ready") options.onUnusedClosed?.();
   }
