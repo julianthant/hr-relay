@@ -8,8 +8,7 @@ import type {
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import { originFor, sentScreen, type AssistantOrigin, type AssistantView } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
-import { replyText } from './assistant-reply-parts-model.js';
-import { withStartedRuns } from './assistant-transcript-model.js';
+import { chainMessage, withStartedRuns } from './assistant-transcript-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
@@ -101,14 +100,6 @@ export function announceEdit(binding: Binding, editId: string | undefined): void
   if (editId !== undefined) binding.toast?.({ tone: 'success', title: 'Edit applied', key: editId });
 }
 
-function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, origin: AssistantOrigin | undefined): AssistantMessage {
-  return { id: `chain-${chain.id}`, role: 'assistant', text: replyText(chain.parts), parts: chain.parts, ...(origin === undefined ? {} : { origin }) };
-}
-
-export function withChain(messages: readonly AssistantMessage[], { chain }: AssistantM1ConversationWire, origin?: AssistantOrigin): readonly AssistantMessage[] {
-  return chain === undefined ? messages : withStartedRuns([...messages, chainMessage(chain, origin)]);
-}
-
 export function abortTurn(ctx: ControllerContext): void {
   const { outstanding } = ctx;
   if (outstanding === undefined) return;
@@ -145,8 +136,9 @@ function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire
   const { chain, sessions } = view;
   if (chain === undefined && ctx.chainPreview === undefined) return;
   const next = withoutChainPreview(ctx), { turn } = next;
-  ctx.chainPreview = chain && `chain-${chain.id}`;
-  publish(ctx, { ...next, messages: withChain(next.messages, view, turn.state === 'idle' ? undefined : turn.origin), sessions });
+  const preview = chain && chainMessage(chain, turn.state === 'idle' ? undefined : turn.origin);
+  ctx.chainPreview = preview?.id;
+  publish(ctx, { ...next, messages: preview ? withStartedRuns([...next.messages, preview]) : next.messages, sessions });
 }
 
 export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<boolean> {

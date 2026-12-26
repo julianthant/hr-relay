@@ -45,7 +45,7 @@ function planOf(parts: readonly AssistantReplyPart[], steps: Step[], { chain = t
 it("places the values of each step on its own title and asks for a save when one step saves", () => {
   const reads: Step = { label: "Start Person Lookup", dryRun: false, facts: [READS] }, saves: Step = { label: "Start Separations", dryRun: false, facts: [SAVES] };
   const parts = [title(reads.label, false), line(READS.line), title(saves.label, false), line(SAVES.line), SAVE_STEPS];
-  assert.deepEqual(planOf(parts, [reads, saves]), { steps: [{ ...reads, at: 0 }, { ...saves, at: 2 }], ask: "Reply yes to start and save." });
+  assert.deepEqual(planOf(parts, [reads, saves]), { steps: [{ ...reads, at: 0 }, { ...saves, at: 2 }], ask: "Reply yes to approve these steps and save." });
 });
 
 it("never puts values on a title whose own lines do not say them", () => {
@@ -106,7 +106,7 @@ it.each<{ name: string; draft: Partial<Draft>; ask: string }>([
 it.each([
   { name: "two lookups", effects: [READS, READS], request: STEPS, ask: "Reply yes to start." },
   { name: "a lookup and a run action", effects: [READS, ACTS], request: STEPS, ask: "Reply yes to start." },
-  { name: "a run action and a start that saves", effects: [ACTS, SAVES], request: SAVE_STEPS, ask: "Reply yes to start and save." },
+  { name: "a run action and a start that saves", effects: [ACTS, SAVES], request: SAVE_STEPS, ask: "Reply yes to approve these steps and save." },
 ])("asks once for a plan of $name", ({ effects, request, ask }) => {
   const steps = effects.map((fact, index): Step => ({ label: `Step ${String(index + 1)}`, dryRun: false, facts: [fact] }));
   const parts = steps.flatMap((step, index) => [title(step.label, false), line(effects[index].line)]);

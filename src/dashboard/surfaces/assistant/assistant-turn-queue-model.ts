@@ -4,7 +4,7 @@ import { ASSISTANT_UNKNOWN_NOTICE } from './assistant-model.js';
 import { CatalogedError } from '../../../models/failures/cataloged-error.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
 import { restoredState } from './assistant-transcript-model.js';
-import { announceEdit, publish, withChain, type Binding, type ControllerContext } from './assistant-controller-state.js';
+import { announceEdit, publish, type Binding, type ControllerContext } from './assistant-controller-state.js';
 
 type Enqueue = Extract<AssistantTurnOperation, { operation: 'enqueue' }>;
 type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
@@ -30,9 +30,8 @@ type QueueTracking = Readonly<{
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
   const restored = restoredState(view, origins);
   if (restored === undefined) return;
-  const { draft, turn } = ctx.state, activeId = view.turnQueue?.activeId;
-  const origin = activeId == null ? undefined : origins.get(activeId);
-  publish(ctx, { ...restored, messages: withChain(restored.messages, view, origin), draft, turn });
+  const { draft, turn } = ctx.state;
+  publish(ctx, { ...restored, draft, turn });
 }
 
 function settleReplies(tracking: QueueTracking, view: AssistantM1ConversationWire, conversationId: string, owner: Binding): void {

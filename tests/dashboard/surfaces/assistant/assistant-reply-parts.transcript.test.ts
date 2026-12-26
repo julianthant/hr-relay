@@ -66,3 +66,13 @@ it.each([
 it("offers no Copy while a reply is being prepared", async () => {
   assert.equal((await draw(MESSAGES, true)).querySelector('[aria-label="Copy"]') === null, true);
 });
+
+it("keeps a refused edit beside its request when the next turn arrives in the same read", async () => {
+  const host = await draw([
+    { id: "edit", role: "operator", text: "Change the date." },
+    { id: "refused", role: "assistant", code: "ASSISTANT_VALUE_NEEDS_SOURCE", text: "Provide the exact value or a source for it." },
+    { id: "next", role: "operator", text: "Show the totals." },
+  ], true);
+  assert.deepEqual([...host.querySelectorAll(".hub-message")].map(row => row.textContent),
+    ["Change the date.", "Provide the exact value or a source for it.", "Show the totals."]);
+});

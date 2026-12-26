@@ -70,6 +70,10 @@ export function withStartedRuns(messages: readonly AssistantMessage[]): readonly
   return next;
 }
 
+export function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, origin: AssistantOrigin | undefined): AssistantMessage {
+  return withOrigin({ id: `chain-${chain.id}`, role: 'assistant', text: replyText(chain.parts), parts: chain.parts }, origin);
+}
+
 export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap): AssistantState | undefined {
   const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
   const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
@@ -78,6 +82,8 @@ export function restoredState(view: AssistantM1ConversationWire, origins?: Origi
     messages.push(rowMessage(row, explained, { mark: marks.get(row.id), framed, origins, imported: row.ordinal <= view.importTotal }), ...deliveryMessages(row, view, explained, origins));
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
+  const active = view.turnQueue?.activeId;
+  if (view.chain !== undefined) messages.push(chainMessage(view.chain, active == null ? undefined : origins?.get(active)));
   if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
   return {
     draft: view.draft, messages: withStartedRuns(messages), sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,

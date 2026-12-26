@@ -78,15 +78,15 @@ async function mountQueue(historyNotice?: string) {
   return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, steerQueued, enqueue, box: () => host.querySelector('textarea') };
 }
 
-it('lists queued messages in sending order between the notice and the composer, without files', async () => {
+it('lists queued messages in sending order above the notice and the composer, without files', async () => {
   const panel = await mountQueue('Message not sent.');
   assert.deepEqual(panel.rows(), [FIRST.message, SECOND.message]);
   const card = panel.host.querySelector('[data-assistant-queued]');
   const notice = panel.host.querySelector('.hub-chat-notice');
   const box = panel.box();
   assert.ok(card && notice && box);
-  assert.equal(notice.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
-  assert.equal(card.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(card.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
+  assert.equal(notice.compareDocumentPosition(box) & Node.DOCUMENT_POSITION_FOLLOWING, Node.DOCUMENT_POSITION_FOLLOWING);
   assert.doesNotMatch(panel.host.querySelector('[role="log"]')?.textContent ?? '', /open requests/u);
   assert.doesNotMatch(panel.host.textContent ?? '', /requests\.pdf/u);
 });

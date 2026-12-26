@@ -105,7 +105,7 @@ const PROPOSAL = {
   "visible-browser": asked("A proposal that shows its browser", [OATH], SAVE),
   "dry-run": asked("A proposal for a dry run", [DRY], START),
   "dry-run-five": asked("A dry run of five people", [{ ...DRY, items: DOCUMENTS }], START),
-  "two-steps": asked("Two steps, the second saves", [{ ...DRY, items: DOCUMENTS.slice(0, 2) }, OATH], SAVE),
+  "two-steps": asked("Two steps, the second saves", [{ ...DRY, items: DOCUMENTS.slice(0, 2) }, OATH], SAVE_STEPS),
   "many-rows": asked("A proposal with twenty people", [{ ...OATH, items: MANY }], SAVE),
   older: scene("An older proposal stored without its values", [...askedParts(DRY), say(plain("Reply yes to start this dry run, or tell me what to change."))], undefined,
     { proposal: { from: 0, state: "open", plan: { steps: [{ at: 0, label: DRY.label, dryRun: true }] } } }),

@@ -5,7 +5,7 @@ import { ASSISTANT_UNKNOWN_NOTICE } from '../assistant/assistant-model.js';
 
 type Served = ReturnType<typeof useAssistantController>;
 type NoticeAction = Readonly<{ label: string; onClick: () => void }>;
-export type ChatNoticeView = Readonly<{ title: string; detail?: string; live: 'alert' | 'status'; action?: NoticeAction | undefined }>;
+export type ChatNoticeView = Readonly<{ title: string; detail?: string; reply?: boolean; live: 'alert' | 'status'; action?: NoticeAction | undefined }>;
 export type OpenSettings = (section?: string, target?: string) => void;
 type NoticeContext = Readonly<{ historyNotice: string | undefined; error: string | null; onOpenSettings: OpenSettings | undefined }>;
 
@@ -36,7 +36,7 @@ function replyNotice({ state: { turn, messages, draft }, accountAvailable, onAct
   const last = messages.at(-1);
   if (turn.state === 'failed') return { title: 'Reply unavailable', live: 'alert',
     action: accountAvailable && draft === turn.prompt ? { label: 'Retry', onClick: () => onAction({ type: 'retry' }) } : undefined };
-  if (last?.role === 'assistant' && last.code !== undefined && last.code !== 'ASSISTANT_CANCELLED') return { ...noticeWords(last.text), live: 'alert' };
+  if (last?.role === 'assistant' && last.code !== undefined && last.code !== 'ASSISTANT_CANCELLED') return { ...noticeWords(last.text), reply: true, live: 'alert' };
   return turn.state === 'cancelled' ? { ...noticeWords('Reply cancelled. Your request is kept.'), live: 'status' } : undefined;
 }
 
