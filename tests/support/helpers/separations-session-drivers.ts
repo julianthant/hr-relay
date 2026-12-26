@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { searchPersonOrgWithPagePort, type PersonOrgSearchPageOutcome } from "../../../src/backend/systems/ucpath/driver/person-org-operation.js";
+import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { createDeterministicKualiDriver, createKualiFakeWorld } from "../../../src/backend/systems/kuali/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
 import { createDeterministicUcpathSmartHrWorldDriver, createUcpathSmartHrFakeWorld } from "../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
@@ -45,5 +48,49 @@ export function createSeparationsSessionDrivers(clock: Clock, documentEid: strin
         goto: (next: never) => personScreens.includes(next) ? person.goto(next) : filing.goto(next),
         waitFor: (stateId: never) => personStates.includes(stateId) ? person.waitFor(stateId) : filing.waitFor(stateId),
         read: (id: never) => id === UCPATH_PERSON_ORG_DISPLAYED_EID ? person.read(id) : filing.read(id) };
+    } };
+}
+
+export type SeparationSessionOptions = Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
+    missingEffectiveJob?: boolean;
+    beforeScan?: (input: { effectiveDate?: string }) => void;
+    loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }>;
+
+type Searches = Parameters<ReturnType<typeof createDeterministicUcpathPersonOrgDriver>["searchPersonOrg"]>[0][];
+
+export function referenceUcpathDriver(drivers: ReturnType<typeof createSeparationsSessionDrivers>, options: SeparationSessionOptions, searches: Searches) {
+  const driver = drivers.ucpathDriver();
+  return { ...driver,
+    scanTerminationTransactions: (input: Parameters<typeof driver.scanTerminationTransactions>[0]) => {
+      options.beforeScan?.(input);
+      return driver.scanTerminationTransactions(input);
+    },
+    commit: async (id: never, capability: never) => {
+      if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return driver.commit(id, capability);
+      drivers.ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
+      throw new Error("Synthetic lost UCPath submission");
+    },
+    readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
+      if (options.personMissing?.() === true) {
+        return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+      }
+      if (input.asOf === "2026-06-20") {
+        if (options.missingEffectiveJob) return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+        return driver.readJobSummary(input);
+      }
+      const title = options.onJobSummary?.();
+      const read = await driver.readJobSummary(input);
+      if (title === undefined || read.state !== "read") return read;
+      return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };
+    },
+    searchPersonOrg: (input: typeof searches[number]) => {
+      searches.push(input);
+      const outcome = options.searchOutcome;
+      if (outcome === undefined) return driver.searchPersonOrg(input);
+      return searchPersonOrgWithPagePort(() => undefined, {
+        search: async () => outcome,
+        drill: async () => assert.fail("a nonmatching row must never be opened"),
+        returnToResults: async () => assert.fail("a nonmatching row must never be opened"),
+      }, input);
     } };
 }
