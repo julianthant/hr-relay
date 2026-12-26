@@ -25,6 +25,7 @@ import { EMERGENCY_CONTACT_MEMBER_EXAMPLE } from "../../../src/models/workflows/
 import { IsoInstantSchema } from "../../../src/rules/identity/ids.js";
 import { approvedEmergencyContact,contactEffect,planEmergencyContact } from "../../../src/rules/ucpath/emergency-contact.js";
 import { defineBrowserStore,defineServiceStore,defineTaskStoreRegistry,type RegisteredTaskStore } from "../../../src/workflow-kit/task-registry.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { emergencyContactMemberStore } from "../../../src/workflows/emergency-contact-member/task-registry.js";
 import { emergencyContactMemberWorkflow } from "../../../src/workflows/emergency-contact-member/workflow.js";
@@ -124,6 +125,11 @@ it("emergency-contact/dry-run — previews ordered primary demotion and addition
   assert.ok(f.filing.pages.some(page => page.actions.includes("fill:form:UCPath ID") || page.actions.some(action => action.startsWith("fill:"))), "the filing staged its keywords");
   const preview = f.preview(), step = preview.steps.find(step => step.state === "transaction-preview");
   assert.deepEqual(preview.steps.filter(entry => entry.state === "delegation-preview").map(entry => entry.nodeId), ["onbase-filing"]);
+  assert.deepEqual(preview.steps.filter(entry => entry.state === "transaction-preview" || entry.state === "delegation-preview")
+    .map(entry => entry.nodeId), ["contact-preview", "onbase-filing"]);
+  const filing = descriptorRuntimeNodes(compiled.descriptor).find(node => node.id === "onbase-filing");
+  assert.ok(filing?.kind === "child-run");
+  assert.deepEqual(filing.dependsOn, []);
   assert.ok(step?.state === "transaction-preview");
   assert.equal(step.preview.outcome.state, "would-prepare");
   assert.ok(f.captures.some(page => page.observation === "persisted" && page.rows[0]?.primary));

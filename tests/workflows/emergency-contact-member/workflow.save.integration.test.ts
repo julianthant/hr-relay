@@ -109,6 +109,9 @@ it("do-not-file-save — a run picked \"do not file\" commits its Save, admits n
   assert.equal(f.filing.imports(), 0);
   const unavailable = await memberFixture({ onbaseFiling: "skip", onbaseUnavailable: true });
   assert.deepEqual(unavailable.failures, []);
+  assert.deepEqual(unavailable.result.outcomes.map(outcome => outcome.state), ["done"]);
+  assert.equal(unavailable.persistence.submissions.length, 1);
+  assert.equal(unavailable.database.authority.writeIntents.listByRun(unavailable.run.envelope.runId)[0]?.status, "committed");
   assert.deepEqual(unavailable.children(), []);
 });
 it("shared-page-save — a committed Save with no page to file admits no filing child and clicks no Import", async () => {
