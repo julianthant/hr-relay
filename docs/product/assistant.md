@@ -81,9 +81,9 @@ verified by readback before any later send. If the earlier message was received 
 attachments and spreadsheet files match, even after a run or approval change, Relay counts that
 message as sent, clears the draft and sends nothing twice. Spreadsheets are
 saved to the library and never become message attachments. Attaching a file checks only its type
-and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
-without a notice, and the sent message lists only the files that went. A file whose tile shows a problem
-is left out the same way. The send carries a mark
+and size. Send uploads the files, then sends the message. If an attached file is missing, Relay keeps
+my message and marks the file. I remove or replace it before sending again.
+A file refused before it became an attachment stays out of the message. The send carries a mark
 that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
 reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
 If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a
@@ -104,9 +104,10 @@ reply can still be stopped. If the chat closes during the upload, a toast says t
 not sent. If uploaded files expired, the same Send uploads them again once. If they expire a second
 time, the toast says that the message was not sent.
 A refused or unknown send keeps the draft and its file list.
-A successful queued send clears the unchanged sent draft, even when the chat is reopened before
-the send finishes. Any later edit to the text or files is preserved, including text changed back
-to its original value. Other chats retain their own drafts.
+When Relay confirms delivery, it clears the sent files and the refusals I saw when I pressed Send.
+Files I pick later stay in the box, including files still being read. A later refusal alone does
+not keep the sent text in the box. If I edit the text or change the attached files, Relay keeps my text
+even if I change it back. These rules still apply when I switch chats and come back.
 A yes counts only for a proposal that was on screen when the operator pressed Send. The identifier is advisory help
 context, with no effect on run identity, permissions or actions. Readiness error help uses public
 catalog text.

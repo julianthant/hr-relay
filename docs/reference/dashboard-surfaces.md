@@ -746,24 +746,27 @@ match, the notice keeps the draft for a deliberate repeat, including after a run
 change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
 same text sent later is a new message. A Send pressed before that read is still the earlier message and
 sends nothing. Spreadsheets are saved to the library. Attached files upload
-when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
-`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
-is left out with the same mark and stays until the message is sent. Any other read failure or a
-refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+when Send is pressed, never in the background. A missing file stops the send, including when an
+expired upload is read again. The draft stays in the composer, the tile says "File not found" and
+the toast says "Message not sent". Send stays off until the operator removes or replaces the file.
+The warning follows the file through queue changes and chat switches, even if the read fails
+while another chat is open. Other read failures and upload refusals also stop the send.
+A file refused before it became an attachment stays with the draft across chat switches.
+Unless the operator removes it, its tile stays until the message is sent and the request carries
+`attachmentsLeftOut: true` without a name. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
-A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
-left-out files for the comparison above. A received earlier message releases them, so the next Send
-reads the files again. When the earlier message is absent or different, the same Send reads the
-left-out files again before its one new request. That request keeps the queue revision of the check, so
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies for the comparison above.
+A received earlier message releases them. A new request keeps the queue revision of the check, so
 it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
 the files again once with a new request. The server still refuses a copy that
 another message holds.
-A refused or unknown send keeps the draft and its file list. A successful queued send clears the
-unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
-the text or files is preserved, including text changed back to its original value. Other chats
-retain their own drafts.
+A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
+and only the refusals present at Send in the originating chat, even after a chat switch.
+It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
+the operator then reversed the edit. Refusals, reads in progress and file status changes do not
+count as edits. Each text edit saves the same text for the controller and the message box.
+Clearing the box after confirmation leaves the controller prompt intact.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
 returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
 closed. A started run whose link is not served yet is read up to three times that way. An idle chat has

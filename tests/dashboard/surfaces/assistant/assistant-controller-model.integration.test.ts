@@ -18,7 +18,7 @@ import { assistantHistoryServer } from '../../../support/helpers/dashboard/assis
 import { MeasurementFreeResizeObserver } from '../../../support/helpers/settings-storage-doctor-fixtures.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
 import { ChatGptAccountContext, createPreviewChatGptAccountPort, createServedChatGptAccountPort, type ChatGptAccountPort, type ChatGptAccountSnapshot } from '../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js';
-import { type ComposerDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
+import { createSessionDraft, useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -81,8 +81,11 @@ it('clears only the submitted composer version on a valid reply and retains newe
   let controller!: ReturnType<typeof useAssistantController>, composer!: ReturnType<typeof useComposer>;
   function Harness({ chat, authority }: { chat: string; authority: number }) {
     controller = useAssistantController(client, authority, { shellMounted: false, chatId: chat });
-    composer = useComposer({ settlementKey: controller.state.messages.findLast(message => message.role === 'assistant')?.id,
-      async onSend(value) { controller.onAction({ type: 'edit', value: value.text }); controller.onAction({ type: 'send' }); return false; } });
+    composer = useComposer({ async onSend(value, received) {
+      controller.onAction({ type: 'edit', value: value.text });
+      controller.onAction({ type: 'send', onDispatch: () => received });
+      return 'waiting';
+    } });
     return null;
   }
   const host = document.createElement('div'); document.body.append(host); root = createRoot(host);
@@ -130,6 +133,10 @@ it('clears only the submitted composer version on a valid reply and retains newe
   await act(async () => composer.setFiles(typedFiles));
   await send('Old chat'); await render("typed-authority-change-case", 2); await act(async () => composer.setText('Other chat draft'));
   await act(async () => replies[8].resolve({ state: 'answered', text: 'Late chat' })); assert.equal(composer.text, 'Other chat draft');
+  await render('refusal');
+  await send('Refused before acceptance');
+  await act(async () => replies[9].resolve({ state: 'no-reply', reason: 'ASSISTANT_UNAVAILABLE' }));
+  assert.equal(composer.text, 'Refused before acceptance');
 });
 
 it('gives the automatic chat title only after the first reply settles, never racing the send', async () => {
@@ -275,8 +282,7 @@ it('refuses setup attachments before send callbacks, file readers and registrati
     const toast = vi.fn<(input: { title: string }) => string>(() => 'toast');
     const file: AssistantFile = { id: 'fixture-file', name: 'fixture.txt', status: "Attached" };
     Object.defineProperty(file, 'workbook', { get() { reads++; throw new Error('unexpected-file-read'); } });
-    let retained: ComposerDraft = { text, files: [file] };
-    const draft = { read: () => retained, retain(value: ComposerDraft) { retained = value; } };
+    const draft = createSessionDraft(text, undefined, [file]);
     const producer = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
     const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { requests++; return { state: 'answered', text: 'Unexpected' }; } });
     function Harness() {

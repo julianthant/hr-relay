@@ -226,7 +226,7 @@
     "src/dashboard/surfaces/shell/assistant-panel-model.ts": 2,
     "src/dashboard/surfaces/shell/assistant-panel.tsx": 3,
     "src/dashboard/surfaces/shell/assistant-thread.tsx": 1,
-    "src/dashboard/surfaces/shell/composer-model.ts": 5,
+    "src/dashboard/surfaces/shell/composer-model.ts": 2,
     "src/dashboard/surfaces/shell/hub-shell-body-model.ts": 5,
     "src/dashboard/surfaces/shell/hub-shell-model.ts": 2,
     "src/dashboard/surfaces/shell/hub-shell.tsx": 2,
