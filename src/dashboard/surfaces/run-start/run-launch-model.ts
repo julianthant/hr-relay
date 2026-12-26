@@ -86,13 +86,8 @@ export function useRunLaunch(initialOpen: boolean, mainRegionId: string, authori
 
 export function launchWorkflows(workflows: readonly WorkflowBootstrapPrimitive[]): readonly RunStartWorkflow[] {
   return workflows.map((entry) => ({ workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId,
-    role: entry.role, icon: entry.icon, code: entry.code, ...(entry.start.summary === undefined ? {} : { summary: entry.start.summary }),
-    enqueue: entry.start.enqueue, version: entry.start.version, steps: entry.start.steps,
-    ...(entry.start.rows === undefined ? {} : { rows: entry.start.rows }),
-    ...(entry.start.uploadRun === undefined ? {} : { uploadRun: entry.start.uploadRun }),
-    requiredWorkbookFields: entry.start.requiredWorkbookFields,
-    workbookReference: entry.start.workbookReference,
-    workbookCheck: entry.start.workbookCheck,
+    role: entry.role, icon: entry.icon, code: entry.code,
+    ...entry.start,
     inputRun: entry.start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] }
       : { state: "present", surface: entry.start.inputRun } }));
 }
@@ -152,7 +147,7 @@ export function createRunLaunchService(client: Pick<DashboardClient, "rerunValue
   identity?: { uuid(): string; now(): string }) {
   const preview = (input: unknown) => previewPlan(client, actorId, input);
   return Object.freeze({
-    openRerun: (input: unknown) => client.rerunValues(input), prefill: prefillRerun, preview,
+    openRerun: (input: unknown) => client.rerunValues(input), preview,
     previewWarnings: (input: unknown) => client.previewRerunWarnings(input),
     acknowledge(input: unknown, proposed: unknown) {
       const request = StartPlanRequestSchema.parse(input);

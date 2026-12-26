@@ -281,8 +281,8 @@ describe("a plan that omits a different set cannot be started", () => {
     assert.equal(dialog.stage(), "Steps");
 
     assert.ok(dialog.text().includes("but the plan omits"));
-    assert.ok(dialog.text().includes("kronos-timecard"));
-    assert.ok(dialog.text().includes("kuali-finalization"));
+    assert.equal(document.querySelector('footer [role="alert"]')?.textContent, "You omitted Kronos timecard, but the plan omits Kuali finalization");
+    assert.doesNotMatch(dialog.text(), /kronos-timecard|kuali-finalization/u);
     assert.equal(dialog.disabled("Start live run"), true, "a plan for a different run was startable");
   });
 
