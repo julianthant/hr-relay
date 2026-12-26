@@ -57,7 +57,7 @@ function coldPool({ database, clock, profile }: Pick<ControlHarness, "database" 
       lifecycle, clock, lock, workerId: member.workerId }),
   });
   const service = (kernel: CommandKernel) => {
-    const capacity = createRunWorkerCapacity({ kernel, authority: database.authority,
+    const capacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock,
       nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
       own: workers.own, reportDetachedFailure: error => { failures.push(error); }, startupPendingChanged: () => {} });
     return createDashboardCommandService({ kernel, startWorkerCapacity: capacity,
