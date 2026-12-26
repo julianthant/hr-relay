@@ -115,7 +115,20 @@ it.each(["write_attempts", "run_checkpoints"])("keeps private text from damaged 
     raw.close();
   }
   assert.throws(() => authority.writeIntents.get(save.writeIntentId), new RegExp(secret, "u"));
-  const second = await h.run(false, { ...h.example, email: "another@example.test", firstName: "Another", expectedName: `Another ${h.example.lastName}` });
+  const input = { ...h.example, email: "another@example.test", firstName: "Another", expectedName: `Another ${h.example.lastName}` };
+  if (table === "write_attempts") {
+    assert.throws(() => refuseOpenSubjectWrite(authority, { commitContract: UcpathCreateHire, commitInput: input, system: "ucpath", key: "another" }),
+      (error: unknown) => error instanceof TaskError && error.code === "EARLIER_HIRE_UNREADABLE" && error.cause === undefined && !error.message.includes(secret));
+    await assert.rejects(h.run(false, input), (error: unknown) => error instanceof Error && error.message === "restore-write-attempt-record-invalid" && error.cause === undefined);
+    assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+    using repair = new DatabaseSync(h.path);
+    withTriggersDropped(repair, [table], () => {
+      const update = repair.prepare("UPDATE write_attempts SET payload_json=json_remove(payload_json, ?), created_at=? WHERE id=?");
+      assert.equal(update.run(`$."${secret}"`, secret, save.currentAttemptId).changes, 1);
+    });
+    assert.throws(() => authority.writeIntents.get(save.writeIntentId), /write_attempts-row-created_at-mismatch/u);
+  }
+  const second = await h.run(false, input);
   const [failure] = authority.failures.listByRun(second.envelope.runId);
   assert.ok(failure);
   assert.equal(failure.code, "EARLIER_HIRE_UNREADABLE");

@@ -21,7 +21,7 @@ import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries
 import { FailureRecordSchema } from "../../../../../src/models/trust/failure.js";
 import { ErrorCodeSchema, RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { testAdmittedWorker, testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
-import { WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../../support/fixtures/write-sequencer-contracts.js";
+import { WriteFixtureCommit, WRITE_FIXTURE_EID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID } from "../../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureParallelDescriptor as descriptor, writeFixtureQueuedRun } from "../../../../support/fixtures/write-sequencer-descriptors.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../../support/helpers/backend/parked-write-round-trip-world.js";
 
@@ -179,30 +179,43 @@ it.each([
   const id = fence.intent.writeIntentId;
   assert.equal(writeIntents.get(id)?.status, status);
   const secret = "private-synthetic-quill-6721";
-  const raw = new DatabaseSync(h.profile.path);
+  using raw = new DatabaseSync(h.profile.path);
+  const setCreatedAt = (value: string) => withTriggersDropped(raw, ["write_intents"], () => {
+    const update = raw.prepare("UPDATE write_intents SET payload_json=json_remove(payload_json, ?), created_at=? WHERE id=?");
+    assert.equal(update.run(`$."${secret}"`, value, id).changes, 1);
+  });
   try {
     withTriggersDropped(raw, ["write_intents"], () => {
       const result = raw.prepare("UPDATE write_intents SET payload_json=json_set(payload_json, ?, 1) WHERE id=?").run(`$."${secret}"`, id);
       assert.equal(result.changes, 1);
     });
+    assert.throws(() => writeIntents.get(id), new RegExp(secret, "u"));
+    const runId = randomUUID();
+    assert.throws(() => readEarlierSave(WriteFixtureCommit.id, () => writeIntents.listUnresolved()),
+      (error: unknown) => error instanceof Error && error.message.includes("EARLIER_SAVE_UNREADABLE") && error.cause === undefined && !error.message.includes(secret));
+    assert.throws(() => h.enqueue(runId, 1, undefined, dryRun),
+      (error: unknown) => error instanceof Error && error.message === "restore-write-fence-record-invalid" && error.cause === undefined);
+    assert.equal(h.database.authority.runs.get(runId), undefined);
+    assert.deepEqual(h.world.events, []);
+    setCreatedAt(secret);
+    assert.throws(() => writeIntents.get(id), /write_intents-row-created_at-mismatch/u);
+    h.enqueue(runId, 1, undefined, dryRun);
+    await h.resume();
+    const [failure] = failures.listByRun(runId);
+    assert.ok(failure);
+    assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
+    assert.equal(failure.earlierWriteIntentId, id);
+    assert.deepEqual(failure.debug?.causes, []);
+    assert.equal(failure.transient, false);
+    const output = served(h, runId);
+    assert.equal(output.retry, undefined);
+    assert.match(output.decision?.context ?? "", /Ask support/u);
+    assert.equal(JSON.stringify([failure, h.logs(), h.spans(), output]).includes(secret), false);
+    assert.deepEqual(h.world.events, []);
   } finally {
-    raw.close();
+    setCreatedAt(fence.intent.createdAt);
+    if (status === "attempting") releaseSeededWriteOwners(h.database, WRITE_FIXTURE_NOW);
   }
-  assert.throws(() => writeIntents.get(id), new RegExp(secret, "u"));
-  const runId = randomUUID();
-  h.enqueue(runId, 1, undefined, dryRun);
-  await h.resume();
-  const [failure] = failures.listByRun(runId);
-  assert.ok(failure);
-  assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
-  assert.equal(failure.earlierWriteIntentId, id);
-  assert.deepEqual(failure.debug?.causes, []);
-  assert.equal(failure.transient, false);
-  const output = served(h, runId);
-  assert.equal(output.retry, undefined);
-  assert.match(output.decision?.context ?? "", /Ask support/u);
-  assert.equal(JSON.stringify([failure, h.logs(), h.spans(), output]).includes(secret), false);
-  assert.deepEqual(h.world.events, []);
 });
 
 it("keeps a settled non-hire eligible for Retry after its owner was deleted", async () => {
