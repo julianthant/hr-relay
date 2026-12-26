@@ -186,6 +186,12 @@ export const DELEGATION_AUDIT_READS: Readonly<Record<string, readonly Delegation
       guards: ['audit?.result.state!=="applied"', 'parked?.status!=="parked"', "parked.recheck===undefined", "!matchesRun(run,intent)",
         "version===undefined", "attempt===undefined", "command===undefined"],
       calls: ["authenticateParkedWriteRecheck(intent,attempt,command,audit)"] },
+    { owner: "latestAnswer", id: "command.commandId",
+      bindings: { audit: "repositories.commandAudits.findByCommand(command.commandId)" },
+      guards: ["audit===undefined", 'audit.result.state!=="rejected"&&audit.result.state!=="conflict"',
+        "audit.result.commandId!==command.commandId", "audit.versionChanges.length!==0", "audit.affectedDependencyIds.length!==0",
+        "!repositories.commands.matchesRefusal(command.commandId,audit)"],
+      calls: ["repositories.commands.matchesRefusal(command.commandId,audit)"] },
   ],
   "src/backend/runs/commands/ocr-source-service.ts": [
     { owner: "readOcrCommandResult", id: "commandId", guards: [
