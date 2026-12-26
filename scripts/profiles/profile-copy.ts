@@ -1,4 +1,4 @@
-import { execFileSync, execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
@@ -11,6 +11,8 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { currentApplicationDataHostFacts, overlapsBranchProfiles } from "../../src/backend/app/config/launch-workspace.js";
+import { npmCommand } from "../ci/npm-command.js";
+import { checkedLocalAppData, ownedNodeArgs } from "../dev/windows-launch.js";
 import { runBranchCopy } from "./branch-copy.js";
 import { BRANCH_READING_LAUNCHER, recordCheckoutBranch } from "../dev/checkout-profile.js";
 
@@ -159,8 +161,8 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
     syncWorktree(options.copyPath, sha, git, copyGit);
     recordCheckoutBranch(copyGit(options.copyPath), profile);
     const install = options.install ?? (directory => {
-      if (process.platform === "win32") execSync("npm ci", { cwd: directory, stdio: "inherit" });
-      else execFileSync("npm", ["ci"], { cwd: directory, stdio: "inherit" });
+      const { command, args } = npmCommand(["ci"]);
+      execFileSync(command, ownedNodeArgs(args), { cwd: directory, stdio: "inherit" });
     });
     install(options.copyPath);
     const imported = sourceProfile === undefined ? undefined : await importProfileLibrary({ ...options, sourceProfile }, lock);
@@ -185,6 +187,7 @@ async function profileCommand(): Promise<string> {
     allowPositionals: true, options: { "source-person": { type: "string" }, remove: { type: "boolean" } },
   });
   const [branch] = z.tuple([z.string()]).parse(positionals);
+  if (process.platform === "win32") checkedLocalAppData();
   const copy = CopyProfileSchema.safeParse(branch);
   if (!copy.success) {
     if (values["source-person"] !== undefined) throw new ProfileCopyRefusedError("branch-import-refused", branch);

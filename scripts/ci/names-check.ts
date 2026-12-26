@@ -2,6 +2,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { npmCommand } from "./npm-command.ts";
 
 const KEBAB = "[a-z0-9]+(?:-[a-z0-9]+)*";
 const DEVELOPMENT_PREFIXES = ["feat", "fix", "chore", "ci", "docs", "refactor", "perf", "test", "deps", "revert"];
@@ -223,7 +224,8 @@ function prepareDraft() {
   const current = gitText(["branch", "--show-current"]);
   const merge = sparse && !current;
   if (merge && !existsSync("node_modules/typescript")) {
-    execFileSync("npm", ["ci", "--ignore-scripts", "--no-audit", "--no-fund"], { stdio: "inherit" });
+    const { command, args } = npmCommand(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]);
+    execFileSync(command, args, { stdio: "inherit" });
   }
   return { current, merge };
 }

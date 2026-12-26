@@ -14,6 +14,7 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
+import { checkedLocalAppData, ownedNodeArgs, stopDevelopmentChild } from "../dev/windows-launch.js";
 import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, readCopyWorkspace, waitForFrontend } from "./copy-signin.js";
 import { CopySigninError } from "./copy-signin-credentials.js";
@@ -61,7 +62,8 @@ function copyTarget(branch: CheckoutProfile["branch"]): CopyTarget {
 
 export function headlessChildEnvironment(parent: NodeJS.ProcessEnv | undefined, branch: CheckoutProfile["branch"], nonce: string): NodeJS.ProcessEnv {
   const selected = workerBootstrapEnvironment(parent, { [RUNTIME_PROFILE_ENV]: profile, ...branchEnvironment(branch) });
-  return { ...selected, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
+  const root = process.platform === "win32" ? { LOCALAPPDATA: checkedLocalAppData(parent) } : {};
+  return { ...selected, ...root, [DASHBOARD_LAUNCH_NONCE_ENV]: nonce, [DEVELOPMENT_DEBUG_MIRROR_ENV]: "1" };
 }
 
 function enrolledRow(registry: ProfileRegistryDocument) {
@@ -108,7 +110,7 @@ export interface HeadlessCopySession extends CopyProfile {
   readonly signal: AbortSignal;
 }
 
-function dashboardProcesses(checkout: string, { branch, ports }: CopyTarget, parent?: AbortSignal) {
+export function dashboardProcesses(checkout: string, { branch, ports }: CopyTarget, parent?: AbortSignal) {
   const stop = new AbortController();
   const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
@@ -119,18 +121,22 @@ function dashboardProcesses(checkout: string, { branch, ports }: CopyTarget, par
 
 type Processes = ReturnType<typeof dashboardProcesses>;
 
-function haltDashboard(processes: Processes) {
+export function haltDashboard(processes: Processes) {
+  if (processes.stopping) return;
   processes.stopping = true;
-  for (const { process: child } of processes.children) if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+  for (const { process: child } of processes.children) {
+    if (child.exitCode !== null || child.signalCode !== null) continue;
+    stopDevelopmentChild(child, "SIGTERM", child.connected);
+  }
 }
 
 function stopped() {
   return new CopySigninError("copy-signin-headless-dashboard-stopped");
 }
 
-function launch(processes: Processes, args: readonly string[], ipc = false) {
+export function launch(processes: Processes, args: readonly string[], ipc = false) {
   const { checkout, env, stop, children } = processes;
-  const child = spawn(process.execPath, args, { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
+  const child = spawn(process.execPath, ownedNodeArgs(args), { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
   const closed = new Promise<boolean>(resolve => {
     child.once("close", (code, childSignal) => {
       if (!processes.stopping) stop.abort(stopped());
@@ -200,6 +206,7 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   options.signal?.throwIfAborted();
   const { checkout, branch } = developmentCopyCheckout(namedProfile);
   const target = copyTarget(branch), { ports, workspace } = target;
+  if (process.platform === "win32") checkedLocalAppData();
   const selected = await enrolledProfile(target, options.beforeStart);
   const { backendEntry, viteEntry, head } = checkedCheckout(checkout, options.expectedSha);
   const processes = dashboardProcesses(checkout, target, options.signal);
