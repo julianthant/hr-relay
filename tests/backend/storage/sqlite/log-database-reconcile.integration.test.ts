@@ -160,3 +160,48 @@ it("keeps expired events without a proven terminal owner and pinned events with 
   pruneDebug(state, sidecar, "2026-01-02");
   expect(dashboard.prepare("SELECT cursor FROM debug_events ORDER BY cursor").all().map(row => row.cursor)).toEqual([1, 2, 3, 4, 6]);
 });
+
+it.each([1, 1000])("reads only the expired owner by key with %i unrelated terminal runs", count => {
+  using state = new DatabaseSync(":memory:");
+  using timeline = new DatabaseSync(":memory:");
+  using debug = new DatabaseSync(":memory:");
+  const notes = log(timeline, "timeline_events");
+  const events = log(debug, "debug_events");
+  const reads: string[] = [];
+  state.function("lifecycle", key => {
+    reads.push(String(key));
+    return '{"lifecycle":{"state":"terminal"}}';
+  });
+  state.exec(`CREATE TABLE owners(id TEXT PRIMARY KEY);
+    CREATE VIEW runs AS SELECT id, 'terminal' AS state, lifecycle(id) AS lifecycle_json FROM owners;
+    INSERT INTO owners VALUES('expired'), ('recent'), ('pinned'), ('protected')`);
+  const insert = state.prepare("INSERT INTO owners VALUES(?)");
+  for (let index = 0; index < count; index++) insert.run(`history-${index}`);
+  timeline.exec("CREATE TABLE log_position(id, history_through); INSERT INTO log_position VALUES(1, 0)");
+  const prune = () => {
+    pruneTimeline(state, notes, "2026-01-02");
+    pruneDebug(state, events, "2026-01-02");
+  };
+  const prepare = vi.spyOn(state, "prepare");
+  try {
+    prune();
+    expect(prepare).not.toHaveBeenCalled();
+    timeline.exec(`INSERT INTO timeline_events VALUES
+      ('expired', 1, 1, NULL, 'fixture', '{}', 'note', 'ordinary', '2026-01-01'),
+      ('protected', 2, 2, NULL, 'fixture', '{}', 'gate.resolved', 'ordinary', '2026-01-01'),
+      ('recent', 3, 3, NULL, 'fixture', '{}', 'note', 'ordinary', '2026-01-02')`);
+    debug.exec(`INSERT INTO debug_events(run_id, cursor, payload_json, retention_date, pinned) VALUES
+      ('expired', 1, '{}', '2026-01-01', 0), ('expired', 2, '{}', '2026-01-01', 0),
+      ('pinned', 3, '{}', '2026-01-01', 1), ('recent', 4, '{}', '2026-01-02', 0)`);
+    prune();
+    expect(reads).toEqual(["expired", "expired"]);
+    expect(remaining(timeline, "timeline_events")).toEqual(["protected", "recent"]);
+    expect(remaining(debug, "debug_events")).toEqual(["pinned", "recent"]);
+    const statements = prepare.mock.calls.map(([sql]) => sql).filter(sql => sql.includes("main.runs"));
+    expect(statements).toHaveLength(2);
+    for (const sql of statements) {
+      const plan = state.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(row => row.detail);
+      expect(plan).toContainEqual(expect.stringMatching(/SEARCH owners USING COVERING INDEX .*\(id=\?\)/u));
+    }
+  } finally { prepare.mockRestore(); }
+});
