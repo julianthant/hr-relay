@@ -1,6 +1,7 @@
 import { projectQueueFacts } from "../../../src/backend/runs/projections/run-queue-projection/projection-row-evidence.js";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { i9CheckWorkflow } from "../../../src/workflows/i9-check/workflow.js";
 import { i9CheckStartWorkflow } from "../../../src/workflows/i9-check-start/workflow.js";
 import { i9CheckModule, i9CheckStartModule, i9LookupModule, ocrModule, ocrPageModule, personLookupModule, registeredDescriptors } from "../../support/helpers/registered-workflows.js";
 import { readOcrQueueMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
@@ -320,16 +321,28 @@ describe("I-9 saved checks", () => {
   const world = createI9CheckStartWorld();
   afterEach(world.cleanup);
 
-  it.each(["waiting", "done", "retry", "current retry", "saved miss", "invalid new miss"])("opens the original %s group under the current definition", async state => {
+  it.each(["waiting", "done", "retry", "current retry", "saved miss", "invalid new miss",
+    "invalid resumed miss", "invalid current miss"])("opens the original %s group under the current definition", async state => {
     const original = compileWorkflow({ ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
       [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
         ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) });
     bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
     const invalid = state === "invalid new miss";
     const retry = state === "retry" || state === "current retry";
-    const currentPolicy = invalid || state === "current retry";
+    const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
+    const currentPolicy = invalid || state === "current retry" || state === "invalid current miss";
     let descriptor = currentPolicy ? i9CheckStartModule.descriptor : original.descriptor;
-    const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, failOnce: retry, savedMiss: invalid || state === "saved miss" });
+    const storedMiss = invalid || state === "saved miss";
+    let person = i9CheckModule.descriptor;
+    if (storedMiss) {
+      person = compileWorkflow({ ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
+        const output = i9CheckWorkflow.result.derive(scope);
+        return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
+      } } }).descriptor;
+      bindWorkflowDelegationTargets([person]);
+    }
+    const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, personDescriptor: () => person,
+      failOnce: retry, missAt: freshMiss ? 2 : storedMiss ? 1 : undefined });
     using logs = readFixtureTimeline(f);
     const signal = new AbortController().signal;
     const runId = f.run.envelope.runId;
@@ -344,9 +357,10 @@ describe("I-9 saved checks", () => {
     expect(saved).toMatchObject(currentPolicy ? { join: "all", policy: { onChildFailed: "block-parent" } }
       : { join: "all-settled", policy: { onChildFailed: "allow-partial" } });
     if (state === "done" || invalid) await f.canonical.execute(f.run, signal);
-    if (state === "saved miss" || retry) await f.canonical.step(f.run, signal);
+    if (state === "saved miss" || retry || freshMiss) await f.canonical.step(f.run, signal);
     if (retry) await f.canonical.step(f.run, signal);
     descriptor = i9CheckStartModule.descriptor;
+    person = i9CheckModule.descriptor;
     expect(descriptorRuntimeNodes(descriptor).find(node => node.id === "check-people")).toMatchObject({
       join: "all", policy: { onChildFailed: "block-parent" },
     });
@@ -373,6 +387,23 @@ describe("I-9 saved checks", () => {
     }
     const retained = group()?.group.children.find(member => member.dependency.state === "satisfied")?.child;
     const before = retained && database.authority.runResults.get(retained.envelope.runId);
+    if (freshMiss) {
+      assert.ok(retained && before);
+      const queued = group()?.group.children.find(member => member.child?.lifecycle.state === "queued")?.child;
+      assert.ok(queued);
+      expect(f.searches).toHaveLength(1);
+      const second = await f.canonical.freshExecutor().step(f.run, signal);
+      expect(second.run.envelope.runId).toBe(queued.envelope.runId);
+      expect(f.searches).toHaveLength(2);
+      assert.ok(second.outcome.state === "failed");
+      expect(database.authority.failures.get(second.outcome.failureId)?.code).toBe("I9_CHECK_DATA_INVALID");
+      expect(database.authority.runResults.get(queued.envelope.runId)).toBeUndefined();
+      expect(database.authority.runResults.get(retained.envelope.runId)).toEqual(before);
+      expect(group()?.manifest).toEqual(saved);
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      return;
+    }
     if (retry) {
       const failed = group()?.group.children.find(member => member.dependency.state === "failed")?.child;
       assert.ok(failed && before);

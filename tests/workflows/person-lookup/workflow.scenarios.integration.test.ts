@@ -347,7 +347,7 @@ describe("approved Person Lookup scenarios", () => {
   it("keeps the delegated OCR review unresolved when CRM discovery fails after a UCPath miss", async () => {
     const searches: string[] = [];
     const sessions = lookupSessions({ id: "discovery", state: "undetermined", candidates: [], crmFailure: true }, kind => { searches.push(kind); });
-    const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions });
+    const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions, operatorEvidence: true });
     const signal = new AbortController().signal;
     const child = await f.canonical.step(f.run, signal);
     assert.equal(child.run.envelope.workflow, "person-lookup");
@@ -357,6 +357,12 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(result.activeStatus.state, "undetermined");
     assert.equal(result.activeStatus.details.eid, null);
     assert.equal(result.activeStatus.datesEid, null);
+    const diagnostic = readFixtureTimeline(f.database).find(({ payload }) => payload.kind === "note"
+      && payload.note.message === "Identity cross-check" && payload.note.spanPath.includes("/crm-identity#"));
+    assert.ok(diagnostic?.payload.kind === "note");
+    assert.deepEqual(diagnostic.payload.note.fields?.map(({ key, value }) => [key, value]), [
+      ["code", "PERSON_LOOKUP_CRM_CHECK_FAILED"], ["candidates", "0"],
+    ]);
     await f.canonical.execute(f.run, signal);
     const review = authority.ocrReviews.latest(f.run.envelope.runId);
     assert.ok(review);

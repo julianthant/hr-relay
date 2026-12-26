@@ -1,5 +1,5 @@
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
-import { i9CheckStartModule } from "../registered-workflows.js";
+import { type i9CheckModule, i9CheckStartModule } from "../registered-workflows.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -50,13 +50,14 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ failOnce?: boolean; savedMiss?: boolean; missingRoster?: boolean; wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
+type StartOptions = Readonly<{ failOnce?: boolean; missAt?: 1 | 2;
+  personDescriptor?: () => typeof i9CheckModule.descriptor; missingRoster?: boolean; wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
   dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 function fixtureStores(options: StartOptions) {
   return taskStoreRegistry.stores.filter(store => store.namespace !== "extraction").map(store => {
-    if (!options.savedMiss || store.namespace !== "workflow:i9-check") return store;
+    if (options.missAt !== 2 || store.namespace !== "workflow:i9-check") return store;
     const readRetentionRow = defineTask(ReadRetentionRow, { sessions: [], async run({ input, ctx }) {
       const output = i9RetentionRow(input, ctx.parentEdgeId);
       if (output.identity.status === "not-found") output.row.action = "Shred";
@@ -88,7 +89,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     ...(options.failSigner ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}),
   }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
-      if (options.savedMiss && input.kind === "by-name" && input.name === `Example, ${searches[0]}`) return i9Search([]);
+      if (options.missAt !== undefined && input.kind === "by-name" && input.name === `Example, ${searches[options.missAt - 1]}`) return i9Search([]);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
@@ -98,7 +99,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     async searchPersonMatch(input) {
       searches.push(input.firstName);
       if (options.failOnce && input.firstName === "Blair" && searches.filter(name => name === "Blair").length === 1) throw new Error("UCPath unavailable");
-      if (options.personMatch === "none" || options.savedMiss && searches.length === 1) return { hits: [], confirmed: [], dropped: [] };
+      if (options.personMatch === "none" || searches.length === options.missAt) return { hits: [], confirmed: [], dropped: [] };
       const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`)
         .map(candidate => ({ emplId: options.wrongEmployee ? EidSchema.parse("10000002") : candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };
@@ -145,6 +146,7 @@ function i9Execution({ options, database, clock, admission, artifacts, candidate
   const runWorkbooks = createRunWorkbookService({ database, clock }), readRefusals = new Set<string>();
   const projector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
   const resolve = (id: string) => id === "i9-check-start" && options.descriptor !== undefined ? options.descriptor()
+    : id === "i9-check" && options.personDescriptor !== undefined ? options.personDescriptor()
     : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const canonical = canonicalChildExecution({ ...harness.deps, artifacts, taskNotes: createNoteTimelineWriter({ repository:
     database.authority.timelineEvents, clock }) }, database, path, { resolve, checkpointPublication: createOcrCheckpointPublication, options: { workbooks: library,
