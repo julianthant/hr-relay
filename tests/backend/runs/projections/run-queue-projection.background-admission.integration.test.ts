@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { setImmediate as yieldTurn } from "node:timers/promises";
 import { it } from "vitest";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import type { DashboardBackgroundReadResult } from "../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
@@ -46,6 +47,36 @@ it("folds the timeline while discarding overtaken worker facts and publishes on 
     assert.notEqual(projection.cursor(), baseline);
     assert.deepEqual(changes.slice(1), [{ kind: "snapshot", cursor: projection.cursor(), position }]);
     assert.deepEqual(projection.runLogSnapshot(runId).entries.map(({ event }) => event.t), ["data.observed"]);
+  } finally {
+    await world.dispose();
+  }
+});
+
+it("stops an overtaken Logs replay after one turn of events waiting for a root", async () => {
+  const world = await makeWorld();
+  try {
+    const { clock, timeline, projection } = world;
+    const { runId, workflow, traceId, attempt, ts } = queuedEventOf(world, { seed: 1 });
+    const root = timeline.highWaterMark();
+    const writer = createTimelineEmitter({ repository: timeline, clock });
+    for (let index = 0; index < 33; index++) {
+      writer.emit({ t: "gate.opened", workflow, runId, traceId, attempt, spanPath: traceId, gate: `review-${index}`, ts });
+    }
+    const through = timeline.highWaterMark();
+    const workers = { fingerprint: projection.descriptorSetHash(), next: null, slotWorkflows: [], batchVersions: [], heldDuoLeases: [] };
+    projection.backgroundReadFailed(new Error("lost reader"));
+    const pages: number[] = [];
+    const poll = projection.pollBackground(async ({ after, limit }) => {
+      const records = [...timeline.page({ after: Math.max(after, root), through, limit })];
+      pages.push(records.length);
+      return { records, through, cursor: records.at(-1)?.cursor ?? through, workers };
+    }, clock.nowMs());
+    const replacement = yieldTurn().then(() => projection.rebuildFromTimeline());
+    const results = await Promise.allSettled([poll, replacement]);
+    assert.deepEqual(pages, [32, 1]);
+    assert.deepEqual(results, [{ status: "fulfilled", value: undefined }, { status: "fulfilled", value: undefined }]);
+    assert.equal(projection.logHealth().state, "live");
+    assert.equal(projection.runFold(runId)?.openGates.length, 33);
   } finally {
     await world.dispose();
   }
