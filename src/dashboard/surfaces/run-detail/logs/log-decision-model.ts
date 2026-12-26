@@ -1,3 +1,4 @@
+import type { UcpathFoundPresentation } from "./ucpath-found-model.js";
 import type { CandidateTableWire, DecisionAnswerWire, DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import type { FailureDisplaySchema } from "../../../../models/dashboard/failure-display.js";
 import type { LogScreenshot } from "./log-feed-model.js";
@@ -14,6 +15,7 @@ export type LogDecision = Readonly<{
   title: string;
   state: "parked" | "failed" | "review" | "held" | "unconfirmed" | "loading" | "recorded" | "resolved";
   message?: string;
+  findings?: UcpathFoundPresentation;
   attemptedAction?: string;
   lastCompleted?: string;
   field?: Readonly<{ label: string; value: string; outcome: string }>;

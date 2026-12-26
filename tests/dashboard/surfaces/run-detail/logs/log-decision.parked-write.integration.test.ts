@@ -133,7 +133,7 @@ describe("a termination whose Submit did not confirm", () => {
     } else {
       assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Not saved"), ["Check again", "Saved in UCPath", "Not saved"]);
     }
-    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(saveCard, lost === "landed" ? new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u") : /^Confirm$/u);
     await relay.waitFor(confirmDialog, "the answer to be confirmed");
     await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
     const status = lost === "landed" ? "committed" : "retryable";

@@ -10,6 +10,7 @@ import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type L
 import type { LogDecisionCommand } from "./log-feed-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
+import { UcpathFoundTransactions } from "./ucpath-found-transactions.js";
 import "./log-presentation.css";
 import "../../shared/codex-text.css";
 
@@ -63,13 +64,14 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
 const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? served?.spreadsheetDifferences?.[0].source
   ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
 
-function decisionBody(decision: LogDecision, fieldLabel?: string) {
+function decisionBody(decision: LogDecision, fieldLabel?: string, selected?: string, onSelect?: (text: string) => void) {
   const { field, comparison, served } = decision;
   return <>
     {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
       <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
     {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+    {decision.findings && <UcpathFoundTransactions presentation={decision.findings} selected={selected} onSelect={onSelect} />}
     {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
     {comparison && compare(["Request", "UCPath"], comparison.map(({ label, expected, observed }) => (
       { label, values: [expected, observed], differs: expected !== observed })))}
@@ -81,8 +83,10 @@ const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pic
 const cardHead = (decision: LogDecision, served: RunDecisionWire, option: DecisionOptionWire | undefined) =>
   option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
 
-const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
-  choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
+function confirmLabel(choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined, number?: string) {
+  if (number) return `Saved as ${number}`;
+  return choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
+}
 
 function frame({ state, screenshots }: LogDecision, answeredKind: string | undefined, children: ReactNode) {
   const captures = screenshots && <LogScreenshots screenshots={screenshots} />;
@@ -118,22 +122,38 @@ function answerNote(command: LogDecisionCommand | undefined, openedRefused: bool
   return <div ref={openedRefused ? revealOnOpen : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 
+function transactionInput(findings: LogDecision["findings"], command: LogDecisionCommand | undefined, onAnswer: DecisionAnswerHandler | undefined,
+  [choices, option, answer, , setAnswer]: ReturnType<typeof useServedDraft>) {
+  const pending = findings !== undefined && command?.state === "pending";
+  const disabled = onAnswer === undefined || pending || findings?.state === "checking" || findings?.state === "loading";
+  const saved = findings !== undefined && option?.id === "saved" && option.input?.kind === "text";
+  const number = saved ? answer.text?.trim() : undefined;
+  const pick = saved && !disabled && choices.some(choice => choice.id === "check-again") ? (text: string) => setAnswer({ text }) : undefined;
+  return { disabled, number, pick, pending };
+}
+
+function answerChoice(label: string | undefined, disabled: boolean, [choices, option, , select]: ReturnType<typeof useServedDraft>) {
+  if (!label || choices.length === 0 || choices.length === 1 && option !== undefined) return null;
+  return <DecisionChoice label={label} value={option?.id} disabled={disabled} onChange={select}
+    options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />;
+}
+
 function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
   decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
-  const [choices, option, answer, select, setAnswer] = useServedDraft(served);
+  const draft = useServedDraft(served);
+  const [choices, option, answer, , setAnswer] = draft;
   const [openedRefused] = useState(command?.state === "refused");
-  const disabled = onAnswer === undefined;
+  const { disabled, number, pick, pending } = transactionInput(decision.findings, command, onAnswer, draft);
   const valid = option !== undefined && decisionAnswerValid(option, answer);
+  const label = confirmLabel(choices, option, valid ? number : undefined);
   return frame(decision, undefined,
     <DecisionCard title={decision.title} {...cardHead(decision, served, option)} failed={decision.state === "failed"}
-      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
-        extra: answerNote(command, openedRefused) }}
+      confirm={{ none: option === undefined && decision.state === "failed", label, transaction: decision.findings !== undefined, pending, disabled: disabled || !valid,
+        extra: pending ? undefined : answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {served.earlierRun && earlierRunLink(served.earlierRun)}
-      {decisionBody(decision)}
-      {choices.length > 0 && (choices.length > 1 || option === undefined) && served.choiceLabel !== undefined && <DecisionChoice
-        label={served.choiceLabel} value={option?.id} disabled={disabled} onChange={select}
-        options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />}
+      {decisionBody(decision, undefined, number, pick)}
+      {answerChoice(served.choiceLabel, disabled, draft)}
       {option !== undefined && optionInput(option, answer, setAnswer, disabled)}
     </DecisionCard>);
 }

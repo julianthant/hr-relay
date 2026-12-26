@@ -1377,18 +1377,18 @@ the original targets and request identity. Interrupted runs open Rerun with unfi
 
 ### UCPath found transactions presentation
 
-The in-app found table displays transaction, person/EID, type, effective date, submission time,
-match quality, verified detail, list completeness, and authority. Submitted requires a selected
-exact row with verified detail and authoritative acquisition. Not submitted requires a complete authoritative list containing
-no exact or ambiguous match. Check again requests confirmation readback only; a typed transaction
-number supplies no proof. Pending decisions keep the original outcome unknown. The isolated
-`ucpath-found` fixture is synthetic; backend acquisition and resolution wiring are separate.
+Logs shows one question for an unclear termination save. The UCPath table sits above the
+answers and shows the transaction, person, employee ID, action, effective date, submission
+time, match and list quality. Only an exact match with verified detail from an authoritative
+list can fill the saved answer. A valid number changes Confirm to Saved as followed by the
+number. Choosing or typing a number supplies no proof. The same check and confirmation apply.
+A cancelled run with several unclear saves offers no answer.
 
 The served parked-termination section supplies the held check's retained registered-task findings
 through the canonical run-detail client. Logs attaches the existing table to that exact parked
 step. Missing reads remain unavailable, capped scans remain partial, and pending selector
 provenance keeps resolution authority false. Check again uses the confirmed idle-worker held
-check with its exact worker and write target; unavailable workers disable table commands. A typed
+check with its exact worker and write target; unavailable workers cannot run that check. A typed
 transaction number uses the existing exact-ID recheck and supplies only a read request. Retained
 evidence must match the original occurrence, descriptor, task implementation and closed recovery
 activity. When only the implementation changed, the table is unavailable and Mark as failed

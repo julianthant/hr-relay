@@ -28,7 +28,7 @@ const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex 
 
 type DecisionCardProps = {
   title: string; heading?: string; context?: string; failed?: boolean;
-  confirm?: Readonly<{ label?: string; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
+  confirm?: Readonly<{ label?: string; transaction?: boolean; pending?: boolean; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
   answered?: DecisionAnswered; preview?: boolean;
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
@@ -43,7 +43,10 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
     <QuestionCard title={heading} failed={failed} context={context}>
       {children}
       {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
-        {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
+        {!none && <Button type="submit" variant="primary" disabled={disabled} loading={confirm.pending}
+          className={confirm.transaction ? "min-w-40 max-w-full px-2" : undefined}>
+          {confirm.transaction ? <span className={confirm.pending ? "sr-only" : "truncate"}>{label}</span> : label}
+        </Button>}
         {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
         {extra}
       </div>}

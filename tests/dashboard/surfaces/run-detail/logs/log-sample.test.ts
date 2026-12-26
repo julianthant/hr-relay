@@ -6,6 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
 import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
+import { exampleDecision } from '../../../../support/fixtures/dashboard/run-panel-story-fixtures.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
 import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -38,12 +39,13 @@ function assertFoundTransactions(container: HTMLElement): void {
   assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
   assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
   assert.match(table.textContent ?? '', /Could not verify the list/);
-  for (const label of ['Submitted', 'Not submitted']) {
-    const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
-    assert.ok(button?.disabled);
-  }
-  const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
-  assert.ok(check); assert.equal(check.disabled, false);
+  const card = table.closest('form');
+  assert.ok(card);
+  assert.equal(card.getAttribute('aria-label'), 'Did the termination save in UCPath?');
+  assert.equal(container.querySelectorAll('form').length, 1);
+  assert.equal(table.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled, true);
+  assert.equal(card.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+  assert.equal(card.querySelector<HTMLButtonElement>('button[aria-label="Saved in UCPath Answer"]')?.disabled, false);
 }
 
 function assertPreviewPlacement({ container, markup, previewState }: { container: HTMLElement; markup: string; previewState: PreviewState }): void {
@@ -223,9 +225,9 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
-      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn(),
+      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onDecision: vi.fn(),
       projection: { steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
-      entries: [{ kind: 'note', id: 'parked-note', time: '13:02:03', message: 'Uncertain' }] },
+      entries: [{ kind: 'decision', id: 'parked-submit', time: '13:02:03', decision: { ...exampleDecision('parked'), screenshots: undefined } }] },
       { id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
         entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }], timeline: [],
       ucpathFindings: { stepId: 'parked-submit', attemptLabel: 'Attempt 1', presentation: { state: 'found', complete: true, authoritative: false,
