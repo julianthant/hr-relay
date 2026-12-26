@@ -232,8 +232,9 @@ async function removeStage(file: StagedFile, links: number, changed: Error) {
 async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeof parentCustody>, error: unknown, prepared: boolean) {
   const failures: unknown[] = [];
   for (const file of staged) {
+    try { await custody.assertRoot(); }
+    catch (failure) { failures.push(failure); break; }
     try {
-      await custody.assertRoot();
       if (!prepared) {
         await assertStageIdentity(file);
         await removeStage(file, 1, new Error("named-file-output-staged-bytes-changed"));

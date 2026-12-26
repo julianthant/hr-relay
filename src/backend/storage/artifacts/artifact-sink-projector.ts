@@ -49,12 +49,12 @@ async function openSinkLock(row: ArtifactOutboxStorageRecord, lockPath: string) 
 
 const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: ArtifactOutboxStorageRecord, sink: ArtifactSink,
   work: (lock: Pick<ArtifactSinkProjectionRequest, "lockPath" | "assertCurrent" | "recordStage">) => Promise<Result>): Promise<Result> => {
-  options.assertCurrent?.();
+  const assertCurrent = () => { options.assertCurrent?.(); };
+  assertCurrent();
   await mkdir(options.lockDir, { recursive: true });
-  options.assertCurrent?.();
+  assertCurrent();
   const lockPath = await sink.writerLockPath(row), directory = dirname(lockPath), parent = await asyncFileStatus(directory);
   const { handle, identity } = await openSinkLock(row, lockPath);
-  const assertCurrent = () => { options.assertCurrent?.(); };
   const assertLock = async () => {
     assertCurrent();
     const current = await asyncFileStatus(lockPath), currentParent = await asyncFileStatus(directory);
@@ -63,16 +63,21 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
     assertCurrent();
   };
   const crm = isCrmArchive(row);
+  let record = "";
+  const writeRecord = async (entry: string) => {
+    await handle.writeFile(entry);
+    record += entry;
+  };
   let result: { value: Result } | undefined, primary: { error: unknown } | undefined;
   try {
     if (crm) assertCrmLockAvailable(lockPath);
     const recordStage = async ({ dev, ino }: { dev: number | bigint; ino: number | bigint }) => {
       await assertLock();
-      await handle.writeFile(`${String(dev)}:${String(ino)}\n`);
+      await writeRecord(`${String(dev)}:${String(ino)}\n`);
       await handle.sync();
       await assertLock();
     };
-    await handle.writeFile(`${String(process.pid)}\n${options.clock.now().toISOString()}\n${crm ? row.outboxId + "\n" : ""}`);
+    await writeRecord(`${String(process.pid)}\n${options.clock.now().toISOString()}\n${crm ? row.outboxId + "\n" : ""}`);
     await assertLock();
     result = { value: await work({ lockPath, assertCurrent: assertLock, ...(crm ? { recordStage } : {}) }) };
     await assertLock();
@@ -82,7 +87,7 @@ const withSinkLock = async <Result>(options: ArtifactSinkProjectorOptions, row: 
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, lockPath } }); }
   try {
     await assertLock();
-    if (crm) releaseCrmArchiveLock(lockPath, identity);
+    if (crm) releaseCrmArchiveLock(lockPath, identity, Buffer.from(record));
     else await unlink(lockPath);
   }
   catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { lockPath } }); }

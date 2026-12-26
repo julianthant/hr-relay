@@ -66,9 +66,9 @@ function removeClaimed(path: string, directory: string, expected: {
   }
 }
 
-export function releaseCrmArchiveLock(lock: string, identity: { dev: number | bigint; ino: number | bigint }) {
+export function releaseCrmArchiveLock(lock: string, identity: { dev: number | bigint; ino: number | bigint }, bytes: Buffer) {
   withClaim(lock, directory => {
-    removeClaimed(lock, directory, { identity: { device: identity.dev, inode: identity.ino }, links: 1, changed: "artifact-sink-lock-custody-changed" });
+    removeClaimed(lock, directory, { identity: { device: identity.dev, inode: identity.ino }, links: 1, bytes, changed: "artifact-sink-lock-custody-changed" });
   });
 }
 
@@ -112,22 +112,23 @@ export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorage
   if (!entries) return;
   withClaim(lock, claim => {
     assertCrmLockAvailable(lock, basename(claim));
-    const current = readOwner();
-    if (!current || !sameDirectory(owner.identity, current.identity) || !owner.bytes.equals(current.bytes)) {
-      throw new Error("named-file-output-lock-owner-changed");
-    }
-    const check = () => {
-      const status = fileStatus(lock);
-      if (realpathSync(root) !== directory || !sameDirectory(owner.identity, { device: status.dev, inode: status.ino })
-        || privateFileNumber(status.nlink) !== 1) throw new Error("named-file-output-lock-owner-changed");
-    };
     const failures: unknown[] = [];
-    for (const [index, entry] of entries.entries()) {
+    const check = () => {
+      const current = readOwner();
+      if (realpathSync(root) !== directory || !current || !sameDirectory(owner.identity, current.identity)
+        || !owner.bytes.equals(current.bytes)) throw new Error("named-file-output-lock-owner-changed");
+    };
+    try {
+      for (const [index, entry] of entries.entries()) {
+        check();
+        try { removeStage(directory, row, index, entry); }
+        catch (error) { failures.push(error); }
+      }
       check();
-      try { removeStage(directory, row, index, entry); }
-      catch (error) { failures.push(error); }
+    } catch (error) {
+      if (!failures.length) throw error;
+      throw new AggregateError([...failures, error], String(error), { cause: error });
     }
-    check();
     if (failures.length) throw new AggregateError(failures, String(failures[0]), { cause: failures[0] });
     removeClaimed(lock, claim, { identity: owner.identity, links: 1, bytes: owner.bytes, changed: "named-file-output-lock-owner-changed" });
   });
