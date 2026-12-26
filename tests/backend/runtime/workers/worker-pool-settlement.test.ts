@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { WorkerPoolError } from "../../../../src/backend/runtime/workers/worker-pool.js";
-import { reconcileWorkerLog, reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError } from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import {
+  reconcileWorkerLog, reconcileExitEffects, settleWorkerExit, WORKER_EXIT_SETTLEMENT_TIMEOUT_MS, WorkerExitLogUnreconciledError,
+} from "../../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { fakeHost, open, settleAll, workerPipe } from "../../../support/helpers/backend/workflow-browser-host.js";
 import { flush, member, running, world } from "../../../support/helpers/backend/worker-pool-world.js";
 
@@ -127,11 +129,21 @@ it("admits a Retry after a crashed worker's failed shared-tab closure is proved 
 
 it("reconciles a drained log after a forced zero exit but skips it after a clean exit", async () => {
   const reconciled: string[] = [];
-  const writer = { async reconcile() { reconciled.push("log"); }, reportFault() { assert.fail(); } };
+  const writer = {
+    async reconcile() { reconciled.push("log"); },
+    reportFault() { assert.fail(); },
+  };
   const exit = { code: 0, signal: null, outcome: "stopped", at: "2026-11-06T12:00:00.000Z" } as const;
   await reconcileWorkerLog(writer, true, exit);
   assert.deepEqual(reconciled, []);
-  await reconcileWorkerLog(writer, true, { ...exit, forced: true });
+  const w = world({ platform: "win32" });
+  const { port, target } = await running(w);
+  port.port.wasForced = () => port.kills.length > 0;
+  port.port.reconcileExit = async fact => { await reconcileWorkerLog(writer, true, fact); };
+  const stopped = w.pool.stop(target, "shutdown");
+  await w.advance(2_000);
+  port.exit(0, null);
+  assert.equal((await stopped).forced, true);
   assert.deepEqual(reconciled, ["log"]);
 });
 

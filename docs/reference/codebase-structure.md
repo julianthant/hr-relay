@@ -66,9 +66,9 @@ that loses the bind waits on the bind for the generation the owner names, reopen
 under its stopped launcher bind. The launcher also owns `assertGitEnvironment`, which pinned release launches and
 `scripts/release/tooling-tree.ts` use to refuse inherited `GIT_` keys before Git verification.
 The backend resolves process, preload and thread entries through `backend-entry.ts`.
-On Windows, `worker-spawner.ts` and `runtime/browser/native-browser.ts` use `runtime/windows-job.ts`
-to assign workers and shared browsers to separate jobs. The `app/host/windows-worker-job.ts`
-preload waits for the backend to confirm assignment. `backend/native-koffi.ts` checks the native
+On Windows, `worker-spawner.ts` and `runtime/browser/windows-browser.ts` use `runtime/windows-job.ts`
+to assign workers and shared browser launchers to separate jobs. `app/host/windows-worker-job.ts`
+waits for assignment as a worker preload or as the launcher that starts Chromium. `backend/native-koffi.ts` checks the native
 binding for job control and storage path security.
 Briefs, receipts, and task evidence live in the main checkout's gitignored `.work/` folder. The [Conventions](../../AGENTS.md#pr-instructions) own worktree naming and lifecycle.
 

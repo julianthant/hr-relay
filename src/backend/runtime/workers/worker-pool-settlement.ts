@@ -1,3 +1,4 @@
+import type { LogWriter } from "../../storage/events/log-writer.js";
 import type { MonotonicDeadlineHandle } from "../scheduling/deadline-scheduler.js";
 import type { WorkerExitFact, WorkerProcessPort } from "./worker-pool.js";
 
@@ -8,6 +9,14 @@ export type ExitSettlement = Readonly<{ fact: WorkerExitFact }> & Readonly<
 
 export class WorkerExitLogUnreconciledError extends Error {
   constructor(cause: unknown) { super("worker-exit-log-unreconciled", { cause }); this.name = "WorkerExitLogUnreconciledError"; }
+}
+
+export function reconcileWorkerLog(writer: Pick<LogWriter, "reconcile" | "reportFault"> | undefined, drained: boolean, exit: WorkerExitFact) {
+  if (writer === undefined || (drained && !exit.forced && exit.code === 0 && exit.signal === null)) return undefined;
+  return writer.reconcile().catch((error: unknown) => {
+    writer.reportFault(error);
+    throw error;
+  });
 }
 
 export async function reconcileExitEffects(browsersClosed: Promise<void> | undefined, logReconciled: Promise<void> | undefined, closeJob?: () => void): Promise<void> {

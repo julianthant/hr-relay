@@ -99,7 +99,8 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
           send(message, callback) { child.send(message, callback); },
           kill(signal) {
             forces.push(readFileSync(join(root, "receipt"), "utf8"));
-            return worker.kill(signal);
+            assert.equal(signal, undefined);
+            return worker.kill();
           },
           reconcileExit: () => reconcileExitEffects(undefined, undefined, worker.reconcileExit),
           disconnect() { child.disconnect(); },
@@ -118,9 +119,9 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
       assert.equal(exit.forced, mode === "cooperate" ? undefined : true);
       assert.deepEqual(faults, mode === "retry" ? [failure] : []);
       assert.equal(readFileSync(join(root, "receipt"), "utf8"), mode === "cooperate" ? "closed" : "attempting");
-      assert.deepEqual(forces, mode === "cooperate" ? [] : Array(mode === "retry" ? 2 : 1).fill("attempting"));
+      assert.deepEqual(forces, mode === "cooperate" ? [] : mode === "retry" ? ["attempting", "attempting"] : ["attempting"]);
       await gone(pids);
-      assert.equal(worker.kill(undefined), false);
+      assert.equal(worker.kill(), false);
       for (const other of [unrelated.child, sibling.child]) {
         assert.ok(other.pid && alive(other.pid));
       }
@@ -165,7 +166,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
       const worker = jobs.start(root, "stalled");
       assert.equal(await workerReply(worker.child), "blocked");
       const exit = once(worker.child, "exit", { signal: AbortSignal.timeout(2_000) });
-      assert.equal(worker.kill(undefined), true);
+      assert.equal(worker.kill(), true);
       await exit;
     } finally {
       await jobs.stop();

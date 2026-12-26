@@ -11,7 +11,7 @@ import { BrowserSystemIdSchema, IsoInstantSchema, WorkflowIdSchema } from "../..
 import { READABLE_WORKFLOW_IDS } from "../../registries/workflow-descriptors.js";
 import type { CopySamples } from "./copy-samples.js";
 
-const exitBase = { code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: WorkerExitSettlementSchema };
+const exitBase = { forced: z.literal(true).optional(), code: z.number().int().nullable(), signal: z.string().nullable(), at: z.string().min(1), settlement: WorkerExitSettlementSchema };
 const WorkerExitFactSchema = z.discriminatedUnion("outcome", [
   z.strictObject({ ...exitBase, outcome: z.literal("stopped"), reason: WorkerStopReasonSchema.optional() }),
   z.strictObject({ ...exitBase, outcome: z.literal("crashed"), failureCode: ErrorCatalogCodeSchema.optional() }),
@@ -40,7 +40,7 @@ export type ProcessFacts = Readonly<{ workers: readonly WorkerMemberView[]; star
 
 function exitOf(exit: z.infer<typeof WorkerExitFactSchema> | undefined): WorkerMemberView["exit"] {
   if (exit === undefined) return undefined;
-  const base = { code: exit.code, signal: exit.signal, at: exit.at, settlement: exit.settlement };
+  const base = { ...(exit.forced ? { forced: exit.forced } : {}), code: exit.code, signal: exit.signal, at: exit.at, settlement: exit.settlement };
   switch (exit.outcome) {
     case "stopped": return { ...base, outcome: exit.outcome, ...(exit.reason === undefined ? {} : { reason: exit.reason }) };
     case "crashed": return { ...base, outcome: exit.outcome, ...(exit.failureCode === undefined ? {} : { failureCode: exit.failureCode }) };

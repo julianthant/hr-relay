@@ -80,12 +80,13 @@ describe("stopped worker toast", () => {
   const label = (workflowId: string) => workflowId === "person-lookup" ? "Person Lookup" : workflowId;
   const queued = FIXTURE_DAY_WIRE.queueSurfaces.filter(row => row.workflowId === "person-lookup" && row.status === "queued");
   const topLevel = queued.filter(row => row.parent === null), children = queued.filter(row => row.parent !== null);
-  const day = (stopReason: "crashed" | "operator" | undefined, rows = queued) => DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: rows,
+  const day = (stopReason: "crashed" | "operator" | "forced" | undefined, rows = queued) => DashboardDayWireSchema.parse({ ...FIXTURE_DAY_WIRE, queueSurfaces: rows,
     workerCards: FIXTURE_DAY_WIRE.workerCards.filter(card => card.workflowId === "person-lookup").map(card => stopReason === undefined ? card
       : { ...card, state: "failed", stopReason, endedAt: FIXTURE_NOW, browsers: [], currentRun: { state: "absent", reason: "no current run" } }) });
 
   it("names the stopped worker while its workflow has queued runs no worker can take", () => {
     assert.ok(topLevel.length > 1 && children.length > 0);
+    assert.deepEqual(stoppedWorkerToasts(day("forced"), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker was forced to stop, open Sessions" }]);
     assert.deepEqual(stoppedWorkerToasts(day("crashed"), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker crashed, open Sessions" }]);
     assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker stopped by you, open Sessions" }]);
   });

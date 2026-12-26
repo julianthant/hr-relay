@@ -6,7 +6,7 @@ import { connectWorkflowBrowserChild, type createWorkflowBrowserServer } from ".
 import { createIpcRouter, createWorkerLogReceiver, isWorkerIpcChannelClosed } from "../../../runtime/workers/worker-ipc-router.js";
 import { WORKER_LOG_PREFIX, WORKER_MESSAGE_PREFIX, type WorkerLogAck } from "../../../runtime/workers/worker-messages.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
-import { reconcileExitEffects } from "../../../runtime/workers/worker-pool-settlement.js";
+import { reconcileExitEffects, reconcileWorkerLog } from "../../../runtime/workers/worker-pool-settlement.js";
 import { attachWorkerOcrMode } from "../worker/ocr-access.js";
 import { lstatSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
@@ -78,7 +78,8 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
   services?: Readonly<{ readOcrMode?: Parameters<typeof attachWorkerOcrMode>[2]; browser?: ReturnType<typeof createWorkflowBrowserServer> }>): WorkerProcessSpawner {
   return (request) => {
     lock.assertHeld();
-    const { child, kill, reconcileExit: closeJob } = spawnWorkerProcess(request);
+    const worker = spawnWorkerProcess(request);
+    const { child, kill, reconcileExit: closeJob } = worker;
     let workerMessage: (message: unknown) => void = () => undefined;
     let reconcileExit: WorkerProcessPort["reconcileExit"];
     if (child.pid !== undefined) {
@@ -87,9 +88,8 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
       if (services?.readOcrMode !== undefined) attachWorkerOcrMode(router, (message, done) => { child.send(message, done); }, services.readOcrMode);
       const releaseBrowser = services?.browser === undefined ? undefined : connectWorkflowBrowserChild(services.browser, child,
         request.args[request.args.indexOf("--worker-id") + 1], { router, fail: failLog });
-      if (closeJob || logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async ({ code, signal }) => {
-        const logged = logWriter === undefined || (logReceiver?.drained === true && code === 0 && signal === null) ? undefined
-          : logWriter.reconcile().catch((error: unknown) => { logWriter.reportFault(error); throw error; });
+      if (closeJob || logWriter !== undefined || releaseBrowser !== undefined) reconcileExit = async exit => {
+        const logged = reconcileWorkerLog(logWriter, logReceiver?.drained === true, exit);
         await reconcileExitEffects(releaseBrowser?.(), logged, closeJob);
       };
       child.once("close", () => router.close());
@@ -103,6 +103,7 @@ export function realWorkerProcessSpawner(lock: RuntimeLifetimeLock, nominatim: R
     }
     const port: ReturnType<WorkerProcessSpawner> = {
       nativeProcess: child,
+      ...("wasForced" in worker ? { wasForced: worker.wasForced, killFailure: worker.killFailure } : {}),
       pid: child.pid,
       send: (message, callback) => { child.send(message, error => { callback(error ?? null); }); },
       kill,

@@ -27,6 +27,7 @@ export function ownJobs() {
       await confirm();
       worker.reconcileExit?.();
     });
+    assert.ok("wasForced" in worker);
     return worker;
   }
   async function stop() {

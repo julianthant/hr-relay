@@ -31,7 +31,9 @@ export function browserPeers(context: BrowserContext, pipe: ReturnType<typeof cr
             pages.push(tab);
             return tab;
           },
-          async clearDuoState() {}, async close() { await context.close(); }, onDisconnect(callback) { context.on("close", callback); },
+          async clearDuoState() {},
+          async close() { await context.close(); },
+          onDisconnect(callback) { context.on("close", callback); },
         };
       },
       async attach(tab, input) {

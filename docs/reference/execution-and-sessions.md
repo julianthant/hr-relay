@@ -547,10 +547,19 @@ succeeds. It leaves shared Chromium and other workers alone.
 
 [libuv's Windows spawn code](https://github.com/libuv/libuv/blob/v1.x/src/win/process.c)
 uses a kill-on-close job for non-detached children. Silent breakaway lets their children
-leave that job. Relay's jobs disallow breakaway. After assigning shared Chromium, the backend
-checks the browser and its existing descendants before opening the debugging session. It
-matches creation times on open handles, refuses an unproved tree and closes the job on failure.
-Browser exit closes that browser's job even when a renderer ignores pipe loss.
+leave that job. Relay's jobs disallow breakaway. For shared Chromium, the backend starts a
+Node launcher and assigns it to the browser job. The same gate that protects worker startup
+waits on descriptor 5. Only after the byte arrives does the launcher start Chromium, passing
+through debugging pipes 3 and 4 and standard error. Chromium and its descendants inherit the
+job from creation, even when an intermediate process exits. The launcher mirrors Chromium's
+exit code. Launcher exit closes the browser job even when a renderer ignores pipe loss.
+
+The backend owns the launcher as its direct child. Forced stop targets that child through
+Node's handle. Closure proof requires both its exit and a closed job. The profile registry
+records a launch ID and generation, without a process number or start time. Neither stop nor
+recovery looks up a Windows PID. Window focus still reads Chromium's own process number
+through CDP. The macOS and Linux owner argument still identifies the launching parent and
+its start token.
 
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
@@ -780,6 +789,10 @@ after the removal effect succeeds.
 Internal pool retirement and lifetime shutdown request the durable stop directive, then wait
 `WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000` for the worker to close resources and write receipts.
 On Windows, Relay then closes the job handle to end the worker and its descendants together.
+The pool reports a failed close and retries once immediately. A second failure holds the slot
+as `kill-undelivered`. A successful force marks the exit as forced even with code zero and
+a final log acknowledgement. Relay reconciles that log before settlement. Closing the job
+after an ordinary exit leaves the exit unchanged.
 On macOS and Linux, Relay sends SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL.
 A forced stop leaves an open save unclear. Recovery does not submit it again. Observed escalation stages
 are a timestamped prefix of that policy. An initial acknowledgement records only the graceful
@@ -870,8 +883,8 @@ do not authorize effects. One row remains excluded through native closure, the a
 settlement. Only the scoped remover can delete that profile, and it expires when the effect returns.
 Unknown files, ownership changes, unsafe paths and unproved closure hold the operation.
 
-`runtime/browser/native-browser.ts` owns Chromium launch arguments, shared browser jobs on Windows,
-Playwright launch and page and context closure. Probes run
+`runtime/browser/native-browser.ts` owns Chromium launch arguments, Playwright launch and
+page and context closure. `runtime/browser/windows-browser.ts` starts the shared host on Windows. Probes run
 asynchronously under the registry owner. Read-only stopped inventory without a preparing receipt
 must prove an empty browser census; a nonempty census requires recorded native preparation.
 Unsupported credential envelopes refuse before preparation publishes its receipt. The stopped control converter records

@@ -3,7 +3,8 @@ import { browserOwnerArgument } from "./browser-owner.js";
 import type { BrowserProfileProbeFactory, BrowserProfileProbeOptions } from "../../storage/browser-roots.js";
 import { createTimeoutDeadlineScheduler } from "../scheduling/timeout-deadline-scheduler.js";
 import { z } from "zod";
-import { createWindowsJob, spawnInWindowsJob, WindowsBrowserContainmentError } from "../windows-job.js";
+import { WindowsBrowserContainmentError } from "../windows-job.js";
+import { spawnSharedWindowsBrowser } from "./windows-browser.js";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
@@ -81,10 +82,9 @@ function ownerArguments(directory: string) {
 }
 
 export function spawnBrowserProcess(command: string, args: string[], shared: boolean) {
-  const launch = () => spawn(command, args,
-    { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: process.platform !== "win32" });
-  const job = process.platform === "win32" && shared ? spawnInWindowsJob(createWindowsJob(), launch, "browser") : undefined;
-  return { child: job?.child ?? launch(), job };
+  if (process.platform === "win32" && shared) return spawnSharedWindowsBrowser(command, args);
+  const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: process.platform !== "win32" });
+  return { child, job: undefined };
 }
 
 function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0], chromium: typeof import("playwright").chromium) {
