@@ -576,6 +576,8 @@ close between snapshots.
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
 | Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
 
+If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
+
 A holder can read or change data through a handle or view it already holds. A handle opened
 only for `FILE_READ_ATTRIBUTES` cannot do that. Widening its access requires a new open.
 The [Windows access rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants)
