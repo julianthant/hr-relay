@@ -8,7 +8,7 @@ import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpa
 import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
 import { assertSingleSubject, readTerminationJob } from "./termination-job.js";
 import {
-  UcpathTransactionScanSchema, isClassifiedTransaction, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation,
+  UcpathTransactionScanSchema, holdsTerminationFiling, isClassifiedTransaction, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
@@ -274,6 +274,7 @@ export async function readTransactionFindingsOnPage(
   input: Readonly<{ emplId: Eid; job?: JobRead }>,
   observedAt: string,
 ): Promise<UcpathTransactionFindings> {
+  const rows: UcpathTransactionFinding[] = [];
   try {
     const search = await searchFindings(assertCurrent, page, input.emplId);
     if (search.state === "unreadable") return unreadableFindings(input, observedAt, search.reason, search.diagnostic);
@@ -288,7 +289,6 @@ export async function readTransactionFindingsOnPage(
     if (search.state === "single-detail") await returnToFindingList(assertCurrent, page, input.emplId);
     const initial = await readFindingList(assertCurrent, page, input.emplId);
     const originalSet = findingSet(initial.bindings);
-    const rows: UcpathTransactionFinding[] = [];
     for (const binding of initial.bindings) {
       const row = await readFindingDetail(assertCurrent, page, binding);
       rows.push(row);
@@ -309,7 +309,8 @@ export async function readTransactionFindingsOnPage(
     });
   } catch (error) {
     assertCurrent();
-    return unreadableFindings(input, observedAt, failureReason(error), NOT_INDETERMINATE_SETTLEMENT);
+    const reason = input.job && rows.some(holdsTerminationFiling) ? "PENDING_TERMINATIONS" : failureReason(error);
+    return unreadableFindings(input, observedAt, reason, NOT_INDETERMINATE_SETTLEMENT);
   }
 }
 

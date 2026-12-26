@@ -16,6 +16,7 @@ import {
   UcpathTerminationEmploymentRecordObservationSchema,
   isUcpathTerminationAction,
   isClassifiedTransaction,
+  holdsTerminationFiling,
   isUcpathTerminationInProgress,
   ucpathPendingTransactionIdList,
 } from "../../../models/ui/ucpath-smart-hr-termination.js";
@@ -110,6 +111,7 @@ const EMPLOYMENT_RECORD_UNPROVEN =
 
 function sweepRefusal(target: UcpathPendingSweepTarget, scan: ReadScan, current: UcpathPendingTransactionSet) {
   if (scan.scannedRowCount !== scan.rows.length || scan.emplId !== target.emplId) return "UCPath did not prove the complete transaction set for the selected person";
+  if (scan.rows.some(row => holdsTerminationFiling(row) && !isUcpathTerminationAction(row.action))) return "PENDING_TERMINATIONS";
   const filing = target.filing;
   if (filing && scan.rows.some(row => !isClassifiedTransaction(row, filing.effectiveDate))) {
     return "Review the transaction action in UCPath.";

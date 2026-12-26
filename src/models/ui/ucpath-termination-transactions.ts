@@ -150,13 +150,21 @@ export function isUcpathTerminationAction(action: string): boolean {
   return ["ter", "terminatn", "termination", "terminat"].includes(normalized);
 }
 
+function unrelatedAction(action: string): boolean {
+  return /^(?:HIR|Hire|REH|Rehire|XFR|Transfer)$/iu.test(action.trim());
+}
+
+export function holdsTerminationFiling(row: UcpathTransactionRow): boolean {
+  return (row.approvalStatus === "Pending" || row.approvalStatus === "Pushed Back") && !unrelatedAction(row.action);
+}
+
 export function isClassifiedTransaction(row: UcpathTransactionRow, effectiveDate: string): boolean {
   const [month, day, year] = row.startDate.split("/");
   if (!DateOnlySchema.safeParse(`${year}-${month}-${day}`).success || !UcpathUsDateSchema.safeParse(row.startDate).success) return false;
-  return row.startDate !== effectiveDate || isUcpathTerminationAction(row.action) || /^(?:HIR|Hire|REH|Rehire)$/iu.test(row.action.trim());
+  return isUcpathTerminationAction(row.action) || unrelatedAction(row.action)
+    || (row.startDate !== effectiveDate && !holdsTerminationFiling(row));
 }
 
 export function isUcpathTerminationInProgress(row: UcpathTransactionRow): boolean {
-  return isUcpathTerminationAction(row.action)
-    && (row.approvalStatus === "Pending" || row.approvalStatus === "Pushed Back");
+  return holdsTerminationFiling(row) && /^(?:ter$|terminat)/iu.test(row.action.trim());
 }

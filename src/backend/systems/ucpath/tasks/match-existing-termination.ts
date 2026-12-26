@@ -1,7 +1,7 @@
 import { defineTask } from "../../../../workflow-kit/task.js";
 import { UcpathMatchExistingTermination } from "../../../../models/systems/ucpath/match-existing-termination.js";
 import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
-import { isUcpathTerminationInProgress } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { holdsTerminationFiling } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import { ucpathDriver } from "../driver-declaration.js";
 import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-verdict.js";
 
@@ -20,7 +20,7 @@ export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatch
         { subject: input.emplId },
       );
     }
-    const hold = scan.state === "read" && scan.rows.some(isUcpathTerminationInProgress)
+    const hold = scan.state === "read" && scan.rows.some(holdsTerminationFiling)
       ? "PENDING_TERMINATIONS" : input.positionNumber === undefined ? "TERMINATION_POSITION_UNPROVEN" : undefined;
     const verdict = hold === undefined ? ucpathTerminationVerdict(input, scan)
       : { state: "unknown" as const, reason: hold, observedAt: scan.observedAt };
