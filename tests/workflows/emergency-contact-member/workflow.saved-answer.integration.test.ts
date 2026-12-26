@@ -346,9 +346,9 @@ it("keeps the contact parked after Not saved when the new observation changes th
   assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
 });
 
-it("releases the contact after Saved settles the first save", async () => {
+it.each(["Saved"] as const)("releases the contact after %s settles the first save", async choice => {
   const { f, options, runId, original } = await unclearSave("save-after");
-  await answerSave(f, runId, "Saved");
+  await answerSave(f, runId, choice);
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "committed");
   assert.equal(f.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
   assert.equal(f.persistence.submissions.length, 1);
