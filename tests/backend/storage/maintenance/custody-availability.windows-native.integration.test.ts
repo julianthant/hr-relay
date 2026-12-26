@@ -203,6 +203,39 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     if (template) nativeFs.rmSync(template, { recursive: true, force: true });
   });
 
+  it.each(["NORMAL", "EXCLUSIVE"])("blocks a second writer but checkpoints the stopped WAL on close with %s locking", async mode => {
+    const f = await openProfile();
+    try {
+      const path = join(f.workspace, "stopped.db");
+      const donor = join(f.workspace, "donor.db");
+      {
+        using seedDatabase = new DatabaseSync(donor);
+        seedDatabase.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(7)");
+        copyFileSync(donor, path);
+        copyFileSync(donor + "-wal", path + "-wal");
+      }
+      const original = readFileSync(path);
+      assert.ok(readFileSync(path + "-wal").length > 0);
+      {
+        using holder = new DatabaseSync(path);
+        holder.exec(`PRAGMA locking_mode=${mode}; BEGIN EXCLUSIVE`);
+        assert.equal(holder.prepare("SELECT value FROM sample").get()?.value, 7);
+        {
+          using contender = new DatabaseSync(path, { timeout: 0 });
+          assert.throws(() => contender.exec("BEGIN IMMEDIATE"), { code: "ERR_SQLITE_ERROR", errcode: 5 });
+        }
+        holder.exec("ROLLBACK");
+        assert.deepEqual(readFileSync(path), original);
+      }
+      assert.notDeepEqual(readFileSync(path), original);
+      assert.equal(existsSync(path + "-wal"), false);
+      using inspection = new DatabaseSync(path, { readOnly: true });
+      assert.equal(inspection.prepare("SELECT value FROM sample").get()?.value, 7);
+    } finally {
+      await f.close();
+    }
+  });
+
   it("refuses service and direct backup capture while preserving source and credentials", async () => {
     const f = await openProfile();
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
