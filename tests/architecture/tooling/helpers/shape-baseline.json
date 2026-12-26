@@ -159,7 +159,7 @@
     "src/dashboard/app/navigation/takeover-focus-model.ts": 1,
     "src/dashboard/app/startup/first-screen.ts": 2,
     "src/dashboard/app/workspace-application-model.ts": 1,
-    "src/dashboard/app/workspace-command-scope-model.ts": 4,
+    "src/dashboard/app/workspace-command-scope-model.ts": 3,
     "src/dashboard/app/workspace-signals-model.ts": 4,
     "src/dashboard/ds/primitives/enter-transition-model.ts": 1,
     "src/dashboard/ds/primitives/overlay-model.ts": 2,

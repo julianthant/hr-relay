@@ -45,7 +45,9 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
   return <>{children({ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) })}</>;
 }
 export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
-  return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
+  return { mode: "preview", getSnapshot: () => snapshot,
+    ...(snapshot.state === "unavailable" && snapshot.account?.state === "signed-out"
+      ? { getResource: () => ({ state: "uncertain" as const, code: "CHATGPT_AUTH_UNAVAILABLE" as const, account: snapshot.account }) } : {}), getAssistantAccess: () => assistantAccess,
     chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
     changeAssistantKey: ({ action }) => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
       code: action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
@@ -57,9 +59,13 @@ export const DUO_WORK_KEY = { id: "a".repeat(64), shortId: "aB12cd34", name: "Wo
   lastUsedAt: "2026-09-13T12:00:00.000Z" } satisfies DuoKeysSnapshot["keys"][number];
 
 export interface AccountStub {
+  readonly firstDuo?: boolean;
   readonly blank?: boolean;
+  readonly values?: AccountValues;
+  readonly pending?: boolean;
   readonly details?: ProfileDetailsChangeResult;
   readonly duo?: string;
+  readonly checkingStart?: boolean;
   readonly duoKeys?: DuoKeysSnapshot["keys"] | "loading" | "unavailable";
   readonly duoChange?: DuoKeyChangeResult;
 }
@@ -70,12 +76,13 @@ export function accountPageStub(stub: AccountStub = {}): AccountPage {
   const keys = stub.duoKeys ?? [DUO_WORK_KEY];
   let snapshot: DuoKeysSnapshot = { revision: 1, keys: typeof keys === "string" ? [] : keys };
   return {
-    values: ACCOUNT,
-    details: () => Promise.resolve(stub.details ?? { state: "changed", account: ACCOUNT }),
+    values: stub.values ?? ACCOUNT, checkingStart: stub.checkingStart, duoNotSetUp: stub.firstDuo === true,
+    details: () => stub.pending ? new Promise(() => undefined) : Promise.resolve(stub.details ?? { state: "changed", account: ACCOUNT }),
     onDuoSetup: () => Promise.resolve(stub.duo),
     duoKeys: {
       read: () => keys === "loading" ? new Promise(() => undefined) : keys === "unavailable" ? Promise.reject(new Error("Duo keys unavailable")) : Promise.resolve(snapshot),
       change: change => {
+        if (stub.pending) return new Promise(() => undefined);
         if (stub.duoChange !== undefined) return Promise.resolve(stub.duoChange);
         const keys = change.kind === "remove" ? snapshot.keys.filter(key => key.id !== change.keyId)
           : snapshot.keys.map(key => key.id === change.keyId ? { ...key, name: change.name } : key);
@@ -95,6 +102,7 @@ export interface SettingsHostProps {
   readonly account?: AccountStub;
   readonly chatGpt?: ChatGptAccountSnapshot;
   readonly assistantAccess?: AssistantAccessView;
+  readonly checkingKey?: boolean;
   readonly deleteAccount?: DeleteAccountPresentation;
   readonly rereadOnceLoaded?: boolean;
 }
@@ -107,8 +115,12 @@ function RereadOnceLoaded() {
   return null;
 }
 
-export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, assistantAccess, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
-  const port = useMemo(() => chatGpt === undefined ? undefined : chatGptPort(chatGpt, assistantAccess), [chatGpt, assistantAccess]);
+export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, assistantAccess, checkingKey, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
+  const port = useMemo(() => {
+    if (chatGpt === undefined) return undefined;
+    const accountPort = chatGptPort(chatGpt, assistantAccess);
+    return checkingKey ? { ...accountPort, changeAssistantKey: () => new Promise<never>(() => undefined) } : accountPort;
+  }, [chatGpt, assistantAccess, checkingKey]);
   const page = useMemo(() => accountPageStub(account), [account]);
   const settings = <DashboardAccessContext.Provider value={access}><ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}

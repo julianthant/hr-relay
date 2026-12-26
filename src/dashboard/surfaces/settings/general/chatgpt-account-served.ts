@@ -56,7 +56,8 @@ export async function queryAccount(m: ServedAccount): Promise<ChatGptAccountView
   return (await m.queryStatus()).account;
 }
 
-export function problem(m: ServedAccount, state: "failed" | "refused" | "uncertain", code: ErrorCatalogCode = UNAVAILABLE, account: ChatGptAccountView | undefined = "account" in m.resource ? m.resource.account : undefined): void {
+export function problem(m: ServedAccount, state: "failed" | "refused" | "uncertain", code: ErrorCatalogCode = UNAVAILABLE, account: ChatGptAccountView | undefined =
+  m.cancelling === undefined && "account" in m.resource ? m.resource.account : undefined): void {
   const held = account === undefined ? {} : { account };
   m.expiry();
   m.resource = { state, code, ...held };

@@ -1,4 +1,5 @@
-import { Notice } from "../ds/ui.js";
+import { usePersonPreferences } from "../lib/person-preferences.js";
+import { FailureNotice, Notice } from "../ds/ui.js";
 import { BulkCommandFeedback } from "../surfaces/queue/queue-toolbar.js";
 import { SessionPanel } from "../surfaces/sessions/session-panel.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -18,7 +19,11 @@ import { WorkspaceQueueColumn } from "./workspace-queue-column.js";
 
 function WorkspaceNotices({ workspace: { route, takeover, boot, application, dayView, workflow } }: { workspace: Workspace }) {
   const day = dayView.state.day;
+  const { problem, state } = usePersonPreferences();
   return <>
+    {takeover !== "settings" && state !== "failed" && problem && <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-lg bg-background">
+      <FailureNotice form="row" sentence={problem} />
+    </div>}
     <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={boot.storage} />
     {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />

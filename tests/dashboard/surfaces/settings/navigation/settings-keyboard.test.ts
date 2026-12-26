@@ -51,6 +51,17 @@ async function removeKey(host: HTMLElement, action: string) {
   await click(dialogButton('Save'));
 }
 
+it('keeps the Send shortcut label while the preference saves', async () => {
+  const port = createPersonPreferences('preview');
+  const pending = { ...port.snapshot(), state: 'saving' as const };
+  const { host, done } = await mountKeyboard([], { ...port, snapshot: () => pending });
+  try {
+    const send = byLabel(host, 'Send shortcut');
+    expect(send.getAttribute('aria-busy')).toBe('true');
+    expect(send.closest('.ds-result-row')?.querySelector('.ds-field-label')?.textContent).toBe('Send shortcut');
+  } finally { done(); }
+});
+
 it('gives every command row one pencil and no bin', async () => {
   const { host, done } = await mountKeyboard([]);
   try {
@@ -90,6 +101,35 @@ it('removes one of two keys, moves to its empty field and keeps the other', asyn
   } finally { done(); }
 });
 
+it('keeps a newer binding when an old draft is saved', async () => {
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    await click(byLabel(host, 'Edit Previous run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await act(async () => { await port.change({ 'preferences.shortcuts.bindings.previous': { set: ['p', 'ArrowUp'] } }); });
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.previous).toEqual(['p', 'ArrowUp']);
+    expect(keyFields()[0].value).toBe('x');
+    expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain('Shortcut changed in another window');
+  } finally { done(); }
+});
+
+it('leaves a reopened shortcut alone when the earlier save finishes', async () => {
+  const pending = Promise.withResolvers<boolean>();
+  const port = createPersonPreferences('preview');
+  const { host, done } = await mountKeyboard([], { ...port, change: () => pending.promise });
+  try {
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await click(dialogButton('Save'));
+    await click(dialogButton('Cancel'));
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'y' });
+    await act(async () => pending.resolve(true));
+    expect(keyFields()[0].value).toBe('y');
+  } finally { done(); }
+});
+
 it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil', async way => {
   const { port, host, done } = await mountKeyboard([]);
   try {
@@ -105,9 +145,11 @@ it.each(['Cancel', 'Escape'])('drops the changes on %s and returns to the pencil
   } finally { done(); }
 });
 
-it('keeps Save on and focused while a save has no answer yet', async () => {
+it('locks the submitted shortcut and keeps focus while a save has no answer yet', async () => {
   const port = createPersonPreferences('preview');
+  const sent: string[][] = [];
   const { host, done } = await mountKeyboard([], { ...port, change: async patch => {
+    sent.push(Object.keys(patch));
     await port.change(patch);
     return new Promise<boolean>(() => undefined);
   } });
@@ -117,7 +159,14 @@ it('keeps Save on and focused while a save has no answer yet', async () => {
     dialogButton('Save').focus();
     await click(dialogButton('Save'));
     expect(port.snapshot().value.shortcuts.bindings.next).toEqual(['x', 'ArrowDown']);
+    expect(dialogButton('Save').getAttribute('aria-disabled')).toBe('true');
     expect(dialogButton('Save').disabled).toBe(false);
+    await click(dialogButton('Save'));
+    expect(sent).toEqual([['preferences.shortcuts.bindings.next']]);
+    expect(byLabel(document.body, 'Remove Next run shortcut 2').disabled).toBe(true);
+    await press(keyFields()[1], { key: 'y' });
+    expect(keyFields().map(field => field.value)).toEqual(['x', '↓']);
+    expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('Shortcut changed');
     expect(document.activeElement).toBe(dialogButton('Save'));
   } finally { done(); }
 });
@@ -138,11 +187,11 @@ it.each(['Cancel', 'Escape'])('leaves no refusal on the page after %s', async wa
     await click(byLabel(host, 'Edit Search shortcut'));
     await press(keyFields()[0], { key: 'r' });
     await click(dialogButton('Save'));
-    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('This shortcut is already assigned to another action.');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
     if (way === 'Cancel') await click(dialogButton('Cancel'));
     else await press(keyFields()[0], { key: 'Escape' });
     expect(document.querySelector('[role="dialog"]')).toBeNull();
-    expect(host.textContent).not.toContain('This shortcut is already assigned to another action.');
+    expect(host.textContent).not.toContain('Shortcut already assigned');
   } finally { done(); }
 });
 
@@ -197,7 +246,7 @@ it('shows a duplicate shortcut as one plain sentence', async () => {
     await act(async () => { keys.dispatchEvent(new KeyboardEvent('keydown', { key: 'r', bubbles: true, cancelable: true })); });
     await act(async () => [...document.querySelectorAll('button')].find(button => button.textContent === 'Save')!.click());
     const text = document.querySelector('[role="dialog"]')?.textContent ?? '';
-    expect(text).toContain('This shortcut is already assigned to another action.');
+    expect(text).toContain('Shortcut already assigned');
     expect(text).not.toContain('{');
   } finally { done(); }
 });
