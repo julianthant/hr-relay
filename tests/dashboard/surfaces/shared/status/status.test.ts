@@ -7,13 +7,13 @@ import { StatusBadge } from "../../../../../src/dashboard/surfaces/shared/status
 import { PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
 
 describe("approved mixed queue presentation", () => {
-  it("uses recorded pause authority with the queued pill, a pause icon and truthful copy", () => {
-    const markup = renderToStaticMarkup(createElement(StatusBadge, { status: "running", presentation: "queue",
+  it("uses recorded pause authority with the queued dot, a pause label and truthful copy", () => {
+    const markup = renderToStaticMarkup(createElement(StatusBadge, { status: "running",
       pauseControl: { state: "paused", expectedVersion: PositiveIntSchema.parse(7), command: "resume" } }));
     assert.match(markup, /Paused/u);
     assert.match(markup, /Pause recorded/u);
-    assert.match(markup, /ds-status-queued-border/u);
-    assert.match(markup, /svg/u);
+    assert.match(markup, /ds-status-queued-mark/u);
+    assert.doesNotMatch(markup, /<svg/u);
     assert.doesNotMatch(markup, /Accepted, nothing has run|animate-spin|Running/u);
     const pending = renderToStaticMarkup(createElement(StatusBadge, { status: "running",
       pauseControl: { state: "pause-pending", expectedVersion: PositiveIntSchema.parse(7) } }));
@@ -33,24 +33,31 @@ describe("approved mixed queue presentation", () => {
       assert.match(markup, new RegExp(`data-hover-label="${label}"`, "u"));
     }
   });
-  it("scopes the revised attention treatments to queue pills", () => {
+  it("distinguishes a partial attempt from a clean result for screen readers", () => {
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(createElement(StatusBadge, { status: "doneWarnings" }));
+    assert.equal(host.textContent, "Done with warnings");
+    assert.equal(host.querySelector(".sr-only")?.textContent, " with warnings");
+    host.innerHTML = renderToStaticMarkup(createElement(StatusBadge, { status: "verifiedDone" }));
+    assert.equal(host.textContent, "Done");
+  });
+  it("keeps the same attention dots and plain labels in the queue", () => {
     for (const status of ["waiting", "failed"] as const) {
-      const current = renderToStaticMarkup(createElement(StatusBadge, { status }));
-      const queue = renderToStaticMarkup(createElement(StatusBadge, { status, presentation: "queue" }));
-      assert.notEqual(current, queue);
-      assert.match(queue, /svg/u);
-      assert.match(queue, status === "waiting" ? /ds-queue-info-bg/u : /ds-queue-danger-bg/u);
+      const queue = renderToStaticMarkup(createElement(StatusBadge, { status }));
+      assert.ok(queue.includes(status === "waiting" ? ">Review</span>" : ">Failed</span>"));
+      assert.doesNotMatch(queue, /<svg|^<span[^>]*(?:border|bg-)/u);
+      assert.match(queue, status === "waiting" ? /bg-\[var\(--ds-info-fg\)\]/u : /bg-\[var\(--ds-status-failed-mark\)\]/u);
     }
   });
 });
 
 describe("cancelled attribution", () => {
   it("shows the served Relay reason instead of crediting the operator", () => {
-    const relay = renderToStaticMarkup(createElement(StatusBadge, { status: "cancelled", presentation: "queue",
+    const relay = renderToStaticMarkup(createElement(StatusBadge, { status: "cancelled",
       cancelledBy: "logout" }));
     assert.match(relay, /data-hover-label="This run was cancelled when the profile logged out\."/u);
     assert.doesNotMatch(relay, /Stopped by you/u);
-    const operator = renderToStaticMarkup(createElement(StatusBadge, { status: "cancelled", presentation: "queue", cancelledBy: "operator" }));
+    const operator = renderToStaticMarkup(createElement(StatusBadge, { status: "cancelled", cancelledBy: "operator" }));
     assert.match(operator, /data-hover-label="Stopped by you\./u);
   });
 });

@@ -1,6 +1,7 @@
 import { Children, forwardRef, isValidElement, useRef, useState, type DOMAttributes, type ForwardedRef, type ReactNode, type SelectHTMLAttributes } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Select as BaseSelect, SelectTrigger, SelectValue, SelectContent, SelectGroup, SelectItem } from "./base-select.js";
+import { Tooltip } from "./primitives-core.js";
 import { useFieldControl } from "./field-control-model.js";
 
 interface SelectOption {
@@ -46,9 +47,11 @@ export const Select = forwardRef<HTMLButtonElement,
     onValueChange={next => { if (next !== null) onChange?.({ target: { value: next }, currentTarget: { value: next } }); }}
     name={name} required={required} form={form} disabled={disabled ?? field.disabled}
     items={options.map(option => ({ value: option.value, label: option.label }))}>
-    <SelectTrigger data-value={selected} ref={bindTrigger} {...field} {...props} className={triggerClass}>
-      {icon}<SelectValue />
-    </SelectTrigger>
+    <SelectValue render={display => <Tooltip content={display.children} whenCut>
+      <SelectTrigger data-value={selected} ref={bindTrigger} {...field} {...props} className={triggerClass}>
+        {icon}<span {...display} />
+      </SelectTrigger>
+    </Tooltip>} />
     <SelectContent container={portalContainer} align="start" alignItemWithTrigger={false}>
       <SelectGroup>{options.map(option => <SelectItem key={option.value} data-value={option.value} value={option.value} disabled={option.disabled}>{option.label}</SelectItem>)}</SelectGroup>
     </SelectContent>

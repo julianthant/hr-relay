@@ -27,7 +27,7 @@ it('renders all eight mounted seed Search and Match outcomes in completed Queue 
 });
 it('preserves every other lifecycle badge even when supplied a business outcome', () => {
   for (const status of DS_STATUS_ORDER) {
-    const html = renderToStaticMarkup(createElement(StatusBadge, { status, presentation: 'queue', outcome: { label: 'CRM only', tone: 'warning' } }));
+    const html = renderToStaticMarkup(createElement(StatusBadge, { status, outcome: { label: 'CRM only', tone: 'warning' } }));
     const host = document.createElement('div'); host.innerHTML = html;
     assert.equal(host.textContent, status === 'verifiedDone' || status === 'doneWarnings' ? 'CRM only' : DS_STATUS[status].label);
   }

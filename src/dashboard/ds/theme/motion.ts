@@ -8,7 +8,7 @@ export function useHubMotion(port?: PersonPreferencesPort) {
     const pointer = (event: PointerEvent) => {
       document.documentElement.dataset.hubInput = "pointer";
       const control = event.target instanceof Element ? event.target.closest("button,a[href],select,[role=button]") : null;
-      if (control instanceof HTMLElement && control === document.activeElement) control.blur();
+      if (control instanceof HTMLElement && control === document.activeElement && !control.matches('[aria-busy="true"][aria-disabled="true"]')) control.blur();
     };
     const keyboard = () => { document.documentElement.dataset.hubInput = "keyboard"; };
     document.addEventListener("pointerdown", pointer, true);

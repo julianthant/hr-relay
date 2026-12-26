@@ -13,8 +13,6 @@ import {
 import { Button, IconButton, SegmentedChoice, Tooltip } from "../../ds/ui.js";
 import { Row, Section } from "./section.js";
 
-/* --------------------------------------------------------------- Actions */
-
 export function ActionsSection() {
   const [loading, setLoading] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -28,7 +26,7 @@ export function ActionsSection() {
       <Row label="Soft">
         <Button>Change</Button>
         <Button icon={<Upload aria-hidden className="size-3.5" />}>Import</Button>
-        <Button variant="muted">Sync now</Button>
+        <Button>Sync now</Button>
       </Row>
       <Row label="Soft bordered">
         <Button variant="outline" className="ds-menu-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>This week</Button>
@@ -43,7 +41,7 @@ export function ActionsSection() {
         <SegmentedChoice hideLabel label="Browser mode" value={browserMode} options={[{ value: "headed", label: "Headed" }, { value: "headless", label: "Headless" }]} onChange={setBrowserMode} />
       </Row>
       <Row label="Blue primary">
-        <Button variant="brand" size="toolbar" icon={<Play aria-hidden className="size-3.5" />}>
+        <Button variant="primary" size="toolbar" icon={<Play aria-hidden className="size-3.5" />}>
           Start a run
         </Button>
         <Button variant="primary">Confirm</Button>
@@ -52,7 +50,6 @@ export function ActionsSection() {
         <Button variant="danger" icon={<Trash2 aria-hidden className="size-3.5" />}>
           Delete run
         </Button>
-        <Button variant="dangerGhost">Remove</Button>
       </Row>
       <Row label="Sizes">
         <Button size="sm">Small</Button>

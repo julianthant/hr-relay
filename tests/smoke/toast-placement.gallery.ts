@@ -58,3 +58,13 @@ test("toasts enter and leave upward and stay above their resting place with moti
 function settled(toasts: Locator) {
   return expect.poll(() => toasts.evaluateAll(shown => shown.filter(toast => toast.hasAttribute("data-starting-style") || toast.getAnimations().length > 0).length), { message: "the toasts never came to rest" }).toBe(0);
 }
+
+test("a result on first render reveals its full shortened name on focus", async ({ mount, page }) => {
+  await mount("probe/options/long");
+  const toast = page.locator('[data-slot="toast"]');
+  await expect(toast).toBeVisible();
+  await expect(toast.locator('[data-slot="toast-title"]')).toHaveText(/^Operations.*… added$/u);
+  await page.keyboard.press("Tab");
+  await toast.focus();
+  await expect(page.getByRole("tooltip")).toHaveText(`${"OperationsAndAdministration".repeat(6)} added`);
+});

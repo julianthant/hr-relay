@@ -42,7 +42,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
   >
     <td className="w-full max-w-0 py-[var(--ds-space-hair)] pl-9 pr-[var(--ds-space-tight)]">
       <div className="flex min-w-0 items-center gap-[var(--ds-space-snug)]">
-        <CutTitleButton type="button" fullTitle={view.title} disabled={onSelect === undefined}
+        <CutTitleButton data-queue-member-open type="button" fullTitle={view.title} disabled={onSelect === undefined}
           aria-label={view.accessibleName} aria-description={view.detail} aria-pressed={selected} onClick={event => { event.stopPropagation(); onSelect?.(); }}
           className={cn("min-w-0 truncate text-left text-[color:var(--ds-sidebar-fg)]", dsFocus)}
         ><Tooltip content={`${name} — ${view.statusAccessibleLabel.toLowerCase()}`} whenCut={view.detail === undefined} align="start" variant="wrap">

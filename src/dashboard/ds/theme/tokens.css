@@ -276,18 +276,12 @@
   --ds-info-fg: var(--ui-info);
   --ds-info-bg: var(--ui-tint-info);
   --ds-info-border: transparent;
-  --ds-info-solid-bg: var(--ui-tint-info);
-  --ds-info-solid-fg: var(--ui-info);
-  --ds-queue-info-bg: var(--ui-tint-info);
-  --ds-queue-info-border: transparent;
 
   --ds-success-fg: var(--ui-positive);
   --ds-success-bg: var(--ui-tint-positive);
   --ds-success-border: transparent;
   --ds-status-verified-done-fg: var(--ui-positive);
   --ds-status-verified-done-mark: var(--ui-positive);
-  --ds-status-verified-done-solid-bg: var(--ui-tint-positive);
-  --ds-status-verified-done-solid-fg: var(--ui-positive);
 
   --ds-status-waiting-fg: var(--ui-warning);
   --ds-status-waiting-mark: var(--ui-warning);
@@ -310,22 +304,13 @@
   --ds-danger-border: var(--ui-danger);
   --ds-status-failed-fg: var(--ui-danger);
   --ds-status-failed-mark: var(--ui-danger);
-  --ds-status-failed-solid-bg: var(--ui-tint-danger);
-  --ds-status-failed-solid-fg: var(--ui-danger);
-  --ds-queue-danger-bg: var(--ui-tint-danger);
-  --ds-queue-danger-border: transparent;
 
   --ds-status-running-fg: var(--ui-muted);
   --ds-status-running-mark: var(--ui-muted);
-  --ds-status-running-bg: var(--ui-fill);
-  --ds-status-running-border: transparent;
   --ds-status-queued-fg: var(--ui-muted);
   --ds-status-queued-mark: var(--ui-muted);
-  --ds-status-queued-border: transparent;
   --ds-status-cancelled-fg: var(--ui-muted);
   --ds-status-cancelled-mark: var(--ui-muted);
-  --ds-status-cancelled-bg: var(--ui-fill);
-  --ds-status-cancelled-border: transparent;
   --ds-rehearsal-fg: var(--ui-muted);
 
   --ds-elev-1: 0 1px 3px var(--ui-shadow);
@@ -393,8 +378,12 @@ body { cursor: default; }
   color: var(--ds-fg-muted);
 }
 
+[role="dialog"]:has(.ds-menu-surface[data-open]) { overflow: visible; }
 .ds-menu-surface {
-  min-width: var(--anchor-width, var(--radix-popover-trigger-width, 0px));
+  --menu-limit: min(var(--available-width, 100vw), calc(100vw - 16px));
+  min-width: min(var(--menu-limit), var(--anchor-width, var(--radix-popover-trigger-width, 0px)));
+  max-width: var(--menu-limit);
+  overflow-wrap: anywhere;
   padding: 4px; border: 1px solid var(--ui-stroke); border-radius: 16px; outline: none;
   background: var(--ui-raised); color: var(--ui-primary);
   box-shadow: var(--ds-elev-2);
@@ -403,7 +392,7 @@ body { cursor: default; }
 .ds-tooltip { display: inline-flex; align-items: center; gap: 8px; box-sizing: border-box; min-height: 28px; max-width: min(280px, calc(100vw - 16px)); padding: 4px 5px 4px 12px; border-radius: 8px; font-size: 14px; line-height: 20px; color: var(--ui-primary);
   background: var(--ui-raised); box-shadow: 0 0 0 1px var(--ui-stroke), var(--ds-elev-2); }
 .ds-tooltip, [data-radix-popper-content-wrapper]:has(> .ds-tooltip) { pointer-events: none !important; }
-.ds-tooltip.ds-tooltip--wrap { overflow-wrap: anywhere; }
+.ds-tooltip:not(.ds-tooltip--card) { overflow-wrap: anywhere; }
 .ds-tooltip:not(:has(.ds-tooltip-key)) { padding-right: 12px; }
 .ds-tooltip.ds-tooltip--card { display: block; height: auto; width: 256px; max-width: calc(100vw - 16px); padding: 0; border-radius: 12px; white-space: normal; }
 .ds-tooltip[data-state="delayed-open"] { animation: ds-tooltip-in var(--ds-dur-2) ease-out; }

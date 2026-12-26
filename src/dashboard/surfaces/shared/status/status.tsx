@@ -1,7 +1,5 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { cn } from "../../../lib/class-names.js";
 import { StatusPill } from "../../../ds/ui.js";
-import { DS_STATUS } from "../../../ds/primitives/status-model.js";
 import type { QueueSurfaceWire, StepInterruptWire } from "../../../../models/dashboard/projection.js";
 import {
   stepInterruptLabel,
@@ -21,8 +19,8 @@ type Pause = "paused" | "requested" | undefined;
 function completedTone(status: ProposedStatus, outcome: QueueBusinessOutcome | undefined) {
   const completedOutcome = (status === "verifiedDone" || status === "doneWarnings") ? outcome : undefined;
   if (!completedOutcome) return { completedOutcome, tone: undefined };
-  const key = completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled";
-  return { completedOutcome, tone: DS_STATUS[key] };
+  const key: ProposedStatus = completedOutcome.tone === "success" ? "verifiedDone" : completedOutcome.tone === "warning" ? "doneWarnings" : "cancelled";
+  return { completedOutcome, tone: key };
 }
 
 function pauseState(pauseControl: QueueSurfaceWire["pauseControl"] | undefined): Pause {
@@ -39,8 +37,6 @@ export function StatusBadge({
   status,
   label,
   age,
-  hideIcon,
-  presentation,
   outcome,
   pauseControl,
   cancelledBy,
@@ -55,12 +51,10 @@ export function StatusBadge({
   outcome?: QueueBusinessOutcome;
   label?: string;
   age?: string;
-  hideIcon?: boolean;
-  presentation?: "default" | "queue";
 }) {
   const { completedOutcome, tone } = completedTone(status, outcome);
   const pause = pauseState(pauseControl);
   const meaning = servedMeaning ?? badgeMeaning(status, cancelledBy, pause, interrupt);
-  return <StatusPill status={status} pause={pause} className={tone && cn(tone.chip, tone.text)} label={completedOutcome?.label ?? label} age={age} size="sm" hideIcon={pause === "paused" ? false : hideIcon} presentation={presentation}
+  return <StatusPill status={status} pause={pause} dot={tone} label={completedOutcome?.label ?? label} age={age} size="sm"
     {...(meaning === undefined ? {} : { meaning })} />;
 }

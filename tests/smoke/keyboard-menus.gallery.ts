@@ -154,3 +154,82 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     defineShortcutDialogTests();
   });
 }
+
+test("long options and hover labels stay inside the window without moving the trigger", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 512, height: 720 });
+  await mount("probe/options/long");
+  await page.getByRole("combobox").hover();
+  await expect(page.getByRole("tooltip")).toHaveText("OperationsAndAdministration".repeat(6));
+  await page.mouse.move(0, 0);
+  for (const control of [page.getByRole("combobox"), page.getByRole("button", { name: "All Team" })]) {
+    const before = await control.boundingBox();
+    await control.press("Enter");
+    const menu = page.locator(".ds-menu-surface[data-open]");
+    const option = menu.getByText(/^OperationsAndAdministration/u);
+    await expect(menu).toBeVisible();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await option.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await control.boundingBox()).toEqual(before);
+    await page.keyboard.press("Escape");
+    await expect(control).toBeFocused();
+  }
+  await page.getByRole("button", { name: /^OperationsAndAdministration/u }).hover();
+  const label = page.locator(".ds-tooltip");
+  await expect(label).toBeVisible();
+  expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test("Tab reveals clipped picker values and Escape keeps the trigger focused", async ({ mount, page }) => {
+  await mount("probe/options/long");
+  const label = "OperationsAndAdministration".repeat(6);
+  const team = page.getByRole("button", { name: "All Team" });
+  await team.click();
+  await page.getByRole("menuitemradio", { name: label }).click();
+  await page.getByRole("button", { name: "Edit group" }).focus();
+  for (const control of [page.getByRole("button", { name: `${label} Team` }), page.getByRole("combobox")]) {
+    await page.keyboard.press("Shift+Tab");
+    await expect(control).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText(label);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await expect(control).toBeFocused();
+    await expect(control).toHaveAttribute("aria-expanded", "false");
+  }
+});
+
+for (const name of ["Save", "Apply"]) {
+  test(name === "Save" ? "a pending text action keeps its width and accessible name" : "a pending icon action keeps focus and submits once", async ({ mount, page }) => {
+    await mount("probe/options/long");
+    const save = page.getByRole("button", { name });
+    const before = await save.boundingBox();
+    await save.press("Enter");
+    await expect(save).toBeDisabled();
+    await expect(save).toHaveAttribute("aria-busy", "true");
+    expect(await save.boundingBox()).toEqual(before);
+    await expect(save).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Space");
+    await save.dispatchEvent("click");
+    if (!before) throw new Error("Missing button");
+    await page.mouse.click(before.x + before.width / 2, before.y + before.height / 2);
+    await expect(save).toBeFocused();
+    await page.locator("form").dispatchEvent("reset");
+    await expect(save).toBeFocused();
+    await expect(save).toBeEnabled();
+    await expect(page.locator("form").getByRole("status")).toHaveText("Saved 1");
+  });
+}
+
+test("a short dialog leaves room for the whole list of options", async ({ mount, page }) => {
+  await mount("probe/options/long");
+  await page.getByRole("button", { name: "Edit group" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit group" });
+  const trigger = dialog.getByRole("combobox");
+  const before = await dialog.boundingBox();
+  await trigger.press("Enter");
+  await expect(dialog.getByRole("option", { name: "All" })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.boundingBox()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

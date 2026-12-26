@@ -129,7 +129,7 @@ function RenameDialogBody({
           />
         }
       >
-        <Button variant="muted" onClick={onCancel}>
+        <Button onClick={onCancel}>
           Cancel
         </Button>
         <Tooltip content={problem} variant="wrap"><span className="inline-flex"><Button variant="primary" disabled={problem !== undefined} onClick={submit}>

@@ -69,7 +69,7 @@ export function QueueAttemptSelector({ title, surface, item, selectedRunId, onSe
         {[...attempts].reverse().map(attempt => <DropdownMenuRadioItem key={attempt.runId} value={String(attempt.runId)}>
           <span className="text-caption tabular-nums text-ui-muted">#{dayNumber(attempt.runId)}</span>
           {attempt.workflowUnavailable === true && <span className="truncate">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
-          <StatusBadge status={dsStatusOf(attempt.status)} presentation="queue" />
+          <StatusBadge status={dsStatusOf(attempt.status)} />
         </DropdownMenuRadioItem>)}
       </DropdownMenuRadioGroup>
     </DropdownMenuContent>

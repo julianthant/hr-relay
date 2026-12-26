@@ -72,19 +72,20 @@ function holdsPress(action: ActionDescriptorWire, flipped: boolean, flip: Flip, 
 function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): void {
   const { action, target, onAction, setFlip, setPressed } = props;
   event.stopPropagation();
-  const row = event.currentTarget.closest<HTMLElement>('[data-demo-row-id]')?.querySelector<HTMLElement>("[data-queue-open]") ?? null;
   if (holdsPress(action, props.flipped, props.flip, target)) {
     setFlip(now => now === null ? now : { ...now, queued: true });
     return;
   }
   const pressed = { key: action.key, runId: target.runId, version: target.expectedVersion };
   const toggle = isToggle(action);
+  if (toggle || (unconfirmedCommand(action) && document.activeElement === event.currentTarget)) {
+    event.currentTarget.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open], [data-queue-member-open]")?.focus({ preventScroll: true });
+  }
   if (toggle) setFlip({ runId: pressed.runId, command: action.key, version: pressed.version, queued: false, confirmed: false });
   else if (unconfirmedCommand(action)) setPressed({ key: action.key, version: target.expectedVersion });
   const settled = onAction(action, target);
   if (toggle) settleToggle(settled, pressed, setFlip);
   else if (unconfirmedCommand(action)) settlePending(settled, pressed, setPressed);
-  if (toggle) row?.focus({ preventScroll: true });
 }
 
 export function FooterActionButton(props: FooterButtonProps) {

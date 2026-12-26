@@ -18,6 +18,8 @@ import { buttonVariants, iconButtonVariants } from "./primitives-button-variants
 import { dsIcon, dsLayer } from "../theme/tokens.js";
 import { closeOnAnyKey, isCutOff } from "./overlay-model.js";
 
+const spinner = <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />;
+
 const InTooltipProvider = createContext(false);
 
 export function TooltipProvider({ children }: { children?: ReactNode }) {
@@ -79,9 +81,7 @@ function HoverLabel({ content, side = "bottom", align, collisionBoundary, open, 
   );
 }
 
-export type DsButtonVariant = NonNullable<
-  VariantProps<typeof buttonVariants>["variant"]
->;
+export type DsButtonVariant = NonNullable<VariantProps<typeof buttonVariants>["variant"]>;
 
 export interface DsButtonProps
   extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "color">,
@@ -89,6 +89,25 @@ export interface DsButtonProps
   icon?: ReactNode;
   iconAfter?: ReactNode;
   loading?: boolean;
+}
+
+function useLoadingButton(loading: boolean | undefined, disabled: boolean | undefined, props: ButtonHTMLAttributes<HTMLButtonElement>) {
+  const [focused, setFocused] = useState(false);
+  return {
+    onFocusCapture: (event: React.FocusEvent<HTMLButtonElement>) => {
+      setFocused(true);
+      props.onFocusCapture?.(event);
+    },
+    onBlurCapture: (event: React.FocusEvent<HTMLButtonElement>) => {
+      setFocused(false);
+      props.onBlurCapture?.(event);
+    },
+    disabled: loading ? !focused : disabled,
+    ...(loading && { "aria-disabled": true, onClick: (event: React.MouseEvent) => {
+      event.preventDefault();
+      event.stopPropagation();
+    } }),
+  };
 }
 
 export const Button = forwardRef<HTMLButtonElement, DsButtonProps>(
@@ -103,18 +122,17 @@ export const Button = forwardRef<HTMLButtonElement, DsButtonProps>(
         data-variant={variant ?? "secondary"}
         type={props.type ?? "button"}
         aria-busy={busy ? "true" : undefined}
-        disabled={disabled || loading}
         value={value === undefined ? undefined : String(value)}
         onClick={onClick}
         className={cn(buttonVariants({ variant, size, block }), className)}
         {...props}
+        {...useLoadingButton(loading, disabled, props)}
       >
-        {loading ? (
-          <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />
+        {loading && !icon ? (
+          <><span className="absolute">{spinner}</span><span className="opacity-0">{children}</span></>
         ) : (
-          icon
+          <>{loading ? spinner : icon}{children}</>
         )}
-        {children}
         {iconAfter}
       </ShadcnButton>
     );
@@ -160,25 +178,20 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
     { className, variant, size, label, icon, loading, disabled, title, ...props },
     ref,
   ) {
-    const hint = title ?? label;
     const button = (
       <ShadcnButton
         ref={ref}
         type={props.type ?? "button"}
         aria-label={label}
         aria-busy={loading || undefined}
-        disabled={disabled ?? loading}
         className={cn(iconButtonVariants({ variant, size }), className)}
         {...props}
+        {...useLoadingButton(loading, disabled, props)}
       >
-        {loading ? (
-          <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />
-        ) : (
-          icon
-        )}
+        {loading ? spinner : icon}
       </ShadcnButton>
     );
-    return <Tooltip content={hint}>{button}</Tooltip>;
+    return <Tooltip content={title ?? label}>{button}</Tooltip>;
   },
 );
 

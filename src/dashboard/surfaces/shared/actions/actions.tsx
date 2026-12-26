@@ -26,8 +26,6 @@ export type DashboardActionHandler = (action: ActionDescriptorWire, target: Acti
 
 const NOOP_ACTION: DashboardActionHandler = () => {};
 
-const PENDING_LIMIT_MS = 15_000;
-
 export function CommandResultFeed({ results }: { results: readonly CommandResultFeedEntry[] }) {
   const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());
   return <>{results.filter(entry => !dismissed.has(entry.id)).map(entry => entry.settlement.reason === "conflict"
@@ -46,11 +44,6 @@ export function FooterActions({
 }) {
   const footer = actionsAt(actions, "footer");
   const [pressed, setPressed] = useState<Pressed>(null);
-  useEffect(() => {
-    if (pressed === null) return undefined;
-    const timer = setTimeout(() => setPressed(null), PENDING_LIMIT_MS);
-    return () => clearTimeout(timer);
-  }, [pressed]);
   const [flip, setFlip] = useState<Flip>(null);
   const servedToggle = footer.find(isToggle);
   const flipHolds = flip !== null && servedToggle !== undefined && flip.runId === target.runId

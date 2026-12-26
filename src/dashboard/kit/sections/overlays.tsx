@@ -37,7 +37,7 @@ function ToastButtons() {
     </Button>
     <Button
       size="sm"
-      variant="dangerGhost"
+      variant="danger"
       onClick={() =>
         toast({
           tone: "danger",
@@ -139,7 +139,7 @@ export function OverlaysSection() {
         <Button variant="secondary" onClick={() => setDialog(true)}>
           Open dialog
         </Button>
-        <Button variant="dangerGhost" onClick={() => setDanger(true)}>
+        <Button variant="danger" onClick={() => setDanger(true)}>
           Open destructive dialog
         </Button>
         <Button variant="secondary" onClick={() => setConfirm(true)}>

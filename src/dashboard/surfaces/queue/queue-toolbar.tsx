@@ -23,7 +23,7 @@ import {
 
 function OutcomeChip({ outcome }: { outcome: keyof typeof OUTCOME_CHIP }) {
   const chip = OUTCOME_CHIP[outcome];
-  return <span className="flex shrink-0"><StatusPill status={chip.status} label={chip.label} size="sm" hideIcon presentation="queue" className={chip.className} /></span>;
+  return <span className="flex shrink-0"><StatusPill status={chip.status} label={chip.label} size="sm" /></span>;
 }
 
 function BulkResultRow({ outcome, subject, reason, onOpen }: { outcome: keyof typeof OUTCOME_CHIP; subject: string; reason?: string | undefined; onOpen: () => void }) {
