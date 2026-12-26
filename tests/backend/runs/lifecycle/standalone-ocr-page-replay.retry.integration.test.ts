@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { CHATGPT_OCR_MODEL } from "../../../../src/backend/processing/providers/chatgpt-ocr-adapter.js";
+import { standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
+import { inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
+import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { transferBoundFixtureWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -18,17 +26,20 @@ import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 
-async function fixture() {
+async function fixture(options: { partial?: boolean; subscriptionModel?: string; onSubscriptionRead?: () => void } = {}) {
   const parent = workflowModuleOf("standalone-ocr");
-  const context = await prepareReview(world, { parent, ocrProviderAvailable: () => true, failSubscriptionPageOnce: 1 });
+  const context = await prepareReview(world, { parent, ocrProviderAvailable: () => true,
+    failSubscriptionPageOnce: options.partial ? 2 : 1, subscriptionModel: options.subscriptionModel ?? CHATGPT_OCR_MODEL,
+    ...(options.onSubscriptionRead === undefined ? {} : { onSubscriptionRead: options.onSubscriptionRead }) });
   const { canonical, sources, artifacts, rendered } = context;
   const upload = await sources.upload({ actorId: LOCAL_OPERATOR_ACTOR_ID, fileName: "sample.pdf",
     mediaType: "application/pdf", bytes: new TextEncoder().encode("%PDF-1.7\nSynthetic Retry source\n%%EOF") });
   const image = await artifacts.put(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64"), { mediaType: "image/png" });
-  rendered.value = { pageCount: 1, pages: [{ sourcePage: 1, image }] };
+  const pages = options.partial ? [{ sourcePage: 1, image }, { sourcePage: 2, image }] : [{ sourcePage: 1, image }];
+  rendered.value = { pageCount: pages.length, pages };
   const queued = canonical.start(parent.descriptor, { document: upload.artifact, fileName: upload.fileName,
     readingId: READING_ID, formType: "emergency-contact", reading: { kind: "subscription" }, rosterMode: "none" }, { dryRun: false });
-  return { ...context, queued };
+  return { ...context, queued, upload };
 }
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -115,4 +126,114 @@ it.each(["failed", "cancelled"] as const)("refuses a second Retry of an older %s
   const [, , third] = attempts(f);
   assert.equal(third?.envelope.retryOf, latest.envelope.runId);
   assert.equal(canonical.kernel.execute(original).state, "already-applied");
+});
+
+function runningPage(f: Fixture) {
+  const [page] = f.database.authority.runs.listByWorkflow("ocr-page");
+  assert.ok(page?.lifecycle.state === "running" && page.lifecycle.currentNodeId === "extract");
+  assert.equal(f.ocrCalls(), 1);
+  assert.deepEqual(f.database.authority.runCheckpoints.listByAttempt("ocr-page", page.envelope.itemId, "extract", page.envelope.attempt), []);
+  return page;
+}
+
+function refusesUnconfirmed(f: Fixture) {
+  const [source] = attempts(f);
+  assert.ok(source?.lifecycle.state === "terminal");
+  const result = f.canonical.kernel.execute(command(f, source, "retry"));
+  assert.partialDeepStrictEqual(result, { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Use Rerun" });
+  assert.deepEqual(attempts(f), [source]);
+  assert.equal(f.ocrCalls(), 1);
+}
+
+it("requires a fresh reading after cancellation inside the provider before the extract commit", async () => {
+  const controller = new AbortController();
+  let cancelled: string | undefined;
+  const f = await fixture({ onSubscriptionRead: () => {
+    runningPage(f);
+    const root = attempts(f)[0];
+    assert.ok(root);
+    cancelled = f.canonical.kernel.execute(command(f, root, "cancel")).state;
+    controller.abort();
+  } });
+  const result = await f.canonical.execute(f.queued, controller.signal);
+  assert.equal(cancelled, "applied");
+  assert.equal(result.outcomes.at(-1)?.state, "abandoned");
+  const [page] = f.database.authority.runs.listByWorkflow("ocr-page");
+  assert.ok(page?.lifecycle.state === "terminal" && page.lifecycle.outcome === "cancelled");
+  const [claim] = f.database.authority.runStateFacts.list(page.envelope.runId).filter(row => row.fact.kind === "claimed");
+  assert.ok(claim?.fact.kind === "claimed");
+  for (let turn = 0; turn < 2 && attempts(f)[0]?.lifecycle.state !== "terminal"; turn++) {
+    const next = f.canonical.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.queued.envelope.workflow,
+      workerId: claim.fact.workerId, runtimeConfig: selectRunRuntime(f.database.authority) });
+    assert.deepEqual(next, { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+  }
+  refusesUnconfirmed(f);
+});
+
+it("recovers the running page across a store and executor restart after dispatch without resending it", async () => {
+  let reopened: Fixture["database"] | undefined;
+  const f = await fixture({ onSubscriptionRead: () => {
+    runningPage(f);
+    reopened = transferBoundFixtureWorkers(f.database, f.admission, f.harness.authority.profile.machine, f.clock);
+    f.harness.authority.replaceClosedDatabase(reopened);
+  } });
+  await assert.rejects(f.canonical.execute(f.queued, new AbortController().signal), /canonical child fixture failed/u);
+  assert.ok(reopened);
+  const database = reopened, { authority } = database;
+  const [page] = authority.runs.listByWorkflow("ocr-page");
+  assert.ok(page?.lifecycle.state === "running" && page.lifecycle.currentNodeId === "extract");
+  assert.equal(authority.runStateFacts.list(page.envelope.runId).at(-1)?.fact.kind, "step-started");
+  const canonical = canonicalChildExecution({ ...f.harness.deps, authority: database, artifacts: f.artifacts,
+    emitter: createTimelineEmitter({ repository: authority.timelineEvents, clock: f.clock }) }, database, f.path, {
+    resolve: f.resolve, options: { verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(f.admission, ref); } },
+  });
+  const lock = f.admission.lifetime;
+  assert.ok(lock instanceof RuntimeLifetimeLock);
+  const recovered = requireLifecycleApplied(canonical.lifecycle.recoverCrash({ commandId: randomUUID(),
+    runId: page.envelope.runId, expectedVersion: page.version, now: f.clock.now().toISOString(),
+    claim: { workerId: page.lifecycle.workerId, claimGeneration: page.claimGeneration } }, lock));
+  assert.ok(recovered.lifecycle.state === "terminal" && recovered.lifecycle.outcome === "failed" && recovered.lifecycle.failureId);
+  assert.equal(authority.failures.get(recovered.lifecycle.failureId)?.code, "RUN_INTERRUPTED_BY_CRASH");
+  const restarted = { ...f, canonical, database };
+  await settleSource(restarted, "failed");
+  refusesUnconfirmed(restarted);
+});
+
+it("rejects Retry after the PDF payload changes under identical upload metadata", async () => {
+  const f = await fixture({ partial: true });
+  const source = await settleSource(f, "failed");
+  const { artifact } = f.upload;
+  const stored = f.database.authority.ocrReviews.source(artifact.id);
+  assert.ok(stored);
+  assert.equal(f.ocrCalls(), 2);
+  writeFileSync(join(f.admission.artifactRoot, `${artifact.sha256}.artifact`),
+    JSON.stringify({ ref: artifact, payloadBase64: Buffer.alloc(artifact.bytes, 65).toString("base64") }));
+  assert.partialDeepStrictEqual(f.canonical.kernel.execute(command(f, source, "retry")),
+    { state: "rejected", code: "invalid-state", message: "Could not verify the original PDF" });
+  assert.deepEqual(f.database.authority.ocrReviews.source(artifact.id), stored);
+  assert.deepEqual(attempts(f), [source]);
+  assert.equal(f.ocrCalls(), 2);
+});
+
+it("refuses an otherwise intact reading from a different worker model", async () => {
+  const f = await fixture({ partial: true, subscriptionModel: "previous-test-model" });
+  const source = await settleSource(f, "failed");
+  assert.equal(f.ocrCalls(), 2);
+  assert.partialDeepStrictEqual(f.canonical.kernel.execute(command(f, source, "retry")),
+    { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Use Rerun" });
+  assert.deepEqual(attempts(f), [source]);
+  assert.equal(f.ocrCalls(), 2);
+});
+
+it("rejects provenance-only damage without a different output or publication", async () => {
+  const f = await fixture({ partial: true });
+  const source = await settleSource(f, "failed");
+  const { authority } = f.database, { runCheckpoints } = authority;
+  assert.equal(standaloneOcrRetryRefusal(authority, source, f.resolve), undefined);
+  const damaged = { ...authority, runCheckpoints: { ...runCheckpoints,
+    listByAttempt: (...args: Parameters<typeof runCheckpoints.listByAttempt>) => runCheckpoints.listByAttempt(...args)
+      .map(row => row.nodeId === "extract" ? { ...row, provenance: [] } : row) } };
+  assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, source, f.resolve),
+    { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Use Rerun" });
+  assert.equal(f.ocrCalls(), 2);
 });

@@ -64,6 +64,8 @@ export type ReviewOptions = Readonly<{ actorId?: string; onbaseFiling?: "file" |
   failManualPageOnce?: number; earlierWriteIntentId?: string; stopAfterPageFailure?: boolean; ocrProviderAvailable?: () => boolean;
   subscriptionAnswers?: NonNullable<SubmittedExtraction["record"]>["answers"] | undefined;
   failSubscriptionPageOnce?: number;
+  subscriptionModel?: string;
+  onSubscriptionRead?: () => void;
   signerLookup?: Readonly<{ firstNames: readonly string[]; failOnce?: string }>;
   reviewedPages?: readonly ReviewedPageFacts[]; operatorEvidence?: boolean;
   screenshotCapture?: NonNullable<Parameters<World["executorHarness"]>[0]>["screenshotCapture"];
@@ -204,6 +206,7 @@ function reviewProvider({ clock, options }: OpenReview) {
   let ocrCalls = 0, failed = false;
   const provider: ChatGptOcrAdapter = { capability: "ocr.extract", policy: { kind: "chatgpt-subscription-only", timeoutMs: 120_000 }, async invoke(request) {
     ocrCalls++;
+    options.onSubscriptionRead?.();
     assert.equal(options.ocrProviderAvailable?.(), true, "Unexpected OCR provider call while unavailable");
     const { formType, page, sourcePage } = OcrExtractionRequestSchema.parse(request.payload.value);
     if (!failed && options.failSubscriptionPageOnce === sourcePage) {
@@ -216,7 +219,7 @@ function reviewProvider({ clock, options }: OpenReview) {
     const answers = options.recordPages === undefined || options.recordPages.includes(sourcePage) ? options.subscriptionAnswers : undefined;
     const value = { formType, sourcePage, sourceSha256: page.sha256, pageKind: answers === undefined ? "blank" : "emergency-contact",
       record: answers === undefined ? null : { answers },
-      source: { kind: "provider", providerId: "chatgpt-subscription", modelId: "synthetic-test-model" }, readAt: clock.now().toISOString() };
+      source: { kind: "provider", providerId: "chatgpt-subscription", modelId: options.subscriptionModel ?? "synthetic-test-model" }, readAt: clock.now().toISOString() };
     return ProviderAdapterOutcomeSchema.parse({ response: { state: "produced", value: { schemaHash: OCR_EXTRACTION_RESPONSE_HASH, value } },
       evidence: { summary: "Synthetic blank page", capturedAt: value.readAt } });
   } };
