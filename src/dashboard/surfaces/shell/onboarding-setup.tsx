@@ -78,6 +78,11 @@ function Notice({ failed, recovery, children }: { failed: boolean; recovery?: bo
 
 type Close = ReturnType<typeof useCloseReenrol>;
 
+function finishLabel(first: boolean | undefined, switching: boolean) {
+  if (first) return switching ? "Saving…" : "Use this key";
+  return switching ? "Switching…" : "Use new key";
+}
+
 function ReenrolActions({ port, added, close, busy }: { busy: boolean; port: ServedOnboardingPort; added: boolean; close: Close }) {
   const reenrolSwitch = port.reenrolSwitch;
   const switching = close.closing === "complete" || reenrolSwitch?.switching === true;
@@ -86,7 +91,7 @@ function ReenrolActions({ port, added, close, busy }: { busy: boolean; port: Ser
   return <div className="action-row">
     <BusyButton variant="secondary" disabled={closingSetup} busy={cancelling} onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
     <BusyButton variant={added ? "primary" : "secondary"} disabled={port.unavailable || !added || closingSetup || reenrolSwitch?.waiting} busy={switching}
-      onClick={() => void close.closeReenrol("complete")}>{port.firstSetup ? switching ? "Saving…" : "Use this key" : switching ? "Switching…" : "Use new key"}</BusyButton>
+      onClick={() => void close.closeReenrol("complete")}>{finishLabel(port.firstSetup, switching)}</BusyButton>
   </div>;
 }
 

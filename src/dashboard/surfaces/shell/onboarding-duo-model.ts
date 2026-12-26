@@ -55,6 +55,10 @@ function actionFailure(action: SetupAction, refused = false): string {
   return refused ? "Could not open Duo, wait for Relay to finish" : "Check the setup browser before opening Duo again";
 }
 
+function awaitingRead(held: ServedOnboardingPort | undefined, port: ServedOnboardingPort | undefined) {
+  return held && (port?.unavailable || (held.readRevision ?? held.onboarding) === (port?.readRevision ?? port?.onboarding));
+}
+
 function useSetupRequests(port: ServedOnboardingPort | undefined) {
   const [pending, setPending] = useState<SetupAction>();
   const [failure, setFailure] = useState<string>();
@@ -63,7 +67,7 @@ function useSetupRequests(port: ServedOnboardingPort | undefined) {
   latest.current = port;
   const running = useRef(false);
   const generation = useRef(0);
-  const waiting = held && (port?.unavailable || (held.readRevision ?? held.onboarding) === (port?.readRevision ?? port?.onboarding));
+  const waiting = awaitingRead(held, port);
   if (held && !waiting) {
     hold(undefined);
     setFailure(undefined);
@@ -74,9 +78,7 @@ function useSetupRequests(port: ServedOnboardingPort | undefined) {
     running.current = false;
     setPending(undefined);
     setFailure(undefined);
-    return () => {
-      lifetime.current++;
-    };
+    return () => { lifetime.current++; };
   }, [port?.onboarding?.operationId, port?.onboarding?.profileId, port?.authorityScope]);
   const run = async (action: () => Promise<PublicProfileState>, kind: SetupAction = "setup") => {
     if (running.current || waiting || !port) return;
@@ -104,7 +106,7 @@ function useSetupRequests(port: ServedOnboardingPort | undefined) {
       }
     }
   };
-  return { pending: waiting ? "setup" as const : pending, failure, setFailure, generation, run, current: latest };
+  return { pending: waiting ? "checking" as const : pending, failure, setFailure, generation, run, current: latest };
 }
 
 type SetupRun = (action: () => Promise<PublicProfileState>) => Promise<PublicProfileState | undefined>;

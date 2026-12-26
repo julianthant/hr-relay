@@ -44,9 +44,16 @@ export function useSettingsDrafts(editable: boolean, document: EditableSettingsW
     const leaf = leafAt(path);
     return [path, leaf === undefined ? "This setting is no longer served. Reset its draft." : draftError(leaf, operation)];
   }));
-  const settle = (sent: SettingsDraft): void => setDraft(previous => Object.fromEntries(Object.entries(previous).filter(([path, operation]) => sent[path] !== operation)));
+  const settle = (sent: SettingsDraft, confirmed?: EditableSettingsWire): void => {
+    if (confirmed) {
+      for (const leaf of settingsLeaves(confirmed)) if (sent[leaf.path]) bases.current.set(leaf.path, leaf);
+    }
+    setDraft(previous => Object.fromEntries(Object.entries(previous).filter(([path, operation]) => sent[path] !== operation)));
+  };
   const conflict = (row: EditableSettingsWire) => settingsChanged([...bases.current.values()], row, draft);
-  return [{ draft, errors, leaves, dirtyCount: Object.keys(draft).length,
+  const dirtyCount = Object.keys(draft).length;
+  const valid = dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  return [{ draft, errors, leaves, valid, dirtyCount,
     update: (path: string, raw: SettingsDraftInput, immediate: SaveAtOnce = false): void => {
       if (editable) saveAtOnce.current = immediate;
       edit(path, (previous, leaf, coupled) => withUpdate(previous, leaf, coupled, raw));

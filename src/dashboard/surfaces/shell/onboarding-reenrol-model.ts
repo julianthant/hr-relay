@@ -95,8 +95,8 @@ async function beginReenrol(scope: ReenrolScope, current: () => boolean, { setUn
     }
     return undefined;
   } catch (error) {
-    if (scope.checkStart || !refusedHttp(error)) {
-      scope.checkStart = true;
+    scope.checkStart = scope.checkStart === true || !refusedHttp(error);
+    if (scope.checkStart) {
       return "Could not confirm setup, check status";
     }
     return errorCode(error) === "PROFILE_AUTHORITY_UNAVAILABLE" ? "Check your saved UCSD username and password." : reenrolFailure(error);

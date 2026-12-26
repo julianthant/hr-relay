@@ -30,8 +30,12 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
     await page.getByRole("button", { name, exact: true }).last().click();
   }
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
-  if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
-  if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
+  if (scene.confirm === true) return page.getByRole("button", { name: "Add this device" }).click();
+  if (scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
+  await settleFocus(page, scene, pressedInDialog);
+}
+
+async function settleFocus(page: Page, scene: SignInScene, pressedInDialog: boolean) {
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
   if (scene.noReply && !scene.setup && scene.press?.[0] !== "Show window") {
     await page.locator('[role="alert"] :focus').waitFor();

@@ -23,7 +23,7 @@ export type EditorPorts = readonly [
   acceptHeldRow: () => void,
 ];
 type SaveSettlers = readonly [
-  settle: () => void, saved: (replayed: boolean, document: EditableSettingsWire | undefined) => void,
+  settle: (document: EditableSettingsWire) => void, saved: (replayed: boolean, document: EditableSettingsWire | undefined) => void,
   failed: (held?: boolean, unknown?: boolean) => void, checking: () => void,
 ];
 
@@ -83,5 +83,5 @@ export async function runOrdinarySave(
   if (!isLive()) return;
   if (!landed) return failed(false, served === undefined);
   accept(served);
-  settle();
+  settle(served);
 }

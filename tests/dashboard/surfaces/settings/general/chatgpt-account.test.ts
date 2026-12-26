@@ -382,7 +382,7 @@ it.each(["Connect", "Cancel"])("only reads status on Retry after losing %s and i
     root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
     for (const label of ["Connect", action === "Cancel" ? "Cancel" : "Retry", "Retry"]) {
-      const button = [...host.querySelectorAll("button")].find(node => nameOf(node) === label);
+      const button: HTMLButtonElement | undefined = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => nameOf(node) === label);
       assert.ok(button);
       await act(async () => button.click());
       if (label === "Cancel") {

@@ -1,3 +1,4 @@
+import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { reenrolFailure, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useStillWaiting, type useServedDuoSetup } from "./onboarding-duo-model.js";
@@ -5,7 +6,7 @@ import { sameDraft } from "./onboarding-profile-state.js";
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
 
-export function useAttemptWait(setup: Setup, draft: ServedOnboardingPort["onboarding"]) {
+export function useAttemptWait(setup: Setup, draft: ProfileOnboardingState | undefined) {
   const attempt = setup.listening ? draft?.methods.key.attemptId ?? "key" : undefined;
   return useStillWaiting(attempt === undefined ? undefined : `${draft?.operationId}:${attempt}`);
 }

@@ -73,13 +73,13 @@ function finishedAccount(scope: ReenrolScope, result: PublicProfileState, comple
 }
 
 function allowsFinish(scope: ReenrolScope, action: Parameters<Finish>[0], automatic: boolean): boolean {
-  return !scope.cancelOnly || action === "cancel" && !automatic;
+  return !scope.closing && scope.inFlightSteps === 0 && (!scope.cancelOnly || action === "cancel" && !automatic);
 }
 
 export function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {
   return useCallback<Finish>(async (action, automatic = false) => {
     const { client, operationId } = scope;
-    if (operationId === undefined || !current() || scope.closing || scope.inFlightSteps > 0) throw scopeReplaced();
+    if (operationId === undefined || !current()) throw scopeReplaced();
     if (!allowsFinish(scope, action, automatic)) throw scopeReplaced();
     const complete = action === "complete";
     const operation = complete ? "duo-switch" : "duo-cancel";

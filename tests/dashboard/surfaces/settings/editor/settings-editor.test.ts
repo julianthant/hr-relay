@@ -260,7 +260,7 @@ describe('confirmed Settings feedback through the current editor', () => {
     assert.equal(problems.length, 1, 'an unconfirmed save is read back, not shown');
     const sent = commands.length;
     await act(async () => vi.advanceTimersByTimeAsync(5000));
-    assert.deepEqual(problems.slice(1).map(problem => problem.title), ["Credentials weren't saved"]);
+    assert.deepEqual(problems.slice(1).map(problem => problem.title), ["Could not confirm the save"]);
     assert.equal(controller().protectedEditor.save.state, 'idle');
     assert.equal(controller().protectedEditor.locked, false, 'the control works again without a reload');
     assert.equal(commands.length, sent, 'the unknown save is read back, never resent');

@@ -117,7 +117,7 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
   const busy = useRef(false);
   const [uncertain, setUncertain] = useState<EditableSettingsWire>();
   const saved = (command: OrdinarySettingsAttempt) => (replayed: boolean, document: EditableSettingsWire | undefined) => {
-    settle(draft);
+    settle(draft, document);
     const savedLeaves = leaves.filter(leaf => leaf.path in command.payload.patch);
     const titles = savedLeaves.map(leaf => leaf.path.startsWith("urls.") ? `${routePresentation(leaf).name} routes` : settingTitle(leaf));
     input.onSaved?.(settingsSaveNotice(titles, replayed, document?.runtimeStatus.state === "restart-required"));
@@ -141,7 +141,7 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
         setSavingPaths(Object.keys(draft));
         let command: OrdinarySettingsAttempt;
         try { command = ordinaryCommand(binding, document, leaves, draft); } catch { return failed(); }
-        await runOrdinarySave(binding, command, ports, [() => settle(draft), saved(command), failed, () => setUncertain(document)]);
+        await runOrdinarySave(binding, command, ports, [served => settle(draft, served), saved(command), failed, () => setUncertain(document)]);
         await refreshing;
       });
     } finally {
@@ -168,15 +168,16 @@ export function useEditableSettings(input: EditorInput) {
   }, []);
   const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
   const drafts = useSettingsDrafts(editable, document);
-  const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
+  const [{ draft, valid }, saveAtOnce] = drafts;
   const [savingPaths, busy, save, uncertain] = useOrdinarySave(binding, input, ports, drafts);
+  const credentialsReady = installed && reportedProblem === undefined;
   const protectedEditor = useProtectedSettings({ ...input,
     onUnconfirmed: () => setCredentialsUncertain(true),
-    readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
+    readReady: credentialsReady && readReady, editable: credentialsReady && verified,
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
   const saveState = document && drafts[4](document) ? CONFLICT : IDLE_SAVE;
-  const ready = saveState === IDLE_SAVE && installed && readReady && readProblem === undefined && dirtyCount > 0 && Object.values(errors).every(error => error === undefined);
+  const ready = saveState === IDLE_SAVE && installed && readReady && readProblem === undefined && valid;
   const submit = (): void => { if (!discardPendingRef.current && ready && !busy.current && document !== undefined) void save(document); };
   const autosave = useEffectEvent(submit);
   useEffect(() => {

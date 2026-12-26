@@ -265,22 +265,27 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
     accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } },
   });
   const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
-  const setup = () => duo()?.querySelector("button");
+  const setup = () => {
+    const button = duo()?.querySelector("button");
+    assert.ok(button);
+    return button;
+  };
+  const guidance = () => duo()?.textContent ?? "";
   const missing = /UCSD username and password required/u;
   assert.match(dom.textContent ?? "", /Could not load credentials/u);
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(setup()?.disabled, true);
+  assert.doesNotMatch(guidance(), missing);
+  assert.equal(setup().disabled, true);
   await act(async () => overlayButton("Retry").click());
   assert.equal(reads, 2);
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(setup()?.disabled, true);
-  await act(async () => setup()?.click());
+  assert.doesNotMatch(guidance(), missing);
+  assert.equal(setup().disabled, true);
+  await act(async () => setup().click());
   assert.equal(begin.mock.calls.length, 0);
   const fresh = await story.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   await act(async () => retry.resolve(fresh));
-  assert.equal(setup()?.disabled, credentials === "empty");
-  assert.equal(missing.test(duo()?.textContent ?? ""), credentials === "empty");
-  await act(async () => setup()?.click());
+  assert.equal(setup().disabled, credentials === "empty");
+  assert.equal(missing.test(guidance()), credentials === "empty");
+  await act(async () => setup().click());
   assert.equal(reads, credentials === "saved" ? 3 : 2);
   assert.equal(begin.mock.calls.length, credentials === "saved" ? 1 : 0);
   assert.equal(duo()?.querySelector('[role="alert"]')?.textContent, credentials === "saved" ? "Setup is busy" : undefined);

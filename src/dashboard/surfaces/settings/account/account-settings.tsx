@@ -16,7 +16,7 @@ import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { SettingsSearchTargetContext } from "../navigation/settings-search-target-model.js";
 import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
 import type { SettingsSaveProblemRow } from "../editor/settings-save-problem-model.js";
-import { sendKeyChange, useDuoKeyList, useSetupStart, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
+import { sendKeyChange, useDuoKeyList, useSetupStart, withPending, type DuoKeysPort, type KeyList, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
   readonly ucpathUsername?: string;
@@ -172,6 +172,11 @@ function SetupFailure({ failure, retry }: { failure?: string; retry?: () => void
     action={retry ? { label: "Retry", onClick: retry } : undefined} />}</div>;
 }
 
+function keyState(list: KeyList | undefined, port: DuoKeysPort | undefined) {
+  const state = list?.owner === port ? list : undefined;
+  return { snapshot: state?.state === "ready" ? state.snapshot : undefined, failedRead: state?.state === "failed" };
+}
+
 function DuoSecurityKeys({ port, onSetup, checking }: { checking: boolean | undefined; port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
   const { queued, list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
@@ -181,8 +186,7 @@ function DuoSecurityKeys({ port, onSetup, checking }: { checking: boolean | unde
   const setup = useRef<HTMLButtonElement>(null);
   const { toast } = useToasts();
   const [pending, setPending] = useState<readonly PendingKey[]>([]);
-  const state = list?.owner === port ? list : undefined;
-  const snapshot = state?.state === "ready" ? state.snapshot : undefined;
+  const { snapshot, failedRead } = keyState(list, port);
   const dialog = selectedKey(selected, port, readOnly);
   const saving = pending.filter(change => change.owner === port);
   const keys = withPending(snapshot?.keys ?? [], saving);
@@ -194,7 +198,6 @@ function DuoSecurityKeys({ port, onSetup, checking }: { checking: boolean | unde
   };
   const { failure, opening, start } = useSetupStart(onSetup);
   const openSetup = onSetup && (() => void start(present));
-  const failedRead = state?.state === "failed";
   return <>
     <UnclearDuoChange shown={unclear} />
     <SetupFailure failure={failure} retry={checking ? openSetup : undefined} />
