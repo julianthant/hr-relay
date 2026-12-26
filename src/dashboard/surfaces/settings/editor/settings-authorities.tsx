@@ -1,4 +1,4 @@
-import { CREDENTIALS_UNAVAILABLE } from "../settings-model.js";
+import { CREDENTIALS_UNKNOWN, CREDENTIALS_UNAVAILABLE } from "../settings-model.js";
 import { profileInitials } from "../../../../models/profiles/profile-identity.js";
 import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Fragment } from "react";
@@ -37,7 +37,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    {authority.state === "unknown" && !editor.credentialsUncertain && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
+    {!embedded && authority.state === "unknown" && !editor.credentialsUncertain && <Banner form="row" tone="warning" title={CREDENTIALS_UNKNOWN} />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}

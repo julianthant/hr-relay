@@ -29,6 +29,8 @@
 .settings-takeover button[data-hover-label]:disabled { pointer-events:auto;cursor:default; }
 .settings-tab-body .ds-form-group { background:var(--ds-card-bg); }
 .settings-tab-body .ds-form-group .ds-body-row,.settings-tab-body .ds-form-group .ds-switch-row { min-height:var(--ds-row-h-1);padding-block:var(--ds-row-pad-y-1);gap:24px; }
+[data-settings-loading="performance"] .settings-compact-row .ds-body-row { min-height:calc(var(--ds-row-h-1) + 2 * var(--ds-border-w)); }
+[data-settings-loading="performance"] .ds-disclosure-body-description { display:none; }
 .settings-tab-body .ds-form-group > * + .ds-body-row { padding-top:calc(var(--ds-row-pad-y-1) - var(--ds-border-w)); }
 .settings-tab-body .ds-form-group .ds-body-row { grid-template-columns:minmax(0,1fr) minmax(150px,300px); }
 .settings-tab-body .ds-field-label,.settings-tab-body .ds-result-row-copy .ds-field-label,.settings-tab-body .ds-switch-content .ds-text-ui { font-size:var(--ds-text-body-row);line-height:var(--ds-lh-body-row);font-weight:400; }

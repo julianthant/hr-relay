@@ -252,7 +252,7 @@ describe('confirmed Settings feedback through the current editor', () => {
     await act(async () => controller().protectedEditor.submit());
     assert.equal(controller().protectedEditor.save.state, 'conflict');
     assert.deepEqual(notices, []);
-    assert.equal(problems[0]?.title, 'Credentials changed. Your draft is kept.');
+    assert.equal(problems[0]?.title, 'Credentials changed, your draft is kept');
     ports.read = () => { throw new Error('synthetic-readback-unavailable'); };
     await act(async () => controller().protectedEditor.submit());
     assert.equal(controller().protectedEditor.save.state, 'unconfirmed', 'an unknown save is read back, not shown');

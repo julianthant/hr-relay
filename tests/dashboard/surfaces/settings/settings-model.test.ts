@@ -34,12 +34,12 @@ afterEach(() => {
   host = undefined;
 });
 
-async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed"): Promise<HTMLElement> {
+async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed", read?: Promise<never>): Promise<HTMLElement> {
   const container = document.createElement("div");
   host = container;
   document.body.append(container);
   const client = {
-    editableSettings: () => Promise.reject(new Error("read failed")),
+    editableSettings: () => read ?? Promise.reject(new Error("read failed")),
   } as unknown as DashboardClient;
   const element = createElement(DashboardClientProvider, {
     client,
@@ -109,11 +109,24 @@ describe("canonical Settings navigation", () => {
     assert.equal(resolveSettingsSection([{ id: "help", heading: "Help", entries: [] }], "").state, "empty");
   });
 
+  it("defers shortcut editing through a slow initial read that fails", async () => {
+    const read = Promise.withResolvers<never>();
+    const page = await mountFailedRead("keyboard", "installed", read.promise);
+    assert.ok(page.querySelector('[aria-label="Loading shortcuts"]'));
+    assert.ok(page.querySelector('[aria-label="Edit Search shortcut"]') === null);
+    await act(async () => read.reject(new Error("read failed")));
+    assert.match(page.textContent ?? "", /Could not load settings/u);
+    assert.ok(page.querySelector('[aria-label="Loading shortcuts"]') === null);
+    assert.ok(page.querySelector('[aria-label="Edit Search shortcut"]') === null);
+  });
+
   it("shows the read refusal without hiding tabs while an independent page is open", async () => {
     const page = await mountFailedRead("keyboard");
     assert.deepEqual([...page.querySelectorAll('a[href^="?settings="]')].map(link => link.getAttribute("href")),
       APPROVED_NAV.flatMap(([, ids]) => ids).map(id => `?settings=${id}`));
     assert.ok(page.textContent?.includes("Could not load settings"), page.textContent ?? "");
+    assert.equal(page.querySelectorAll('[aria-label="Search shortcuts"]').length, 0);
+    assert.doesNotMatch(page.textContent ?? "", /Reset all to defaults/u);
     assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
   });

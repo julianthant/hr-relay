@@ -318,6 +318,8 @@ it("withdraws the missing-fields instruction while refreshing and after an unava
   const fresh = await unknown.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   await act(async () => refreshing.resolve(fresh));
   assert.match(host?.textContent ?? "", /Credentials unavailable/u);
+  assert.equal(host?.querySelector(".settings-tab-body > .settings-save-problem")?.textContent, "Credentials unavailable, reopen Settings");
+  assert.doesNotMatch(host?.querySelector(".settings-university-access")?.textContent ?? "", /Credentials unavailable/u);
   assert.doesNotMatch(duo()?.textContent ?? "", missing);
   assert.equal(duo()?.querySelector("button")?.disabled, true);
 });

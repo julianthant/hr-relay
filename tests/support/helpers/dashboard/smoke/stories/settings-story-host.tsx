@@ -105,6 +105,7 @@ export interface SettingsHostProps {
   readonly checkingKey?: boolean;
   readonly deleteAccount?: DeleteAccountPresentation;
   readonly rereadOnceLoaded?: boolean;
+  readonly mac?: boolean;
 }
 
 function RereadOnceLoaded() {
@@ -115,7 +116,8 @@ function RereadOnceLoaded() {
   return null;
 }
 
-export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, assistantAccess, checkingKey, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
+export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, assistantAccess, checkingKey, deleteAccount,
+  rereadOnceLoaded, mac = false, access = "installed" }: SettingsHostProps) {
   const port = useMemo(() => {
     if (chatGpt === undefined) return undefined;
     const accountPort = chatGptPort(chatGpt, assistantAccess);
@@ -127,7 +129,7 @@ export function SettingsHost({ server, section, searchTarget, backToRun, account
     profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
       deleteAccount: { owner: ACTOR, presentation: deleteAccount ?? { state: "unavailable" } } }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
-  return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
+  return <StoryFrame mac={mac}><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}
     {rereadOnceLoaded === true && <RereadOnceLoaded />}
   </StoryCommandBinding></DashboardClientProvider></StoryFrame>;
