@@ -215,3 +215,13 @@ it('reads only the new chat after New chat, and a known chat again only when it 
   assert.ok(read.includes(known[0]));
   assert.equal(read.includes(known[1]), false);
 });
+
+it('saves the new composer and controller text together on the first edit', async () => {
+  const w = world();
+  const history = await w.open();
+  const [chat] = history.chats.read();
+  assert.ok(chat);
+  const before = w.server.writes.length;
+  history.draft(chat.id).retain('Q');
+  assert.deepEqual(w.server.writes.slice(before), [{ operation: 'draft', conversationId: chat.id, draft: 'Q', composer: 'Q' }]);
+});

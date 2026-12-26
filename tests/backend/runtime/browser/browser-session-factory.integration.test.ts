@@ -17,6 +17,7 @@ import { assertFastDuoReady, BrowserProfileAdmissionSchema, browserSignInFingerp
 import type { AuthenticatedApplicationEvidence } from "../../../../src/backend/systems/browser-shared/login-contract.js";
 import type { Config } from "../../../../src/models/config/schema.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { BROWSER_SYSTEM_BINDINGS } from "../../../../src/backend/runtime/browser/system-bindings.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { protectedSecretSource } from "../../../support/helpers/protected-secret-source.js";
 import { workerSessionDiagnostics } from "../../../../src/backend/app/composition/worker-compose.js";
@@ -513,6 +514,23 @@ describe("required profile custody admission", () => {
       await assert.rejects(factory.open(OPEN_INPUT), ProfileCustodyUnavailableError);
       assert.equal(launches, 0);
       assert.equal(existsSync(config.paths.browserProfileRoot), false);
+    });
+  });
+
+  it("refuses a system without a registered binding before launching a browser", async () => {
+    await withTempRuntime(async ({ config }) => {
+      const harness = fakeLauncher();
+      const factory = factoryFor(
+        config,
+        harness,
+        BROWSER_SYSTEM_BINDINGS,
+        { scheduler: NEVER_SCHEDULER, protectedSecrets: protectedSecretSource() },
+      );
+      await assert.rejects(
+        factory.open({ ...OPEN_INPUT, system: "old-kronos" }),
+        /old-kronos has no landed browser-session binding/,
+      );
+      assert.deepEqual(harness.launches(), [], "no browser may be launched for a refused session");
     });
   });
 });

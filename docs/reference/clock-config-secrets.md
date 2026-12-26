@@ -548,11 +548,13 @@ limitation. Mixed numeric/bigint comparisons require exactly equal safe numeric 
 Both isolated SQLite observers import this same policy. Their source descriptors stay in the child;
 parent observations do not claim exclusive Windows source custody.
 
-`storage/maintenance/custody-availability.ts` refuses Windows backup/export, restore, backup
+On Windows, `storage/maintenance/custody-availability.ts` refuses backup/export, restore, backup
 retirement, schema/control upgrade, layout migration and ready-account deletion before their
 source capture or effects. Private-path admission does not establish custody of streams, namespace
 membership or external handles. This is the reason these maintenance boundaries share one refusal.
-Current-schema boot, ordinary reads, session settlement and unpublished signup cleanup remain available.
+Windows also refuses diagnostic cleanup when it finds a staging name. Without one, the check
+does not block current-schema boot or session settlement. Ordinary reads and unpublished signup
+cleanup remain available.
 No pending retirement, no upgrade/continuation and genuinely new layout creation are no-work cases.
 
 After the transport, selected runtime, onboarding, profile and machine all close successfully,
@@ -1023,8 +1025,22 @@ digest-only evidence or conflicting attachment keeps every stage for that digest
 count and raises the capacity warning. Cleanup can still remove unrelated orphans. When cleanup
 retains a published artifact, it verifies the stored ID, digest, byte length and media type, syncs
 the file and directory, then rechecks the file before unlinking each redundant stage.
-Supported registered person schemas also
-upgrade automatically before dashboard runtime admission.
+Shutdown, logout settlement and applied profile upgrades check for abandoned diagnostic stages
+before the strict file inventory. Shutdown waits for its own writes. Logout refuses an owned write
+that remains active after cancellation. A writer on another admission
+blocks repair without delaying a stop that has no stages. A candidate requires supported exclusive
+maintenance, an empty process lock directory and no active writers. Shutdown checks the database
+file identity and reads references from the open connection. Logout verifies the settled database
+identity and content fingerprint before cleanup and again at completion. Applied upgrades, including
+startup with a pending logout, compare the fingerprint from before the browser probe with the
+snapshot used to look up references. They check it again after inventory.
+An ordinary stage can lose both names only when it and the publication are the only two links
+to the same verified file and no reference or pin protects it. Relay removes the publication
+first and syncs the directory. If interrupted, the next cleanup can still identify the stage,
+verify that the publication is absent and check its references again before removing it.
+Upgrade plans leave the files untouched.
+
+Supported registered person schemas also upgrade automatically before dashboard runtime admission.
 `upgradeReadyProfileStorage` separately handles an already READY, saved profile bound to supported schema 8, 9, 10, 11 or 12.
 It acquires the actual machine workspace's restore admission before privately issuing a stopped
 purpose from that same exclusive machine and registered runtime claim. Issuance verifies native

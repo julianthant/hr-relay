@@ -11,7 +11,7 @@ import { emergencyContactSelectionIssues } from "../../../../rules/ucpath/emerge
 import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../../../models/processing/workbooks/reference-choice.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
-import { approvedRecordHasEid,buildApprovedOcrRecords } from "../../../ocr/steps/source-pages/step.js";
+import { approvedRecordHasEid,buildApprovedOcrRecords } from "../../../../workflow-kit/approved-ocr-records.js";
 
 import { ReadApprovedOcrSnapshot } from "../../../../models/processing/ocr/read-approved-snapshot.js";
 import { defineStep,inheritStepProof,type WorkflowAuthor,type WorkflowDefinition } from "../../../../workflow-kit/workflow-definition.js";

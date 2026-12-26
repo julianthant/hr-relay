@@ -4,14 +4,16 @@ import type { z } from "zod";
 import { OnboardingReadWritePlan, OnboardingWritePlanSchema } from "../../models/workflows/onboarding/read-write-plan.js";
 import { UcpathHireQuerySchema } from "../../models/ui/ucpath-hire.js";
 import { I9ProfileTargetSchema } from "../../models/ui/i9-creation.js";
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
+import { UNREVIEWED_TRANSACTION } from "../../models/task/competing-write.js";
 import { ucpathHireVerdict } from "../ucpath/hire-verdict.js";
 
 type WriteInput = z.output<typeof OnboardingReadWritePlan.input>;
 
 function hireApproval({ subject, approval: reviewed }: WriteInput) {
   const settled = subject.state === "existing-person" && subject.matchedBy === "name-dob-ssn" ? subject.person : undefined;
-  if (settled !== undefined && reviewed !== undefined) throw new Error("hire-review-answer-unexpected");
-  const approval = reviewed ?? (settled === undefined ? undefined : { decision: "existing-person" as const, emplId: settled.emplId, confirmedBy: "person-org" as const });
+  if (settled !== undefined && reviewed !== undefined && reviewed.transactionIds === undefined) throw new Error("hire-review-answer-unexpected");
+  const approval = reviewed ?? (settled === undefined ? undefined : { decision: "existing-person" as const, emplId: settled.emplId, confirmedBy: "person-org" as const, transactionIds: undefined });
   if (approval === undefined) throw new Error("hire-review-answer-missing");
   return approval;
 }
@@ -37,17 +39,24 @@ function approvedHire(data: WriteInput) {
   if (choices.newHire ? lookup.state !== "checked" : lookup.state !== "not-required" || lookup.subjectState !== subject.state) throw new Error("i9-skip-source-disagrees");
   const person = approvedPerson(approval, choices, match);
   const hire = UcpathHireQuerySchema.parse({ mode: approval.decision === "new-hire" ? "new-hire" : "rehire", employee,
-    expectedName: person?.name ?? `${employee.firstName} ${employee.lastName}`, emplId: person?.emplId ?? null });
+    expectedName: person?.name ?? `${employee.firstName} ${employee.lastName}`, emplId: person?.emplId ?? null,
+    ...approval.transactionIds === undefined ? {} : { reviewedTransactionIds: approval.transactionIds } });
   return { hire, person };
+}
+
+function linksFiledHire(lookup: WriteInput["lookup"], profileId: string | null): boolean {
+  return lookup.state === "checked" && "profileId" in lookup.result && lookup.result.profileId !== undefined && lookup.result.profileId === profileId;
 }
 
 function verifyHire(hire: z.output<typeof UcpathHireQuerySchema>, { lookup, findings }: WriteInput) {
   if (hire.mode === "new-hire" && (lookup.state !== "checked" || lookup.result.i9Status === "unable-to-access")) throw new Error("i9-lookup-unverified");
   const existing = ucpathHireVerdict(hire, findings);
+  if (existing.state === "unknown" && existing.reason === UNREVIEWED_TRANSACTION) {
+    throw new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" });
+  }
   if (existing.state === "unknown" || existing.state === "ambiguous") throw new Error("hire-findings-unresolved");
   if (existing.state !== "present") return;
-  if (hire.mode === "new-hire" && (lookup.state !== "checked" || !("profileId" in lookup.result)
-    || lookup.result.profileId === undefined || existing.proof.profileId !== lookup.result.profileId)) throw new Error("filed-hire-profile-link-unverified");
+  if (hire.mode === "new-hire" && !linksFiledHire(lookup, existing.proof.profileId)) throw new Error("filed-hire-profile-link-unverified");
   if (hire.mode === "rehire" && existing.proof.profileId !== null) throw new Error("concurrent-hire-profile-link-unexpected");
 }
 

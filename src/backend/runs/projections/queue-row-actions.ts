@@ -5,6 +5,7 @@ import {
 } from "../../../models/dashboard/actions.js";
 import {
   TERMINAL_QUEUE_STATUSES,
+  type QueueRecordMembers,
   type QueueSurfaceWire,
 } from "../../../models/dashboard/projection.js";
 import type {
@@ -29,6 +30,7 @@ export interface QueueRowActionFacts {
   readonly dryRun: boolean;
   readonly isChild: boolean;
   readonly damaged?: boolean;
+  readonly recordMembers?: QueueRecordMembers | undefined;
   readonly parkedWrite: boolean;
   readonly unresolvedWrite?: boolean;
   readonly writeInFlight?: boolean;
@@ -46,7 +48,8 @@ type ServedCommand = "cancel" | "bump" | "rename" | "delete";
 
 
 const KERNEL_ADMITS: Readonly<Record<ServedCommand, (facts: QueueRowActionFacts) => boolean>> = {
-  cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status),
+  cancel: (facts) => !facts.damaged && !TERMINAL_QUEUE_STATUSES.has(facts.status)
+    && !facts.recordMembers?.members.some(member => member.kind === "record" && member.filing?.state === "damaged"),
 
   bump: (facts) => facts.status === "queued",
 

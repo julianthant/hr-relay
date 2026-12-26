@@ -207,6 +207,7 @@ export function defineWorkflow<
   Object.freeze(result.references);
   return Object.freeze({
     ...presentation,
+    presentation: deepFreeze(spec.presentation),
     ...referenceNodePurposes(spec.nodePurposes, reference),
     ...(rows === undefined ? {} : { rows }),
     requiredWorkbookFields,

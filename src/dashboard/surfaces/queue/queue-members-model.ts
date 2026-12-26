@@ -1,5 +1,5 @@
 import { Pause } from "lucide-react";
-import { isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
+import { DAMAGED_ENDING, isTerminalQueueStatus, type QueueMemberSelection, type QueueRecordMember } from "../../../models/dashboard/projection.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
@@ -66,15 +66,18 @@ type MemberStatus = Readonly<{ status: QueueSurfaceWire["status"]; label: string
 
 const FILING_TROUBLE: Partial<Record<MemberFiling["state"], MemberStatus>> = {
   failed: { label: "Failed", status: "failed" },
+  damaged: { label: DAMAGED_ENDING, status: "blocked" },
   review: { label: "Needs review", status: "awaiting-approval", warning: "waiting" },
   verification: { label: "Needs review", status: "blocked", warning: "parked" },
   cancelled: { label: "Stopped", status: "blocked", warning: "cancelling" },
 };
+const WAITING = { label: "Waiting", status: "queued" } as const;
+const RUNNING = { label: "Running", status: "running" } as const;
 const FILING_PROGRESS: Partial<Record<MemberFiling["state"], MemberStatus>> = {
-  queued: { label: "Waiting", status: "queued" },
-  filing: { label: "Running", status: "running" },
-  "retry-queued": { label: "Waiting", status: "queued" },
-  retrying: { label: "Running", status: "running" },
+  queued: WAITING,
+  filing: RUNNING,
+  "retry-queued": WAITING,
+  retrying: RUNNING,
 };
 const SETTLED_SAVE: Partial<Record<QueueRecordMember["statusLabel"], string>> = {
   Saved: "Saved", Previewed: "Previewed", Done: "Done", "Done outside Relay": "Done",
@@ -158,7 +161,8 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
   const { title } = line.member;
   const shown = queueMemberStatus(line.member);
   const pause = recordPause(line, shown, run), paused = pause === "Paused", label = pause ?? shown.label;
-  return { key: line.key, title, status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
+  return { key: line.key, title, preview: line.member.kind === "record" && line.member.previewState !== undefined,
+    status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
     statusLabel: label, statusAccessibleLabel: label, paused, detail: undefined, warning: undefined,
     accessibleName: accessibleName(title, workflowLabel, label), native: undefined };
 }
@@ -167,7 +171,7 @@ function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, select
   const item = line.item;
   const surface = item.attempts.find(attempt => attempt.runId === selectedRunId) ?? item.representative;
   const pause = queuePauseLabel(surface), status = dsStatusOf(surface.status), title = queueRowTitle(surface);
-  return { key: String(surface.runId), title, status: surface.status, paused: pause === "Paused",
+  return { key: String(surface.runId), title, preview: false, status: surface.status, paused: pause === "Paused",
     ...memberStatusPresentation(status, pause === "Paused"),
     statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status),
     warning: queueWarningTitle(surface), detail: surface.subtitle.state === "present" ? surface.subtitle.value : undefined,
@@ -180,11 +184,14 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
 }
 
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
-  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean } {
-  const statuses = queueMemberLines(surface, members, membersOf).map(memberLineStatus);
+  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
+  const lines = queueMemberLines(surface, members, membersOf);
+  const statuses = lines.map(memberLineStatus);
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
+  const count = (state: "skipped" | "unavailable") => lines.filter(line =>
+    line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
   return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
-    partial: statuses.includes("partial"),
+    partial: statuses.includes("partial"), skipped: count("skipped"), unavailable: count("unavailable"),
     failed: statuses.filter(status => status === "failed").length,
     interrupted: statuses.filter(status => status === "interrupted").length,
     cancelled: statuses.filter(status => status === "cancelled").length };

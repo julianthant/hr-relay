@@ -51,6 +51,18 @@ it("uses only the linked run's compatible declared subject checkpoint", async ()
   assert.deepEqual(notificationDisplayContext(row, await deps([], descriptor, world)), { state: "workflow-only", workflow: "Person lookup" });
 });
 
+it.each([false, true])("withholds a private subject before rename and checkpoint fallbacks, hosted %s", async hosted => {
+  const regular = await deps([checkpoint()]);
+  const owner = { ...descriptor, presentation: { ...descriptor.presentation, title: () => "Example", hideSubject: true } };
+  const child = RunRecordSchema.parse({ ...run, displayName: "Reed.pdf", envelope: { ...run.envelope,
+    ...(hosted ? { parent: { runId: "33333333-3333-4333-8333-333333333333", tracePrefix: run.envelope.traceId, edgeId: "read-document" } } : {}) } });
+  const parent = { ...run, envelope: { ...run.envelope, runId: child.envelope.parent?.runId ?? run.envelope.runId, workflow: onboardingModule.descriptor.id } };
+  const display = notificationDisplayContext(row, { ...regular,
+    read: id => ({ state: "present", disposition: "live", run: id === child.envelope.parent?.runId ? parent : child }),
+    descriptor: id => hosted && id === run.envelope.workflow ? descriptor : owner });
+  assert.deepEqual(display, { state: "workflow-only", workflow: run.runNumber ? `${descriptor.label} ${run.runNumber}` : descriptor.label });
+});
+
 it("does not reconstruct absent run context", async () => {
   const regular = await deps([checkpoint()]);
   assert.deepEqual(notificationDisplayContext(row, { ...regular, read: () => ({ state: "absent", runId: run.envelope.runId }) }), { state: "unavailable" });
@@ -137,7 +149,6 @@ const onboardingRun = (overrides: Record<string, unknown> = {}, schemaHash = der
     parsed: { schemaHash, protectedBindings: [], value: ONBOARDING_INPUT_EXAMPLE } },
   ...overrides,
 });
-/** Display deps over a world with the run's admission title, or none when it is omitted. */
 const queuedDeps = async (current: ReturnType<typeof onboardingRun>, workflow: AnyWorkflowDescriptor, seed: number, queuedTitle?: string) => {
   const world = await makeWorld();
   worlds.push(world);

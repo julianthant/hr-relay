@@ -26,10 +26,28 @@ describe("parkedWriteDecision", () => {
       ["saved", "Saved in UCPath", { via: "action", actionKey: "confirm-write-saved" }, true],
       ["not-saved", "Not saved, file it again", { via: "action", actionKey: "resolve-write-absent" }, undefined],
     ]);
-    assert.deepEqual(decision.options[0]?.input, { kind: "text", label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" });
+    assert.deepEqual(decision.options[0]?.input, { kind: "text", label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d{6,}$" });
     assert.equal(decision.options[1]?.input, undefined);
     assert.deepEqual(decision.options.map(({ hint }) => hint), ["Relay verifies this number first.", undefined]);
     assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("confirm-write-saved"), confirmOf("resolve-write-absent")]);
+  });
+
+  it("requires at least six digits in the served termination number", () => {
+    const input = parkedWriteDecision(TERMINATION, [RECHECK]).options[0]?.input;
+    assert.ok(input?.kind === "text" && input.pattern);
+    const pattern = new RegExp(input.pattern, "u");
+    assert.equal(pattern.test("T12345"), false);
+    assert.equal(pattern.test("T123456"), true);
+  });
+
+  it("names the parked HR inquiry without serving an absence answer", () => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
+    assert.equal(decision.context, "Check the inquiry and its PDF in ServiceNow");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+    assert.equal(decision.options[1]?.hint, "Saved leaves the save unresolved");
+    const active = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD, FAIL]);
+    assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
   });
 
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
@@ -47,12 +65,12 @@ describe("parkedWriteDecision", () => {
     const paypath = { ...KUALI, taskId: "ucpath/submit-paypath-work-study" };
     for (const readBack of [false, true]) {
       const saved = parkedWriteDecision({ ...paypath, readBack }, [RECHECK, ABSENT]).options.find(({ id }) => id === "saved");
-      assert.equal(saved?.hint, "Relay cannot confirm this one. It stays parked.");
+      assert.equal(saved?.hint, "Saved leaves the save unresolved");
     }
   });
 
   it.each([false, true])("recommends only Check again for a Saved choice that stays parked with Check again served=%s", held => {
-    const actions = [{ ...RECHECK, detail: "Relay cannot confirm this one. It stays parked." }, ABSENT, ...(held ? [HELD] : [])];
+    const actions = [{ ...RECHECK, detail: "Saved leaves the save unresolved" }, ABSENT, ...(held ? [HELD] : [])];
     const decision = parkedWriteDecision(KUALI, actions);
     assert.deepEqual(decision.options.filter(({ recommended }) => recommended).map(({ id }) => id), held ? ["check-again"] : []);
   });

@@ -34,12 +34,14 @@ describe("the logs of a separations dry run", () => {
     const preview = await relay.waitFor(() => previews().at(0), "the dry-run result");
     assert.equal(previews().length, 1);
     const text = preview.textContent ?? "";
-    const [exercised = 0, applicable = 0] = (/(\d+) of (\d+) steps exercised/u.exec(text) ?? []).slice(1).map(Number);
+    const [exercised = 0, skipped = 0, unavailable = 0] = (/(\d+) exercised · (\d+) skipped(?: · (\d+) unavailable)?/u.exec(text) ?? []).slice(1).map(value => Number(value ?? 0));
     assert.ok(exercised >= 3, text);
-    assert.equal(text.match(/Unavailable/gu)?.length ?? 0, applicable - exercised, "every stage that needs a real submit says so");
+    assert.equal(text.match(/Skipped/gu)?.length ?? 0, skipped);
+    assert.equal(text.match(/Unavailable/gu)?.length ?? 0, unavailable, "every stage that needs a real submit says so");
     assert.equal(text.match(/Not clicked/gu)?.length, 3, text);
     assert.ok(preview.querySelector('[aria-label="Dry-run sample"]'), "a made-up transaction number is marked as a sample");
-    assert.match(text, /Filled, verified and captured without submitting\./u);
+    const details = [...preview.querySelectorAll("dt span")].map(span => span.textContent);
+    assert.equal(details.filter(detail => detail === "Filled, verified and captured without submitting").length, 3);
     const lastTime = [...feed()?.querySelectorAll("time") ?? []].at(-1);
     assert.ok(lastTime);
     assert.equal(lastTime.compareDocumentPosition(preview), Node.DOCUMENT_POSITION_FOLLOWING, "the result comes after the last step");

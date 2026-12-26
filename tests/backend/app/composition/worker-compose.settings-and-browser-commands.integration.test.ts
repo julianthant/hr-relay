@@ -21,14 +21,13 @@ import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker
 import { SETTINGS_SCHEMA_HASH, deriveSettingsPatchFingerprint } from "../../../../src/models/config/settings.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { manualClock, type TestClock } from "../../../../src/rules/time/clock.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { RUN_ID, sequentialIdFactory } from "../../../support/fixtures/phase1f-run-fixtures.js";
 import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/admission-fixture.js";
 import { bindFixtureLogQueue } from "../../../support/helpers/storage/captured-logs.js";
 import { happySessionHarness, personLookupQueuedRun } from "../../../support/helpers/phase1f-executor-harness.js";
 
 const {NOW, POOL_INDEX_1, repoRootWithState, seedQueuedRun, reopen, ensureBaselineRuntimeConfig, composeInput, cleanup } = createWorkerCompositionTestWorld();
-
 
 afterEach(cleanup);
 
@@ -172,9 +171,6 @@ describe("worker composition helpers", () => {
   });
 });
 
-
-
-
 async function kernelHarness(existing?: { database: AuthorityDatabase; clock: TestClock;
   settings: ReturnType<typeof createSettingsApplicationExecutor> }): Promise<{ database: AuthorityDatabase; kernel: CommandKernel; clock: TestClock; stateRoot?: string }> {
   const clock = existing?.clock ?? manualClock(new Date(NOW));
@@ -190,8 +186,7 @@ async function kernelHarness(existing?: { database: AuthorityDatabase; clock: Te
     lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids: sequentialIdFactory("d"),

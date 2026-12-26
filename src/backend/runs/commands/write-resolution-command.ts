@@ -1,3 +1,4 @@
+import { UcpathTransactionReceiptSchema } from "../../../models/ui/ucpath-ss-smart-hr.js";
 import { type RunRecord, RunRecordSchema } from "../../../models/run/record.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { type WriteIntentRecord, WriteIntentRecordSchema } from "../../../rules/write-safety/write-safety.js";
@@ -62,6 +63,14 @@ function parkedRun(dependencies: CommandKernelDependencies, repositories: Author
     );
   }
   return current;
+}
+
+export function validateRecheckNumber(repositories: AuthorityRepositories, request: Extract<RunCommand, { type: "recheck-write" }>) {
+  const { transactionId } = request.payload;
+  if (transactionId === undefined || UcpathTransactionReceiptSchema.safeParse(transactionId).success) return;
+  if (repositories.commands.get(request.commandId) === undefined && repositories.writeIntents.get(request.target.writeIntentId)?.taskId === "ucpath/create-termination") {
+    reject(request, "invalid-value", "Enter the transaction number to confirm this save");
+  }
 }
 
 function parkedIntent(repositories: AuthorityRepositories, request: WriteResolutionCommand) {

@@ -49,7 +49,7 @@ function harness() {
   const deps = { authority, clock, ids: { uuid: () => commandId(99) }, appVersion: "0.1.0",
     workerRuntime: { planWorkerCount: () => { throw new Error("unused"); }, spawnWorker: () => { throw new Error("unused"); },
       refreshBrowser: () => { throw new Error("unused"); }, reopenBrowser: () => { throw new Error("unused"); } },
-    descriptors: { resolve: () => undefined }, lifecycle: {}, archiveSnapshots: {}, configIdentity: {}, intakeParser: {}, intakeProjections: {}, writeResolution: {},
+    descriptors: { resolve: () => undefined }, lifecycle: {}, archiveSnapshots: {}, configIdentity: {}, writeResolution: {},
   } as unknown as CommandKernelDependencies;
   const kernel = createCommandKernel(deps);
   const command = (n: number, type: "notification-read" | "notification-unread" | "notification-snooze" | "notification-unsnooze", version: number, targetActor = actor) => CommandRequestSchema.parse({

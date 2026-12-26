@@ -60,7 +60,13 @@ try {
     };
     const separationsUcpath = () => {
       const driver = journeySeparationsUcpath(barrier, systemClock);
-      return { ...driver, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
+      return { ...driver, async scanTerminationTransactions(input: Parameters<typeof driver.scanTerminationTransactions>[0]) {
+        if (barrier !== "-" && input.transactionId !== undefined && !existsSync(join(barrier, "release"))) {
+          await held();
+          if (failing()) throw new Error("Synthetic transaction check failed");
+        }
+        return driver.scanTerminationTransactions(input);
+      }, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };
     };

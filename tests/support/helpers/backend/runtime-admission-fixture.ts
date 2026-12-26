@@ -18,7 +18,7 @@ import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
 import { initialProtectedStoreRecord, PROTECTED_SETTINGS_SCHEMA_HASH, ProtectedStoreRecordSchema } from "../../../../src/models/config/protected-settings.js";
 import { type PreflightRunner, type PreflightRunnerContext } from "../../../../src/models/preflight/preflight.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { healthyRuntimePreflightRunners } from "../../fixtures/preflight-seams.js";
 import { personLookupDescriptor } from "../registered-workflows.js";
@@ -130,7 +130,7 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: Harne
     authorityDepth++;
     try { return work(repositories); } finally { authorityDepth--; }
   }) }, clock, ids: sequentialIdFactory("c"), appVersion: "0.1.0", descriptors,
-    preflight: preflight.admission, configIdentity: identity, intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+    preflight: preflight.admission, configIdentity: identity,
     settings: createSettingsApplicationExecutor(value => resolveConfigWithProvenance(value, hostConfigFacts({}), clock,
       { stateRoot, artifactRoot: profile.admission.artifactRoot }), createCredentialStore({ stateRoot })),
     writeResolution: { recheck: unexpected, resolveAbsent: unexpected },

@@ -154,7 +154,7 @@ type DependencyRepository = Readonly<{
   settle(input: unknown): z.infer<typeof DependencyRecordSchema>;
   reconcile(parentRunId: string, now: string): void;
   members(manifestId: string): ReturnType<typeof authenticateDelegationGroup>["children"];
-  groups(parentRunId: string, selection?: "current" | "retained"): ReturnType<typeof continuationDelegationGroups>;
+  groups(parentRunId: string, selection?: "current" | "retained", display?: DelegationAuthenticationMemo): ReturnType<typeof continuationDelegationGroups>;
   childHistory(dependencyId: string): readonly string[];
   lifecycleEdgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema> | undefined;
   edgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema>;
@@ -170,7 +170,7 @@ type WriteIntentRepository = Readonly<{
   getPublication(id:string): ConfirmationPublication | undefined;
   authenticatedDeletion(runId:string, publication:ConfirmationPublication): boolean;
   listByBusinessKey(system: unknown, digest: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
-  listBySystem(system: string, settlement: "settled" | "unresolved"): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listBySystem(system: string, settlement: "settled" | "unresolved" | "recorded"): readonly z.infer<typeof WriteIntentRecordSchema>[];
   listAttemptingByItem(input: unknown): readonly z.infer<typeof WriteIntentRecordSchema>[];
   recordObservedPresent(input: unknown): PermanentWriteResolution;
   fenceAttempt(input: unknown): PermanentWriteResolution;
@@ -217,11 +217,11 @@ type RunCheckpointRepository = Readonly<{
   insert(input: unknown): ImmutableInsertResult<RunCheckpointRecord>;
   get(key: { workflowId: string, itemId: string, nodeId: string, attempt: number, claimGeneration: number, runId?: string }): RunCheckpointRecord | undefined;
   latest(workflowId: string, itemId: string, nodeId: string, runId?: string): RunCheckpointRecord | undefined;
-  listByAttempt(
-    workflowId: string,
-    itemId: string,
-    nodeId: string,
-    attempt: number,
+  listByAttempt(workflowId: string, itemId: string, nodeId: string, attempt: number): readonly RunCheckpointRecord[];
+  listByRunNodeAttempt(
+    key: Readonly<{
+      workflowId: string; itemId: string; runId: string; nodeId: string; attempt: number;
+    }>,
   ): readonly RunCheckpointRecord[];
   listByRunAttempt(workflowId: string, itemId: string, runId: string, attempt: number): readonly RunCheckpointRecord[];
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];

@@ -24,7 +24,7 @@ export type LogTools = Readonly<{
   copyState: "idle" | "copied" | "failed";
   canCopy: boolean;
   copy: () => void;
-  download: (name: string) => void;
+  download: () => void;
 }>;
 
 async function copyLog(steps: readonly LogStep[]): Promise<LogTools["copyState"]> {
@@ -36,11 +36,11 @@ async function copyLog(steps: readonly LogStep[]): Promise<LogTools["copyState"]
   }
 }
 
-function downloadLog(steps: readonly LogStep[], name: string): void {
+function downloadLog(steps: readonly LogStep[]): void {
   const url = URL.createObjectURL(new Blob([logPlainText(steps)], { type: "text/plain" }));
   const link = document.createElement("a");
   link.href = url;
-  link.download = `${name}.txt`;
+  link.download = "Relay logs.txt";
   link.click();
   URL.revokeObjectURL(url);
 }
@@ -122,7 +122,7 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
       setCopyState("idle");
     },
     copy: () => void copyLog(visual).then(setCopyState),
-    download: name => downloadLog(visual, name),
+    download: () => downloadLog(visual),
   };
   const { headings, entryTargets, heights, near } = scroll;
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);

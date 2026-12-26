@@ -59,7 +59,6 @@ const PAYLOAD_ENVELOPES = DashboardStreamEnvelopeSchema.options.map(option => op
 const UNREACHED_BY_FIXTURE: Readonly<Record<string, string>> = {
   "/api/v1/runs/:runId/ocr/commands/:commandId": "neither fixture run is an OCR run",
   "/api/v1/runs/:runId/ocr/pages/:sourcePage": "neither fixture run is an OCR run",
-  "/api/v1/intake/:sessionId/commands/:commandId": "the fixture holds no intake session",
   "/api/v1/runs/:runId/rerun-values": "a rerun needs a finished run; the registered fixture run is queued",
 };
 

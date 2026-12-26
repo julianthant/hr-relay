@@ -126,6 +126,7 @@ describe("an edited plan while an earlier start of the item is undecided", () =>
     const refused = await h.kernel.executeStart(edited);
     assert.ok(refused.state === "rejected", JSON.stringify(refused));
     assert.equal(refused.code, state === "already ended" ? "RUN_START_ITEM_RAN_AGAIN" : "policy-refused");
+    if (state === "still runs") assert.equal(refused.activeEntry, 1);
     assert.equal(h.queueRoots.length, 1);
   });
 
@@ -137,6 +138,7 @@ describe("an edited plan while an earlier start of the item is undecided", () =>
     const refused = await answer;
     assert.ok(refused.state === "rejected", JSON.stringify(refused));
     assert.equal(refused.code, state === "already ended" ? "RUN_START_ITEM_RAN_AGAIN" : "policy-refused");
+    if (state === "still runs") assert.equal(refused.activeEntry, 1);
     assert.equal(h.queueRoots.length, 1);
   });
 });

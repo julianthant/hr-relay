@@ -87,10 +87,9 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
       return createElement("main", { id: "launch-main", tabIndex: -1 },
         createElement("button", { onClick: launch }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
         bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, children: createElement(RunLaunchHost, {
-          controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
-          onOpenIntake: () => { throw new Error("unexpected intake"); } }) }) : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
-          panelWorkflowId: h.descriptor.id, actorId,
-          onOpenIntake: () => { throw new Error("unexpected intake"); } }));
+          controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId }) })
+          : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
+          panelWorkflowId: h.descriptor.id, actorId }));
     }
     const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
     async function replaceBinding(nextClient: DashboardClient, { actorId = "local-operator", requestKey = 0, nowIso = h.clock.now().toISOString(), bound = true, access = "installed" }: {

@@ -49,7 +49,7 @@ Only authored needs create boundaries. `browser-session:close` and `browser-sess
 boundaries; `browser-session:reset` leaves the browser span open.
 
 `BROWSER_SYSTEM_BINDINGS` in `src/backend/runtime/browser/system-bindings.ts` binds `ucpath`,
-`crm`, `i9`, `onbase`, `kuali`, and `new-kronos` to drivers, login recipes, and authenticated-application verifiers.
+`crm`, `i9`, `onbase`, `kuali`, `new-kronos`, and `servicenow` to drivers, login recipes, and authenticated-application verifiers.
 The factory refuses an absent binding before browser launch. OnBase additionally acquires the
 durable identity-session lease for its configured application directory and normalized account.
 The identity is stored as a hash. A held lease has no expiry or worker-death takeover; waiters are

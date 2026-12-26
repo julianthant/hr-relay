@@ -75,7 +75,7 @@ describe("onboarding workflow", () => {
     assert.deepEqual(descriptor.timeline.map(step => step.key), ["reference-check", "crm-data", "ucpath-search", "i9-search", "hire-review", "i9-creation", "ucpath-hire", "master-results"]);
     assert.deepEqual(onboardingWorkflow.steps.map(([, entries]) => entries.map(entry => entry.id)), [
       referenceStages.flatMap(stage => stage.ids),
-      ["roster-choice", "crm-source", "hire-plan"], ["ucpath-source", "hire-subject"], ["i9-lookup-child", "i9-lookup"], ["hire-findings", "hire-review"],
+      ["roster-choice", "crm-source", "hire-plan"], ["ucpath-source", "hire-subject"], ["i9-lookup-child", "i9-lookup"], ["hire-findings", "other-hires", "hire-review"],
       ["write-plan", "i9-route", "i9-profile-plan", "i9-profile-save", "i9-remote-create"], ["hire-create", "hire-receipt", "concurrent-hire-create", "concurrent-hire-receipt"], ["master-results", "concurrent-master-results"],
     ]);
     for (const [index, proof] of registration.proofs.entries()) {
@@ -98,7 +98,8 @@ describe("onboarding workflow", () => {
       { id: "i9-lookup-child", kind: "delegate", nodeIds: ["i9-lookup-child"], dependsOn: ["hire-plan", "ucpath-source", "hire-subject"], taskIds: [] },
       { id: "i9-lookup", kind: "task", nodeIds: ["i9-lookup"], dependsOn: ["hire-plan", "hire-subject", "i9-lookup-child"], taskIds: ["workflow:onboarding/read-i9-lookup"] },
       { id: "hire-findings", kind: "task", nodeIds: ["hire-findings"], dependsOn: ["hire-plan", "hire-subject", "i9-lookup"], taskIds: ["ucpath/read-hire-findings"] },
-      { id: "hire-review", kind: "gate", nodeIds: ["hire-review"], dependsOn: ["hire-plan", "ucpath-source", "hire-subject", "i9-lookup", "hire-findings"], taskIds: [] },
+      { id: "other-hires", kind: "task", nodeIds: ["other-hires"], dependsOn: ["hire-plan", "ucpath-source", "hire-subject", "hire-findings"], taskIds: ["workflow:onboarding/read-other-hires"] },
+      { id: "hire-review", kind: "gate", nodeIds: ["hire-review"], dependsOn: ["hire-plan", "ucpath-source", "hire-subject", "i9-lookup", "hire-findings", "other-hires"], taskIds: [] },
       { id: "write-plan", kind: "task", nodeIds: ["write-plan"], dependsOn: ["hire-plan", "ucpath-source", "hire-subject", "i9-lookup", "hire-findings", "hire-review"], taskIds: ["workflow:onboarding/read-write-plan"] },
       { id: "i9-route", kind: "branch", nodeIds: ["i9-route"], dependsOn: ["write-plan"], taskIds: [] },
       { id: "i9-profile-plan", kind: "task", nodeIds: ["i9-profile-plan"], dependsOn: ["hire-plan", "i9-lookup", "write-plan"], taskIds: ["workflow:onboarding/read-i9-profile-plan"] },
@@ -123,7 +124,7 @@ describe("onboarding workflow", () => {
     const proofSizes = [3, 5, 7, 8];
     const targets = ["hire-plan", "hire-subject", "i9-lookup", "i9-profile-plan"];
     const referenceProofEntries = [...referenceStages.slice(0, 5).flatMap(stage => stage.ids), "roster-choice", "crm-source", "hire-plan", "ucpath-source", "hire-subject", "i9-lookup-child", "i9-lookup",
-      "hire-findings", "hire-review"];
+      "hire-findings", "other-hires", "hire-review"];
     const referenceStepEntries = new Set(referenceStages.flatMap(stage => stage.ids));
     const writesProofEntries = onboardingWorkflow.steps.flatMap(([, entries]) => entries.map(entry => entry.id)).filter(id => !referenceStepEntries.has(id));
     for (const [index, proof] of registration.proofs.entries()) {
@@ -500,7 +501,7 @@ describe("onboarding roster names in a real run", () => {
       ["crm-data", "done", [...checks("start"), ...skipped("roster-choice"), ["crm-source", "done", undefined], ...checks("crm-source"), ["hire-plan", "done", undefined], ...checks("hire-plan")]],
       ["ucpath-search", "done", [["ucpath-source", "done", undefined], ...checks("ucpath-source"), ["hire-subject", "done", undefined], ...checks("hire-subject")]],
       ["i9-search", "done", [...(lookupRuns ? [["i9-lookup-child", "done", undefined]] : skipped("i9-lookup-child")), ["i9-lookup", "done", undefined]]],
-      ["hire-review", "blocked", [["hire-findings", "done", undefined], ["hire-review", "blocked", undefined]]],
+      ["hire-review", "blocked", [["hire-findings", "done", undefined], ["other-hires", "done", undefined], ["hire-review", "blocked", undefined]]],
     ]);
   });
 

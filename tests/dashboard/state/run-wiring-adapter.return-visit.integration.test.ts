@@ -55,7 +55,6 @@ const serve = (binding: DashboardCommandBinding, client: DashboardClient, runId:
   if (rows === undefined) throw new Error("binding without a row store");
   return serveRunPanel(rows, client, runId);
 };
-/** A visit of `run` whose stream has delivered its panel. */
 async function visitServed(client: DashboardClient, run: LogSelection, binding: DashboardCommandBinding) {
   await visit(client, run, binding);
   await act(async () => serve(binding, client, run.row.runId));
@@ -98,7 +97,7 @@ describe("Logs return visit", () => {
     assert.equal(seen?.state, "loading", "a kept finished run is never loaded");
     assert.ok(seen?.snapshot, "its kept logs show on the first frame");
     assert.equal(seen?.onDecision, undefined, "no gate answer or Start reads a kept snapshot");
-    assert.equal(seen?.onUcpathDecision, undefined);
+    assert.equal(Object.hasOwn(seen ?? {}, "onUcpathDecision"), false);
     assert.equal(seen?.onChildRetry, undefined);
     assert.equal(seen?.onBatchMemberRetry, undefined);
     assert.equal(reads.detail, 1, "the visit reads nothing");
