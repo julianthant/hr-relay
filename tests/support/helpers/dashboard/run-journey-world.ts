@@ -100,12 +100,12 @@ export function createRunJourneyWorld() {
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open() {
+  async function open(fault?: "fail-run-insert") {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
     });
-    const dashboard = await startDashboardJourneyProcess(cleanups);
+    const dashboard = await startDashboardJourneyProcess(cleanups, fault);
     const { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
@@ -120,15 +120,15 @@ export function createRunJourneyWorld() {
         assert.equal(run.outcome, outcome, diagnostics());
       },
       queueRow: (runId: string) => openQueueRow(shown?.client, runId),
-      async show(runId: string) {
+      async show(runId?: string) {
         await screen.dispose();
-        window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}&run=${runId}`);
+        window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}${runId === undefined ? "" : `&run=${runId}`}`);
         const client = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
           const headers = new Headers(init?.headers);
           headers.set("origin", origin);
           return fetch(url, { ...init, headers });
         } });
-        shown = { client, runId };
+        shown = runId === undefined ? undefined : { client, runId };
         await screen.mountSurface(client, createElement(DashboardApp));
         await loadLazyPages();
       } };

@@ -350,6 +350,14 @@ describe("control-command-single-path", () => {
     let shouldFail = false;
     const harness = await createHarness((repositories) => ({
       ...repositories,
+      commandAudits: {
+        ...repositories.commandAudits,
+        insert(input) {
+          assert.equal(repositories.commandAudits.findByCommand(command.commandId), undefined);
+          assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 1);
+          return repositories.commandAudits.insert(input);
+        },
+      },
       runs: {
         ...repositories.runs,
         listByItem: (input: unknown) => {
@@ -366,8 +374,12 @@ describe("control-command-single-path", () => {
     assert.deepEqual(harness.database.authority.runs.listByWorkflow(plan.workflowId), []);
     assert.equal(harness.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.equal(harness.database.authority.commands.get(command.commandId)?.commandId, command.commandId);
-    assert.equal(harness.database.authority.commandAudits.findByCommand(command.commandId), undefined);
-    assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 1);
+    const audit = harness.database.authority.commandAudits.findByCommand(command.commandId);
+    assert.ok(audit?.result.state === "rejected");
+    assert.equal(audit.result.code, "RUN_START_FAILED");
+    assert.deepEqual(audit.versionChanges, []);
+    assert.equal(harness.database.getMeta().authorityGeneration, generationBefore + 2);
+    assert.deepEqual(harness.kernel.execute(command), audit.result);
   });
 
   it("commands are idempotent: byte-exact replay returns already-applied; a different body on the same id fails loud", async () => {

@@ -1,7 +1,7 @@
 import { QueueRecordMemberSchema, QueueReadingMemberSchema, QueuePageFailureMemberSchema } from "./queue-members.js";
 import { z } from "zod";
 import { WorkerSlotRecordSchema } from "../run/worker-slot.js";
-import { FingerprintSchema, LocalDateSchema, ProjectionCursorSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
+import { CommandIdSchema, FingerprintSchema, LocalDateSchema, ProjectionCursorSchema, WorkflowIdSchema } from "../../rules/identity/ids.js";
 import { ProjectionGenerationSchema } from "./primitives.js";
 import { QueueStatusSchema, type WorkerMemberBasisSchema } from "./queue-fields.js";
 import { QueueBaseFields, QueueSurfaceWireSchema } from "./queue-surface.js";
@@ -36,6 +36,9 @@ export const DashboardDayWireSchema = z.strictObject({
   workflowCounts: z.array(WorkflowCountWireSchema),
   statusCounts: z.array(StatusCountWireSchema),
   queueSurfaces: z.array(QueueSurfaceWireSchema),
+  failedStarts: z.array(z.strictObject({
+    commandId: CommandIdSchema, workflowId: WorkflowIdSchema, status: z.literal("failed"), people: z.array(z.string().min(1)),
+  })).optional(),
   attemptHistory: z.array(z.strictObject({ runId: QueueBaseFields.runId, startedAt: QueueBaseFields.startedAt, endedAt: QueueBaseFields.endedAt })).optional(),
   workerCards: z.array(WorkerCardWireSchema),
   unavailableWorkerCards: z.array(UnavailableWorkerCardWireSchema).optional(),
@@ -48,6 +51,7 @@ export const DashboardDayWireSchema = z.strictObject({
   requireUnique(day.monthCounts.map(({ day: value }) => value), "monthCounts", context);
   requireUnique(day.workflowCounts.map(({ workflowId }) => workflowId), "workflowCounts", context);
   requireUnique(day.statusCounts.map(({ status }) => status), "statusCounts", context);
+  requireUnique((day.failedStarts ?? []).map(row => row.commandId), "failedStarts", context);
   requireUnique(day.queueSurfaces.map(({ runId }) => runId), "queueSurfaces", context);
   requireUnique((day.attemptHistory ?? []).map(entry => entry.runId), "attemptHistory", context);
   if (day.attemptHistory !== undefined) {

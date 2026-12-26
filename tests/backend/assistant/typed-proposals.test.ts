@@ -11,7 +11,7 @@ import type { AssistantProposalDraft, AssistantToolContext } from "../../../src/
 import { AssistantAcceptedTurnSchema, AssistantProposalOperationSchema, AssistantProposalSnapshotSchema, assistantProposalDigest, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
-import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { CommandRequestSchema, StartCommandRequestSchema } from "../../../src/rules/commands/commands.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 
@@ -43,12 +43,10 @@ function world() {
   const states = (id: string) => f.ports.store.read(id)?.rows.map(row => row.result.state);
   return { storage, f, chat, table, tool, context, accept, settle, propose, yes, answer, states };
 }
-
 it("recognises only the closed typed-yes list, ignoring case, spacing and . , !", () => {
   for (const text of ["yes", "Yes!", "  YES. ", "yes file it", "Yes, file it.", "approve", "Go ahead!", "do it"]) assert.equal(isTypedYes(text), true, text);
   for (const text of ["yes, but use the dry run", "yes please", "yes?", "ok", "sure", "no", "y", "do it now", "approved"]) assert.equal(isTypedYes(text), false, text);
 });
-
 it("lists a completed document beside the rows covered by yes", async () => {
   const w = world();
   const earlier = w.f.separation("4502", { state: "terminal", outcome: "done", endedAt: "2026-10-12T12:00:00.000Z" });
@@ -61,7 +59,6 @@ it("lists a completed document beside the rows covered by yes", async () => {
   await w.answer(w.yes(record));
   assert.equal(w.f.submitted.length, 1);
 });
-
 it("links a completed run that appears during preflight and excludes its document from yes", async () => {
   const w = world();
   let earlier: ReturnType<typeof w.f.separation> | undefined;
@@ -74,7 +71,6 @@ it("links a completed run that appears during preflight and excludes its documen
       && inline.label === "already filed 10/12"))));
   assert.match(JSON.stringify(parts), /Reply yes to save all 2/u);
 });
-
 it("skips completed documents at yes before their receipts verify filing", async () => {
   const w = world();
   const entries = ["4502", "4503", "4504"];
@@ -92,7 +88,6 @@ it("skips completed documents at yes before their receipts verify filing", async
   assert.deepEqual(w.states(record.snapshot.id), ["refused", "refused", "refused"]);
   assert.equal(w.f.submitted.length, 0);
 });
-
 it("skips a matching run found at yes and sends no command for that row", async () => {
   const w = world();
   const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
@@ -102,7 +97,6 @@ it("skips a matching run found at yes and sends no command for that row", async 
   assert.deepEqual(w.states(record.snapshot.id), ["refused", "applied"]);
   assert.equal(w.f.submitted.length, 1);
 });
-
 it("leaves dry-run and read-only proposal rows outside the duplicate guard", async () => {
   const w = world();
   w.f.separation("4502", { state: "queued" });
@@ -113,7 +107,6 @@ it("leaves dry-run and read-only proposal rows outside the duplicate guard", asy
   assert.equal(read.rows.length, 1);
   assert.equal(w.f.knobs.guardReads, 0);
 });
-
 it("skips waiting and queued real runs while leaving a dry-run match eligible", async () => {
   const w = world();
   for (const [document, lifecycle] of [
@@ -129,7 +122,6 @@ it("skips waiting and queued real runs while leaving a dry-run match eligible", 
   await w.answer(w.yes(record));
   assert.equal(w.f.submitted.length, 1);
 });
-
 it("blocks every row if preflight fails after the proposal and consumes that yes", async () => {
   const w = world();
   const { record } = await w.propose("propose_workflow_start", { workflow: "separations", entries: ["4502", "4503"], dryRun: false });
@@ -143,7 +135,6 @@ it("blocks every row if preflight fails after the proposal and consumes that yes
   delete w.f.knobs.failure;
   await assert.rejects(w.answer(attempt), /ASSISTANT_PROPOSAL_REFUSED/u);
 });
-
 it("proposes 1 to 20 rows from per-row fresh plans with the reviewed options and refuses 21 or a repeated entry", async () => {
   const w = world();
   for (const n of [1, 20]) {
@@ -157,7 +148,6 @@ it("proposes 1 to 20 rows from per-row fresh plans with the reviewed options and
   await assert.rejects(w.tool("propose_workflow_start").prepare({ workflow: "person-lookup", entries: ["10000001"], dryRun: true }, w.context()), /ASSISTANT_PROPOSAL_REFUSED/u);
   assert.equal(w.f.submitted.length, 0);
 });
-
 it("runs each reviewed row under its own claim and command after the typed yes, once, even hours after the proposal", async () => {
   const w = world(), { record } = await w.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(2), dryRun: false });
   assert.equal(w.f.submitted.length, 0);
@@ -179,7 +169,6 @@ it("runs each reviewed row under its own claim and command after the typed yes, 
   assert.ok(first);
   assert.throws(() => w.f.owner.assertEffect(first.command.commandId, first.command), /custody-unproved/u);
 });
-
 it("counts only open proposals as needing the operator: an answered one leaves the count", async () => {
   const w = world(), args = { workflow: "person-lookup", entries: entries(1), dryRun: false };
   assert.equal(w.f.owner.needsYou(), 0);
@@ -191,7 +180,6 @@ it("counts only open proposals as needing the operator: an answered one leaves t
   await w.propose("propose_workflow_start", { ...args, entries: [String(20000001)] });
   assert.equal(w.f.owner.needsYou(), 1);
 });
-
 it("refuses a row whose fresh plan no longer matches what was reviewed while the others still run", async () => {
   const w = world(), { record } = await w.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(3), dryRun: false });
   let plans = 0;
@@ -213,7 +201,6 @@ it("refuses a row whose fresh plan no longer matches what was reviewed while the
   assert.match(reply.modelText, /Row 2: not done \(ASSISTANT_PROPOSAL_CHANGED\)\./u);
   assert.doesNotMatch(reply.modelText, /Lookup \d/u);
 });
-
 it("reruns an unchanged reviewed run and refuses one whose config or workbooks changed, with no command", async () => {
   for (const drift of ["none", "config", "workbook"] as const) {
     const w = world(), run = w.f.run(), token = w.table.issue("R", run.envelope.runId, "Lookup", { expand: run.envelope.runId, version: run.version });
@@ -329,16 +316,28 @@ it("shows an Emergency Contact PDF start row as its attached file, never as a pe
   assert.deepEqual(plannedRowDisplay("emergency-contact", input), { kind: "request" }, "a row with no attached file shows no file name");
 });
 
-it("keeps a row whose submit failed UNKNOWN, never reclaims it and runs the next row", async () => {
+it.each(["missing", "recorded", "mismatch", "unreadable"])("settles a lost Start reply once with %s evidence and runs the next row", async evidence => {
   const w = world(), { record } = await w.propose("propose_workflow_start", { workflow: "person-lookup", entries: entries(2), dryRun: false });
-  let calls = 0;
-  w.f.knobs.submit = () => { if (++calls === 1) throw new Error("lost"); return undefined; };
+  w.f.ports.readStart = () => {
+    if (evidence === "unreadable") throw new Error("unavailable");
+    if (evidence === "missing") return { state: "pending" };
+    const request = w.f.submitted[0]?.command;
+    assert.ok(request?.family === "start");
+    return { state: "recorded", request: evidence === "mismatch" ? StartCommandRequestSchema.parse({ ...request, commandId: randomUUID() }) : request,
+      result: { state: "rejected", code: "RUN_START_FAILED", commandId: request.commandId, message: "Synthetic refusal" } };
+  };
+  w.f.knobs.submit = () => {
+    if (w.f.submitted.length === 1) throw new Error("lost");
+  };
+  const expected = [evidence === "recorded" ? "refused" : "unknown", "applied"];
   await w.answer(w.yes(record));
-  assert.deepEqual(w.states(record.snapshot.id), ["unknown", "applied"]);
+  assert.deepEqual(w.states(record.snapshot.id), expected);
+  if (evidence === "recorded") assert.deepEqual(w.f.ports.store.read(record.snapshot.id)?.rows[0]?.result,
+    { state: "refused", commandId: w.f.submitted[0]?.command.commandId, code: "RUN_START_FAILED" });
   const [row] = record.snapshot.rows;
   assert.ok(row);
   assert.equal(w.f.ports.store.claimRow(record.snapshot.id, row.id, randomUUID()), false);
-  assert.deepEqual(w.states(record.snapshot.id), ["unknown", "applied"]);
+  assert.deepEqual(w.states(record.snapshot.id), expected);
 });
 
 it("stops issuing commands once the accepted turn is retired", async () => {

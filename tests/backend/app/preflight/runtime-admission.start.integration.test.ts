@@ -1,3 +1,11 @@
+import { FICTIONAL_PERSON } from "../../../support/fixtures/person-lookup-presentation.js";
+import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
+import { DatabaseSync } from "node:sqlite";
+import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { reconcileStartupCrash } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { randomUUID } from "node:crypto";
 import { default as assert } from "node:assert/strict";
 import { afterAll, it } from "vitest";
@@ -13,6 +21,13 @@ import { createRuntimeAdmissionFixture } from "../../../support/helpers/backend/
 
 const { harness, dispose, close } = createRuntimeAdmissionFixture();
 afterAll(close);
+
+function startAfterCrash(h: Awaited<ReturnType<typeof harness>>, database = h.database) {
+  const { machine, admission } = h.profile;
+  const lock = admission.lifetime;
+  assert.ok(lock instanceof RuntimeLifetimeLock);
+  reconcileStartupCrash({ machine, admission, database, lifecycle: h.lifecycle, clock: h.clock, lock });
+}
 const signal = (): AbortSignal => new AbortController().signal;
 
 it("invalidates a reviewed start when the profile loses its last ready Duo key", async () => {
@@ -185,10 +200,11 @@ for (const change of ["settings", "protected-revision"] as const) it(`Start refu
   } finally { release(); await completed; await dispose(); }
 });
 
-for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start revalidates ${change} after awaited readiness before effects`, async () => {
+for (const change of ["profile", "assistant-grant-expiry", "stale-apply"] as const) it(`Start revalidates ${change} after awaited readiness before effects`, async () => {
   let armed = false, current = true, release: () => void = () => undefined, completed: Promise<unknown> | undefined;
   let entered: () => void = () => undefined;
   const reached = new Promise<void>(resolve => { entered = resolve; }), held = new Promise<void>(resolve => { release = resolve; });
+  let hub: ReturnType<typeof createDashboardStreamHub> | undefined;
   const expired = new Error(`controlled ${change} authority expired`);
   try {
     const h = await harness(runners => runners.map(runner => runner.check !== "endpoint.ucpath.prod" ? runner : { ...runner, async run(context) {
@@ -211,24 +227,122 @@ for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start r
       startWorkerCapacity: { workflowOf: () => h.ingress.workflowId, ensure: async () => { capacity++; },
         queuedWorkflows: () => [], ensureContinuation: async () => { throw new Error("unexpected continuation capacity"); }, detach: () => { throw new Error("a refused Start detaches no worker startup"); }, startupPending: () => false } });
     await h.plans.prepare?.(h.ingress, signal()); const plan = h.plans.plan(h.ingress), command = h.command(plan);
+    const queue = createOperatorQueueProjection({
+      database: h.database, reader: h.lifecycle, stateRoot: h.stateRoot, clock: h.clock, appVersion: "0.1.0",
+      descriptors: { resolve: () => personLookupDescriptor }, descriptorSetHash: personLookupDescriptor.contractFingerprint,
+      ledger: createTransactionHistory(h.database.authority),
+    });
+    queue.rebuildFromAuthority();
+    hub = createDashboardStreamHub({ projection: queue, backfillGaps: { detected: () => assert.fail("unexpected gap") } });
+    const connection = await hub.connect({ day: h.clock.todayLocal() });
+    const initial = connection.initial.find(event => event.type === "snapshot");
+    assert.ok(initial?.type === "snapshot");
+    assert.equal(initial.payload.failedStarts, undefined);
+    const publications: string[] = [];
+    const unsubscribe = queue.onChange(change => publications.push(change.kind));
     armed = true;
     const operation = service.submit(command).catch((error: unknown) => error); completed = operation;
     await reached;
+    const lock = h.profile.admission.lifetime;
+    assert.ok(lock instanceof RuntimeLifetimeLock);
+    await assert.rejects(RuntimeLifetimeLock.acquire(lock.port), RuntimeAlreadyRunningError);
+    assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId), undefined);
     assert.ok(h.database.authority.commands.get(command.commandId));
-    current = false; h.clock.advanceWall(1_000); h.clock.advanceMonotonic(1_000);
+    if (change === "stale-apply") startAfterCrash(h);
+    current = false;
+    h.clock.advanceWall(1_000);
+    h.clock.advanceMonotonic(1_000);
     release(); const error = await operation;
     if (change === "profile") {
       assert.ok(error instanceof AggregateError);
       assert.deepEqual(error.errors, [expired, expired], "original authority failure and failed settlement are both preserved");
       assert.equal(error.cause, expired);
+    } else if (change === "stale-apply") {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /canonical-run-command-scope-unavailable/u);
     } else assert.equal(error, expired);
     assert.equal(h.database.authority.commands.get(command.commandId)?.commandId, command.commandId);
-    assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId), undefined, "unknown authority failure stays admitted and unsettled");
+    if (change !== "stale-apply") {
+      const unregistered = { ...command, commandId: randomUUID() };
+      await assert.rejects(kernel.executeStart(unregistered), expired);
+      assert.equal(h.database.authority.commands.get(unregistered.commandId), undefined);
+    }
+    const audit = () => h.database.authority.commandAudits.findByCommand(command.commandId);
+    if (change === "profile") assert.equal(audit(), undefined);
+    else assert.equal(audit()?.result.state, "rejected");
+    current = true;
+    if (change !== "profile") queue.ingestAuthority();
+    startAfterCrash(h);
+    const recorded = audit();
+    assert.ok(recorded?.result.state === "rejected");
+    assert.equal(recorded.result.code, "RUN_START_FAILED");
+    startAfterCrash(h);
+    assert.deepEqual(audit(), recorded);
+    assert.deepEqual(h.kernel.execute(command), recorded.result);
+    assert.deepEqual(await h.kernel.executeStart(command), recorded.result);
+    queue.ingestAuthority();
+    queue.ingestAuthority();
+    assert.deepEqual(publications, ["snapshot"]);
+    unsubscribe();
+    const update = await connection.next();
+    assert.ok(update?.type === "snapshot");
+    const day = update.payload;
+    assert.deepEqual(day.queueSurfaces, []);
+    assert.deepEqual(day.failedStarts, [{ commandId: command.commandId, workflowId: plan.workflowId, status: "failed",
+      people: plan.planned.map(person => person.title) }]);
+    assert.deepEqual(day.statusCounts, [{ status: "failed", count: 1 }]);
+    assert.equal(queue.buildDashboardDayWire("2026-09-18").failedStarts, undefined);
     assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, 0);
     assert.equal(h.database.authority.runSessions.listByWorkflow(plan.workflowId).length, 0);
-    assert.equal(h.publications, 0); assert.equal(capacity, 0);
-  } finally { release(); await completed; await dispose(); }
+    assert.equal(h.publications, 0);
+    assert.equal(capacity, 0);
+  } finally {
+    hub?.close();
+    release();
+    await completed;
+    await dispose();
+  }
+});
+
+it.each(["lost reply", "rollback", "busy settlement"] as const)("keeps a multi-person Start consistent after %s", async fault => {
+  try {
+    const h = await harness();
+    const ingress = { ...h.ingress, submissions: [...h.ingress.submissions, { emplId: FICTIONAL_PERSON.eid }] };
+    await h.plans.prepare?.(ingress, signal());
+    const plan = h.plans.plan(ingress);
+    const command = h.command(plan);
+    using peer = new DatabaseSync(h.profile.path);
+    let injected = false;
+    const kernel = h.kernelWithDependencies({ authority: { withAuthorityTransaction: work => {
+      if (injected && fault === "busy settlement") peer.exec("BEGIN IMMEDIATE");
+      const result = h.database.withAuthorityTransaction(repositories => {
+        const value = work(repositories);
+        if (injected || repositories.commandAudits.findByCommand(command.commandId)?.result.state !== "applied") return value;
+        injected = true;
+        if (fault !== "lost reply") throw new Error("synthetic rollback");
+        return value;
+      });
+      if (injected && fault === "lost reply") throw new Error("synthetic lost reply");
+      return result;
+    } } });
+    await assert.rejects(kernel.executeStart(command));
+    assert.ok(injected);
+    if (fault === "busy settlement") {
+      peer.exec("ROLLBACK");
+      assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId), undefined);
+      using reopened = AuthorityDatabase.open({ path: h.profile.path, busyTimeoutMs: 250, migrationOwner: "preflight-test" }, { clock: h.clock });
+      startAfterCrash(h, reopened);
+    }
+    startAfterCrash(h);
+    const applied = fault === "lost reply";
+    const audit = h.database.authority.commandAudits.findByCommand(command.commandId);
+    assert.equal(audit?.result.state, applied ? "applied" : "rejected");
+    assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy !== undefined, applied);
+    assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, applied ? 2 : 0);
+    assert.equal(h.database.authority.runSessions.listByWorkflow(plan.workflowId).length, applied ? 1 : 0);
+    assert.equal(h.kernel.execute(command).state, applied ? "already-applied" : "rejected");
+  } finally { await dispose(); }
 });
 
 it("real plan/kernel/lifecycle admits healthy work and exact replay stays read-only after a fault", async () => {
@@ -238,7 +352,10 @@ try {
   const plan = h.plans.plan(h.ingress); const command = h.command(plan);
   assert.equal(h.kernel.execute(command).state, "applied");
   assert.equal(h.publications, 1); assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, 1);
-  h.faults.add("endpoint.ucpath.prod"); await h.preflight.admission.prepare(h.preflight.currentScope(plan.workflowId), signal());
+  startAfterCrash(h);
+  assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId)?.result.state, "applied");
+  h.faults.add("endpoint.ucpath.prod");
+  await h.preflight.admission.prepare(h.preflight.currentScope(plan.workflowId), signal());
   const count = h.probes.length;
   assert.equal(h.kernel.execute(command).state, "already-applied");
   assert.equal(h.probes.length, count); assert.equal(h.publications, 1);
