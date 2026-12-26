@@ -7,6 +7,7 @@ import { seedUnknownContactWrite } from "../../support/helpers/backend/unknown-c
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { cancelledAnswerAudit } from "../../../src/backend/runs/commands/command-kernel.js";
 import { resolveWriteCommandTarget } from "../../../src/backend/runs/commands/write-command-target.js";
 import { CommandRequestSchema, SavedWriteAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
@@ -39,7 +40,7 @@ async function unclearSave(failure: "save-before" | "save-after", stepOmissions?
   return { f, options, runId, original: parkedSaveOf(f.database, runId).intent };
 }
 
-async function answerSave(f: Fixture, runId: string, choice: "Saved" | "resolve-write-absent" | "fail-read-back" = "Saved") {
+async function queueAnswer(f: Fixture, runId: string, choice: "Saved" | "resolve-write-absent" | "fail-read-back" = "Saved") {
   const client = dashboard(f);
   const section = await client.runSection(runId, "parked-write");
   assert.ok(section.section === "parked-write");
@@ -52,6 +53,10 @@ async function answerSave(f: Fixture, runId: string, choice: "Saved" | "resolve-
   assert.ok(command.state === "ready");
   const result = await client.executeCommand(command.request);
   assert.equal(result.state, "applied");
+}
+
+async function answerSave(f: Fixture, runId: string, choice: "Saved" | "resolve-write-absent" | "fail-read-back" = "Saved") {
+  await queueAnswer(f, runId, choice);
   if (choice === "fail-read-back") {
     assert.deepEqual(claimAnsweredRun({ database: f.database, lifecycle: f.execution.lifecycle }, runId),
       { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
@@ -83,7 +88,7 @@ function dashboard(f: Fixture) {
   const descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined };
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
-  const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors },
+  const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, cancelledAnswerAudit, canonical: { database, reader, descriptors },
     trust: { getFailure: id => database.authority.failures.get(id), countFailuresByFingerprint: () => 1,
       ensureReceipt: () => { throw new Error("Unexpected receipt request"); } } });
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
@@ -211,12 +216,28 @@ it.each<{ change: (f: Fixture) => void; message: string }>([
   assert.equal((await parkedDecision(f, runId)).context, expected);
 });
 
+const differentPhone = "UCPath shows this contact with a different phone";
+const missingContact = "UCPath does not show this contact, and the contact list changed since the save";
+
 it.each([
-  ["RENE\u0301 Example", "UCPath shows this contact with a different phone"],
-  ["Example, René.", "UCPath shows this contact with a different phone"],
-  ["Rene Example", "UCPath does not show this contact, and the contact list changed since the save"],
-] as const)("compares the accent in %s when explaining a different contact read", (name, reason) => {
-  const input = { ...contactExample, contact: { ...contactExample.contact, name: "René Example" } };
+  ["René Example", "RENE\u0301 Example", differentPhone],
+  ["René Example", "Example, René.", differentPhone],
+  ["René Example", "Rene Example", missingContact],
+  ["Robin Example, Jr.", "Robin Example Jr", differentPhone],
+  ["Robin Example, Jr.", "Example, Robin, Jr.", differentPhone],
+  ["Example, Robin Sr.", "Robin Example, SR", differentPhone],
+  ["Robin Example II", "Example, Robin, II.", differentPhone],
+  ["Robin Example III.", "Example, Robin, III", differentPhone],
+  ["Robin Example, IV", "Example, Robin IV.", differentPhone],
+  ["Robin Example, V.", "Example, Robin, V", differentPhone],
+  ["Robin Example, Jr.", "Robin Example Sr", missingContact],
+  ["Robin Example Jr", "Robin Example", missingContact],
+  ["Robin V", "Robin, V", missingContact],
+  ["Robin I", "Robin, I", missingContact],
+  ["Robin V", "V, Robin", differentPhone],
+  ["Robin Example V", "Example, Robin V", missingContact],
+] as const)("compares %s with %s when explaining a different contact read", (requested, name, reason) => {
+  const input = { ...contactExample, contact: { ...contactExample.contact, name: requested } };
   const effect = contactEffect(input);
   const plan = planEmergencyContact(example.contacts, effect);
   const result = emergencyContactVerdict({ ...input, plan }, { ...example.contacts,
@@ -310,15 +331,29 @@ it.each(["Saved", "resolve-write-absent"] as const)("releases the contact after 
   expectSingleSave(f, await approveAgain(f, options), 2);
 });
 
+it("waits for a queued check and offers Answer again after an unclear read", async () => {
+  const { f, options, runId, original } = await unclearSave("save-before");
+  const second = await approveAgain(f, options);
+  await queueAnswer(f, runId);
+  assert.equal(await expectRefusal(f, second, original), "Wait for the earlier contact save to finish");
+  await f.execution.execute(f.run, world.SIGNAL);
+  expectStillParked(f, original, "inline-recovery-absent", 0);
+  assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
+});
+
 it("links a corrected phone to the answerable save on a cancelled run", async () => {
   const { f, options, runId, original } = await unclearSave("save-before");
   const owner = f.database.authority.runs.get(runId);
   assert.ok(owner?.lifecycle.state === "parked-write");
   const now = f.clock.now().toISOString();
-  assert.equal(f.database.authority.runs.transition({ runId, expectedVersion: owner.version, now,
-    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state, "applied");
+  assert.equal(f.execution.kernel.execute({ family: "run", type: "cancel", source: "dashboard", requestedBy: "local-operator",
+    requestedAt: now, commandId: crypto.randomUUID(), target: { runId, expectedVersion: owner.version } }).state, "applied");
   assert.ok((await parkedDecision(f, runId)).options.some(option => option.id === "saved"));
-  assert.equal(await expectRefusal(f, await approveAgain(f, options), original), "Answer the earlier contact save before trying again");
+  const second = await approveAgain(f, options);
+  assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
+  await queueAnswer(f, runId);
+  assert.ok((await parkedDecision(f, runId)).answer);
+  assert.equal(await expectRefusal(f, second, original), "Wait for the earlier contact save to finish");
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
 });
 

@@ -420,6 +420,10 @@ describe("Emergency Contact approvals", () => {
     await raceContacts("Robin M. Example", "Example, Robin M");
   }, 180_000);
 
+  it.each(["Robin Example Jr", "Example, Robin, Jr."])("holds one Save when Robin Example, Jr. becomes %s", async name => {
+    await raceContacts("Robin Example, Jr.", name);
+  }, 180_000);
+
   it("saves two different names for one employee once each", async () => {
     const relay = await world.open();
     await relay.ends(await approveContacts(relay, "René Example"), "done");
