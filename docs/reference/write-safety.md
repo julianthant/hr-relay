@@ -740,7 +740,9 @@ settled intent authenticate confirmation history and canonical receipts through 
 or `operator-attestation` proof source.
 
 Before a worker claims a queued save, Relay verifies that the latest applied answer belongs to
-that run, save and attempt alone. It checks the command journal in insertion order because
+that run, save and attempt alone. The attempt ID and generation must match the newest attempt
+for that save, even if no one has answered the newer attempt. The command that queued the run
+must have succeeded with the exact outcome in its audit. Relay checks the command journal in insertion order because
 Check again can leave the run version unchanged. A pause or restart gives an older answer no
 new authority. Missing, damaged, superseded or shared proof blocks the claim and Resume.
 Relay keeps the original evidence and directs the operator to ask support to check the record

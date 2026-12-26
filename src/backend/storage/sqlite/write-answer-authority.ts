@@ -5,7 +5,7 @@ import type { CommandAuditRecord, CommandRequest } from "../../../rules/commands
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck, isRunningParkedCheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, isCurrentWriteAttempt, isRunningParkedCheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
@@ -19,7 +19,8 @@ function answerTransitionVersion(repositories: AuthorityRepositories, run: RunRe
   const audit = repositories.lifecycleJournal.findAuditByCommand(commandId);
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle" || audit.request.operation !== "transition"
     || audit.result.kind !== "run" || audit.result.runId !== runId || audit.result.appliedVersion !== expectedRunVersion + 1
-    || audit.result.appliedVersion > run.version) return;
+    || audit.result.appliedVersion > run.version || audit.request.commandId !== commandId
+    || !repositories.lifecycleJournal.matchesOutcome(audit)) return;
   const transition = repositories.lifecycleJournal.getCommand(commandId);
   if (transition === undefined || canonicalJsonStringify(transition) !== canonicalJsonStringify(audit.request)) return;
   const request = { commandId, runId, startAt, expectedVersion: expectedRunVersion, lifecycle: { state: "queued" },
@@ -86,9 +87,9 @@ function unresolvedOwners(repositories: AuthorityRepositories) {
 
 function soleOwner(repositories: AuthorityRepositories, intent: Answered): boolean {
   const { bindingProof, runId, runAttempt, taskId, currentAttemptId, recheck } = intent;
-  const attempt = repositories.writeAttempts.get(currentAttemptId);
+  const attempt = repositories.writeAttempts.latestForIntent(intent.writeIntentId);
   if (bindingProof.runId !== runId || bindingProof.attempt !== runAttempt || bindingProof.taskId !== taskId
-    || attempt === undefined || bindingProof.leaseId !== attempt.leaseId) return false;
+    || attempt === undefined || !isCurrentWriteAttempt(intent, attempt) || bindingProof.leaseId !== attempt.leaseId) return false;
   const reads = saveReads(repositories);
   reads.owners ??= unresolvedOwners(repositories);
   const { owners } = reads;
@@ -183,12 +184,12 @@ export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRe
   const key = canonicalJsonStringify([runId, workflow, itemId, attempt, traceId, startAt ?? null, dryRun, run.version, run.claimGeneration]);
   const cached = holds.get(key);
   if (cached !== undefined) return cached;
-  const held = checkWriteAnswer(repositories, run);
+  const held = checkWriteAnswer(repositories, run) !== false;
   holds.set(key, held);
   return held;
 }
 
-function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
+function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean | { state: "damaged"; error: Error } {
   try {
     const saves = ownedSaves(repositories, run.envelope.runId);
     const parked = saves.find(intent => intent.status === "parked");
@@ -199,7 +200,7 @@ function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): 
       && !saves.some(save => save.writeIntentId === command.target.writeIntentId)
       && (audit === undefined || audit.result.state === "applied"));
   } catch (error) {
-    if (error instanceof ParkedWriteAuditMismatchError || error instanceof UnreadableWrite || isStoredRecordIntegrityFailure(error)) return true;
+    if (error instanceof ParkedWriteAuditMismatchError || error instanceof UnreadableWrite || isStoredRecordIntegrityFailure(error)) return { state: "damaged", error };
     throw error;
   }
 }
