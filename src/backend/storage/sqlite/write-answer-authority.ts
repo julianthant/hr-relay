@@ -29,10 +29,12 @@ function matchesRun(run: RunRecord, intent: Answered): boolean {
     && intent.runAttempt === attempt && startAt === intent.recheck.nodeId && intent.bindingProof.afterPrepareSpanPath === `${traceId}/${startAt}/prepare`;
 }
 
-function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord, answerId: string): Readonly<{ intent: Answered; version: number }> | false {
+function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord, answerId: string, link?: "missing"): Readonly<{ intent: Answered; version: number }> | false {
   const audit = repositories.commandAudits.findByCommand(answerId);
   const parked = audit?.writeResolution;
-  if (audit?.result.state !== "applied" || parked?.status !== "parked" || parked.recheck === undefined) return false;
+  if (audit?.result.state !== "applied") return false;
+  if (link === "missing") throw new ParkedWriteAuditMismatchError("recorded-failure-link-mismatch");
+  if (parked?.status !== "parked" || parked.recheck === undefined) return false;
   const intent = { ...parked, recheck: parked.recheck };
   const version = answerTransitionVersion(repositories, run, intent);
   if (!matchesRun(run, intent) || version === undefined) return false;
@@ -52,20 +54,38 @@ export function hasWriteAnswerAfterStop(repositories: AuthorityRepositories, run
   return run.cancelRequested !== true && provesWriteAnswer(repositories, run);
 }
 
+export function linkedFailure(repositories: AuthorityRepositories, intent: WriteIntentRecord) {
+  if (intent.status !== "parked" || intent.recheck === undefined) return undefined;
+  const command = repositories.commands.get(intent.recheck.commandId);
+  return command?.family === "run" && command.type === "fail-read-back" ? command : undefined;
+}
+
+function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): void {
+  for (const command of repositories.commands.listRunWriteAnswers(intent.runId)) {
+    if (command.family === "run" && command.type === "fail-read-back" && command.target.writeIntentId === intent.writeIntentId
+      && command.target.intentGeneration === intent.generation && command.target.writeAttemptId === intent.currentAttemptId) {
+      writeAnswerVersion(repositories, run, command.commandId, "missing");
+    }
+  }
+}
+
 export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord) {
   const { state } = run.lifecycle;
   if ((state !== "queued" && state !== "claimed") || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
-  const answered = repositories.writeIntents.listByRun(run.envelope.runId)
-    .flatMap(intent => intent.status === "parked" && intent.recheck !== undefined ? [{ ...intent, recheck: intent.recheck }] : []);
-  const [intent] = answered;
-  if (intent === undefined || answered.length !== 1) return undefined;
-  const command = repositories.commands.get(intent.recheck.commandId);
-  if (command?.family !== "run" || command.type !== "fail-read-back") return undefined;
+  const parked = repositories.writeIntents.listByRun(run.envelope.runId).filter(intent => intent.status === "parked");
+  const [intent] = parked;
+  const command = intent === undefined ? undefined : linkedFailure(repositories, intent);
+  if (parked.length !== 1 || command === undefined) {
+    for (const save of parked) assertNoUnlinkedFailure(repositories, run, save);
+    return undefined;
+  }
   const answer = writeAnswerVersion(repositories, run, command.commandId);
-  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)) return undefined;
+  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)) {
+    throw new ParkedWriteAuditMismatchError("recorded-failure-proof-mismatch");
+  }
   const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  return attempt?.outcome.state !== "parked" ? undefined
-    : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
+  if (attempt?.outcome.state !== "parked") throw new ParkedWriteAuditMismatchError("recorded-failure-attempt-mismatch");
+  return { intent: answer.intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
 }
 
 export function readWriteAudit<T>(read: () => T) {
@@ -83,7 +103,7 @@ export function hasUnreadableEnding(repositories: AuthorityRepositories, run: Ru
 
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>): string[] {
   return writeIntents.flatMap(intent => {
-    if (intent.status !== "parked" || intent.recheck === undefined) return [];
+    if (intent.status !== "parked") return [];
     const run = repositories.runs.get(intent.runId);
     if (run === undefined) return [];
     const proof = readWriteAudit(() => recordedFailure(repositories, run));

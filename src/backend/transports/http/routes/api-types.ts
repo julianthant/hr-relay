@@ -29,13 +29,11 @@ export interface DashboardAppDeps extends
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {
     withSnapshot?(actor: string, respond: PositionedRead<readonly NotificationWire[]>): Response;
-    collection?(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): import("../../../../models/notifications/notifications.js").NotificationCollectionTarget;
     snapshot(actor: string): readonly NotificationWire[];
     target: ReturnType<typeof import("../../../runs/queries/notifications.js").createNotificationTargetQuery>;
     status(): import("../../../runs/notifications/observation.js").NotificationObservationStatus;
     lane?: Readonly<{
       list(actor: string, signal?: AbortSignal): Promise<string>;
-      collection(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): Promise<string>;
       target(id: string, actor: string): Promise<string>;
     }>;
   };

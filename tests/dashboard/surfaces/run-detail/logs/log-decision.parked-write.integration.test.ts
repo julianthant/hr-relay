@@ -36,6 +36,49 @@ async function runWithLostSubmit(lost: LostSubmit) {
 }
 
 describe("a termination whose Submit did not confirm", () => {
+  it("shows a damaged Mark as failed record under Needs you without offering Cancel or filing again", async () => {
+    const relay = await runWithLostSubmit("not-landed");
+    const parked = relay.stored.parkedWrites();
+    const writes = relay.stored.writes();
+    assert.equal(parked.length, 1);
+    const attempts = relay.stored.writeAttempts();
+    const markFailed = () => relay.markFailed(relay.runId);
+    await act(async () => relay.damageQueuedEnding(parked[0].writeIntentId, markFailed));
+    const card = () => document.querySelector(`[data-demo-row-id="${relay.runId}"]`);
+    const damage = "Mark as failed record is damaged";
+    await relay.waitFor(() => card()?.textContent?.includes(damage) || undefined, "the damaged ending on the Queue card");
+    const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+    await relay.press(logs, /^More actions$/u);
+    const menu = await relay.waitFor(() => document.querySelector('[role="menu"]'), "the run menu");
+    assert.match(menu.textContent ?? "", /Copy logs/u);
+    assert.doesNotMatch(menu.textContent ?? "", /Cancel/u);
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })); });
+    const options = document.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
+    assert.ok(options);
+    await act(async () => { options.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+    const status = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Status"));
+    assert.ok(status);
+    await act(async () => {
+      status.focus();
+      status.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+    });
+    const needsYou = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent?.startsWith("Needs you or failed"));
+    assert.ok(needsYou);
+    await act(async () => { needsYou.click(); });
+    assert.equal(needsYou.getAttribute("aria-checked"), "true");
+    const row = card();
+    assert.ok(row);
+    assert.ok(row.textContent?.includes(damage));
+    assert.equal(document.querySelector('[data-queue-band="attention"]')?.textContent, "Needs you1");
+    assert.equal(buttonsIn(row).some(button => /Cancel/u.test(button.getAttribute("aria-label") ?? button.textContent)), false);
+    assert.deepEqual(relay.stored.runs(), [{ runId: relay.runId, state: "queued", outcome: null }]);
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    assert.deepEqual(relay.stored.writes(), writes);
+    assert.deepEqual(relay.stored.writeAttempts(), attempts);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), []);
+  }, 180_000);
+
   it("asks for the transaction number, then finishes the run without filing again", async () => {
     const relay = await runWithLostSubmit("landed");
     const text = saveCard()?.textContent ?? "";
