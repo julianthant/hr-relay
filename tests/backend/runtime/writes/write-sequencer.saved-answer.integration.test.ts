@@ -554,7 +554,7 @@ it.each(["proved", "unproved", "audit mismatch", "already cancelled"] as const)(
 
 it.each(["manual Resume", "restart before pause"] as const)("holds a restored Not saved after Saved on %s", async path => {
   const { h, original, request } = await parkedWorld();
-  const { database, clock, profile: { machine, admission, lifetime: lock }, world } = h;
+  const { database, clock, world } = h;
   const { runId, writeIntentId, generation } = original;
   const parked = database.authority.runs.get(runId);
   assert.ok(parked?.lifecycle.state === "parked-write");
@@ -578,17 +578,19 @@ it.each(["manual Resume", "restart before pause"] as const)("holds a restored No
   delete world.commitThrows;
   world.commitOutput = receipt;
   world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
-  reconcileStartupCrash({ database, machine, admission, lock, clock, lifecycle });
+  const restarted = path === "manual Resume" ? h : h.restart();
+  const { machine, admission, lifetime: lock } = h.profile;
+  reconcileStartupCrash({ database: restarted.database, machine, admission, lock, clock, lifecycle: testRunService(restarted.database, clock) });
   if (path === "manual Resume") {
     const result = h.kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
       source: "dashboard", family: "run", type: "resume", target: { runId, expectedVersion: before.version } });
     assert.ok(result.state === "rejected");
     assert.match(result.message, /do not save again/iu);
   }
-  assert.deepEqual((await h.resume()).outcomes, []);
+  assert.deepEqual((await restarted.resume()).outcomes, []);
   assert.deepEqual(world.events, []);
-  assert.deepEqual(database.authority.runs.get(runId), before);
-  assert.deepEqual(parkedIntent(database), older);
-  assert.deepEqual(database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
-  assert.equal(database.authority.commands.listRunWriteAnswers(runId).length, 2);
+  assert.deepEqual(restarted.database.authority.runs.get(runId), before);
+  assert.deepEqual(parkedIntent(restarted.database), older);
+  assert.deepEqual(restarted.database.authority.writeAttempts.listByIntent(writeIntentId), attempts);
+  assert.equal(restarted.database.authority.commands.listRunWriteAnswers(runId).length, 2);
 });
