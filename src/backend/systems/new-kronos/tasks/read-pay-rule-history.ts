@@ -11,6 +11,8 @@ export const readPayRuleHistoryTask = defineTask(newKronosDriver, NewKronosReadP
     const historyDigest = payRuleHistoryDigest(input, read.rows);
     ctx.recordData({ direction: "read", field: "historyDigest", value: historyDigest });
     const verdict = payRuleVerdict({ ...input, historyDigest }, read);
+    if (verdict.state === "unknown") return ctx.fail("unexpected-page-state", verdict.reason);
+    if (verdict.state === "ambiguous") return ctx.fail("unexpected-page-state", "Multiple pay rules share the effective date in People.");
     return { historyDigest, existing: verdict.state === "present" ? verdict.proof : null };
   },
 });
