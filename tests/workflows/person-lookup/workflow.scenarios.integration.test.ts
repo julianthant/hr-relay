@@ -37,6 +37,13 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import type { z } from "zod";
 import { WorkerIdSchema, WorkflowIdSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 
+import { donePage, sourceFixture, READING_ID } from "../../support/fixtures/ocr/source-pages.js";
+import { buildOcrReviewSeed } from "../../../src/models/workflows/ocr/review-seed.js";
+import { accountOcrPages } from "../../../src/models/workflows/ocr/page-accounting.js";
+import { bindOcrLookupOutcomes, ocrPersonLookupRequests } from "../../../src/models/workflows/ocr/lookup.js";
+import { initialOcrReviewRecords, ocrIdentityHolds } from "../../../src/models/ocr/review.js";
+import { OcrResultSchema } from "../../../src/models/workflows/ocr/result.js";
+
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 const candidate = UcpathCandidateSchema.parse({ emplId: "10000001", name: "Example, Person", department: "Housing Dining Hospitality", jobTitle: "Assistant", employeeStatus: "active", hdh: true,
@@ -319,6 +326,45 @@ describe("approved Person Lookup scenarios", () => {
     }
     assertActions();
 
+  });
+  it.each([true, false])("stops a failed selected CRM reopen before recovery with dates requested %s", async includeCrmDates => {
+    const { manifest, inputs } = sourceFixture(1);
+    const review = buildOcrReviewSeed({ accounting: accountOcrPages(manifest, READING_ID, [donePage(inputs[0], candidate.name)]), roster: null });
+    const [lookup] = ocrPersonLookupRequests(review);
+    assert.ok(lookup);
+    const { harness, queued } = await makeCase({ id: "failed-reopen", state: "failed", candidates: [], recovered: true,
+      reopenFailure: true, input: { ...lookup.input, includeCrmDates } });
+    const { database, clock } = harness.authority;
+    const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+    const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+    const result = await executeClaimedRun({ ...harness.deps, taskNotes }, { ...claimed, signal: world.SIGNAL });
+    assert.equal(result.state, "failed");
+    assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+    assert.equal(database.authority.runResults.get(queued.envelope.runId), undefined);
+    if (!includeCrmDates) {
+      assert.ok(result.state === "failed");
+      const identities = bindOcrLookupOutcomes(review, [{ state: "failed", itemId: queued.envelope.itemId, runId: queued.envelope.runId, failureId: result.failureId }]);
+      const seed = OcrResultSchema.parse({ review, identities });
+      const records = initialOcrReviewRecords(seed);
+      assert.equal(records[0]?.assertedEid, null);
+      assert.equal(ocrIdentityHolds({ seed, records })[0]?.reason, "lookup-failed");
+    }
+    const actions = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
+    assert.equal(actions.filter(id => id === "ucpath.person-org.search-button").length, 1);
+    assert.equal(actions.at(-1), "crm.onboarding.record");
+    assert.equal(harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
+  });
+  it("recovers a shared employee ID only after rereading both forms", async () => {
+    let searches = 0;
+    const { harness, queued } = await makeCase({ id: "shared-eid", state: "active", candidates: [], recovered: true,
+      input: { name: candidate.name }, records: [record, { ...record, recordId: "ONB-2" }], onCrmSearch: () => { searches += 1; } });
+    const { database, clock } = harness.authority;
+    const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+    assert.equal((await executeClaimedRun(harness.deps, { ...claimed, signal: world.SIGNAL })).state, "done");
+    assert.equal(searches, 2);
+    const output = PersonLookupResultSchema.parse(database.authority.runResults.get(queued.envelope.runId)?.result.value);
+    assert.equal(output.activeStatus.ucpathSelection, "resolved");
+    assert.equal(output.activeStatus.details.eid, candidate.emplId);
   });
   it("preserves CRM person identity with conflicting forms and requested dates", async () => {
     const { harness, queued } = await makeCase({ id: "multi-form", state: "crm-only", candidates: [], input: { name: candidate.name, includeCrmDates: true },
