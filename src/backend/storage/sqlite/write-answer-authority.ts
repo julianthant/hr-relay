@@ -52,15 +52,48 @@ function writeAnswerVersion(repositories: AuthorityRepositories, run: RunRecord,
 
 export const SAVE_ANSWER_HOLD = "Relay cannot verify the latest save answer. Ask support to check the record. Do not save again.";
 
+type SaveReads = { owners?: Map<string, string | null>; holds: Map<string, boolean>; saves: Map<string, readonly WriteIntentRecord[]> };
+const readsByScope = new WeakMap<object, SaveReads>();
+
+function saveReads(repositories: AuthorityRepositories): SaveReads {
+  const scope = repositories.commands.saveDecisionScope(repositories);
+  if (scope === undefined) return { holds: new Map(), saves: new Map() };
+  const reads = readsByScope.get(scope) ?? { holds: new Map<string, boolean>(), saves: new Map<string, readonly WriteIntentRecord[]>() };
+  readsByScope.set(scope, reads);
+  return reads;
+}
+
+function ownedSaves(repositories: AuthorityRepositories, runId: string) {
+  const { saves } = saveReads(repositories);
+  const prior = saves.get(runId);
+  if (prior !== undefined) return prior;
+  const current = repositories.writeIntents.listOwned(runId);
+  saves.set(runId, current);
+  return current;
+}
+
+function unresolvedOwners(repositories: AuthorityRepositories) {
+  const owners = new Map<string, string | null>();
+  for (const intent of repositories.writeIntents.listUnresolved()) {
+    const keys = [`run:${intent.runId}`, `attempt:${intent.currentAttemptId}`];
+    if (intent.status === "parked" && intent.recheck !== undefined) {
+      keys.push(`command:${intent.recheck.commandId}`, `audit:${intent.recheck.auditId}`);
+    }
+    for (const key of keys) owners.set(key, owners.has(key) ? null : intent.writeIntentId);
+  }
+  return owners;
+}
+
 function soleOwner(repositories: AuthorityRepositories, intent: Answered): boolean {
   const { bindingProof, runId, runAttempt, taskId, currentAttemptId, recheck } = intent;
   const attempt = repositories.writeAttempts.get(currentAttemptId);
   if (bindingProof.runId !== runId || bindingProof.attempt !== runAttempt || bindingProof.taskId !== taskId
     || attempt === undefined || bindingProof.leaseId !== attempt.leaseId) return false;
-  const owners = repositories.writeIntents.listUnresolved().filter(other => other.runId === runId
-    || other.currentAttemptId === currentAttemptId || other.status === "parked" && other.recheck !== undefined
-      && (other.recheck.commandId === recheck.commandId || other.recheck.auditId === recheck.auditId));
-  return owners.length === 1 && owners[0]?.writeIntentId === intent.writeIntentId;
+  const reads = saveReads(repositories);
+  reads.owners ??= unresolvedOwners(repositories);
+  const { owners } = reads;
+  return [`run:${runId}`, `attempt:${currentAttemptId}`, `command:${recheck.commandId}`, `audit:${recheck.auditId}`]
+    .every(key => owners.get(key) === intent.writeIntentId);
 }
 
 type Check = Extract<CommandRequest, { type: "check-parked-write" }>;
@@ -78,13 +111,16 @@ function checkMatches(run: RunRecord, intent: Answered, command: Check, audit: C
     && target.runVersion <= intent.recheck.expectedRunVersion && target.intentVersion < intent.version;
 }
 
+function checkOrder(run: RunRecord, intent: Answered, command: Check, audit: CommandAuditRecord) {
+  const { writeAttemptId, writeIntentId, intentGeneration, occurrenceKeyDigest, intentVersion } = command.target;
+  if (writeAttemptId !== intent.currentAttemptId && writeIntentId !== intent.writeIntentId) return "other";
+  if (intentGeneration < intent.generation && writeAttemptId !== intent.currentAttemptId
+    && occurrenceKeyDigest === intent.idempotencyKeyDigest && intentVersion < intent.version) return command;
+  return checkMatches(run, intent, command, audit) ? "check" : "invalid";
+}
+
 function answerOrder(run: RunRecord, intent: Answered, command: CommandRequest, audit: CommandAuditRecord) {
-  if (command.family === "worker-browser" && command.type === "check-parked-write") {
-    if (command.target.writeAttemptId !== intent.currentAttemptId && command.target.writeIntentId !== intent.writeIntentId) return "other";
-    if (command.target.intentGeneration < intent.generation && command.target.writeAttemptId !== intent.currentAttemptId
-      && command.target.occurrenceKeyDigest === intent.idempotencyKeyDigest && command.target.intentVersion < intent.version) return command;
-    return checkMatches(run, intent, command, audit) ? "check" : "invalid";
-  }
+  if (command.type === "check-parked-write") return checkOrder(run, intent, command, audit);
   if (command.family !== "run" || (command.type !== "recheck-write" && command.type !== "resolve-write-absent" && command.type !== "fail-read-back")) return "invalid";
   if (command.target.runId !== intent.runId) return "invalid";
   if (command.commandId === intent.recheck.commandId) return "current";
@@ -115,18 +151,16 @@ function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
     if (canonicalJsonStringify(audit.request) !== canonicalJsonStringify(command)) return false;
     if (audit.result.state !== "applied") continue;
     const order = answerOrder(run, intent, command, audit);
-    if (typeof order === "object") {
-      if (found) return false;
-      const checks = prior.get(order.target.writeAttemptId) ?? [];
-      checks.push({ command: order, audit });
-      prior.set(order.target.writeAttemptId, checks);
-      continue;
-    }
     if (order === "other") {
       if (!closePriorChecks(repositories, run, prior, command)) return false;
       continue;
     }
     if (found || order === "invalid") return false;
+    if (typeof order === "object") {
+      const checks = prior.get(order.target.writeAttemptId) ?? [];
+      checks.push({ command: order, audit });
+      prior.set(order.target.writeAttemptId, checks);
+    }
     found = order === "current";
   }
   return found && prior.size === 0;
@@ -142,8 +176,19 @@ function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
 
 export function holdsWriteAnswer(repositories: AuthorityRepositories, run: RunRecord, replay?: "claim-replay"): boolean {
   if (run.lifecycle.state !== "queued" && run.lifecycle.state !== "claimed" && (replay === undefined || runClaim(run) === undefined)) return false;
+  const { holds } = saveReads(repositories);
+  const { runId, workflow, itemId, attempt, traceId, startAt, dryRun } = run.envelope;
+  const key = canonicalJsonStringify([runId, workflow, itemId, attempt, traceId, startAt ?? null, dryRun, run.version, run.claimGeneration]);
+  const cached = holds.get(key);
+  if (cached !== undefined) return cached;
+  const held = checkWriteAnswer(repositories, run);
+  holds.set(key, held);
+  return held;
+}
+
+function checkWriteAnswer(repositories: AuthorityRepositories, run: RunRecord): boolean {
   try {
-    const saves = repositories.writeIntents.listByRun(run.envelope.runId);
+    const saves = ownedSaves(repositories, run.envelope.runId);
     const parked = saves.find(intent => intent.status === "parked");
     if (parked !== undefined) return !provedAnswer(repositories, run, parked);
     if (run.envelope.startAt === undefined) return false;
@@ -184,7 +229,7 @@ function assertNoUnlinkedFailure(repositories: AuthorityRepositories, run: RunRe
 export function recordedFailure(repositories: AuthorityRepositories, run: RunRecord) {
   const { state } = run.lifecycle;
   if ((state !== "queued" && state !== "claimed") || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
-  const parked = repositories.writeIntents.listByRun(run.envelope.runId).filter(intent => intent.status === "parked");
+  const parked = ownedSaves(repositories, run.envelope.runId).filter(intent => intent.status === "parked");
   const [intent] = parked;
   const command = intent === undefined ? undefined : linkedFailure(repositories, intent);
   if (parked.length !== 1 || command === undefined) {
@@ -238,7 +283,8 @@ export function actsOnNotSaved(repositories: AuthorityRepositories, run: RunReco
 export function canRestoreQueuedWrite(repositories: AuthorityRepositories, run: RunRecord, intent: Parked): boolean {
   if (run.lifecycle.state !== "queued" || run.cancelRequested !== true || run.claimGeneration === 0 || run.pause !== undefined
     || run.delegationRefresh?.phase === "waiting" || intent.recheck === undefined || run.version !== intent.recheck.expectedRunVersion + 1) return false;
-  return !holdsWriteAnswer(repositories, run);
+  return !holdsWriteAnswer(repositories, run) && ownedSaves(repositories, run.envelope.runId)
+    .some(save => save.writeIntentId === intent.writeIntentId && canonicalJsonStringify(save) === canonicalJsonStringify(intent));
 }
 
 export function canCancelWaitingSave(repositories: Pick<AuthorityRepositories, "writeIntents" | "writeAttempts">, run: RunRecord) {

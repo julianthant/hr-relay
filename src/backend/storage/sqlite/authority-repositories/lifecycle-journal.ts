@@ -1,4 +1,3 @@
-import { hasCompetingWriteTransition } from "./lifecycle-command-lookups.js";
 import { z } from "zod";
 import {
   AuthorityCommandAuditRecordSchema, AuthorityCommandRecordSchema, CommandIdReusedError, RunLifecycleCommandAuditRecordSchema, RunLifecycleCommandRecordSchema,
@@ -13,7 +12,7 @@ import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
 
-type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
+type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
   | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
@@ -279,7 +278,7 @@ function insertAudit(connection: JournalConnection, input: unknown) {
 
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
-    hasCompetingWriteTransition: (runId: string, commandId: string, version: number) => hasCompetingWriteTransition(connection, runId, commandId, version),
+    hasCompetingWriteTransition: connection.hasCompetingWriteTransition,
     findRunResume: (runId: string, throughVersion?: number) => findRunResume(connection, runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
     findDelegationParentHold: (runId: string, sourceCommandId: string, appliedVersion: number) => findDelegationParentHold(connection, { runId, sourceCommandId, appliedVersion }),

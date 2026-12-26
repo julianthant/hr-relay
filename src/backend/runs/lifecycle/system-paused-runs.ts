@@ -25,7 +25,7 @@ export function resumeSystemPausedRuns(database: Pick<AuthorityDatabase, "withAu
       const { pause, envelope: { runId }, version } = run;
       if (pause?.state !== "paused" || pause.origin !== "shutdown" || interruptTransition(run, { kind: "resume" }).state === "refused") continue;
       if (holdsWriteAnswer(repositories, run)) continue;
-      if (repositories.writeIntents.listByRun(runId).some(intent => intent.status === "attempting" || intent.status === "parked")) {
+      if (repositories.writeIntents.listOwned(runId).some(intent => intent.status === "attempting" || intent.status === "parked")) {
         const proof = readWriteAudit(() => recordedFailure(repositories, run));
         if (proof.state === "audit-mismatch" || proof.value === undefined) continue;
       }

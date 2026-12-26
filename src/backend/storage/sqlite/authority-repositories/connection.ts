@@ -203,7 +203,9 @@ export interface AuthorityConnection {
   readProjectedSettlement(key: string, read: () => RunSettlement | undefined): RunSettlement | undefined;
   readProjectedCommand(key: string, read: () => JournalCommand): JournalCommand;
   readProjectedAudit(key: string, read: () => JournalAudit): JournalAudit;
-  orderedCommands(selection: string): string;
+  saveDecisionScope(): object | undefined;
+  saveDecisionRows(select: (where: string, columns?: string) => string, runId: string, attemptId: string | undefined): readonly unknown[];
+  hasCompetingWriteTransition(runId: string, commandId: string, version: number): boolean;
   projectedLifecycleRows(key: string, index?: "run" | "manifest"): readonly LifecycleLookupRow[] | undefined;
   readDelegationInvocations(key: string, read: () => DelegationInvocations): DelegationInvocations;
   readDelegationGroup: Dependencies["authenticateGroup"];

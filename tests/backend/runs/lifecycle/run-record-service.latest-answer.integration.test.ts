@@ -6,7 +6,8 @@ import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/w
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { answerParkedSave, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
+import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
+import { answerParkedSave, claimAnsweredRun, parkedSaveOf } from "../../../support/helpers/backend/parked-save-answer.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
 import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
 import { editOpenStore, editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
@@ -23,7 +24,7 @@ async function waiting() {
     runVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, intentVersion: intent.version,
     writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
     workerId: WRITE_FIXTURE_WORKER_ID, expectedVersion: 1, lifetimeId: randomUUID(), installationId: randomUUID(), profileId: randomUUID() };
-  const check = (owner = runId) => {
+  const check = (owner: string = runId) => {
     const checked = { ...target, runId: owner };
     const commandId = randomUUID(), requestedBy = "local-operator";
     const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: WRITE_FIXTURE_NOW, target: checked };
@@ -143,13 +144,12 @@ it.each(["queued", "validating", "running"] as const)("refuses a %s claim replay
   const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
   const workerId = WRITE_FIXTURE_WORKER_ID;
   const request = { commandId: randomUUID(), workflow, workerId, runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } };
+  let replayId: string = request.commandId;
   if (state === "queued") {
     editOpenStore(DatabaseSync, h, raw => {
       const row = raw.prepare("SELECT id FROM commands WHERE family='run-lifecycle' AND json_extract(request_json,'$.operation')='claim-next'").get();
       assert.ok(typeof row?.id === "string");
-      const journal = h.database.authority.lifecycleJournal.getCommand(row.id);
-      assert.ok(journal && "kind" in journal && journal.kind === "run-lifecycle");
-      Object.assign(request, journal.request);
+      replayId = row.id;
     });
   } else {
     const claimed = service.claimNext(request);
@@ -162,9 +162,10 @@ it.each(["queued", "validating", "running"] as const)("refuses a %s claim replay
   }
   const before = h.database.authority.runs.get(runId);
   assert.equal(before?.lifecycle.state, state);
-  assert.equal(service.claimNext(request).state, "applied-already");
+  const replay = () => service.claimNext({ ...request, commandId: replayId });
+  assert.equal(replay().state, "applied-already");
   check();
-  assert.deepEqual(service.claimNext(request), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(replay(), { state: "refused", refusal: { reason: "none-eligible" } });
   assert.deepEqual(h.database.authority.runs.get(runId), before);
   assert.deepEqual(h.world.events, []);
 });
@@ -198,8 +199,41 @@ it("reads save owners once across selection and claim in an unchanged transactio
     const reads = prepare.mock.calls.map(([sql]) => sql);
     assert.equal(reads.filter(sql => /FROM write_intents WHERE run_id = \?/u.test(sql)).length, 1);
     assert.equal(reads.filter(sql => /FROM write_intents WHERE status IN/u.test(sql)).length, 1);
-    assert.equal(reads.filter(sql => sql.includes("check-parked-write") && sql.includes("FROM commands")).length, 1);
+    assert.equal(reads.filter(sql => sql.includes("AS attempt FROM commands")).length, 1);
+    assert.equal(reads.filter(sql => sql.includes("check-parked-write") && sql.includes("ORDER BY commands.rowid")).length, 1);
   } finally {
     prepare.mockRestore();
   }
+});
+
+it("rechecks ownership when admission records a check after selection", async () => {
+  const { h, runId, check } = await waiting();
+  const service = testRunService(h.database, h.clock);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const before = h.database.authority.runs.get(runId);
+  const admit = vi.fn(() => check());
+  const result = claimAnsweredRun({ database: h.database, lifecycle: { claimNext: request => service.claimNext(request, admit) } }, runId);
+  assert.equal(admit.mock.calls.length, 1);
+  assert.deepEqual(result, { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(h.database.authority.runs.get(runId), before);
+  assert.deepEqual(h.world.events, []);
+});
+
+it("parks a lost claim after an authenticated earlier check and asks for a fresh answer", async () => {
+  const { h, runId, check } = await waiting();
+  check();
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const { database, clock, profile } = h;
+  const original = parkedIntent(database);
+  assert.ok(original.status === "parked" && original.recheck);
+  assert.equal(claimAnsweredRun({ database, lifecycle: testRunService(database, clock) }, runId).state, "applied");
+  assert.equal(recoverInterruptedTestRun(database, clock, runId, profile.lifetime).lifecycle.state, "parked-write");
+  const { intent } = parkedSaveOf(database, runId);
+  assert.equal(intent.recheck, undefined);
+  assert.equal(intent.currentAttemptId, original.currentAttemptId);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  check();
+  assert.deepEqual(claimAnsweredRun({ database, lifecycle: testRunService(database, clock) }, runId),
+    { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(h.world.events, []);
 });

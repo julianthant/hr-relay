@@ -281,6 +281,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       recorded: "system = ?",
     }[settlement], BrowserSystemIdSchema.parse(system), settlement !== "settled"),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
+    listOwned: (runId: string) => listWriteIntents(connection, "run_id = ?", RunIdSchema.parse(runId)),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
