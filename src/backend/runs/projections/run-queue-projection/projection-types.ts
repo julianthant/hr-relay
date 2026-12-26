@@ -83,6 +83,7 @@ export interface QueueProjectionReadDeps {
     ): RunCheckpointRecord | undefined;
   };
   readonly queueCapabilities?: (workflowId: string) => Readonly<{
+    standaloneReadingRecovery?: boolean;
     sessionItemScope?: boolean;
     groupedBatchLayout?: boolean;
   }> | undefined;

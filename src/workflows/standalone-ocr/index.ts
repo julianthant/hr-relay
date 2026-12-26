@@ -4,6 +4,7 @@ import { standaloneOcrReadDocument } from "./steps/read-document/step.js";
 import { standaloneOcrWorkflow } from "./workflow.js";
 
 export const registration = deepFreeze({
+  queueCapabilities: { standaloneReadingRecovery: true },
   definition: standaloneOcrWorkflow,
   loadStore: async () => (await import("./task-registry.js")).standaloneOcrStore,
   proofs: [defineStepProof(standaloneOcrWorkflow, standaloneOcrReadDocument)],

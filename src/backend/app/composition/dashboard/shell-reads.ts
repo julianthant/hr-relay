@@ -10,11 +10,11 @@ import type { AuthorityDatabase } from "../../../storage/sqlite/authority-databa
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { ShellRouteDeps } from "../../../transports/http/routes/shell-types.js";
 import { runtimeProfile } from "../../config/runtime-isolation.js";
-import { listsWorkStudy, DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
+import { listsWorkflow, DASHBOARD_CATALOG_MODULES, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 import { WORKFLOW_RECORDS } from "../../registries/workflow-descriptors.js";
 
 export function listedWorkflow(descriptor: (typeof READABLE_WORKFLOW_MODULES)[number]["descriptor"], profile = runtimeProfile) {
-  return listsWorkStudy(descriptor.id, profile) && (descriptor.id !== "onbase-import" || profile === "development") && workflowProfileHold(descriptor, true, profile) === undefined;
+  return listsWorkflow(descriptor.id, profile, "dashboard") && workflowProfileHold(descriptor, true, profile) === undefined;
 }
 
 export const searchDescriptors = { resolve: (id: string) => READABLE_WORKFLOW_MODULES.find(module => module.descriptor.id === id)?.descriptor };

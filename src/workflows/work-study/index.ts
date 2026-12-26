@@ -48,6 +48,7 @@ const records: WorkflowRecordsDeclaration = {
 };
 
 export const registration = deepFreeze({
+  developmentListing: "family",
   records,
   definition: workStudyWorkflow,
   loadStore: async () => (await import("./task-registry.js")).workStudyStore,

@@ -40,6 +40,7 @@ export function stepProofDescriptorOf(id: string): AnyWorkflowDescriptor | undef
 }
 
 export function workflowQueueCapabilities(workflowId: string): Readonly<{
+  standaloneReadingRecovery?: boolean;
   sessionItemScope?: boolean;
   groupedBatchLayout?: boolean;
   retryBatchMembers?: boolean;

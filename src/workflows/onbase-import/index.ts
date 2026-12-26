@@ -5,6 +5,7 @@ import { deepFreeze } from "../../rules/validation/immutability.js";
 import { onbaseImportWorkflow } from "./workflow.js";
 
 export const registration = deepFreeze({
+  developmentListing: "dashboard",
   definition: onbaseImportWorkflow,
   records: { members: [{ workflow: "onbase", edge: "approved-records" }], reviewRecords: { document: emergencyContactPageLabel } },
   loadStore: async () => (await import("./task-registry.js")).onbaseImportStore,
