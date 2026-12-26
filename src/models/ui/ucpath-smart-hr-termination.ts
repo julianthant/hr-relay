@@ -146,7 +146,7 @@ export const UcpathTerminationStagingSchema = z.strictObject({
 });
 export type UcpathTerminationStaging = z.infer<typeof UcpathTerminationStagingSchema>;
 
-export const UcpathInProgressRowSchema = z.strictObject({
+const UcpathInProgressRowSchema = z.strictObject({
   transactionType: z.string().min(1),
   effectiveDate: UcpathUsDateSchema,
   displayedName: z.string().min(1),
@@ -155,7 +155,6 @@ export const UcpathInProgressRowSchema = z.strictObject({
   country: z.string().min(1),
   transactionId: UcpathTransactionReceiptSchema,
 });
-export type UcpathInProgressRow = z.infer<typeof UcpathInProgressRowSchema>;
 
 export const UcpathPendingSweepStagingSchema = z.strictObject({
   stagedPageState: z.literal(UCPATH_SMART_HR_TERMINATION_STAGED),
