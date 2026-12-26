@@ -29,7 +29,7 @@ async function preview(...errors: Error[]) {
   expect(h.database.authority.writeIntents.listByRun(id)).toEqual([]);
   const failures = h.database.authority.failures.listByRun(id);
   expect(JSON.stringify(failures)).not.toContain("PrivateLookupMarker");
-  return { attempts, events, failures, lifecycle: run.lifecycle };
+  return { attempts, events, failures, lifecycle: run.lifecycle, logs: () => h.events(run) };
 }
 
 function loginFailure() {
@@ -95,4 +95,17 @@ it("retries a transient Job Summary failure once before selecting payroll", asyn
   expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
   expect(result.failures).toEqual([]);
   expect(result.events).toEqual(["payroll"]);
+});
+
+it("discards an unregistered nested Job Summary code from diagnostics and served logs", async () => {
+  const nested = new TaskError(UcpathReadJobSummary.id, "PRIVATE_LOOKUP_MARKER", "PrivateLookupMarker detail");
+  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: nested }));
+  expect(result.attempts).toBe(1);
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE",
+    summary: expect.stringContaining("Job Summary lookup failed."),
+    debug: { stack: expect.stringContaining("Job Summary lookup failed."), causes: [] } }]);
+  const logs = result.logs();
+  expect(logs.length).toBeGreaterThan(0);
+  expect(JSON.stringify([result.failures, logs])).not.toMatch(/PRIVATE_LOOKUP_MARKER|PrivateLookupMarker/u);
+  expect(result.events).toEqual([]);
 });

@@ -1,3 +1,4 @@
+import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
 import { signInPage } from "../../../models/trust/failure.js";
 import type { TaskId } from "../../../rules/identity/ids.js";
 import { TaskError, taskErrorCause } from "../../../workflow-kit/errors.js";
@@ -33,6 +34,10 @@ function loginMetadata(login: ReturnType<typeof browserLoginFailure>) {
   };
 }
 
+const privateTaskCodes = new Set(ErrorCatalogCodeSchema.options.flatMap(code => [
+  code, code.toLowerCase().replaceAll("_", "-"),
+]));
+
 class PrivateTaskError extends TaskError {
   readonly signInRefusal;
 
@@ -41,7 +46,8 @@ class PrivateTaskError extends TaskError {
     const login = browserLoginFailure(error);
     const task = error instanceof TaskError || nested?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED" || login === undefined
       ? nested : undefined;
-    super(taskId, task?.code ?? login?.code ?? code, message, {
+    const candidate = task?.code ?? login?.code;
+    super(taskId, candidate !== undefined && privateTaskCodes.has(candidate) ? candidate : code, message, {
       transient: task?.transient ?? false,
       ...(task?.earlierWriteIntentId === undefined ? {} : { earlierWriteIntentId: task.earlierWriteIntentId }),
     });
