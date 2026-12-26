@@ -113,7 +113,7 @@ export function prepareChangeLogCommit(
   const high = changeLogHighWater(database), singleton = readSingletonImage(database);
   return () => {
     if (restart !== undefined) Object.assign(reader, { cursor: restart.cursor, failed: undefined, wholeStore: false, settled: undefined });
-    if (current) Object.assign(reader, { cursor: high, singleton });
+    if (current) Object.assign(reader, { cursor: high, dataVersion: insideDataVersion, singleton });
     if (restart !== undefined && current) state.validatedExternalDataVersion = insideDataVersion;
   };
 }

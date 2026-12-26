@@ -89,9 +89,13 @@ function authorityChangeClosure() {
 
 function includeAuthorityChange(closure: ReturnType<typeof authorityChangeClosure>, entry: ChangeEntry): void {
   const { table, rowKey } = entry;
-  for (const key of entry.keys) closure.keys.add(key);
   if (table === "run_search") closure.searchRuns.add(String(rowKey[0]));
-  if (table === "workbook_payloads" && entry.op !== "delete") closure.workbooks.payloadDigests.add(String(rowKey[0]));
+  for (const key of entry.keys) {
+    closure.keys.add(key);
+    if (key.startsWith("payload:")) closure.workbooks.payloadDigests.add(key.slice(8));
+    if (key.startsWith("version:")) closure.workbooks.runVersionIds.add(key.slice(8));
+  }
+  if (table === "workbook_payloads") closure.workbooks.payloadDigests.add(String(rowKey[0]));
   if (table === "workbook_run_versions" && entry.op !== "delete") closure.workbooks.runVersionIds.add(String(rowKey[0]));
   const owner = ASSISTANT_CHAIN_OWNERS.find(([name]) => name === table);
   if (owner !== undefined) closure.keys.add(`${owner[1]}:${z.string().min(1).parse(rowKey[0])}`);
@@ -129,12 +133,17 @@ function readAuthorityChangePages(database: DatabaseSync, after: number, high: n
 export const CHANGE_LOG_RETAINED_ENTRIES = 10_000;
 export const CHANGE_LOG_PRUNE_INTERVAL_MS = 60_000;
 
-export type ChangeLogReader = { cursor: number; schemaCookie: number; singleton: SingletonImage; wholeStore: boolean;
+export type ChangeLogReader = { cursor: number; dataVersion: number; schemaCookie: number; singleton: SingletonImage; wholeStore: boolean;
   failed: "authority" | "projection-only" | undefined; settled: Readonly<{ cursor: number; dataVersion: number }> | undefined };
 
 export function changeLogBaseline(database: DatabaseSync): ChangeLogReader {
-  return { cursor: changeLogHighWater(database), schemaCookie: readIntPragma(database, "schema_version"), singleton: readSingletonImage(database),
+  return { cursor: changeLogHighWater(database), dataVersion: readIntPragma(database, "data_version"),
+    schemaCookie: readIntPragma(database, "schema_version"), singleton: readSingletonImage(database),
     wholeStore: false, failed: undefined, settled: undefined };
+}
+
+function unexplainedPeerWrite(reader: ChangeLogReader, high: number, observed: number) {
+  return high === reader.cursor && observed !== reader.dataVersion;
 }
 
 type AdmissionCheck = Readonly<{ singletonKeys: readonly DependencyKey[]; search: "all" | "progress" | "none"; interrupt: () => void }>;
@@ -148,8 +157,8 @@ export function admitChanges(database: DatabaseSync, reader: ChangeLogReader, se
 export function admitChangesInterruptibly(database: DatabaseSync, reader: ChangeLogReader, { search, observed, observe, interrupt }: Admission) {
   const stop = noteInterruption(interrupt);
   const cookie = readIntPragma(database, "schema_version"), schemaMoved = cookie !== reader.schemaCookie;
-  if (schemaMoved) reader.wholeStore = true;
   const high = changeLogHighWater(database);
+  if (schemaMoved || unexplainedPeerWrite(reader, high, observed)) reader.wholeStore = true;
   const closures = reader.wholeStore ? undefined : readAuthorityChangePages(database, reader.cursor, high, observe);
   if (closures === undefined) reader.wholeStore = true;
   const singleton = readSingletonImage(database);
@@ -174,7 +183,7 @@ export function admitChangesInterruptibly(database: DatabaseSync, reader: Change
     return;
   }
   if (search === "progress") return;
-  Object.assign(reader, { cursor: high, singleton, wholeStore: false, failed: undefined, settled: undefined });
+  Object.assign(reader, { cursor: high, dataVersion: observed, singleton, wholeStore: false, failed: undefined, settled: undefined });
   return closures !== undefined;
 }
 

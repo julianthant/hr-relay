@@ -7,6 +7,7 @@ import type { TimelineEventRecord } from "../../../models/events/timeline.js";
 import type { ProfileDatabaseBinding } from "../../../models/profiles/profile.js";
 import { privatePathRejects } from "../private-path.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "./migrations.js";
+import { WORKBOOK_GUARDS_MIGRATION } from "./workbook-migrations.js";
 import { timelineEventFromRow } from "./timeline-repository.js";
 
 export const archiveFormat = 3;
@@ -21,6 +22,11 @@ export function historyArchivePath(stateRoot: string): string {
     throw new Error("isolated-history-directory-unsafe");
   }
   return join(directory, "imported-history.sqlite");
+}
+
+export function upgradeArchivedWorkbooks(archive: DatabaseSync): void {
+  const retained = archive.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name IN ('workbook_payloads','workbook_run_versions')").get();
+  if (retained !== undefined) WORKBOOK_GUARDS_MIGRATION.upgradeArchive(archive);
 }
 
 export function assertArchiveFile(path: string): void {

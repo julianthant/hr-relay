@@ -7,6 +7,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "./assistant-applied-edits.js";
+import { validateRunWorkbookVersions, validateWorkbookPayload } from "./workbook-library-upgrade.js";
 import { changeLogTriggers } from "./authority-change-log.js";
 import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
@@ -153,13 +154,13 @@ const RETAINED_UPDATE_GUARDS = ['workbook_creations_immutable', 'workbook_librar
   return { name, statement };
 });
 const WORKBOOK_PAYLOAD_CONVERSION_ID = 'workbook-payload-forward-conversion:v1';
-export const WORKBOOK_PAYLOAD_TABLE = deepFreeze({ statements: [
+const WORKBOOK_PAYLOAD_TABLE = deepFreeze({ statements: [
   `CREATE TABLE workbook_payloads (digest TEXT PRIMARY KEY CHECK(length(digest)=64), payload_json TEXT NOT NULL CHECK(json_valid(payload_json))) STRICT`,
   `CREATE TRIGGER workbook_payloads_immutable BEFORE UPDATE ON workbook_payloads BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
   `CREATE TRIGGER workbook_payloads_retained BEFORE DELETE ON workbook_payloads WHEN ${PAYLOAD_TABLES.map(({ table }) =>
     `EXISTS(SELECT 1 FROM ${table} WHERE json_extract(payload_json,'$.workbookDigest')=OLD.digest)`).join(' OR ')} BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
 ] });
-export const WORKBOOK_PAYLOAD_MIGRATION = deepFreeze({ version: 38, conversionId: WORKBOOK_PAYLOAD_CONVERSION_ID, statements: [
+export const WORKBOOK_PAYLOAD_MIGRATION = deepFreeze({ version: 38, table: WORKBOOK_PAYLOAD_TABLE, conversionId: WORKBOOK_PAYLOAD_CONVERSION_ID, statements: [
   ...WORKBOOK_PAYLOAD_TABLE.statements,
   ...changeLogTriggers('workbook_payloads'),
   ...RETAINED_UPDATE_GUARDS.map(({ name }) => `DROP TRIGGER ${name}`),
@@ -215,3 +216,36 @@ export const WORKBOOK_RUN_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_RU
     BEGIN SELECT RAISE(ABORT,'workbook-payload-referenced'); END`,
   `SELECT '${WORKBOOK_RUN_VERSIONS_CONVERSION_ID}'`,
 ] });
+
+export const WORKBOOK_GUARDS_MIGRATION = deepFreeze({ version: 65, upgradeArchive: upgradeArchivedWorkbooks, statements: [
+  "CREATE TEMP TABLE workbook_payload_capture AS SELECT digest,payload_json FROM workbook_payloads",
+  "CREATE TEMP TABLE workbook_version_capture AS SELECT id,payload_json FROM workbook_run_versions",
+  "DROP TABLE workbook_payloads",
+  "DROP TABLE workbook_run_versions",
+  `${WORKBOOK_PAYLOAD_TABLE.statements[0]}, WITHOUT ROWID`,
+  `${WORKBOOK_RUN_VERSIONS_MIGRATION.statements[0]}, WITHOUT ROWID`,
+  "INSERT INTO workbook_payloads SELECT digest,payload_json FROM workbook_payload_capture",
+  "INSERT INTO workbook_run_versions SELECT id,payload_json FROM workbook_version_capture",
+  "DROP TABLE workbook_payload_capture",
+  "DROP TABLE workbook_version_capture",
+  "CREATE INDEX workbook_run_versions_digest ON workbook_run_versions(json_extract(payload_json,'$.workbookDigest'))",
+  WORKBOOK_PAYLOAD_TABLE.statements[1],
+  `CREATE TRIGGER workbook_payloads_no_replace BEFORE INSERT ON workbook_payloads
+    WHEN EXISTS(SELECT 1 FROM workbook_payloads WHERE digest=NEW.digest AND payload_json IS NOT NEW.payload_json)
+    BEGIN SELECT RAISE(ABORT,'workbook-evidence-immutable'); END`,
+  ...WORKBOOK_RUN_VERSIONS_MIGRATION.statements.filter(sql => sql.startsWith("CREATE TRIGGER") && !sql.includes("_change_")),
+  `CREATE TRIGGER workbook_run_versions_unambiguous BEFORE INSERT ON workbook_run_versions
+    WHEN (SELECT count(*) FROM json_each(NEW.payload_json) WHERE key='workbookDigest')<>1
+      OR (SELECT count(*) FROM json_each(NEW.payload_json) WHERE key='libraryId')<>1
+      OR json_type(NEW.payload_json,'$.workbookDigest') IS NOT 'text'
+      OR json_type(NEW.payload_json,'$.libraryId') IS NOT 'text'
+    BEGIN SELECT RAISE(ABORT,'workbook-version-ambiguous'); END`,
+  ...changeLogTriggers({ workbook: "workbook_payloads" }),
+  ...changeLogTriggers({ workbook: "workbook_run_versions" }),
+] });
+
+function upgradeArchivedWorkbooks(archive: DatabaseSync): void {
+  for (const row of archive.prepare("SELECT digest,payload_json FROM workbook_payloads").iterate()) validateWorkbookPayload(row);
+  validateRunWorkbookVersions(archive);
+  for (const statement of WORKBOOK_GUARDS_MIGRATION.statements) archive.exec(statement);
+}

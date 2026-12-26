@@ -1,3 +1,4 @@
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { prepareUnenrolledPredecessor } from "../../../support/helpers/admission-fixture.js";
 import assert from "node:assert/strict";
 import { createHash,randomUUID } from "node:crypto";
@@ -196,7 +197,7 @@ function read(path: string) {
   const tables = query(raw => raw.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name").all().map(row => String(row.name)));
   return {
     kept: query(raw => Object.fromEntries(tables.filter(table => !CHANGED_TABLES.has(table) && !isWorkerCustodyDroppedTable(table) && !CHANGE_LOG_OBJECTS.includes(table))
-      .map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]))),
+      .map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY ${inventoryRowOrder(table)}`).all()]))),
     triggers: query(readTriggers),
     run: (runId: string) => query(raw => ["runs", "run_results", "run_receipts"].map(table => raw.prepare(`SELECT * FROM ${table} WHERE ${table === "runs" ? "id" : "run_id"}=? ORDER BY rowid`).all(runId))),
     everyRow: () => query(raw => tables.flatMap(table => raw.prepare(`SELECT * FROM ${table}`).all().map(row => ({ table, json: JSON.stringify(row) })))),

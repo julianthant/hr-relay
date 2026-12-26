@@ -1,3 +1,4 @@
+import { inventoryRowOrder } from "../../fixtures/storage/historical-recent-schema.js";
 import { createWorkbookLibraryRepository } from "../../../../src/backend/storage/sqlite/workbook-library-repository.js";
 import { decodeSavedWorkbook } from "../../../../src/models/dashboard/workbooks.js";
 import type { DatabaseSync } from "node:sqlite";
@@ -228,7 +229,9 @@ export function rawEight(path: string, version = 8) {
   const raw = new (sqlite().DatabaseSync)(path, { readOnly: true });
   try {
     const present = new Set(raw.prepare("SELECT name FROM sqlite_schema WHERE type='table'").all().map(row => String(row.name)));
-    return Object.fromEntries(migrationTableNames(version).filter(table => table !== "explorer_overrides" && table !== "assistant_grants" && !isWorkerCustodyDroppedTable(table) && present.has(table)).map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY rowid`).all()]));
+    return Object.fromEntries(migrationTableNames(version)
+      .filter(table => table !== "explorer_overrides" && table !== "assistant_grants" && !isWorkerCustodyDroppedTable(table) && present.has(table))
+      .map(table => [table, raw.prepare(`SELECT * FROM ${table} ORDER BY ${inventoryRowOrder(table)}`).all()]));
   } finally { raw.close(); }
 }
 

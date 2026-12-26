@@ -8,6 +8,8 @@ import { z } from "zod";
 import { createNotificationInbox } from "../../../../src/backend/runs/notifications/inbox.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
+import { restoreSchema59WorkbookLayout } from "../../../support/fixtures/storage/workbook-library-layout.js";
+import { WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { createCredentialStore } from "../../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
@@ -44,6 +46,11 @@ function plantLegacyNotice(path: string, keptId: string, kind: "health" | "publi
     );
     assert.throws(() => inspectNativeAuthority(database), /authority table notification(?:s|_states) failed/u);
     setSchemaVersion(database, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION);
+    assert.throws(() => inspectNativeAuthority(database, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION), /authority-native-schema-shape-mismatch/u);
+    assert.equal(count(database, "SELECT count(*) AS count FROM workbook_run_versions"), 0);
+    restoreSchema59WorkbookLayout(database);
+    for (const statement of WORKBOOK_RUN_VERSIONS_MIGRATION.statements) database.exec(statement);
+    assert.doesNotThrow(() => inspectNativeAuthority(database, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION));
     return legacyId;
   } finally { database.close(); }
 }

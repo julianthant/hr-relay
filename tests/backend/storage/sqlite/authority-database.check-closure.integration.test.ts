@@ -1,3 +1,4 @@
+import { inventoryRowOrder } from "../../../support/fixtures/storage/historical-recent-schema.js";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
@@ -48,12 +49,16 @@ function applied(raw: DatabaseSync, sql: string, values: readonly SQLInputValue[
 
 function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
   const columns = z.array(ColumnSchema).parse(raw.prepare(`PRAGMA table_info(${table})`).all());
-  const rows = raw.prepare(`SELECT rowid AS rowid_, * FROM ${table} ORDER BY rowid`).all()
-    .map(row => { const { rowid_: rowid, ...values } = RowSchema.parse(row); return { rowid: z.number().int().parse(rowid), values }; });
+  const key = inventoryRowOrder(table);
+  const rows = raw.prepare(`SELECT ${key} AS rowid_, * FROM ${table} ORDER BY ${key}`).all()
+    .map(row => {
+      const { rowid_: rowid, ...values } = RowSchema.parse(row);
+      return { rowid: key === "rowid" ? z.number().int().parse(rowid) : z.string().parse(rowid), values };
+    });
   const result: Mutation[] = [];
   for (const [index, { rowid, values }] of rows.entries()) {
     const update = (label: string, column: string, value: unknown): Mutation => ({ label: `${table}[${String(index)}].${column} := ${label}`,
-      apply: db => applied(db, `UPDATE ${table} SET ${column}=? WHERE rowid=?`, [input(value), rowid]) !== undefined });
+      apply: db => applied(db, `UPDATE ${table} SET ${column}=? WHERE ${key}=?`, [input(value), rowid]) !== undefined });
     function addJsonMutations(name: string, current: unknown) {
       for (const [field, leaf] of Object.entries(jsonObject(current))) {
         const changed = typeof leaf === "string" ? `${leaf}x` : typeof leaf === "number" ? leaf + 1 : typeof leaf === "boolean" ? !leaf : undefined;
@@ -71,7 +76,7 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
       if (current !== null) result.push(update("NULL", name, null));
       addJsonMutations(name, current);
     }
-    result.push({ label: `${table}[${String(index)}] deleted`, apply: db => applied(db, `DELETE FROM ${table} WHERE rowid=?`, [rowid]) !== undefined });
+    result.push({ label: `${table}[${String(index)}] deleted`, apply: db => applied(db, `DELETE FROM ${table} WHERE ${key}=?`, [rowid]) !== undefined });
     result.push({ label: `${table}[${String(index)}] copied under a new key`, apply: db => {
       const copy = Object.fromEntries(columns.map(({ name, pk }) => {
         const value = values[name];

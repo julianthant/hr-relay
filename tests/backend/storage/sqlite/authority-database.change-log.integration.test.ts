@@ -147,6 +147,19 @@ describe("authority change log reader", () => {
     } finally { await f.close(); }
   });
 
+  it("checks the whole store once for a peer commit without a new log entry and scopes the next logged write", async () => {
+    const f = await store();
+    try {
+      f.peer.dashboard.summaryWorkflows();
+      f.raw("DELETE FROM authority_changes WHERE seq=(SELECT min(seq) FROM authority_changes)");
+      const read = () => { f.peer.dashboard.summaryWorkflows(); };
+      assert.ok(prepared(read).includes(WHOLE_STORE_COVERAGE));
+      assert.ok(!prepared(read).includes(WHOLE_STORE_COVERAGE));
+      f.writer.authority.runs.enqueue(runRecordOf({ seed: 4, workflow: "person-lookup" }));
+      assert.ok(!prepared(read).includes(WHOLE_STORE_COVERAGE));
+    } finally { await f.close(); }
+  });
+
   it("checks the last change after several pages of contiguous peer writes", async () => {
     const f = await store();
     try {
