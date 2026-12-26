@@ -93,7 +93,8 @@ function proposalGuard(ctx: CommandDashboard) {
 function dashboardQueries(ctx: CommandDashboard) {
   const { history, reader, clock, assertCurrent, notificationObserver, notificationReads, readLanes, debugEvents, runDetailDeps, samples, database, lifecycle, artifacts, artifactReader } = ctx;
   const notificationTarget = createHistoryNotificationTarget(history, reader, notificationDescriptors);
-  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, assertCurrent, notificationObserver, notificationTarget, notificationReads, readLanes,
+  const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors, notificationObserver,
+    notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
   const nativeDataQueries = composeDataQueries(runDetailDeps);

@@ -1,6 +1,7 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const RUN_ERRORS = Object.freeze({
+  RUN_CANCEL_SAVE_UNRESOLVED: catalogEntry("Relay cannot stop this run while its save is unresolved.", EmptyParametersSchema),
   RUN_CONTINUATION_REFUSED: catalogEntry("Saved steps could not be verified for recovery, so none were reused.", EmptyParametersSchema),
   RUN_DELEGATION_TARGET_ACTIVE: catalogEntry("Another open run for this person blocks this step. Cancel that run, then retry.", EmptyParametersSchema),
   RUN_CRASH_RESOURCES_RELEASED: catalogEntry("Resources held by an interrupted worker were released.", EmptyParametersSchema),
