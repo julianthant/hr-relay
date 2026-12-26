@@ -15,7 +15,11 @@ import './sheets-v2.css';
 
 export function ImportFile({ input, readOnly, onFile }: { input: RefObject<HTMLInputElement | null>; readOnly: boolean; onFile: (file: File) => void }) {
   if (readOnly) return null;
-  return <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => { const picked = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (picked) onFile(picked); }} />;
+  return <input ref={input} hidden type="file" accept=".xlsx,.csv" aria-label="Spreadsheet file" onChange={event => {
+    const picked = event.currentTarget.files?.[0];
+    event.currentTarget.value = '';
+    if (picked) onFile(picked);
+  }} />;
 }
 
 export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; onSharePoint: () => void }) {
@@ -33,7 +37,8 @@ function DraftNote({ pending, unusable }: { pending: string | undefined; unusabl
   if (pending === undefined && unusable === 0) return null;
   const sentence = pending ?? `${unusable} ${unusable === 1 ? 'row' : 'rows'} without a usable employee ID`;
   return <>
-    <Tooltip content={sentence}><span role={pending === undefined ? 'status' : 'alert'} className="flex min-h-6 min-w-0 items-center gap-2">
+    <Tooltip content={sentence}><span role={pending === undefined ? 'status' : 'alert'}
+      className="flex min-h-6 min-w-0 items-center gap-2 rounded-[var(--ds-row-radius)] inset-ring inset-ring-ui-stroke px-2">
       <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
       <span className="truncate">{sentence}</span>
     </span></Tooltip>
@@ -41,9 +46,9 @@ function DraftNote({ pending, unusable }: { pending: string | undefined; unusabl
   </>;
 }
 
-export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; adding: boolean;
+export function DraftDetail({ draft, bank, fields, locked, onChange, onDiscard, onAdd }: { draft: ImportDraft; bank: readonly string[]; fields: readonly Field[]; locked: boolean;
   onChange: (draft: ImportDraft) => void; onDiscard: () => void; onAdd: () => void }) {
-  const { document } = draft;
+  const { document, adding } = draft;
   const [asking, setAsking] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
   const discard = ({ currentTarget }: MouseEvent<HTMLButtonElement>) => {
@@ -56,14 +61,16 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
   return <div className="min-w-0">
     <LibraryLink disabled={adding} onClick={discard} />
     <PageHeading className="mb-[var(--ds-space-page-heading-content)]"
-      title={<input aria-label="Name" value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })} className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit] outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
+      title={<input aria-label="Name" readOnly={locked} value={draft.name} placeholder="Name" onChange={event => onChange({ ...draft, name: event.target.value })}
+        className="w-full min-w-0 rounded-sm border border-transparent bg-transparent font-[inherit] text-[length:inherit] leading-[inherit]
+          outline-none placeholder:text-ui-muted focus-visible:border-[color:var(--ds-field-focus-edge)]" />}
       description={<span className="flex min-w-0 items-center gap-1.5 whitespace-nowrap">
         <DraftNote pending={draft.pendingNote} unusable={unusable} />
-        {draft.tags.map(tag => <Tag key={tag} onRemove={() => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
-        <TagMenu name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
+        {draft.tags.map(tag => <Tag key={tag} onRemove={locked ? undefined : () => onChange({ ...draft, tags: draft.tags.filter(item => item !== tag) })}>{tag}</Tag>)}
+        <TagMenu disabled={locked} name={draft.name || 'the new spreadsheet'} text="Add tag" tags={draft.tags} bank={bank} onChange={tags => onChange({ ...draft, tags })} /></span>}
       actions={<><V2Button look="plain" disabled={adding} onClick={discard}>Discard</V2Button>
         <V2Button look="primary" disabled={!document || !draft.name.trim() || adding} onClick={onAdd}>Add to library</V2Button></>} />
-    {document ? <WorkbookGrid document={document} fields={fields}
+    {document ? <WorkbookGrid readOnly={locked} document={document} fields={fields}
       onMap={(worksheet, patch) => edit(withSheetMapping(document, worksheet, patch))}
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
       : <SheetDetailGridSkeleton name={draft.name} />}

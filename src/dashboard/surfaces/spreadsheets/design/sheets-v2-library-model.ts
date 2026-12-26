@@ -121,6 +121,10 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     setImportDraft(undefined);
     dropImport(adapter);
   };
+  const locked = Boolean(draft?.adding || draft?.pendingNote);
+  const onChange = (next: NonNullable<typeof draft>) => {
+    if (!locked && store.read() === draft && canEdit()) setImportDraft({ ...next, edited: true });
+  };
   const onAdd = () => {
     const draft = store.read();
     if (!canEdit() || !draft?.document || draft.adding) return;
@@ -133,7 +137,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
     });
   };
   return {
-    importDraft: !readOnly && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft({ ...next, edited: true }); }, onDiscard, onAdd },
+    importDraft: !readOnly && draft && { draft, locked, onChange, onDiscard, onAdd },
     importFile: { input, readOnly, onFile: (file: File) => void readFile(file, store, canEdit, toasts) },
     importMenu: { onBrowse: () => { if (canEdit()) input.current?.click(); }, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !readOnly && sharePoint && {

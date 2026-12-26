@@ -18,7 +18,7 @@ import '../spreadsheet-library.css';
 type Discard = ReturnType<typeof useMappingReload>['discard'];
 
 function ColumnNotice({ sentence, action }: { sentence: string; action?: { label: string; onClick: () => void } }) {
-  return <span data-column-save role="alert" className="inline-flex min-h-6 max-w-full items-center gap-2 rounded-[var(--ds-row-radius)] border border-ui-stroke px-2">
+  return <span data-column-save role="alert" className="inline-flex h-6 max-w-full items-center gap-2 rounded-[var(--ds-row-radius)] inset-ring inset-ring-ui-stroke px-2">
     <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
     <span className="truncate">{sentence}</span>
     {action && <Button size="sm" variant="link" onClick={action.onClick}>{action.label}</Button>}

@@ -63,9 +63,9 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
   };
   if (kind === 'delete') return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet"
     destructive onConfirm={send(actions.remove)}
-    description={<><span className="mb-2 block h-[42px] overflow-auto">
+    description={<span className="mb-2 block h-[42px] overflow-auto">
       {refusal && <span role="alert" className="block rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2">{refusal}</span>}
-    </span>Runs keep their results</>} />;
+    </span>} />;
   const value = text.trim();
   const run = { rename: () => actions.rename(value), clone: () => actions.clone(value), link: () => actions.link(value) }[kind];
   const ready = kind === 'link' ? /^https:\/\//u.test(value) : value !== '';

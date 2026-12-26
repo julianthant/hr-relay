@@ -200,8 +200,8 @@ it('keeps a later in-flight edit unsaved when Reload confirms only the first map
     await click(reload());
     await vi.waitFor(() => assert.ok(employeeNotes(), 'The confirmed Employee ID mapping is editable again'));
     assert.equal(reload() === undefined, true, 'Reload action disappears after confirming the first save');
-    assert.match(pageText(), /Unsaved column changes/u);
-    assert.match(pageText(), /Later column changes are still unsaved/u);
+    assert.equal(view.host.querySelector('[data-column-save]')?.textContent, 'Unsaved column changes');
+    assert.equal(document.querySelectorAll('[data-slot="toast-title"]').length, 0);
     assert.doesNotMatch(pageText(), /(?:^|[^a-z])Column save confirmed/u);
     assert.equal(panel()?.querySelector('button[aria-label^="Legal name column,"]') === null, true, 'Legal name remains cleared after recovery');
     await click(employeeNotes());

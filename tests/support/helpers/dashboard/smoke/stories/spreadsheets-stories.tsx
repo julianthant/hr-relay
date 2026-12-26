@@ -234,7 +234,20 @@ const RECORDS = {
 } satisfies Record<RecordsState, Story>;
 
 const lastRow = (page: Page) => page.locator("li[data-sheet]").last();
+const setup = then(loaded, openRow(SHEET), click("Set up columns"));
+const newer = then(loaded, openRow(SHEET), click("Employee ID column, Employee ID"), click(/^Notes/u, "menuitemradio"),
+  click("Legal name column, Name"), click("None", "menuitemradio"), async page => {
+    await page.evaluate(() => { window.dispatchEvent(new Event("later-edit")); });
+  }, click("Reload columns"));
 const interactions = {
+  adding: scene("Adding a local spreadsheet", { server: { add: "running" }, play: addFile, story: { ready: 'input[aria-label="Name"][readonly]' } }),
+  setup: scene("Set up missing columns", { play: then(loaded, openRow(SHEET)), server: { seed: "few", recovery: "setup" }, story: { ready: 'text="Set up columns"' } }),
+  "setup-pending": scene("Setup with a missing reply", { play: setup, server: { seed: "few", recovery: "setup" }, story: { ready: 'text="Reload columns"' } }),
+  "setup-recovery": scene("Setup after reloading a newer copy", { play: then(setup, click("Reload columns")),
+    server: { seed: "few", recovery: "setup" }, story: { ready: 'text="Earlier column save not confirmed"' } }),
+  retained: scene("Later edits after confirming the first save", { play: newer, server: { seed: "few", recovery: "retained" }, story: { ready: 'text="Unsaved column changes"' } }),
+  newer: scene("A newer spreadsheet after a later edit", { play: newer, server: { seed: "few", recovery: "newer" }, story: { ready: 'text="Newer version available"' } }),
+  "discard-newer": scene("Discard later edits", { play: then(newer, click("Open it")), server: { seed: "few", recovery: "newer" }, story: { ready: "role=dialog" } }),
   unavailable: scene("Library without an available connection", {
     story: { render: () => <SpreadsheetsHost server={sheetsStoryServer()} unavailable /> },
   }),
