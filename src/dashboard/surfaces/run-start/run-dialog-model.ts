@@ -15,7 +15,7 @@ export type RunDialogState = Readonly<{
   stage: RunStartStage;
   source: LaunchSource;
   shown?: Planned;
-  problem?: string;
+  problem?: string | { activeEntry: number };
   warningsFor?: string;
   prepared?: LaunchFinalCommand;
   sent?: readonly SentStart[];

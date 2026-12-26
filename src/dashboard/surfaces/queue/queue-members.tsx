@@ -52,6 +52,7 @@ function MemberLine({ line, view, run, factColumn, groupWaits, selected, links, 
         {view.native !== undefined && view.native.item.attempts.length > 1 && <QueueAttemptSelector title={view.title}
           surface={view.native.surface} item={view.native.item} selectedRunId={String(view.native.surface.runId)} onSelect={handlers.onSelect} />}
       </div>
+      {record?.skipReason && <span className="block text-ui-muted">{record.skipReason}</span>}
       {view.native !== undefined && <StartedByLine surface={view.native.surface} className="block" />}
     </td>
     {factColumn && <td data-queue-member-fact className="whitespace-nowrap px-[var(--ds-space-tight)] py-[var(--ds-space-hair)] tabular-nums text-[color:var(--ds-fg-muted)]"
@@ -75,7 +76,8 @@ function MemberStatusCell({ view, word, surface, actions, onAction }: {
   return <td className={cn(dsText.meta, "relative w-px whitespace-nowrap py-[var(--ds-space-hair)] pl-[var(--ds-space-tight)] pr-[var(--ds-space-cozy)] text-right", view.tone)}>
     <span className="queue-row-end">
       {word !== undefined && <Tooltip content={view.warning} variant="wrap"><span data-queue-member-word=""
-        className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]"><Icon aria-hidden className={view.iconClass} />{word}</span></Tooltip>}
+        className="inline-flex items-center justify-end gap-[var(--ds-space-tight)]">{view.preview
+          ? <span aria-hidden className="size-1.5 rounded-full bg-current" /> : <Icon aria-hidden className={view.iconClass} />}{word}</span></Tooltip>}
       {surface?.workflowUnavailable === true && <span className="ml-2">{UNAVAILABLE_WORKFLOW_LABEL}</span>}
     </span>
     {surface !== undefined && <QueueButtons name={view.title} surface={surface} actions={actions} onAction={onAction} />}

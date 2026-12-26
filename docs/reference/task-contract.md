@@ -499,7 +499,7 @@ Declared dependencies supply provenance and freshness authority, rather than inf
 Tasks receive the semantic driver, never the worker's login handle.
 
 Session acquisition is lazy at the node that needs a driver.
-`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, I-9, OnBase, Kuali, and New Kronos
+`src/backend/runtime/browser/system-bindings.ts` binds UCPath, CRM, I-9, OnBase, Kuali, New Kronos, and ServiceNow
 to their concrete drivers, login recipes, and authenticated-application verifiers.
 The other browser stores have declarations without runnable system bindings.
 Missing bindings refuse rather than creating an unauthenticated substitute.
@@ -622,7 +622,7 @@ Failed-lease diagnostic screenshots remain separate from required workflow captu
 
 ## 10. Not built yet
 
-- SharePoint, Old Kronos, and ServiceNow need concrete bindings and task families for their planned workflows.
+- SharePoint and Old Kronos need concrete bindings and task families for their planned workflows.
 - New Kronos pay-rule work needs its own explicit commit family, protected transaction, probe, and verifier.
 - OCR needs the operator's ChatGPT connection before `ocr.extract` can execute.
 - Workflow wiring needs defined task failure codes and corresponding dashboard text at each new failure seam.

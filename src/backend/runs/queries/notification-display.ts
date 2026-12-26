@@ -12,7 +12,7 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
-import { runCanaryValueTest, serveRunProjection } from "../projections/served-run-projection.js";
+import { privateRunTitle, runCanaryValueTest, serveRunProjection } from "../projections/served-run-projection.js";
 import { z } from "zod";
 import { EidSchema } from "../../../rules/identity/ids.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
@@ -125,6 +125,11 @@ function subjectDisplay(run: RunRecord, descriptor: AnyWorkflowDescriptor, deps:
 function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
   const { workflow } = run.envelope;
   const descriptor = deps.descriptor(workflow);
+  const title = privateRunTitle(run, workflow => deps.descriptor(workflow), id => {
+    const parent = deps.read(id);
+    return parent.state === "present" ? parent.run : undefined;
+  });
+  if (title !== undefined) return { state: "workflow-only", workflow: title };
   if (descriptor === undefined) return unavailableDisplay(run);
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
   let state: ReturnType<typeof runStatePresentation> | undefined;

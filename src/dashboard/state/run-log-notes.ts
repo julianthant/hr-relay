@@ -2,7 +2,7 @@ import type { RunDetailWire } from "../../models/dashboard/run-detail.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
 import type { LogEntry, LogScreenshot, LogStep } from "../surfaces/run-detail/logs/log-feed-model.js";
 import type { LogTimelineState } from "../surfaces/run-detail/logs/log-timeline-model.js";
-import { SYSTEM_NAME } from "../../models/dashboard/status-vocabulary.js";
+import { SKIP_DETAILS, SYSTEM_NAME } from "../../models/dashboard/status-vocabulary.js";
 
 type TimelineEventState = RunDetailWire["timeline"]["events"][number]["state"];
 
@@ -41,10 +41,7 @@ export const reasoned = (text: string, reason: string | undefined): string => {
 
 function operatorActionReason(reason: string): string | undefined {
   switch (reason) {
-    case "condition-false": return "Not needed for this run";
-    case "branch-not-selected": return "Another path was selected";
-    case "operator-asserted": return "Manual values";
-    case "step-omitted": return "Done outside Relay";
+    case "condition-false": case "branch-not-selected": case "operator-asserted": case "step-omitted": return SKIP_DETAILS[reason];
     case "required-evidence-unavailable": return "Required evidence unavailable";
     case "dry-run": return "Dry run";
     case "cancelled": return "Cancelled";

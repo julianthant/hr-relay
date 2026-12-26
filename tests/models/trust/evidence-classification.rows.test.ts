@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "5824240f04ca4bdf173f703f9978223681e3c0907bd9024617912494b7a4481f";
+const EXPECTED_DIGEST = "617f12dbbec80d72036e2d0c14d8f53cc65f1cc927e6fe861d035738c780ac5f";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4085);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4195);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -156,5 +156,20 @@ it("protects signer identities, dates and captured OCR fields", () => {
 it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
   for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) {
     assert.deepEqual(classification("task-output:ucpath/" + id, "alertText"), ["direct-identifier", "drop"]);
+  }
+});
+
+it.each([
+  ["task-output:servicenow/submit-inquiry", ""],
+  ["write-proof:servicenow/submit-inquiry", ""],
+  ["task-output:servicenow/match-inquiry", "proof."],
+  ["workflow-result:oath-upload", "proof."],
+  ["workflow-result:oath-upload-inquiry", "proof."],
+])("protects the complete inquiry identity in %s", (scope, prefix) => {
+  for (const path of ["ticketNumber", "attachment.ticketNumber", "attachment.sha256", "attachment.fileName"]) {
+    assert.deepEqual(classification(scope, prefix + path), ["sensitive-hr", "drop"]);
+  }
+  for (const path of ["attachment.bytes", "attachment.mediaType"]) {
+    assert.deepEqual(classification(scope, prefix + path), diagnostic);
   }
 });

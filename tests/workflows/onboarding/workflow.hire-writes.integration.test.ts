@@ -85,7 +85,7 @@ function assertEarlierBuildChoice(h: Awaited<ReturnType<typeof world.executionFi
     assert.ok(section.section === "parked-write");
     const saved = section.payload.decision?.options.find(option => option.id === "saved");
     assert.ok(saved);
-    assert.equal(saved.hint, "Relay cannot confirm this one. It stays parked.");
+    assert.equal(saved.hint, "Saved leaves the save unresolved");
     assert.equal(saved.recommended, undefined);
   } finally {
     build.mockRestore();

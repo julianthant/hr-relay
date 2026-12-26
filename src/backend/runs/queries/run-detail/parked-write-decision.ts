@@ -65,5 +65,5 @@ function parkedWriteText(record: ParkedWriteRecord, readBack: boolean, recordId:
   return readBack
     ? { title: `${record.record[0]?.toUpperCase() ?? ""}${record.record.slice(1)} saved, but the read-back failed`,
       context: `${record.system} accepted the ${record.act.toLowerCase()}; status unreadable. Check ${where}.` }
-    : { title: `Did the ${record.record} save in ${record.system}?`, context: `${record.act} did not confirm. Check ${where}.` };
+    : { title: `Did the ${record.record} save in ${record.system}?`, context: record.context ?? `${record.act} did not confirm. Check ${where}.` };
 }

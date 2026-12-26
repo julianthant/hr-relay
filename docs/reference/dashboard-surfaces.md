@@ -79,7 +79,7 @@ rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
 Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-OnBase Document Lookup and I-9 Check are
+Oath Upload, OnBase Document Lookup and I-9 Check are
 `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
 `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow

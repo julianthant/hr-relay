@@ -47,7 +47,7 @@ stores have empty task maps and no runtime system binding. The declaration's sta
 a factory check that prohibits tasks.
 
 `src/backend/runtime/browser/system-bindings.ts` owns concrete driver construction, login recipes,
-and authenticated-application verification for UCPath, CRM, I-9, OnBase, Kuali, and New Kronos. Registration
+and authenticated-application verification for UCPath, CRM, I-9, OnBase, Kuali, New Kronos, and ServiceNow. Registration
 alone does not provide those runtime bindings. Missing bindings refuse rather than substituting a
 driver. [Execution and sessions](execution-and-sessions.md) owns session acquisition and teardown.
 
@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_31 registered stores · 123 bound tasks · 0 pending contracts._
+_32 registered stores · 128 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
@@ -211,9 +211,16 @@ not return action text or an exact transaction number.
 
 ### `servicenow`
 
-**Kind:** browser store · **Browser system:** `servicenow` · **Driver declaration:** `unwired` · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `servicenow` · **Driver declaration:** `semantic-ready` · **Tasks:** 4 (2 read · 1 prepare · 1 commit)
 
-_No tasks registered._
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `servicenow/read-attachment` | Check the reviewed PDF | read | read | `servicenow` (read) | — | `document`, `fileName`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
+| `servicenow/match-inquiry` | Check for the recorded inquiry | read | match | `servicenow` (read) | — | `document`, `fileName` | `state`, `proof`, `evidence`, `reason`, `matches`, `observedAt`, `queryDigest` | 0 (re-read every run) | bound |
+| `servicenow/stage-inquiry` | Prepare the HR inquiry | prepare | stage | `servicenow` (transaction) | — | `document`, `fileName` | `document`, `fileName`, `stagedPageState` | — | bound |
+| `servicenow/submit-inquiry` | Submit the HR inquiry | commit | submit | `servicenow` (transaction) | — | `document`, `fileName` | `ticketNumber`, `attachment` | — | bound |
+
+Live Oath Upload starts are refused until the driver can read a filed ticket and its PDF back.
 
 ### `i9`
 
@@ -374,6 +381,14 @@ _No tasks registered._
 | `workflow:ocr-page/read-page-reading` | Retain page reading | read | read | — (sessionless) | — | `request`, `extraction` | `input`, `extractionId`, `extraction` | ∞ | bound |
 | `workflow:ocr-page/read-manual-reading` | Read operator assertion | read | read | — (sessionless) | — | `page`, `reading` | `input`, `extractionId`, `extraction` | ∞ | bound |
 
+### `workflow:oath-upload`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:oath-upload/read-signers` | Verify every approved signer | read | read | — (sessionless) | — | `snapshot`, `approval`, `target`, `members`, `preview` | `document`, `fileName` | 0 (re-read every run) | bound |
+
 ### `workflow:oath-signature`
 
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
@@ -476,7 +491,8 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
 | `onbase` | Presence and exact-page lookup, source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
-| `servicenow`, `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
+| `servicenow` | HR inquiry preparation and receipt verification contracts for Oath Upload. |
+| `old-kronos`, `sharepoint` | Browser store declarations without tasks or runtime system bindings. |
 | `extraction` | Spreadsheet extraction and PDF page rendering to content-addressed artifacts. |
 | `normalization` | Contact normalization rules and optional Census or Nominatim geocode advice for operator review. It does not apply changes to an HR system. |
 | `ocr` | Form-page instruction construction, `ocr.extract` provider invocation, and response admission through `admitOcrExtraction`. A partial or mismatched form answer refuses. |
@@ -522,7 +538,7 @@ wired to that workflow.
 
 ## 4 · Not built yet
 
-- `servicenow`, `old-kronos`, and `sharepoint` have no semantic task implementations
+- `old-kronos` and `sharepoint` have no semantic task implementations
   or runtime browser bindings.
 - Kuali document advancement controls such as Send Back and Mark Complete are not exposed by its
   current commit path.

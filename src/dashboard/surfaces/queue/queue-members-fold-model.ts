@@ -42,6 +42,7 @@ export function memberFactLabel(lines: readonly QueueMemberLine[], runs: Readonl
 }
 
 export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
+  if (surface.keepGroup) return undefined;
   const [line, ...others] = queueMemberLines(surface, members, membersOf);
   if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
   return line.kind === "run" || line.member.kind === "record" ? line : undefined;
@@ -78,6 +79,7 @@ export function groupPhase(own: ProposedStatus, shown: ProposedStatus): Readonly
 
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
   if (unclearSave(line)) return "Unclear save";
+  if (recordOf(line)?.previewState !== undefined) return label;
   if (waitsForOperator(line)) return recordOf(line)?.filing === undefined ? "Needs you" : label;
   const status = dsStatusOf(memberLineStatus(line));
   const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
