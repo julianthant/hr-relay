@@ -284,6 +284,11 @@ test("keeps worksheet keyboard focus and the range anchor after wheel scrolling"
   await page.keyboard.press("Escape");
   await expect(announcement).toBeEmpty();
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  for (const label of ["Email", "Legal name", "Lived name"]) {
+    await page.keyboard.press("Tab");
+    await expect(page.getByRole("button", { name: `${label} column, not mapped`, exact: true })).toBeFocused();
+  }
   await page.keyboard.press("Tab");
   await expect(field).toBeFocused();
 });
