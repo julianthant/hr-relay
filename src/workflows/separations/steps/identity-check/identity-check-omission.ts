@@ -5,7 +5,7 @@ import { ReadSeparationPlanOutputSchema } from "../../../../models/workflows/sep
 import { SeparationsMatchSeparationSubject } from "../../../../models/workflows/separations/match-separation-subject.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { kualiDepartmentOptionCode, kualiDepartmentOptionDescription } from "../../../../rules/separations/index.js";
+import { classifyJobStatus, kualiDepartmentOptionCode, kualiDepartmentOptionDescription } from "../../../../rules/separations/index.js";
 import { classifyNameSimilarity } from "../../../../rules/matching/name-match.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -46,13 +46,15 @@ export const IDENTITY_CHECK_OMISSION: StepManualDeclaration = {
       const department = typedDepartment(typed);
       const summary = ReadJobSummaryOutputSchema.parse(scope.outputs[JOB_SUMMARY_NODE]);
       const rows = summary.jobRows.filter(row => row.emplRecord === typed.emplRecord);
-      const position = rows[0]?.positionNumber;
+      const selected = summary.emplId === typed.emplId && rows.length === 1 ? rows[0] : undefined;
+      const position = selected?.positionNumber;
       return {
-        ...(summary.emplId === typed.emplId && rows.length === 1 && position?.state === "present" ? { positionNumber: position.value } : {}),
-        rowIndex: 0, emplRecord: typed.emplRecord, hrStatus: "Active", businessUnit: SEPARATION_BUSINESS_UNIT,
+        ...(position?.state === "present" ? { positionNumber: position.value } : {}),
+        rowIndex: selected?.rowIndex ?? 0, emplRecord: typed.emplRecord, businessUnit: SEPARATION_BUSINESS_UNIT,
+        hrStatus: selected?.hrStatus.state === "present" ? selected.hrStatus.value : "Not shown",
         deptId: { state: "present", value: department.code }, department: { state: "present", value: department.description },
         payrollTitleCode: typed.payrollTitleCode, payrollTitle: typed.payrollTitle,
-        effectiveDate: { state: "absent", reason: "typed by the operator" }, rowCount: 1,
+        effectiveDate: selected?.effectiveDate ?? { state: "absent", reason: "No unique record" }, rowCount: summary.rowCount,
       };
     },
     [DEPARTMENT_NODE]: ({ facts }) => {
@@ -87,6 +89,8 @@ export const IDENTITY_REVIEW_OMISSION: StepManualDeclaration = {
       const employment = MatchActiveEmploymentOutputSchema.parse(scope.outputs[EMPLOYMENT_NODE]);
       const { emplId } = SeparationsMatchSeparationSubject.output.parse(scope.outputs[SUBJECT_NODE]);
       if (typed.emplId !== emplId) throw new Error("the typed Employee ID is not the run's Employee ID; nothing was written");
+      const tier = classifyJobStatus(employment.hrStatus === "Not shown"
+        ? { state: "absent", reason: employment.hrStatus } : { state: "present", value: employment.hrStatus });
       const cell = (value: typeof employment.department) => value.state === "present" ? value.value : `(unreadable: ${value.reason})`;
       return {
         documentNumber: plan.documentNumber,
@@ -96,9 +100,11 @@ export const IDENTITY_REVIEW_OMISSION: StepManualDeclaration = {
           nameTier: classifyNameSimilarity(plan.employeeName, typed.ucpathName), approvalShape: "type-the-eid",
         },
         jobs: {
-          disposition: "single-active-job", rowCount: 1, activeRowCount: 1, inactiveRowCount: 0, unknownRowCount: 0,
+          disposition: tier === "active" ? "single-active-job" : tier === "inactive" ? "no-active-job" : "indeterminate-status",
+          rowCount: 1, activeRowCount: Number(tier === "active"), inactiveRowCount: Number(tier === "inactive"),
+          unknownRowCount: Number(tier === "unknown" || tier === "not-shown"),
           rows: [{
-            rowIndex: employment.rowIndex, emplRecord: employment.emplRecord, hrStatus: employment.hrStatus, tier: "active",
+            rowIndex: employment.rowIndex, emplRecord: employment.emplRecord, hrStatus: employment.hrStatus, tier,
             department: cell(employment.department), jobTitle: employment.payrollTitle, effectiveDate: cell(employment.effectiveDate),
           }],
           unreadableCells: [],
