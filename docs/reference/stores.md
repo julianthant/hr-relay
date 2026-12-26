@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_33 registered stores · 137 bound tasks · 0 pending contracts._
+_33 registered stores · 141 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
@@ -245,13 +245,18 @@ Live Oath Upload starts are refused until the driver can read a filed ticket and
 
 ### `new-kronos`
 
-**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 3 (3 read · 0 prepare · 0 commit)
+**Kind:** browser store · **Browser system:** `new-kronos` · **Driver declaration:** `semantic-ready` · **Tasks:** 8 (6 read · 1 prepare · 1 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `new-kronos/search-employee` | Search New Kronos For Employee | read | search | `new-kronos` (read) | — | `emplId`, `searchTimeoutMs` | `query`, `totalCount`, `candidates`, `matched`, `selectedCount`, `panelContext` | ∞ | bound |
 | `new-kronos/read-compensation-work-history` | Verify worked hours and current-month clock-in | read | read | `new-kronos` (read) | — | `emplId`, `expectedName`, `rangeStart`, `rangeEnd` | `emplId`, `expectedName`, `rangeStart`, `rangeEnd`, `lastDateWorked`, `lastClockInDate`, `complete`, `observedAt` | 0 (re-read every run) | bound |
 | `new-kronos/read-separation-timecard` | Read New Kronos Separation Timecard | read | read | `new-kronos` (read) | — | `emplId`, `rangeStart`, `rangeEnd` | `subject`, `range`, `grid` | ∞ | bound |
+| `new-kronos/read-pay-rule-history` | Check the original pay rule history | read | read | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate` | `historyDigest`, `existing` | 0 | bound |
+| `new-kronos/match-pay-rule` | Check for an existing pay rule | read | match | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
+| `new-kronos/stage-pay-rule` | Stage the new pay rule | prepare | stage | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `staged`, `stagedPageState` | — | bound |
+| `new-kronos/save-pay-rule` | Save the new pay rule | commit | save | `new-kronos` (transaction) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `receipt` | — | bound |
+| `new-kronos/verify-pay-rule` | Verify the saved pay rule | read | verify | `new-kronos` (read) | — | `emplId`, `currentPayRule`, `newPayRule`, `effectiveDate`, `historyDigest` | `state`, `proof`, `evidence`, `observedAt`, `queryDigest`, `matches`, `reason` | 0 | bound |
 
 ### `old-kronos`
 
@@ -367,6 +372,15 @@ _No tasks registered._
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:i9-lookup/read-result` | Retain I-9 signer result | read | read | — (sessionless) | — | `signer` | `i9Status="signed"` + `signerName`, `profileId`, `i9Id` / `i9Status="unsigned"` + `signerName`, `profileId`, `i9Id` / `i9Status="historical"` + `signerName`, `profileId`, `i9Id` / `i9Status="not-found"` + `signerName` / `i9Status="unable-to-access"` + `signerName` | ∞ | bound |
+
+### `workflow:kronos-pay-rule`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 2 (2 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:kronos-pay-rule/read-election` | Determine the overtime election | read | read | — (sessionless) | — | `emplId`, `sources` | `state`, `emplId`, `name`, `unionCode`, `currentPayRule`, `reason`, `target` | ∞ | bound |
+| `workflow:kronos-pay-rule/read-no-change` | Record why no update is needed | read | read | — (sessionless) | — | `state`, `emplId`, `name`, `unionCode`, `currentPayRule`, `reason` | `state`, `plan` | ∞ | bound |
 
 ### `workflow:ocr`
 
@@ -503,7 +517,7 @@ Each registry imports implementations from its adjacent `tasks/` folder.
 | `ucpath` | Person and employment reads, plus protected hire, termination, pending sweep, PayPath work-study, Emergency Contact, and Oath Signature operations. |
 | `crm` | Onboarding record and date reads, oath witness history, hire-data reads, identity verification, document search, and verified PDF downloads. |
 | `kuali` | Separation action search and document read; finalization probe, field staging, Save, and saved-field verification. The driver commits only through the registered Save control. Saving field values does not advance the document workflow. |
-| `new-kronos` | Employee search and separation timecard reads. The timecard contract includes subject, requested range, and grid observations; downstream separation rules classify the dates. |
+| `new-kronos` | Employee search, separation timecard reads and protected pay rule changes. The timecard contract covers identity, requested range and grid observations. Pay rule checks use fresh People visits. |
 | `onbase` | Presence and exact-page lookup, source-page extraction, exclusive browser staging and Import, and saved-PDF probe and verification. |
 | `i9` | Profile search and record reads, protected profile Save and remote-record creation, and saved-effect verification. |
 | `servicenow` | HR inquiry preparation and receipt verification contracts for Oath Upload. |
@@ -540,10 +554,11 @@ ChatGPT connection remains an execution requirement.
 
 `src/workflows/registry.ts` lists public, Assistant-only, and child-only workflows.
 `src/backend/app/registries/workflow-bindings.ts` composes their modules from compiled contract
-namespaces. These examples show two of those compositions.
+namespaces. These examples show three of those compositions.
 
 | Workflow | Stores used | Composition |
 | --- | --- | --- |
+| `kronos-pay-rule` | `workbooks`, `workflow:kronos-pay-rule`, `new-kronos` | Read the retained election row. Keep a no-change reason or check, stage, save and verify one pay rule. |
 | `person-lookup` | `ucpath`, `crm`, `workbooks`, `workflow:person-lookup` | UCPath search, CRM cross-verification, active-status fold, conditional CRM dates, and the optional reference spreadsheet check. The active-status fold uses `always-rerun`; page reads use checkpoints. |
 | `separations` | `kuali`, `ucpath`, `new-kronos`, `workbooks`, `workflow:separations` | Kuali document facts, subject and employment resolution, timecard reads, date reconciliation, identity authority, pending termination sweep, termination filing, receipt validation, and Kuali field save. |
 

@@ -10,6 +10,7 @@ import { compensationWorkflow } from "../../../../src/workflows/comp-update/work
 import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow.js";
 import { oathUploadWorkflow } from "../../../../src/workflows/oath-upload/workflow.js";
 import { oathSignatureWorkflow } from "../../../../src/workflows/oath-signature/workflow.js";
+import { kronosPayRuleWorkflow } from "../../../../src/workflows/kronos-pay-rule/workflow.js";
 import { ucpathCheckWorkflow } from "../../../../src/workflows/ucpath-check/workflow.js";
 import { onbaseLookupWorkflow } from "../../../../src/workflows/onbase-lookup/workflow.js";
 import { compileFixtureWorkflow } from "../../../support/fixtures/workflow-definition-fixtures.js";
@@ -44,11 +45,11 @@ describe("workflow descriptor registry", () => {
       personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), separationsModule, onboardingModule,
       registeredModule(workStudyWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
       registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseLookupWorkflow),
-      registeredModule(compensationWorkflow), registeredModule(ucpathCheckWorkflow),
+      registeredModule(compensationWorkflow), registeredModule(kronosPayRuleWorkflow), registeredModule(ucpathCheckWorkflow),
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
-      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "comp-update", "ucpath-check",
+      "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "comp-update", "kronos-pay-rule", "ucpath-check",
     ]);
 
     for (const module of WORKFLOW_MODULES) {

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { refusePayRuleOperations } from "../../../../support/fixtures/new-kronos.js";
 import { searchEmployeeTask } from "../../../../../src/backend/systems/new-kronos/tasks/search-employee.js";
 import { NewKronosSearchEmployee } from "../../../../../src/models/systems/new-kronos/search-employee.js";
 import { NewKronosSearchReadSchema } from "../../../../../src/models/ui/new-kronos-timecard.js";
@@ -19,6 +20,7 @@ it("records the six search observations in order only after matching the request
       captureScreenshot: async () => { throw new Error("Unexpected screenshot"); },
       driver: {
         system: "new-kronos",
+        ...refusePayRuleOperations,
         async searchEmployee(request) {
           assert.deepEqual(request, { employeeId: input.emplId, searchTimeoutMs: input.searchTimeoutMs });
           assert.deepEqual(points, []);

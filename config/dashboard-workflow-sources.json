@@ -14,5 +14,6 @@
   "onbase": "hidden",
   "onbase-lookup": "served",
   "i9-check-start": "served",
+  "kronos-pay-rule": "hidden",
   "crm-doc-download": "hidden"
 }

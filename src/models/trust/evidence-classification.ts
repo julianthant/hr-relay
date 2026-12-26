@@ -18,11 +18,11 @@ import { onboardingRows } from "./evidence-classification/onboarding.js";
 import { personLookupRows } from "./evidence-classification/person-lookup.js";
 import { referenceFieldRows } from "./evidence-classification/reference-fields.js";
 import { separationsFixtureRows } from "./evidence-classification/separations-fixtures.js";
-import { separationsReferenceRows } from "./evidence-classification/separations-reference.js";
 import { separationsRows } from "./evidence-classification/separations.js";
 import { evidenceScopeKey, taskOutput } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { compensationRows, ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
+import { payRuleRows, privateElectionField } from "./evidence-classification/kronos-pay-rule.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
 export {
@@ -39,7 +39,7 @@ const compensationFields = new Set(compensationRows.map(classification));
 
 const otherRows = [
   ...ucpathWriteWorkflowRows,
-  ...separationsReferenceRows,
+  ...payRuleRows,
   ...ocrAndIntakeRows,
   ...onboardingRows,
   ...onbaseRows,
@@ -126,4 +126,9 @@ export function redactObservedEvidenceLeaf(
   leaf: EvidenceLeaf,
 ): z.infer<typeof RedactedFieldSchema> {
   return maskObservedOcrSsn(redactEvidenceLeaf(scope, leaf));
+}
+
+export function protectWorkflowObservation(workflow: string, task: string, field: z.infer<typeof RedactedFieldSchema>) {
+  if (!privateElectionField(workflow, task, field.key)) return field;
+  return { key: field.key, ...redactValue("direct-identifier", "drop", null) };
 }

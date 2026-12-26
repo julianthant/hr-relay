@@ -15,6 +15,7 @@ import { POLL_INTERVAL_MS, NewKronosDriverError, tick } from "./driver-controls.
 import { searchEmployee } from "./employee-panel.js";
 import type { TimecardInput } from "./timecard-visit.js";
 import { visitTimecard } from "./timecard-visit.js";
+import { payRuleOperations } from "./pay-rule-operation.js";
 
 export type NewKronosGridReader = typeof readGrid;
 
@@ -75,6 +76,7 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
   const driver: NewKronosTimecardDriver = {
     system: "new-kronos",
     readCompensationWorkHistory: compensationWorkHistoryReader(visit, readGrid),
+    ...payRuleOperations(visit),
     searchEmployee: input => searchEmployee(visit, input),
     readSeparationTimecard: input => readSeparationTimecard(visit, input),
   };

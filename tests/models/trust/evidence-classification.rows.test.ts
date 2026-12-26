@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "31b107e5add5ebb394db4a5901d161cc54ae2640b6c6a6339ebdc66fe581e90e";
+const EXPECTED_DIGEST = "451dfd166824e6b7dfd0fac671c7615de6bf3a0836f2af9e77dff2f2fda46cdc";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4450);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4575);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -181,4 +181,10 @@ it("keeps compensation rates and exact employee-record receipts private", () => 
     }
     assert.deepEqual(classification(scope, "receipt.expectedName"), identifier);
   }
+});
+
+it("protects the original New Kronos pay rule history fingerprints", () => {
+  const digest = ["direct-identifier", "digest"];
+  assert.deepEqual(classification("task-output:new-kronos/read-pay-rule-history", "historyDigest"), digest);
+  assert.deepEqual(classification("task-output:new-kronos/stage-pay-rule", "staged.historyDigest"), digest);
 });

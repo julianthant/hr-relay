@@ -132,6 +132,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
 | `ucpath/save-emergency-contact` | `ucpath:emergency-contact\|<employee-and-effect-sha256>` | `ucpath/match-emergency-contact-plan` | `ucpath/verify-emergency-contact-plan` | `operator-only` |
+| `new-kronos/save-pay-rule` | `new-kronos:pay-rule\|<emplId>\|<effectiveDate>` | `new-kronos/match-pay-rule` | `new-kronos/verify-pay-rule` | `unprovable` |
 | `servicenow/submit-inquiry` | `servicenow:oath-upload\|<PDF sha256>` | `servicenow/match-inquiry` | Ticket and matching attachment receipt | `unprovable` |
 | `ucpath/save-oath-signature` | `ucpath:oath-signature\|<emplId>` | `ucpath/match-oath-signature` | `ucpath/verify-oath-signature` | `unprovable` |
 | `onbase/upload-import` | `onbase:<ucpathId>\|emergency-contact\|<document.sha256>\|<sourcePage>` | `onbase/match-import` | `onbase/verify-import` | `operator-only` |
@@ -226,6 +227,18 @@ independent Tracker probe that proves the current target and matches the retaine
 requires evidence from the saved record. When Tracker cannot verify that mode, fresh reuse and
 creation refuse before any click. Both proof schemas reject reserved preview values. A duplicate
 profile dialog leaves the save uncertain and held for review.
+
+Kronos Pay Rules reserves one employee and effective date across elections. People must show the
+same employee, an assignment covering July 1 and complete dated history before staging. A blank
+last row counts as an insertion row only when it offers Add Row on a settled grid. The latest earlier
+rule must match the roster. Conflicting dates, duplicate rows and later assignments stop the change.
+The driver checks the employee, assignment, settled grid and Save button throughout the click.
+Both readbacks require the original rows and one new assignment. A fresh run can reuse a receipt only after observing the elected row in
+both the history read and the probe.
+
+An unclear Save stays parked. A missing row cannot authorize a repeat. A positive check alone
+cannot identify the original attempt. The operator's Saved answer requires a fresh matching read
+against the original history and records an operator confirmation.
 
 ### Explicit repetition
 

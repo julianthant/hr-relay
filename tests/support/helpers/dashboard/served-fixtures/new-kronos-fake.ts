@@ -1,3 +1,4 @@
+import { refusePayRuleOperations } from "../../../fixtures/new-kronos.js";
 import {
   NewKronosTimecardDriverSchema,
   NewKronosTimecardReadSchema,
@@ -31,6 +32,7 @@ export function createDeterministicNewKronosDriver(input: Readonly<{
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
     async readCompensationWorkHistory() { throw new Error("This New Kronos fixture has no compensation history"); },
+    ...refusePayRuleOperations,
     async searchEmployee({ employeeId }: Readonly<{ employeeId: string }>) {
       await input.hold();
       if (employeeId !== input.employeeId) throw new Error(`the New Kronos fake holds ${input.employeeId}, not ${employeeId}`);
