@@ -19,6 +19,7 @@ import { UcpathReadOathProfile } from "../../../src/models/systems/ucpath/read-o
 import { CRM_ONBOARDING_DISPLAYED_EID, CrmSubjectBindingSchema } from "../../../src/models/ui/crm-onboarding.js";
 import type { UcpathStoreDriver } from "../../../src/models/ui/ucpath-driver.js";
 import { UCPATH_OATH_DISPLAYED_EID } from "../../../src/models/ui/ucpath-oath-signature.js";
+import { signatureBranch } from "../../../src/models/workflows/oath-signature/result.js";
 import { OathSignatureInputSchema } from "../../../src/models/workflows/oath-signature/input.js";
 import { EidSchema, PositiveIntSchema, type Eid } from "../../../src/rules/identity/ids.js";
 import type { z } from "zod";
@@ -260,7 +261,8 @@ function previewScreen(f: Fixture, repositories = f.authority) {
   assert.ok(rows);
   const surface = QueueSurfaceWireSchema.parse({ ...queueStoryRow("done", 71), surfaceKind: "operation", panelKind: "group",
     keepGroup: f.resolve(parent.envelope.workflow)?.presentation?.keepGroup, recordMembers: rows,
-    memberRunIds: rows.runIds, memberRollup: { total: f.count, terminal: f.count, failed: 0 }, memberPreview: { state: "present", value: "Signers" } });
+    memberRunIds: f.members().map(run => run.envelope.runId),
+    memberRollup: { total: f.count, terminal: f.count, failed: 0 }, memberPreview: { state: "present", value: "Signers" } });
   assert.ok(surface.surfaceKind === "operation");
   expect(soloMember(surface, [])).toBeUndefined();
   const queue = renderToStaticMarkup(createElement(GroupMemberList, {
@@ -313,6 +315,15 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
   const f = await release([], "no-record");
   await dispatchSigners(f);
   await settleSignersAndParent(f);
+  const skipped = previewScreen(f).rows.members[1];
+  const result = f.authority.runResults.get(skipped.target.runId);
+  assert.ok(result);
+  const preview = readRunPreviewResult(result);
+  assert.ok(preview?.kind === "dry-run-preview");
+  expect(signatureBranch(preview, result)).toBeDefined();
+  expect(signatureBranch(preview, { ...result, dependencies: result.dependencies.filter(entry => entry.nodeId !== "skipped-signature") })).toBeUndefined();
+  const steps = preview.steps.map(step => step.nodeId === "signature-save" ? { ...step, state: "not-run" as const, reason: "step-omitted" as const } : step);
+  expect(signatureBranch({ ...preview, steps }, result)).toBeUndefined();
   const checks = f.authority.runCheckpoints;
   const changed = (fault: string) => ({ ...f.authority, runCheckpoints: { ...checks, get(key: Parameters<typeof checks.get>[0]) {
     const original = checks.get(key);
@@ -320,11 +331,19 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
     if (fault === "storage") throw new Error("database unavailable");
     if (fault === "damaged") throw new SyntaxError("invalid row");
     if (fault === "missing") return undefined;
+    if (fault === "wrong-attempt") return { ...original, attempt: PositiveIntSchema.parse(original.attempt + 1) };
     if (fault === "superseded") return { ...original, claimGeneration: PositiveIntSchema.parse(original.claimGeneration + 1) };
     return { ...original, output: { ...original.output, value: "obsolete" } };
   } } });
-  for (const fault of ["damaged", "missing", "obsolete", "superseded"]) {
-    const { queue, rollup } = previewScreen(f, changed(fault));
+  for (const fault of ["damaged", "missing", "obsolete", "superseded", "wrong-attempt"]) {
+    const authority = changed(fault);
+    const { queue, rollup, rows } = previewScreen(f, authority);
+    const child = authority.runs.get(rows.members[1].target.runId);
+    assert.ok(child);
+    const logs = dryRunPreviewForLogs({ canonical: { database: { authority, withAuthorityReadSnapshot: f.database.withAuthorityReadSnapshot },
+      descriptors: { resolve: f.resolve } }, authority: { getRun: id => authority.runs.get(id) } }, child, undefined);
+    assert.ok(logs?.state === "available");
+    expect(logs.stages.find(stage => stage.id === "signature-save")).toMatchObject({ state: "unavailable", detail: "Save preview unavailable" });
     expect(queue).toContain("Save preview unavailable");
     expect(queue).toContain(">Previewed<");
     expect(rollup.skipped).toBe(0);
