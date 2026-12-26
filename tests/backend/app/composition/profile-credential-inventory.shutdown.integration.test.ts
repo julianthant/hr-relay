@@ -21,8 +21,8 @@ import { createDiagnosticCaptureService } from "../../../../src/backend/logs/dia
 import { failure, foundationFixture, terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
-import { OcrPageInputSchema } from "../../../../src/models/workflows/ocr/source-manifest.js";
-import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
+import { buildOcrSourceManifest, ocrPageInputs } from "../../../../src/models/workflows/ocr/source-manifest.js";
+import { donePage, READING_ID } from "../../../support/fixtures/ocr/source-pages.js";
 import { manualClock, systemClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -267,16 +267,27 @@ async function abandonedScreenshot(pinned = false) {
   }
 }
 
+async function referenceScreenshot(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
+  const writer = createContentAddressedArtifactWriter({ admission: pair.f.admission });
+  const document = await writer.put(Buffer.from("synthetic source PDF"), { mediaType: "application/pdf" });
+  const manifest = buildOcrSourceManifest(document, { pageCount: 1, pages: [{ sourcePage: 1, image: pair.ref }] });
+  const [page] = ocrPageInputs(manifest, READING_ID);
+  pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+  return document;
+}
+
 it("keeps a referenced screenshot and removes only its staging name at shutdown", async () => {
   const pair = await abandonedScreenshot();
   try {
     const stored = readFileSync(pair.final);
-    const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
-    pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+    const document = await referenceScreenshot(pair);
     await pair.inventory.prepareShutdown();
     assert.deepEqual(readFileSync(pair.final), stored);
     assert.equal(lstatSync(pair.final).nlink, 1);
     assert.equal(fs.existsSync(pair.stage), false);
+    unlinkSync(join(pair.root, `${document.sha256}.artifact`));
+    await assert.rejects(pair.inventory.prepareShutdown(), /profile-inventory-artifact-missing/u);
+    assert.deepEqual(readFileSync(pair.final), stored);
   } finally {
     await pair.close();
   }
@@ -446,8 +457,7 @@ it.each(["shutdown", "logout"])("keeps both screenshot names when an older profi
   let stopped: Awaited<ReturnType<typeof settleScreenshotLogout>> | undefined;
   try {
     for (const file of files) if (fs.existsSync(file.current)) fs.copyFileSync(file.current, file.older);
-    const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
-    pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+    await referenceScreenshot(pair);
     if (scenario === "logout") stopped = await settleScreenshotLogout(pair);
     for (const file of files) {
       if (fs.existsSync(file.current)) fs.renameSync(file.current, file.saved);
@@ -466,7 +476,7 @@ it.each(["shutdown", "logout"])("keeps both screenshot names when an older profi
   }
 });
 
-function checkpointScreenshotSource(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
+async function checkpointScreenshotSource(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
   const { path } = pair.f;
   const checkpoint = new DatabaseSync(path);
   try {
@@ -475,8 +485,7 @@ function checkpointScreenshotSource(pair: Awaited<ReturnType<typeof abandonedScr
     checkpoint.close();
   }
   const before = readFileSync(path);
-  const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
-  pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+  await referenceScreenshot(pair);
   assert.deepEqual(readFileSync(path), before);
   return before;
 }
@@ -486,7 +495,7 @@ it("keeps both screenshot names when the startup upgrade probe withdraws the onl
   const { path, machine, admission } = pair.f;
   try {
     const profileId = admission.profileBinding.profileId;
-    const before = checkpointScreenshotSource(pair);
+    const before = await checkpointScreenshotSource(pair);
     const wal = readFileSync(path + "-wal");
     assert.ok(wal.length > 32);
     await pair.stop();
@@ -523,7 +532,7 @@ it("keeps both screenshot names when the logout completion probe rolls back the 
   let settled: Buffer | undefined;
   let stopped: Awaited<ReturnType<typeof settleScreenshotLogout>> | undefined;
   try {
-    const before = checkpointScreenshotSource(pair);
+    const before = await checkpointScreenshotSource(pair);
     const probeClosed = vi.fn(async () => {});
     stopped = await settleScreenshotLogout(pair, { ...profileBrowserClosure, probeClosed });
     settled = readFileSync(path);
