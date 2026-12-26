@@ -36,7 +36,7 @@ function selector(id: ElementId): string {
   return recipe.selector;
 }
 
-function wizard(observedRecord: string, options: { eid?: string; date?: string; transactionId?: string; checked?: boolean } = {}) {
+function wizard(observedRecord: string, options: { changeOnContinue?: string; eid?: string; date?: string; transactionId?: string; checked?: boolean } = {}) {
   const events: string[] = [];
   const values = new Map<string, string>([
     ["#HR_TBH_WRK_EMPL_RCD_CHAR", observedRecord],
@@ -59,7 +59,10 @@ function wizard(observedRecord: string, options: { eid?: string; date?: string; 
       evaluate: async () => key === selector(UCPATH_SMART_HR_REASON_CODE_SELECT)
         ? [{ value: "RES", label: input.reasonCode }] : true,
       selectOption: async () => { events.push(`select:${key}`); return ["RES"]; },
-      click: async () => { events.push(`click:${key}`); },
+      click: async () => {
+        events.push(`click:${key}`);
+        if (key === selector(UCPATH_SMART_HR_CONTINUE_BUTTON) && options.changeOnContinue) values.set(options.changeOnContinue, "changed");
+      },
       isChecked: async () => checked,
       check: async () => { events.push(`check:${key}`); checked = true; },
       blur: async () => undefined,
@@ -78,31 +81,48 @@ describe("actual termination staging employment record", () => {
     assert.equal(w.events.some(event => event.startsWith("select:") || event.startsWith("check:")), false);
   });
 
-  it.each(["HR_TBH_WRK_EMPLID_PROMPT2", "HR_TBH_WRK_EMPL_RCD_CHAR", "HR_TBH_WRK_JOB_EFFDT"])(
-    "blocks the Submit handler if %s changes on pointerdown", async field => {
-      const browser = await chromium.launch({ headless: true });
-      try {
-        const page = await browser.newPage();
-        await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: `
-          <input id="HR_TBH_WRK_TBH_TMPL_ID"><input id="UC_HR_TBH_WRK_TRANSACTION_DATE"><button id="HR_TBH_WRK_TBH_ADD">Create</button>
-          <input id="HR_TBH_WRK_EMPLID_PROMPT2"><span id="PERSON_NAME_NAME_DISPLAY">Deterministic Person</span>
-          <input id="HR_TBH_WRK_EMPL_RCD_CHAR" value="4"><input id="HR_TBH_WRK_JOB_EFFDT" value="06/11/2026">
-          <select id="HR_TBH_WRK_ACTION_REASON"><option value="RES">${input.reasonCode}</option></select>
-          <button id="HR_TBH_WRK_TBH_NEXT">Continue</button><input type="checkbox" id="HR_TBH_SCR_WRK_TBH_CHK2$0">
-          <input id="HR_TBH_SCR_WRK_TBH_DATE$0"><textarea id="HR_TBH_WRK_DESCRLONG_NOTES"></textarea><textarea id="UC_SS_TRANSACT_COMMENTS"></textarea>
-          <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">NEW</span><div id="ALERTMSG"></div>
-          <button id="HR_TBH_WRK_TBH_SAVE" onpointerdown="document.getElementById('${field}').value=''"
-            onclick="document.getElementById('ALERTMSG').textContent='submitted'">Submit</button>` }));
-        await ucpathSmartHrOperations.stageTermination(() => undefined, page, input, observedAt);
-        const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 5000);
-        await assert.rejects(ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, capability));
-        assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-        assert.equal(await page.locator(`#${field}`).inputValue(), "");
-      } finally {
-        await browser.close();
+  const fields = ["HR_TBH_WRK_EMPLID_PROMPT2", "HR_TBH_WRK_EMPL_RCD_CHAR", "HR_TBH_WRK_JOB_EFFDT"];
+  it.each(fields)("leaves Information untouched when %s changes on Continue", async field => {
+    const w = wizard("4", { changeOnContinue: `#${field}` });
+    await assert.rejects(ucpathSmartHrOperations.stageTermination(() => undefined, w.page, input, observedAt));
+    const continued = w.events.indexOf(`click:${selector(UCPATH_SMART_HR_CONTINUE_BUTTON)}`);
+    assert.ok(continued >= 0);
+    assert.deepEqual(w.events.slice(continued + 1).filter(event => /^(fill|check|select):/u.test(event)), []);
+  });
+
+  it.each(fields)("blocks the Submit handler if %s changes on pointerdown", submitJob);
+  it("dispatches Submit for an unchanged job", () => submitJob("unchanged"));
+
+  async function submitJob(field: string) {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      const change = field === "unchanged" ? "" : `document.getElementById('${field}').value=''`;
+      await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: `
+        <input id="HR_TBH_WRK_TBH_TMPL_ID"><input id="UC_HR_TBH_WRK_TRANSACTION_DATE"><button id="HR_TBH_WRK_TBH_ADD">Create</button>
+        <input id="HR_TBH_WRK_EMPLID_PROMPT2"><span id="PERSON_NAME_NAME_DISPLAY">Deterministic Person</span>
+        <input id="HR_TBH_WRK_EMPL_RCD_CHAR" value="4"><input id="HR_TBH_WRK_JOB_EFFDT" value="06/11/2026">
+        <select id="HR_TBH_WRK_ACTION_REASON"><option value="RES">${input.reasonCode}</option></select>
+        <button id="HR_TBH_WRK_TBH_NEXT">Continue</button><input type="checkbox" id="HR_TBH_SCR_WRK_TBH_CHK2$0">
+        <input id="HR_TBH_SCR_WRK_TBH_DATE$0"><textarea id="HR_TBH_WRK_DESCRLONG_NOTES"></textarea><textarea id="UC_SS_TRANSACT_COMMENTS"></textarea>
+        <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">NEW</span><div id="result"></div>
+        <button id="HR_TBH_WRK_TBH_SAVE" onpointerdown="${change}"
+          onclick="document.getElementById('result').textContent='submitted'">Submit</button>` }));
+      await ucpathSmartHrOperations.stageTermination(() => undefined, page, input, observedAt);
+      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 5000);
+      const submit = ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON, capability);
+      if (field === "unchanged") {
+        assert.equal((await submit).performed, true);
+        assert.equal(await page.locator("#result").textContent(), "submitted");
+        return;
       }
-    },
-  );
+      await assert.rejects(submit);
+      assert.equal(await page.locator("#result").textContent(), "");
+      assert.equal(await page.locator(`#${field}`).inputValue(), "");
+    } finally {
+      await browser.close();
+    }
+  }
   for (const record of ["0", "", "   "]) {
     it(`refuses observed record ${JSON.stringify(record)} before continuing the wizard`, async () => {
       const w = wizard(record);

@@ -140,9 +140,8 @@ describe("Separations composition with a reference spreadsheet", () => {
     const missing = () => f.spreadsheet("Badge list", "Issued", ["eid"], [["10000009"]]);
     const renamed = () => f.spreadsheet("Separations roster", "People", ["fullName", "eid"], [[ROW_ONLY_NAME, COMPOSITION_EID]]);
     const parkedAt = (run: RunRecord) => run.lifecycle.state === "parked-gate" ? String(run.lifecycle.gateId) : run.lifecycle.state;
-    return { ...f, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
+    return { ...f, jobDates: drivers.jobDates, commits, begin, writeIntents, holding, missing, renamed, parkedAt, searches, ucpath, kuali, systemClock: clock };
   }
-
   it.each(["", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2", "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
     "stops before UCPath when the checklist is %j", async instruction => {
       const c = await composition();
@@ -369,6 +368,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     const run = await c.execute(c.begin([], false, [...(typed ? typedIdentity() : OMIT_KRONOS), { step: "pending-termination", facts: {} },
       { step: "ucpath-transaction", facts: { transactionNumber: COMPOSITION_RECEIPT, approvalStatus: "Approved", effectiveDate: "06/22/2026" } }]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
+    assert.equal(c.jobDates.at(-1), "2026-06-22");
     assert.deepEqual(c.nodeSpans(run, "receipt-job").map(([outcome]) => outcome), ["done"]);
     assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button"]);
     assert.deepEqual(c.writeIntents(run).map(intent => intent.system), ["kuali"]);

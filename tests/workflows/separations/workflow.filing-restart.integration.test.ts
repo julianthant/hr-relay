@@ -1,4 +1,6 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { testWorkerLifetime } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { afterEach, it } from "vitest";
 import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { rebuildCommitInput } from "../../../src/backend/runtime/writes/write-resolution-binding.js";
@@ -50,28 +52,70 @@ async function filing(typed: boolean) {
   return { f, parked, staged, submits, ucpath, kuali, intent, node };
 }
 
-it.each([true, false])("refuses a parked check without the original job evidence for typed identity %s", async typed => {
-  const { f, parked, node, intent, submits } = await filing(typed);
-  const authority = f.database.authority;
-  const incomplete = {
-    runs: authority.runs, gateResults: authority.gateResults, runCheckpoints: authority.runCheckpoints,
-    runStateFacts: { list: () => [] },
-    timelineEvents: { page: (query: Parameters<typeof authority.timelineEvents.page>[0]) => authority.timelineEvents.page(query)
-      .filter(({ payload }) => (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") || payload.checkpoint.nodeId !== "filing-job") },
-  };
-  assert.throws(() => rebuildCommitInput(incomplete, separationsDescriptor, node, { run: parked, intent }), /missing-evidence/u);
-  assert.equal(f.current(parked).lifecycle.state, "parked-write");
-  assert.equal(submits(), 1);
+function showSaved({ staged, ucpath }: Awaited<ReturnType<typeof filing>>) {
+  assert.ok(staged.positionNumber);
+  ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
+    startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+  ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: staged.emplRecord, positionNumber: staged.positionNumber,
+    comments: staged.initiatorComments, initiatorComments: staged.initiatorComments });
+}
+
+it.each([true, false])("rejects incorrect employment assertion provenance for typed identity %s", async typed => {
+  const { f, parked, node, intent } = await filing(typed);
+  const { runCheckpoints } = f.database.authority;
+  f.writeReads.runCheckpoints = { ...runCheckpoints, get(key) {
+    const record = runCheckpoints.get(key);
+    if (record?.nodeId !== "employment") return record;
+    return { ...record, assertion: { step: typed ? "identity-review" : "identity-check", assertedAt: record.writtenAt } };
+  } };
+  assert.throws(() => rebuildCommitInput(f.writeReads, separationsDescriptor, node, { run: parked, intent }), /missing-evidence/u);
 });
+
+function withholdEvidence({ f }: Awaited<ReturnType<typeof filing>>, typed: boolean) {
+  const { timelineEvents, runStateFacts } = f.database.authority;
+  if (typed) {
+    f.writeReads.timelineEvents = { ...timelineEvents, page: query => timelineEvents.page(query).filter(({ payload }) =>
+      (payload.kind !== "checkpoint-recorded" && payload.kind !== "checkpoint-replayed") || payload.checkpoint.nodeId !== "filing-job") };
+  } else {
+    f.writeReads.runStateFacts = { ...runStateFacts, list: runId => runStateFacts.list(runId).filter(({ fact }) =>
+      fact.kind !== "step-finished" || !fact.execution.includes("/filing-job#") || fact.outcome !== "skipped") };
+  }
+}
+
+it.each([[true, true], [true, false], [false, true], [false, false]] as const)(
+  "keeps missing original evidence parked for typed identity %s and Saved %s until Mark as failed", async (typed, saved) => {
+    const result = await filing(typed);
+    const { f, parked, submits, kuali, intent } = result;
+    if (saved) showSaved(result);
+    withholdEvidence(result, typed);
+    assert.throws(() => rebuildCommitInput(f.writeReads, separationsDescriptor, result.node, { run: parked, intent }), /missing-evidence/u);
+    const answer = saved ? f.answerSaved(parked, COMPOSITION_RECEIPT) : f.answerNotSaved(parked);
+    assert.equal(answer.state, "applied");
+    const waiting = await f.restart(parked);
+    assert.ok(waiting.lifecycle.state === "parked-write", JSON.stringify(waiting.lifecycle));
+    assert.equal(waiting.lifecycle.writeIntentId, intent.writeIntentId);
+    assert.equal(submits(), 1);
+    assert.equal(f.markFailed(waiting).state, "applied");
+    const runtime = f.database.authority.runtimeConfig.get();
+    assert.ok(runtime);
+    const { generation, settingsRevision, settingsFingerprint, configFingerprint } = runtime;
+    const workflow = separationsDescriptor.id;
+    const claim = f.lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(f.database, workflow, 1).workerId,
+      runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
+    assert.deepEqual(claim, { state: "refused", refusal: { reason: "none-eligible", cancellationSettled: true } });
+    const failed = f.current(waiting);
+    assert.equal(f.database.authority.failures.listByRun(intent.runId).at(-1)?.code, "RUN_READ_BACK_FAILED");
+    assert.equal(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+    assert.ok(failed.lifecycle.state === "terminal" && failed.lifecycle.outcome === "failed");
+    assert.equal(submits(), 1);
+    assert.ok(!kuali.persistedFinalization);
+  });
 
 it.each([[true, true], [true, false], [false, true], [false, false]] as const)(
   "recovers typed identity %s after restart with Saved and position changed %s", async (typed, changed) => {
-    const { f, parked, staged, submits, ucpath, kuali } = await filing(typed);
-    assert.ok(staged.positionNumber);
-    ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
-      startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
-    ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: staged.emplRecord, positionNumber: staged.positionNumber,
-      comments: staged.initiatorComments, initiatorComments: staged.initiatorComments });
+    const result = await filing(typed);
+    const { f, parked, submits, ucpath, kuali } = result;
+    showSaved(result);
     if (changed) ucpath.effectivePosition = "40012346";
     assert.equal(f.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");
     const ended = await f.restart(parked);

@@ -31,13 +31,15 @@ export function createSeparationsSessionDrivers(clock: Clock, documentEid: strin
   const ucpath = createUcpathSmartHrFakeWorld({ emplId: COMPOSITION_EID, displayedName: COMPOSITION_UCPATH_NAME, nextTransactionId: COMPOSITION_RECEIPT });
   const personScreens: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_SCREEN, UCPATH_PERSON_ORG_DETAIL_SCREEN];
   const personStates: readonly unknown[] = [UCPATH_PERSON_ORG_SEARCH_READY, UCPATH_PERSON_ORG_DETAIL_READY];
-  return { kuali, ucpath,
+  const jobDates: (string | undefined)[] = [];
+  return { kuali, ucpath, jobDates,
     kualiDriver: () => createDeterministicKualiDriver(kuali, clock),
     ucpathDriver() {
       const person = createDeterministicUcpathPersonOrgDriver(FINALIZATION_NAME_SEARCH_OUTPUT, FINALIZATION_JOB_SUMMARY_READ);
       const filing = createDeterministicUcpathSmartHrWorldDriver(ucpath, () => clock.now());
       return { ...person,
         async readJobSummary(input: Parameters<typeof person.readJobSummary>[0]) {
+          jobDates.push(input.asOf);
           const read = await person.readJobSummary(input);
           if (input.asOf === EFFECTIVE_DAY && read.state === "read") {
             for (const job of read.summary.jobRows) job.positionNumber = { state: "present", value: ucpath.effectivePosition };
