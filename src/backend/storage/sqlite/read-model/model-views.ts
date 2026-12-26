@@ -1,4 +1,4 @@
-import { runClaim } from "../../../../models/run/record.js";
+import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { AuthorityDatabase } from "../authority-database.js";
 import type { createModelBodyCache } from "./body-cache.js";
@@ -59,13 +59,18 @@ function notificationRead(replica: ViewHost, key: NotificationKey, counts: strin
 const startupPages = new WeakMap<ModelEntities, {
   seq: number;
   offset: number;
-  rows: ReturnType<ModelEntities["runs"]["values"]>;
+  rows: Iterator<{ run: RunRecord }>;
 }>();
+
+function startupResult(runs: readonly RunRecord[], offset: number, total?: number) {
+  const end = offset + runs.length;
+  return { runs, next: runs.length < STARTUP_PAGE_SIZE || end === total ? null : end };
+}
 
 function startupPage({ database, history, cursor }: ViewHost, entities: ModelEntities, offset: number) {
   if (database !== history) {
     const runs = history.authority.runs.listPage({ offset, limit: STARTUP_PAGE_SIZE });
-    return { runs, next: runs.length < STARTUP_PAGE_SIZE ? null : offset + STARTUP_PAGE_SIZE };
+    return startupResult(runs, offset);
   }
   if (cursor === undefined) throw new Error("dashboard-model-position-unavailable");
   const held = startupPages.get(entities);
@@ -78,10 +83,10 @@ function startupPage({ database, history, cursor }: ViewHost, entities: ModelEnt
     if (row.done) throw new Error("dashboard-model-startup-page-incomplete");
     if (index >= offset) runs.push(row.value.run);
   }
-  const next = end < entities.runs.size ? end : null;
-  if (next === null) startupPages.delete(entities);
-  else startupPages.set(entities, { seq: cursor.seq, offset: next, rows });
-  return { runs, next };
+  const page = startupResult(runs, offset, entities.runs.size);
+  if (page.next === null) startupPages.delete(entities);
+  else startupPages.set(entities, { seq: cursor.seq, offset: page.next, rows });
+  return page;
 }
 
 function modelView(replica: ViewHost, entities: ModelEntities, key: ViewKey, { counts, checkClosing }: { counts: string; checkClosing: () => void }) {
