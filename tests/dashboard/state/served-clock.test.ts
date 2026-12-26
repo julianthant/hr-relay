@@ -180,7 +180,7 @@ it("reads the server instant once after the laptop slept, and not on an ordinary
   } finally { laptop.end(); }
 });
 
-it("marks Today pending after sleep across midnight until the server answers", async () => {
+it("shows the previous day after sleep across midnight until the server answers", async () => {
   const reply = Promise.withResolvers<string>();
   const read = vi.fn(() => reply.promise);
   const laptop = sleepingLaptop(read);
@@ -200,6 +200,24 @@ it("marks Today pending after sleep across midnight until the server answers", a
     assert.equal(laptop.clock.checking(), false);
     assert.equal(laptop.clock.current(), "2026-08-21T08:03:33.000Z");
   } finally { laptop.end(); }
+});
+
+it("publishes the pending date check on wake and clears it on a failed read", async () => {
+  const reply = Promise.withResolvers<string>();
+  const laptop = sleepingLaptop(() => reply.promise);
+  const seen: boolean[] = [];
+  const stop = laptop.clock.subscribe(() => seen.push(laptop.clock.checking()));
+  try {
+    laptop.sleep(17 * 3_600_000);
+    await laptop.focus();
+    assert.deepEqual(seen, [true]);
+    reply.reject(new Error("offline"));
+    await laptop.awake(0);
+    assert.deepEqual(seen, [true, false]);
+  } finally {
+    stop();
+    laptop.end();
+  }
 });
 
 it("notices the sleep on the next tick when the window stayed visible", async () => {
