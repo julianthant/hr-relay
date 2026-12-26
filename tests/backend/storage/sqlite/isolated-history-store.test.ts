@@ -82,10 +82,13 @@ it("leaves a hot archive journal intact for validation and recovers it only duri
   expect(readFileSync(path).equals(before)).toBe(true);
   expect(readFileSync(journal).equals(rollback)).toBe(true);
   const refused = Object.assign(new Error("archive read refused"), { errcode: 8 });
-  using probe = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementationOnce(() => { throw refused; });
-  expect(() => attachHistoryArchive(local, path, binding, "upgrade")).toThrow(refused);
-  expect(probe).toHaveBeenCalledTimes(1);
-  probe.mockRestore();
+  {
+    using probe = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementationOnce(() => {
+      throw refused;
+    });
+    expect(() => attachHistoryArchive(local, path, binding, "upgrade")).toThrow(refused);
+    expect(probe).toHaveBeenCalledTimes(1);
+  }
   attachHistoryArchive(local, path, binding, "upgrade");
   expect(existsSync(journal)).toBe(false);
   expect(local.prepare("SELECT format FROM history.history_header").get()?.format).toBe(3);
