@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
-import { ArrowDownToLine } from "lucide-react";
+import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
@@ -83,7 +83,7 @@ function FeedLayer({ covered, children }: Pick<FeedArea, "covered"> & Readonly<{
 }
 
 function FeedEnd({ empty, trailingContent }: Pick<FeedArea, "trailingContent"> & Readonly<{ empty: boolean }>) {
-  return <>{empty && <EmptyState className="min-h-64" title="No actions yet" />}{trailingContent}</>;
+  return <>{empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />}{trailingContent}</>;
 }
 
 export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {

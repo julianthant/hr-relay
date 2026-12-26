@@ -287,10 +287,11 @@ const REVIEW_NOTICE = {
     },
   },
 } satisfies Record<"unavailable" | "record-unavailable", Story>;
-
+const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
+  "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
-} satisfies Record<"hover-card", Story>;
+} satisfies Record<"hover-card" | "seven-steps", Story>;
 
 export const RUN_PANEL_STORIES = defineSurface("run-panel", {
   timeline: TIMELINE, header: HEADER, "log-header": LOG_HEADER, pause: PAUSE, logs: LOGS, decision: DECISION, pick: PICK, found: FOUND, compare: COMPARE, card: CARD,

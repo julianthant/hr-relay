@@ -65,6 +65,7 @@ export type LogStep = Readonly<{
   title: string;
   system?: string;
   header?: boolean;
+  interrupted?: true;
   entries: readonly LogEntry[];
 }>;
 
@@ -82,7 +83,7 @@ export function visualLogSteps(steps: readonly LogStep[]): readonly LogStep[] {
 export type KeptLog = { entries: ReadonlyMap<string, readonly [content: string, entry: LogEntry]>; steps: ReadonlyMap<string, LogStep> };
 
 function sameStep(left: LogStep, right: LogStep): boolean {
-  return left.time === right.time && left.title === right.title && left.system === right.system && left.header === right.header
+  return left.time === right.time && left.title === right.title && left.system === right.system && left.header === right.header && left.interrupted === right.interrupted
     && left.entries.length === right.entries.length && left.entries.every((entry, index) => entry === right.entries[index]);
 }
 
@@ -106,7 +107,8 @@ export function keepUnchanged(steps: readonly LogStep[], kept: KeptLog): readonl
 export function openingStep(steps: readonly LogStep[]): string | undefined {
   const last = (waits: (decision: LogDecision) => unknown) => steps.findLast(step =>
     step.entries.some(entry => entry.kind === "decision" && !entry.decision.answered && waits(entry.decision)))?.id;
-  return last(decision => decision.served?.options.length) ?? last(decision => decision.state === "failed" && decision.screenshots?.length);
+  const end = steps.at(-1);
+  return last(decision => decision.served?.options.length) ?? (end?.interrupted ? end.id : last(decision => decision.state === "failed" && decision.screenshots?.length));
 }
 
 export function logEntryText(entry: LogEntry): string {

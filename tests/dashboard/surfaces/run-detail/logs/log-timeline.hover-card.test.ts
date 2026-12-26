@@ -21,15 +21,22 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
-async function mount() {
+async function mount(items = stages) {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages, onJump: () => undefined }))));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: items, onJump: () => undefined }))));
 }
 const focus = (label: RegExp) => act(async () => { (Array.from(document.querySelectorAll<HTMLElement>("nav button")).find(b => label.test(b.getAttribute("aria-label") ?? "")))?.focus(); });
 
 describe("Logs timeline hover card", () => {
+  it("distinguishes the two identity stages and keeps the full name on focus", async () => {
+    await mount([{ ...stages[0], label: "Identity check" }, { ...stages[1], label: "Identity approval" }]);
+    assert.deepEqual(Array.from(document.querySelectorAll("nav [data-one-line]"), node => node.textContent), ["Check", "Approve"]);
+    await focus(/Identity approval/u);
+    assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Identity approval");
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);

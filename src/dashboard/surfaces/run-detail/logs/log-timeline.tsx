@@ -6,7 +6,15 @@ import { LOG_TIMELINE_STYLES, type LogTimelineStage, type LogTimelineState } fro
 import "./log-presentation.css";
 
 const GLYPHS: Readonly<Record<LogTimelineState, typeof Check>> = { completed: Check, active: LoaderCircle, waiting: Clock, parked: Clock, interrupted: Unplug, cancelling: LoaderCircle, failed: X, pending: Circle, skipped: Minus, cancelled: Minus };
-const GLYPH_COLOR: Readonly<Record<LogTimelineState, string>> = { completed: "text-ui-positive", active: "text-ui-info", waiting: "text-ui-warning", parked: "text-ui-warning", interrupted: "text-ui-warning", cancelling: "text-ui-muted", failed: "text-ui-danger", pending: "text-ui-muted", skipped: "text-ui-muted", cancelled: "text-ui-muted" };
+const STRIP_LABELS = new Map([
+  ["Identity check", "Check"],
+  ["Identity approval", "Approve"],
+  ["Kuali extraction", "Extract"],
+  ["Kronos timecard", "Timecard"],
+  ["Pending terminations", "Pending"],
+  ["UCPath transaction", "UCPath"],
+  ["Kuali finalization", "Finalize"],
+]);
 
 function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) {
   const when = stage.state === "pending" ? undefined : stage.durationLabel ?? stage.time;
@@ -15,7 +23,7 @@ function StepCard({ stage, label }: { stage: LogTimelineStage; label: string }) 
     {stage.substeps.length > 0 && <ol aria-label={`${stage.label} substeps`} className="log-step-card-rows">{stage.substeps.map(substep => {
       const Glyph = GLYPHS[substep.state];
       return <li key={substep.id}>
-        <Glyph aria-hidden className={cn("size-3.5 shrink-0", GLYPH_COLOR[substep.state])} />
+        <Glyph aria-hidden className={cn("size-3.5 shrink-0", LOG_TIMELINE_STYLES[substep.state].color)} />
         <span className={cn("min-w-0 flex-1 truncate", substep.state === "pending" ? "text-ui-muted" : "text-ui-primary")}>{substep.label}</span>
         {substep.statusLabel !== undefined && <span className="shrink-0 text-ui-muted">{substep.statusLabel}</span>}
         {substep.durationLabel !== undefined && <span className="shrink-0 tabular-nums text-ui-muted">{substep.durationLabel}</span>}
@@ -30,7 +38,10 @@ function TimelineCell({ stage, align, panel, onJump }: { stage: LogTimelineStage
   const target = stage.stepId;
   const aria = `${stage.label} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
   const body = <>
-    <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}><span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} /><span data-one-line className="truncate">{stage.label}</span></span>
+    <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}>
+      <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} />
+      <span data-one-line className="truncate">{STRIP_LABELS.get(stage.label) ?? stage.label}</span>
+    </span>
     <span aria-hidden className={cn("block h-2.5 w-full rounded-sm", style.bar, stage.state === "completed" && "group-hover:brightness-90 group-focus-visible:brightness-90")} />
     {stage.state !== "pending" && (stage.state !== "completed" || stage.durationLabel !== undefined) && <span className={cn("text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>{stage.state === "completed" ? stage.durationLabel : label}</span>}
   </>;
