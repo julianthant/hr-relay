@@ -1,13 +1,58 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { cpSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { expect, it, vi } from "vitest";
+import lock from "../../../package-lock.json" with { type: "json" };
 import { stageWindowsBrowser, verifyWindowsBrowser } from "../../../scripts/build/windows-browser.js";
 import { windowsRuntimeDigest } from "../../../scripts/build/windows-integrity.js";
 import { stageFastDuoExtension } from "../../../src/backend/runtime/browser/fast-duo-extension.js";
 import { ownJobs, workerReply } from "../../support/helpers/windows-job-request.js";
 import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
+
+function stagePlaywright(script: string, runtime: string, cache?: string) {
+  execFileSync(process.execPath, ["--import", "tsx", script, runtime, "playwright"], {
+    env: { ...process.env, npm_config_offline: "true", ...(cache ? { npm_config_cache: cache } : {}) },
+    timeout: 120_000, stdio: "pipe",
+  });
+}
+
+it.skipIf(process.platform !== "win32")("stages only verified Playwright archives despite local edits and refuses unavailable bytes", { timeout: 120_000 }, () => {
+  const fixture = createWindowsPrivateFixture();
+  try {
+    const project = join(fixture.root, "project");
+    const installed = join(project, "node_modules", "playwright");
+    const script = join(project, "scripts/build/windows-packages.ts");
+    mkdirSync(dirname(script), { recursive: true });
+    mkdirSync(installed, { recursive: true });
+    for (const path of ["package.json", "package-lock.json", "scripts/build/windows-packages.ts", "scripts/build/windows-modules.ts",
+      "node_modules/.package-lock.json", "node_modules/playwright/package.json"]) {
+      copyFileSync(path, join(project, path));
+    }
+    for (const path of ["src", "scripts/ci", "node_modules/zod", "node_modules/playwright-core"]) {
+      symlinkSync(resolve(path), join(project, path), "junction");
+    }
+    writeFileSync(join(installed, "cli.js"), "throw new Error('changed')");
+    writeFileSync(join(installed, "extra.js"), "unexpected");
+    const runtime = join(fixture.root, "runtime");
+    mkdirSync(runtime);
+    stagePlaywright(script, runtime);
+    const staged = join(runtime, "node_modules/playwright");
+    assert.deepEqual(readFileSync(join(staged, "cli.js")), readFileSync("node_modules/playwright/cli.js"));
+    assert.equal(existsSync(join(staged, "extra.js")), false);
+    const refused = join(fixture.root, "refused");
+    mkdirSync(refused);
+    assert.throws(() => stagePlaywright(script, refused, join(fixture.root, "empty-cache")), /windows-package-integrity/u);
+    const altered = structuredClone(lock);
+    altered.packages["node_modules/playwright"].integrity = "sha512-" + Buffer.alloc(64).toString("base64");
+    writeFileSync(join(project, "package-lock.json"), JSON.stringify(altered));
+    assert.throws(() => stagePlaywright(script, refused), /windows-package-integrity: node_modules\/playwright/u);
+    assert.equal(existsSync(join(refused, "node_modules/playwright")), false);
+  } finally {
+    fixture.close();
+  }
+});
 
 it.skipIf(process.platform !== "win32")("loads staged Duo in bundled full Chromium and ends it on worker loss", { timeout: 120_000 }, async () => {
   const fixture = createWindowsPrivateFixture();
@@ -18,7 +63,7 @@ it.skipIf(process.platform !== "win32")("loads staged Duo in bundled full Chromi
     mkdirSync(join(root, "node"));
     mkdirSync(join(runtime, "dist"), { recursive: true });
     const browsers = join(runtime, "node_modules", "playwright-core", ".local-browsers");
-    mkdirSync(dirname(browsers), { recursive: true });
+    stagePlaywright("scripts/build/windows-packages.ts", runtime);
     assert.throws(() => verifyWindowsBrowser(browsers), /windows-browser-incomplete/u);
     const executable = stageWindowsBrowser(runtime);
     const inventory = windowsRuntimeDigest(root);
