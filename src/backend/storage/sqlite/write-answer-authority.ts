@@ -2,7 +2,7 @@ import { waitingSave } from "./cancelled-save.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import { lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
-import { authenticateParkedWriteRecheck, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
+import { authenticateParkedWriteRecheck, confirmsSavedWrite, ParkedWriteAuditMismatchError } from "../../../rules/write-safety/parked-resolution.js";
 import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
@@ -101,17 +101,31 @@ export function hasUnreadableEnding(repositories: AuthorityRepositories, run: Ru
   return readWriteAudit(() => recordedFailure(repositories, run)).state === "audit-mismatch";
 }
 
+export function shutdownAnswer(repositories: AuthorityRepositories, run: RunRecord) {
+  const failure = recordedFailure(repositories, run);
+  if (failure !== undefined) return failure.intent;
+  if (run.lifecycle.state !== "queued" || run.claimGeneration === 0 || run.cancelRequested === true) return undefined;
+  const unresolved = repositories.writeIntents.listByRun(run.envelope.runId)
+    .filter(intent => intent.status !== "committed" && intent.status !== "observed-present");
+  const [intent] = unresolved;
+  if (unresolved.length !== 1 || intent?.status !== "parked" || intent.recheck === undefined) return undefined;
+  const command = repositories.commands.get(intent.recheck.commandId);
+  if (command?.family !== "run" || !(command.type === "resolve-write-absent" || confirmsSavedWrite(command))) return undefined;
+  const answer = writeAnswerVersion(repositories, run, command.commandId);
+  return answer !== false && canonicalJsonStringify(answer.intent) === canonicalJsonStringify(intent) ? answer.intent : undefined;
+}
+
 export function recordedEndingWriteAttempts(repositories: AuthorityRepositories, writeIntents: readonly WriteIntentRecord[], unreadable: Set<string>): string[] {
   return writeIntents.flatMap(intent => {
     if (intent.status !== "parked") return [];
     const run = repositories.runs.get(intent.runId);
     if (run === undefined) return [];
-    const proof = readWriteAudit(() => recordedFailure(repositories, run));
+    const proof = readWriteAudit(() => shutdownAnswer(repositories, run));
     if (proof.state === "audit-mismatch") {
       unreadable.add(intent.runId);
       return [];
     }
-    return proof.value?.intent.currentAttemptId === intent.currentAttemptId ? [intent.currentAttemptId] : [];
+    return proof.value?.currentAttemptId === intent.currentAttemptId && proof.value.writeIntentId === intent.writeIntentId ? [intent.currentAttemptId] : [];
   });
 }
 

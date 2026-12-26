@@ -189,8 +189,9 @@ refuses recovery through `STARTUP_CRASH_RECOVERY_REFUSED` or the underlying sour
 
 After recovery, the selected profile resumes eligible runs paused by shutdown through
 the normal Resume lifecycle operation. Operator pauses, sign-out pauses and runs awaiting an operator-authorized
-delegation Resume stay paused. A run with a parked write resumes here only to complete its recorded
-[Mark as failed](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs. Parked writes and unfinished submission attempts retain their
+delegation Resume stay paused. A run with a parked write resumes here only with a verified
+[Mark as failed, Saved or Not saved answer](write-safety.md#41-parked-write-resolution). A cancelled run keeps its parked save answerable in Logs.
+Parked writes and unfinished submission attempts retain their
 intents and evidence. A resumed dry run keeps its dry-run setting.
 An already resumed run stays queued if Relay starts again before a worker claims it.
 

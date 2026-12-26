@@ -469,8 +469,9 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
   });
 
-  describe.each(["fail-read-back", "recheck-write", "resolve-write-absent"] as const)("after %s", type => {
-    it.each(BROKEN_PROOFS)("refuses shutdown with %s", async (_name, change) => {
+  const answers = ["fail-read-back", "recheck-write", "resolve-write-absent"] as const;
+  it.each(answers.flatMap(type => BROKEN_PROOFS.map(([name, change]) => [type, name, change] as const)))(
+    "refuses shutdown after %s with %s", async (type, _name, change) => {
       const { harness, target } = await lostSave();
       assert.equal(harness.kernel.execute(resolutionCommand(type, target, {})).state, "applied");
       pauseForClose(harness);
@@ -485,7 +486,6 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
       resumeSystemPausedRuns(harness.database, testRunService(harness.database, harness.clock));
       assert.equal(queuedRun(harness.database).pause?.state, "paused");
     });
-  });
 
   it("closes and ends the run once after a backup from that moment is restored", async () => {
     const { harness, intent, events } = await recordedEnding();

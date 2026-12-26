@@ -709,8 +709,10 @@ state `unknown` with the original authority reason. The command audit names the 
 Stop and any later answer are refused once the ending is recorded. A run paused by the operator or by sign-out stays paused
 until Resume; a run Relay paused for closing resumes at the next start only to complete this ending. A
 crash before the ending commits leaves the run queued with the ending recorded. Between the command and the
-claim, a clean close accepts the paused run only with this exact recorded ending, authenticated against the
-command, its audit, the run's transition and the original attempt. The ending completes after the next start.
+claim, a clean close accepts a paused run with Mark as failed, Saved or Not saved only when the command,
+its audit, the queued transition and the original attempt prove the exact answer on the current save.
+Check again alone does not qualify. At the next start, Relay resumes the answer it paused for shutdown.
+Mark as failed ends the run. Saved and Not saved keep their usual read and recovery rules.
 If the Mark as failed audit fails authentication, Relay refuses to open the store. The start failure names the
 run only when the audit's request and its saved write name the same run. When the damage appears while the store
 is open, the close checks refuse shutdown, sign-out and account deletion. Quit, also with a Mac update waiting,
@@ -723,7 +725,7 @@ for that run, write attempt and generation. The Queue shows the damaged record u
 without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
 resuming its batch leaves it paused. If startup finds this damage while resuming runs after the store
 opens, Relay leaves that run paused and resumes the other eligible runs.
-Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
+Anything missing or different refuses the close. Once Mark as failed ends the run, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
 requires settled writes, so the unresolved intent refuses it. A batch member that ends this way counts as
 failed for its batch. The run cannot be recovered, rerun or deleted,
