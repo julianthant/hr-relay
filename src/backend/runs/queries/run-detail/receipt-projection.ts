@@ -1,3 +1,4 @@
+import { masksTransferEvidence } from "../../../../models/workflows/salary-cost-transfer/input.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import { redactValue } from "../../../../rules/redaction/redaction.js";
 import {
@@ -56,7 +57,7 @@ function observationPolicy(receipt: RunEvidenceReceipt): PolicyFor {
 }
 
 export function isSalaryCostTransferReceipt({ workflowId }: RunEvidenceReceipt): boolean {
-  return workflowId === "salary-cost-transfer" || workflowId === "salary-cost-transfer-transfer";
+  return masksTransferEvidence(workflowId);
 }
 
 export function projectRunDetailReceipt(receipt: RunEvidenceReceipt) {

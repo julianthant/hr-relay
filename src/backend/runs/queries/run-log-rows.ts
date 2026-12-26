@@ -1,3 +1,4 @@
+import { masksTransferEvidence } from "../../../models/workflows/salary-cost-transfer/input.js";
 import { containsDryRunSample } from "../../../models/workflow/dry-run.js";
 import { buildUiTaskLinks } from "../../systems/ui-task-links.js";
 import { LogDisplayRefusedError, LogIdentityRefusedError } from "../commands/refusals.js";
@@ -50,17 +51,13 @@ type Observation = Extract<SpanEventWire, { t: "data.observed" }>;
 type DisplayValue = ObservedDataPointWire["values"][number];
 type OperatorField = NonNullable<RunDetailDataOriginView["operatorFields"]>[number];
 
-function isSalaryCostTransferObservation(event: Observation): boolean {
-  return event.workflow === "salary-cost-transfer" || event.workflow === "salary-cost-transfer-transfer";
-}
-
 function projectTransferValue(taskId: TaskId, retained: DisplayValue): DisplayValue {
   const field = RedactedFieldSchema.parse(retained);
   return maskTransferField(field, field.state === "redacted" ? field : classifyEvidenceLeaf({ kind: "task-output", taskId }, field.key));
 }
 
 function operatorObservationPoints(event: Observation): Observation["points"] {
-  if (!isSalaryCostTransferObservation(event)) return event.points;
+  if (!masksTransferEvidence(event.workflow)) return event.points;
   const taskId = TaskIdSchema.parse(event.taskId);
   return event.points.map(point => ({ ...point, values: point.values.map(value => projectTransferValue(taskId, value)) }));
 }
@@ -69,7 +66,7 @@ function fieldsAtPath(event: Observation, point: ObservedDataPointWire, value: D
   { field, historical }: { field: OperatorField; historical: boolean }) {
   const exact = field.fieldPath === value.key;
   const values = value.state === "allowed" ? atPath(value.value, exact ? [] : field.fieldPath.slice(value.key.length + 1).split("."))
-    : exact && (value.state === "redacted" || isSalaryCostTransferObservation(event))
+    : exact && (value.state === "redacted" || masksTransferEvidence(event.workflow))
       ? [{ observed: value.state === "redacted" ? "Redacted" : value.value, order: [], address: [] }] : [];
   return values.flatMap<{ order: readonly number[]; field: ObservedOperatorField }>(({ observed, order, address }) => {
     if (typeof observed !== "string" && typeof observed !== "number" && typeof observed !== "boolean") return [];
