@@ -54,7 +54,7 @@ it("keeps only the References heading and blocks the unavailable spreadsheet", a
   const section = document.querySelector('[role="region"][aria-label="References"]');
   expect(section?.querySelector("h4")?.parentElement?.parentElement?.parentElement?.textContent).toBe("References");
   expect(item.textContent).toContain("No worksheet has all required fields");
-  expect(item.textContent).not.toContain("Union code");
+  expect(item.closest('[role="group"]')?.getAttribute("aria-label")).toBe("Roster · Employee ID, Legal name, Union code");
   expect(item.getAttribute("aria-disabled") ?? item.getAttribute("data-disabled")).not.toBeNull();
   await act(async () => { item.click(); });
   expect(onPick).not.toHaveBeenCalled();

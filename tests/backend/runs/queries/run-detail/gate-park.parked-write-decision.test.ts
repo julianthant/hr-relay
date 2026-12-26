@@ -35,9 +35,9 @@ describe("parkedWriteDecision", () => {
   it("names the parked HR inquiry without serving an absence answer", () => {
     const decision = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD]);
     assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
-    assert.equal(decision.context, "Submit did not confirm. Check the saved inquiry and its attached PDF in ServiceNow.");
+    assert.equal(decision.context, "Check the inquiry and attached PDF in ServiceNow because Relay could not confirm the save");
     assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
-    assert.equal(decision.options[1]?.hint, "Relay cannot confirm this one. It stays parked.");
+    assert.equal(decision.options[1]?.hint, "Saved leaves the save unresolved");
     const active = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD, FAIL]);
     assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
   });
@@ -57,12 +57,12 @@ describe("parkedWriteDecision", () => {
     const paypath = { ...KUALI, taskId: "ucpath/submit-paypath-work-study" };
     for (const readBack of [false, true]) {
       const saved = parkedWriteDecision({ ...paypath, readBack }, [RECHECK, ABSENT]).options.find(({ id }) => id === "saved");
-      assert.equal(saved?.hint, "Relay cannot confirm this one. It stays parked.");
+      assert.equal(saved?.hint, "Saved leaves the save unresolved");
     }
   });
 
   it.each([false, true])("recommends only Check again for a Saved choice that stays parked with Check again served=%s", held => {
-    const actions = [{ ...RECHECK, detail: "Relay cannot confirm this one. It stays parked." }, ABSENT, ...(held ? [HELD] : [])];
+    const actions = [{ ...RECHECK, detail: "Saved leaves the save unresolved" }, ABSENT, ...(held ? [HELD] : [])];
     const decision = parkedWriteDecision(KUALI, actions);
     assert.deepEqual(decision.options.filter(({ recommended }) => recommended).map(({ id }) => id), held ? ["check-again"] : []);
   });

@@ -111,10 +111,11 @@ describe('compact run headers', () => {
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
   });
-  it.each([["oath-upload", "Oath Upload", "Reed.pdf"], ["oath-signature", "Oath Signature", "10000001"]])("keeps the %s subject out of the Logs heading", (workflowId, workflowLabel, title) => {
+  it.each([["oath-upload", "Oath Upload", "Reed.pdf"], ["oath-signature", "Oath Signature 2", "10000001"], ["ocr", "OCR", "Reed.pdf"]])
+    ("keeps the %s subject out of the Logs heading", (workflowId, workflowLabel, title) => {
     useRunWiring.mockReturnValue({ state: "loading" });
     const run: MockRun = { id: "header-fixture", workflowId: "person-lookup", title, subject: title, draft: initialMockDraft("person-lookup"), approved: true, seeded: true };
-    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, "2026-08-03T16:10:00.000Z"), workflowId, title });
+    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, "2026-08-03T16:10:00.000Z"), workflowId, title, logTitle: workflowLabel });
     const host = document.createElement("div");
     host.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel } }));
     assert.equal(host.querySelector("h2")?.textContent, workflowLabel);
@@ -276,7 +277,10 @@ describe('compact run headers', () => {
     const dryRunPreview = DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [
       { id: 'ucpath-save', label: 'Save contacts', state: 'exercised', detail: 'Already in UCPath; the form was not staged.' },
       { id: 'onbase-import', label: 'File in OnBase', state: 'exercised', detail: 'Already filed in OnBase; the import was not staged.' },
-      { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
+      { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true },
+      { id: 'unused', label: 'Unused', state: 'skipped', detail: 'Another path was selected' },
+      { id: 'manual', label: 'Manual', state: 'skipped', detail: 'Done outside Relay' },
+      { id: 'later', label: 'Later', state: 'unavailable', detail: 'Needs a result from a live run' }] });
     useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Retained run' }, availableSections: ['logs'] }, { dryRunPreview }));
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
@@ -284,6 +288,6 @@ describe('compact run headers', () => {
     assert.match(text, /Already in UCPath; the form was not staged\.Done/);
     assert.match(text, /Already filed in OnBase; the import was not staged\.Done/);
     assert.match(text, /Not clicked/);
-    assert.match(text, /3 of 3 steps exercised/);
+    assert.match(text, /3 exercised · 2 skipped · 1 unavailable/);
   });
 });

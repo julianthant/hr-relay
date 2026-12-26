@@ -1,3 +1,4 @@
+import * as queuedSpans from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { unusedWorkerPool } from "../../../support/helpers/backend/unused-worker-pool.js";
 import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
@@ -183,6 +184,22 @@ describe("offline missing run.queued recovery", () => {
       busyTimeoutMs: 500,
     }, f.clock);
     assert.equal(doctor.spanAuthority.state, "reconciled");
+  });
+
+  it.each([false, true])("checks the original planned display on repeat repair, tampered %s", async tampered => {
+    const f = await fixture();
+    const original = queuedSpans.runQueuedSpanEvent;
+    const writer = vi.spyOn(queuedSpans, "runQueuedSpanEvent").mockImplementationOnce(input => ({
+      ...original(input), title: tampered ? "Wrong title" : input.title, ...(input.subtitle === undefined ? {} : { subtitle: input.subtitle }),
+    }));
+    try {
+      assert.equal((await f.service.repair({ runId: f.run.envelope.runId }, f.operation)).state, "repaired");
+    } finally {
+      writer.mockRestore();
+    }
+    const replay = f.service.repair({ runId: f.run.envelope.runId }, f.issueOperation());
+    if (tampered) await assert.rejects(replay, /already has 1 queue root/u);
+    else assert.equal((await replay).state, "already-repaired");
   });
 
   it("replays a committed marked root after its timeline insertion fails", async () => {

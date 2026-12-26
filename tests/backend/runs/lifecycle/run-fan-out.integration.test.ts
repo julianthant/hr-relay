@@ -165,7 +165,7 @@ describe("fanOutQueuedRuns", () => {
     const generation = database.getMeta().authorityGeneration;
     const sessionId = "bbbbbbbb-0010-4000-8000-001000000000";
 
-    assert.throws(() => fanOut(sessionId, ["10101010", "20202020"]), /^Error: This item already has an active run$/u);
+    assert.throws(() => fanOut(sessionId, ["10101010", "20202020"]), /^Error: Entry 2 is already running, so nothing started$/u);
 
     assert.deepEqual(database.authority.runs.listByWorkflow(personLookupDescriptor.id), before);
     assert.equal(database.authority.runSessions.get(sessionId), undefined);
