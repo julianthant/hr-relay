@@ -70,18 +70,20 @@ it('uses injected wall time for countdown and confirmed refresh without advancin
     clock.advanceWall(IDLE_REFRESH_MS - 1);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal((idle?.countdowns['sample-worker-4']?.dueAt ?? 0) - clock.nowMs(), 1);
+    assert.equal(requests.length, 0);
     clock.advanceWall(1);
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal(requests.length, 1);
     assert.equal(idle?.countdowns['sample-worker-4'].waiting, true);
     clock.advanceWall(IDLE_REFRESH_MS);
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal(requests.length, 1);
-    idle?.confirmed(requests[0]);
+    await act(async () => idle?.confirmed(requests[0]));
     await act(async () => vi.advanceTimersByTimeAsync(1000));
     assert.equal((idle?.countdowns['sample-worker-4']?.dueAt ?? 0) - clock.nowMs(), IDLE_REFRESH_MS);
     clock.advanceWall(IDLE_REFRESH_MS);
-    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
     assert.equal(requests.length, 2);
   } finally { await act(async () => root.unmount()); }
 });
@@ -152,7 +154,7 @@ it('ticks only the ring while a countdown runs: no panel or worker card re-rende
 });
 
 it('runs its timer only while a session counts down, and never after it unmounts', async () => {
-  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const clock = manualClock(new Date('2026-10-08T12:00:00Z'));
   const requests: SessionPreviewRequest[] = [];
@@ -168,18 +170,47 @@ it('runs its timer only while a session counts down, and never after it unmounts
     await show(sessionsSample('empty'));
     assert.equal(vi.getTimerCount(), 0);
     await show(counting);
+    const reads = vi.spyOn(clock, "nowMs");
+    await act(async () => { vi.advanceTimersByTime(IDLE_REFRESH_MS - 1); });
+    assert.equal(reads.mock.calls.length, 0);
+    assert.equal(requests.length, 0);
     assert.equal(vi.getTimerCount(), 1);
     clock.advanceWall(IDLE_REFRESH_MS);
-    await act(async () => { vi.advanceTimersByTime(1000); });
+    await act(async () => { vi.advanceTimersToNextTimer(); });
     assert.equal(requests.length, 1);
     assert.equal(vi.getTimerCount(), 0, 'an unanswered refresh is not repeated');
     await act(async () => idle?.confirmed(requests[0]));
     assert.equal(vi.getTimerCount(), 1);
     clock.advanceWall(IDLE_REFRESH_MS);
-    await act(async () => { vi.advanceTimersByTime(1000); });
+    await act(async () => { vi.advanceTimersToNextTimer(); });
     assert.equal(requests.length, 2);
     await act(async () => idle?.confirmed(requests[1]));
     await act(async () => root.unmount());
     assert.equal(vi.getTimerCount(), 0);
   } finally { await act(async () => root.unmount()); }
+});
+
+it("refreshes an overdue idle session on the first visible clock gap without a focus event", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  const requests: SessionPreviewRequest[] = [];
+  const data = sessionsSample("active");
+  const served = createServedClock(new Date().toISOString(), 1000, async () => new Date().toISOString());
+  const stop = served.subscribe(() => {});
+  const root = createRoot(document.createElement("div"));
+  function Panel() {
+    useIdleSessionRefresh(data, {}, async request => { requests.push(request); });
+    return null;
+  }
+  try {
+    await act(async () => root.render(createElement(ServedClockContext.Provider, { value: served }, createElement(Panel))));
+    vi.setSystemTime(Date.now() + IDLE_REFRESH_MS);
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    assert.equal(requests.length, 1);
+    await act(async () => vi.advanceTimersByTimeAsync(IDLE_REFRESH_MS));
+    assert.equal(requests.length, 1);
+  } finally {
+    stop();
+    await act(async () => root.unmount());
+  }
 });
