@@ -38,13 +38,13 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     const dialog = await open("person-lookup");
     await pickMatch();
     await dialog.type("Lee, Jordan, x, x");
-    assert.match(dialog.text(), /Match needs DOB or SSN; both cannot be x\./u);
+    assert.match(dialog.text(), /Match needs DOB or SSN; both cannot be x/u);
     assert.match(dialog.text(), /Parsed input/u);
     assert.match(dialog.text(), /Lee, Jordan, x, x/u);
     assert.doesNotMatch(dialog.text(), RAW);
     const box = dialog.typedInput();
     assert.equal(box.getAttribute("aria-invalid"), "true");
-    assert.equal(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent, "Match needs DOB or SSN; both cannot be x.");
+    assert.equal(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent, "Match needs DOB or SSN; both cannot be x");
     const search = document.querySelector<HTMLInputElement>('input[type="radio"][value="search"]');
     assert.ok(search);
     await act(async () => search.click());
@@ -59,7 +59,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     const dialog = await open("person-lookup");
     await pickMatch();
     await dialog.type("Lee");
-    assert.match(dialog.text(), /Use Last, First, DOB, SSN; separate people with semicolons\./u);
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Use Last, First, DOB, SSN; separate people with semicolons");
   });
 
   it("associates the Kuali document format with the Separations editor until correction", async () => {
@@ -69,7 +69,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     assert.doesNotMatch(dialog.text(), RAW);
     const box = dialog.typedInput();
     const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
-    assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request).");
+    assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request)");
     assert.equal(box.getAttribute("aria-invalid"), "true");
     assert.equal(dialog.disabled("Next"), true);
     await dialog.type("4502");
@@ -90,10 +90,62 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
       await dialog.type(invalid);
       assert.equal(box.getAttribute("aria-invalid"), "true");
       const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
-      assert.equal(notice?.textContent, "Enter an employee ID (eight digits beginning 10).");
+      assert.equal(notice?.textContent, "Enter an employee ID (eight digits beginning 10)");
       assert.equal(dialog.disabled("Next"), true);
       assert.doesNotMatch(dialog.text(), RAW);
     }
+  });
+
+  it("keeps Next off for an ambiguous paste until each person is separate", async () => {
+    const dialog = await open("person-lookup");
+    await dialog.type("10000001, Bad!!, 12");
+    assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
+    assert.equal(dialog.disabled("Next"), true);
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Check row 1");
+    await dialog.type("10000001\nRivera, Ana");
+    assert.equal(dialog.disabled("Next"), false);
+    assert.match(dialog.text(), /Parsed input2 runs/u);
+  });
+
+  it("splits clear Search identifiers and keeps compound names intact", async () => {
+    const dialog = await open("person-lookup");
+    const mail = ["one", "two"].map(name => `${name}@example.test`);
+    for (const separator of ["\t", ",", ";", "\n"]) {
+      for (const pair of [["10000001", "10000002"], mail, ["10000001", mail[0]]]) {
+        await dialog.type(pair.join(separator));
+        assert.match(dialog.text(), /Parsed input2 runs/u);
+        assert.equal(dialog.disabled("Next"), false);
+      }
+    }
+    for (const person of ["O’Neil-Santos, José, Jr.", "De la Cruz Jr., María", "D'Angelo, Anne Marie", "Van der Meer",
+      "First\u00a0Sample", "Test‑Family, Given, V", "Sample, First, Ph.D.", "Lee, Ana, Jones"]) {
+      await dialog.type(person);
+      assert.match(dialog.text(), /Parsed input1 run/u);
+      assert.equal(dialog.disabled("Next"), false);
+    }
+    for (const row of ["10000002\tRivera", "10000002, 12", mail[0] + ", Rivera", "First Person,\tSecond Person"]) {
+      await dialog.type("10000001\n" + row);
+      const id = dialog.typedInput().getAttribute("aria-describedby");
+      assert.equal(document.getElementById(id ?? "")?.textContent, "Check row 2");
+      assert.equal(dialog.disabled("Next"), true);
+    }
+  });
+
+  it("keeps each good entry removable beside a doubtful third line", async () => {
+    const dialog = await open("person-lookup");
+    await dialog.type("10000001,10000002\n\n10000003, Wrong");
+    assert.match(dialog.text(), /Parsed input3 entries/u);
+    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Check row 3");
+    assert.equal(dialog.disabled("Next"), true);
+    const rows = [...document.querySelectorAll('[aria-label="Parsed input"] .ds-run-row')];
+    assert.deepEqual(rows.map(row => row.textContent?.includes("Not valid")), [false, false, true]);
+    await dialog.press("Remove 10000001");
+    assert.match(dialog.text(), /Parsed input2 entries/u);
+    assert.equal(dialog.typedInput().value, "10000002;10000003, Wrong");
+    assert.equal(dialog.disabled("Next"), true);
+    await dialog.type(";;;");
+    assert.doesNotMatch(dialog.text(), RAW);
+    assert.equal(dialog.disabled("Next"), true);
   });
 
   it("shows the semicolon separator by example in Person Lookup", async () => {
