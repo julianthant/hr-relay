@@ -46,7 +46,8 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
-  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again", byHand: "hire the person there" },
+  "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
+    byHand: "Check both people in UCPath. If they differ, file the intended hire there." },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
   "ucpath/save-oath-signature": { record: "Oath Signature date", system: "UCPath", act: "Save", check: "the employee's Oath Signature in Person Profile", again: "save it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
@@ -58,10 +59,11 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
 
 export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORDS[taskId]?.system ?? "the target system";
 
-export const manualFinish = (taskId: string): string => {
+export const manualFinish = (taskId: string, reviewSavedHire = false): string => {
   const system = savedRecordSystem(taskId), saved = PARKED_WRITE_RECORDS[taskId];
-  return saved?.byHand === undefined ? `Check and finish it in ${system}. Relay cannot save this record again.`
-    : `Check ${system}. If nothing was saved, ${saved.byHand}. If it was saved, file any other ${saved.record} for this person there.`;
+  if (saved?.byHand === undefined) return `Check and finish it in ${system}. Relay cannot save this record again.`;
+  return reviewSavedHire ? `${saved.byHand} If they match, restart the run to review the saved hire.`
+    : `${saved.byHand} If they match, file only a missing hire.`;
 };
 
 export const finishByHand = (system: string): string => `Finish this record in ${system}, then choose ${MARK_READ_BACK_FAILED.label}.`;

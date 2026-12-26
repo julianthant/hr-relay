@@ -39,11 +39,12 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
     let nameMatches: boolean | undefined;
     try {
       storedInputs = !("runId" in other) ? []
-        : repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
-          .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
+        : repositories.runCheckpoints.listByRunNodeAttempt({ workflowId: other.workflowId, itemId: other.itemId,
+          runId: other.runId, nodeId: policy.sourceNode, attempt: other.runAttempt }).map(row => row.output.value);
       nameMatches = subjectNameMatches(repositories, write, other);
-    } catch (cause) {
-      throw earlierWriteError(commitContract, other, cause);
+    } catch {
+      throw new TaskError(commitContract.id, "EARLIER_HIRE_UNREADABLE", "Relay could not read an earlier hire record. Nothing was submitted.",
+        { earlierWriteIntentId: other.writeIntentId });
     }
     const evidence = EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
       subjectNameMatches: nameMatches, saved: savedEffect(other) });
@@ -51,11 +52,11 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
   }
 }
 
-function earlierWriteError(commitContract: AnyCommitTaskContract, earlier: WriteIntentRecord, cause?: unknown) {
+function earlierWriteError(commitContract: AnyCommitTaskContract, earlier: WriteIntentRecord) {
   const [code, message] = savedEffect(earlier) === undefined
     ? ["EARLIER_SAVE_UNRESOLVED", "An earlier save for this person is not settled, so Relay will not submit another one."] as const
-    : ["EARLIER_SAVE_NOT_REVIEWED", "An earlier save for this person was not in this run's review, so Relay will not submit another one."] as const;
-  return new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId, cause });
+    : ["EARLIER_SAVE_NOT_REVIEWED", "An earlier hire may match. It was missing from the review."] as const;
+  return new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId });
 }
 
 export function refuseStoredAbsence({ node, commitContract }: Readonly<{ node: TransactionRuntimeNode; commitContract: AnyCommitTaskContract }>,

@@ -22,7 +22,7 @@ import { flow } from "../../../../src/workflow-kit/flow.js";
 import { createDeterministicI9Driver } from "../../../../src/backend/systems/i9/driver/fake.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { runWorkerLoop } from "../../../../src/backend/runtime/workers/worker-loop.js";
-import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
+import { createWriteSequencer, type WriteSequencerRepositories } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { HireEmployeeSchema } from "../../../../src/models/people/hire-employee.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
@@ -137,7 +137,8 @@ function queuedRun({ descriptor, runId, itemId, attempt, dryRun, input, now, wit
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
   async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {},
-    hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">, flushDiagnostics: () => Promise<void> = () => Promise.resolve()) {
+    hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">, flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
+    checkpointReads?: Pick<WriteSequencerRepositories["runCheckpoints"], "listByRunNodeAttempt">) {
     const profile = await createBoundProfileFixture();
     const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
     const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
@@ -170,7 +171,11 @@ export function createOnboardingWriteWorld() {
         duoCeremony: duoCeremonyGatesOver(database, clock, scheduler), heartbeatIntervalMs: 600_000, idleRepollMs: 1_000,
         log, stopSignal: new AbortController().signal, exitWhenIdle: true,
         writeSequencerFor: manager => createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: taskStoreRegistry,
-          authority: database, sessions: manager, emitter: emitter.emitter, clock, ids, scheduler, taskDeadlineMs: 60_000,
+          authority: checkpointReads === undefined ? database : {
+            authority: { ...database.authority, runCheckpoints: { ...database.authority.runCheckpoints, ...checkpointReads } },
+            withAuthorityTransaction: work => database.withAuthorityTransaction(work), writes: database.writes, runLifecycle: database.runLifecycle,
+          },
+          sessions: manager, emitter: emitter.emitter, clock, ids, scheduler, taskDeadlineMs: 60_000,
           operator: "local-operator", log, flushDiagnostics }),
       });
       const current = database.authority.runs.get(runId); assert.ok(current);

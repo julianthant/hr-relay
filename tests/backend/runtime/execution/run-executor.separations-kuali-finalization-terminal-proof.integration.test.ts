@@ -43,6 +43,7 @@ function authorityWithoutFinalizationCheckpoint(
           ),
         listByItem: (workflowId, itemId) =>
           authority.runCheckpoints.listByItem(workflowId, itemId),
+        listByRunNodeAttempt: authority.runCheckpoints.listByRunNodeAttempt,
         listByRunAttempt: (workflowId, itemId, runId, attempt) =>
           authority.runCheckpoints.listByRunAttempt(workflowId, itemId, runId, attempt),
       },

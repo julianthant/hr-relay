@@ -43,6 +43,11 @@ describe("one hire Submit per person", () => {
     const second = await h.run(false, corrected(h));
     assert.equal(submits(h), 1);
     assert.deepEqual(failureCodes(h, second), ["EARLIER_SAVE_UNRESOLVED"]);
+    const [failure] = h.database.authority.failures.listByRun(second.envelope.runId);
+    assert.ok(failure);
+    const earlier = earlierSaveOf({ database: h.database, reader: testRunService(h.database, h.clock) }, failure);
+    assert.ok(earlier?.state === "waiting");
+    assert.equal(earlier.next, "Check both people in UCPath. If they differ, file the intended hire there. If they match, answer the earlier save.");
   });
 
   it("refuses a concurrent hire of the person while a new hire Submit is unresolved", async () => {
@@ -67,7 +72,7 @@ describe("one hire Submit per person", () => {
   });
 
   it("tells the operator what to do after an ended hire save", () => {
-    assert.equal(manualFinish("ucpath/create-hire"), "Check UCPath. If nothing was saved, hire the person there. If it was saved, file any other hire for this person there.");
+    assert.equal(manualFinish("ucpath/create-hire"), "Check both people in UCPath. If they differ, file the intended hire there. If they match, file only a missing hire.");
   });
 
   it("submits one hire when a new hire and a concurrent hire both passed admission", async () => {
@@ -97,8 +102,8 @@ describe("one hire Submit per person", () => {
     const earlier = earlierSaveOf({ database: h.database, reader }, failure);
     assert.ok(earlier?.state === "ended");
     assert.equal(earlier.run?.runId, first.envelope.runId);
-    assert.equal(`${earlier.sentence} ${earlier.next}`, "UCPath already has a hire for this person that this run did not review. "
-      + "Start the run again to review it. If the review does not show it, find the saved hire in UCPath. File only a different hire there.");
+    assert.equal(`${earlier.sentence} ${earlier.next}`, "An earlier hire may match. It was missing from the review. "
+      + "Check both people in UCPath. If they differ, file the intended hire there. If they match, restart the run to review the saved hire.");
   });
 
   it("refuses a corrected first name and email after the run of the saved hire was deleted", async () => {

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { ZodError } from "zod";
 import { afterAll, afterEach, it } from "vitest";
 import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js";
 import { createOnboardingRunWorld } from "../../support/helpers/backend/onboarding-run-world.js";
@@ -26,8 +27,12 @@ it("requires the exact transaction IDs from the stored hire review after the sea
   const root = h.start();
   await h.rawExecution.execute(root, new AbortController().signal);
   h.hire.rows.length = 0;
-  for (const transactionIds of [undefined, [first], [first, first], [second, first], [first, second, "T009000009"]]) {
-    assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [], transactionIds }).state, "rejected");
+  const answer = { decision: "new-hire" as const, ruledOut: [] };
+  assert.throws(() => h.approve(root, { ...answer, transactionIds: undefined }), ZodError);
+  for (const fields of [{}, { transactionIds: [first] }, { transactionIds: [first, first] },
+    { transactionIds: [second, first] }, { transactionIds: [first, second, "T009000009"] }]) {
+    const result = h.approve(root, { ...answer, ...fields });
+    assert.ok(result.state === "rejected" && result.code === "invalid-state");
   }
   assert.equal(h.approve(root, { decision: "new-hire", ruledOut: [], transactionIds: [first, second] }).state, "applied");
 });

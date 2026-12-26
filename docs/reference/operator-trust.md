@@ -91,7 +91,9 @@ and URLs, and record the omission count. These summaries do not substitute for a
 node/task, code, summary, cause chain, remediation, fingerprint, and occurrence time. Its write states
 are `not-attempted`, `prepared`, `attempting`, `committed`, `verified`, and `unknown`.
 A run stopped by another run's unresolved save records `EARLIER_SAVE_UNRESOLVED` and that save's intent ID.
-`EARLIER_SAVE_NOT_REVIEWED` does the same for a saved hire of the person that the run did not review.
+`EARLIER_SAVE_NOT_REVIEWED` does the same for a possible hire match outside the approved review.
+`EARLIER_HIRE_UNREADABLE` identifies an intent whose plan or attempt Relay could not read.
+It carries a fixed diagnostic and makes no claim about the person's identity or a previous Submit.
 
 The schema requires exactly one primary cause, and the record's `transient` flag must match that
 cause. A subject, page, or action block cannot be empty. `attempting` and `unknown` require an action
