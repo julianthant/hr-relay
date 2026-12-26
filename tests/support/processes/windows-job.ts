@@ -144,6 +144,7 @@ async function bundledBrowser() {
   assert.ok(browser);
   const session = await browser.newBrowserCDPSession();
   const command = await session.send("Browser.getBrowserCommandLine");
+  assert.ok(command.arguments.includes("--enable-automation"));
   assert.equal(command.arguments[0], chromium.executablePath());
   assert.ok(command.arguments[0].startsWith(join(root, "relay", "node_modules", "playwright-core", ".local-browsers", "chromium-")));
   const { processInfo } = await session.send("SystemInfo.getProcessInfo");

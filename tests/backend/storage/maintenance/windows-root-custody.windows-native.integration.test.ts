@@ -186,6 +186,31 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.ok(calls.mock.calls.length >= 4);
   });
 
+  it.each(["match", "reused", "unreadable"])("checks a hidden command against its process identity for %s", async scenario => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run } = await setup(resources);
+    const visitor = await hold(file, "command");
+    resources.defer(visitor.stop);
+    assert.ok(visitor.child.pid);
+    const query = profileProcessQuery.spawnSync;
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    calls.mockImplementationOnce((command, args, options) => {
+      const script = args?.at(-1);
+      assert.ok(args && script);
+      const target = `$p.ProcessId -eq ${String(visitor.child.pid)}`;
+      const masked = script.replace("$command = $p.CommandLine", `$command = if (${target}) { $null } else { $p.CommandLine }`);
+      assert.notEqual(masked, script);
+      const changed = scenario === "reused" ? masked.replace("$p.CreationDate.ToFileTimeUtc()", `$p.CreationDate.ToFileTimeUtc() + $(if (${target}) { 10000 } else { 0 })`)
+        : scenario === "unreadable" ? masked.replace("Read($p.ProcessId,", `Read($(if (${target}) { 0 } else { $p.ProcessId }),`) : masked;
+      if (scenario !== "match") assert.notEqual(changed, masked);
+      return query(command, [...args.slice(0, -1), changed], options);
+    });
+    const error = scenario === "match" ? "windows-root-command" : "windows-root-unproved";
+    assert.throws(() => run(() => assert.fail()), { message: error });
+    assert.equal(calls.mock.calls.length, 1);
+  });
+
   it.each([
     ["reader", "file"], ["writer", "file"], ["directory", "folder"], ["mapping", "file"], ["command", "file"],
     ["read", "file"], ["write", "file"], ["append", "file"], ["execute", "file"], ["delete", "file"],
