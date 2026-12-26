@@ -69,11 +69,17 @@ it.each(["later check", "missing link", "damaged audit", "shared proof"] as cons
   assert.equal(writeAttempts.listByIntent(intent.writeIntentId).length, 1);
 });
 
-it("reads without saving when Check again precedes a queued recheck at the same run version", async () => {
+it("reads after an earlier Check again but holds a later check for the same attempt", async () => {
   const { h, runId, check } = await waiting();
   check();
   assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
   h.world.probeResults.push(unknownProbeVerdict(WRITE_FIXTURE_NOW));
   assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
   assert.deepEqual(h.world.events, ["probe"]);
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const before = parkedIntent(h.database);
+  check();
+  assert.deepEqual((await h.resume()).outcomes, []);
+  assert.deepEqual(h.world.events, ["probe"]);
+  assert.deepEqual(parkedIntent(h.database), before);
 });
