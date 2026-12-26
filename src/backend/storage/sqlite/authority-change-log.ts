@@ -5,7 +5,8 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 export const CHANGE_LOG_SCHEMA_VERSION = 31;
 
 export const DependencyKeySchema = z.union([
-  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch", "family", "source"]), ":", z.string().min(1)]),
+  z.templateLiteral([z.enum(["run", "item", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal",
+    "session-claim", "watch", "payload", "version", "family", "source"]), ":", z.string().min(1)]),
   z.enum(["profile", "search-publication"]),
 ]);
 export type DependencyKey = z.infer<typeof DependencyKeySchema>;
@@ -53,7 +54,7 @@ export function currentRowKey(table: AuthorityTableName | "timeline_events" | "d
 }
 
 type Image = "OLD" | "NEW";
-const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch"] as const;
+const KEY_COLUMN_KINDS = ["run", "worker", "snapshot", "intent", "command", "chat", "chain", "conversation", "proposal", "session-claim", "watch", "payload", "version"] as const;
 type KeyColumns = Readonly<Partial<Record<typeof KEY_COLUMN_KINDS[number], string>>>;
 
 const columns = (keys: KeyColumns) => (image: Image): string[] => KEY_COLUMN_KINDS.flatMap(kind => {
@@ -166,8 +167,10 @@ export function sourceRowWhere(table: RunReferenceSource): string {
 function captureTriggers(table: CapturedTable, updateColumns?: KeyColumns): readonly [string, string, string] {
   const keys = (image: Image) => [...TABLE_KEYS[table](image), ...(isRunReferenceSource(table) ? [sourceKey(table, image)] : [])];
   const updateKeys = updateColumns === undefined ? keys : all(keys, columns(updateColumns));
+  const capturedKey = (image: Image) => table === "workbook_run_versions" && updateColumns !== undefined
+    ? `json_array(${image}.id||'')` : rowKey(table, image);
   const entry = (op: "insert" | "update" | "delete", image: Image, keySql: readonly string[]) =>
-    `INSERT INTO ${CHANGE_LOG_TABLE}(table_name,row_key,op,keys_json) VALUES('${table}',${rowKey(table, image)},'${op}',json_array(${keySql.join(",")}))`;
+    `INSERT INTO ${CHANGE_LOG_TABLE}(table_name,row_key,op,keys_json) VALUES('${table}',${capturedKey(image)},'${op}',json_array(${keySql.join(",")}))`;
   return [
     `CREATE TRIGGER ${table}_change_insert AFTER INSERT ON ${table} BEGIN ${entry("insert", "NEW", keys("NEW"))}; END`,
     `CREATE TRIGGER ${table}_change_update AFTER UPDATE ON ${table} BEGIN ${entry("update", "NEW", [...updateKeys("OLD"), ...updateKeys("NEW")])}; END`,
@@ -175,8 +178,9 @@ function captureTriggers(table: CapturedTable, updateColumns?: KeyColumns): read
   ];
 }
 
-export function changeLogTriggers(table: CapturedTable): readonly [string, string, string] {
-  return captureTriggers(table);
+export function changeLogTriggers(table: CapturedTable | { workbook: "workbook_payloads" | "workbook_run_versions" }): readonly [string, string, string] {
+  if (typeof table === "string") return captureTriggers(table);
+  return captureTriggers(table.workbook, table.workbook === "workbook_payloads" ? { payload: "digest" } : { version: "id" });
 }
 
 export const ASSISTANT_CHAIN_OWNERS = deepFreeze([
