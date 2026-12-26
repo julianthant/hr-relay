@@ -562,6 +562,50 @@ reported. Any closure failure, mixed aggregate or unproved source custody retain
 uncertain-runtime handling and lifetime. Authenticated account deletion refuses before logout,
 leaving the current session and credentials intact.
 
+The Windows check in `storage/maintenance/windows-root-custody.ts` runs only in native tests.
+No maintenance operation uses it. Both platforms take snapshots. Neither detects every open and
+close between snapshots.
+
+| Observation | Mac | Windows |
+| --- | --- | --- |
+| Relay ownership | The installation lease and root maintenance operation stay held. | An exclusive admission owns the operation through a synchronous step, its extra checks and the final check, including on failure. |
+| Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
+| Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | A named process can hide its arguments. In the current session, missing arguments from a known same-user process refuse. Other sessions and protected owners can expose only a name. Sharing checks still apply. |
+| Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. The access rights below define which holders must block the step. |
+| Mapped files | A mapped name reported by `lsof` refuses. | The native tests require refusal with only a read-only view of a database or its shared memory file left. A successful sharing probe alone cannot prove that the view is gone. |
+| Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
+| Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
+
+If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
+
+A holder can read or change data through a handle or view it already holds. A handle opened
+only for `FILE_READ_ATTRIBUTES` cannot do that. Widening its access requires a new open.
+The [Windows access rights](https://learn.microsoft.com/en-us/windows/win32/fileio/file-access-rights-constants)
+that count are read or list (`FILE_READ_DATA`, `FILE_LIST_DIRECTORY`), write or add a file
+(`FILE_WRITE_DATA`, `FILE_ADD_FILE`), append or add a folder (`FILE_APPEND_DATA`,
+`FILE_ADD_SUBDIRECTORY`), execute or traverse (`FILE_EXECUTE`, `FILE_TRAVERSE`) and `DELETE`.
+The [sharing rules](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+apply even when the holder allows others to read, write and delete. The native tests also
+require refusal when another process has its current directory inside the root.
+
+`FILE_WRITE_ATTRIBUTES` can change timestamps or make a file read-only, blocking replacement
+or deletion. `WRITE_DAC` can grant access or deny Relay access. `WRITE_OWNER` can change who
+controls the permissions. Sharing checks cannot rule those changes out. Before publishing,
+replacing or deleting data, each operation must recheck the planned identities and attributes,
+the owner and the private access rules on the objects and their parents. A failed check or
+filesystem operation must stop the step.
+
+Each pass requires a direct local disk volume from
+[QueryDosDeviceW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-querydosdevicew)
+and a fixed disk without a network provider from
+[Win32_LogicalDisk](https://learn.microsoft.com/en-us/windows/win32/cimwin32prov/win32-logicaldisk).
+Substituted drives and network mappings refuse. Relay checks
+[data streams](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-findfirststreamw)
+on the root and every descendant. Only the unnamed file stream is expected. Any named stream,
+including `Zone.Identifier`, or an incomplete search refuses. If a step cannot prove that a
+database closed, Relay retains the admission and operation even when the final check also fails.
+An ordinary step error releases the operation after the final check.
+
 Windows path flushing opens the exact object for writing with reparse-point handling, verifies its
 identity, calls `FlushFileBuffers` and checks handle closure. Failed native handles or security
 allocations remain retained through the existing source-closure error. A successful native flush
@@ -1314,7 +1358,7 @@ read-only history. Spawn attempts and unknown outcomes retain uncertainty.
 
 Automatic profile restore requires the exact workspace-bound `OfflineMaintenanceOperation` issued by the genuine root lifetime. Startup recovery issues that operation before admission and passes the same object into the exclusive installation lease. The automatic path consumes it once and retains it through validation, source IO and owned closure. Copies, foreign roots and expired operations refuse before effects. Older runtime lock artifacts produce `RUNTIME_OLD_BUILD_ARTIFACTS` without interpretation or deletion. Current credentials, native keys, counter floors and machine evidence stay outside the SQLite payload. Whole-machine rollback without an independent retained witness refuses before staging. Replay accepts only the captured prior or exact one-epoch successor registry/control pair and reuses that successor without advancing twice.
 
-Source snapshot removal, isolated binding and copy database closure, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. Validation failures remain ordinary when actual database and snapshot cleanup succeeds; an uncertain close never authorizes exclusive-admission release or automatic retry.
+Source snapshot removal, isolated binding and copy database closure, authenticated source/control descriptors, stopped backup descriptors and actual restore/process-custody close paths are owned closure boundaries. Failed closure raises `AuthoritySourceClosureUnprovedError` from the pure `storage/source-closure.ts` and retains the exact failed resource privately for the failure lifetime. When work and cleanup both fail, Relay checks both `error` and `suppressed` on the disposal error as well as causes and aggregate members. A validation failure alone remains ordinary when database and snapshot cleanup succeeds. An uncertain close never authorizes exclusive admission release or automatic retry.
 
 ### Account deletion
 

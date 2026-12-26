@@ -17,6 +17,7 @@ export const NATIVE_FILES: readonly string[] = [
   "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
   "tests/scripts/dev/relay.windows-native.integration.test.ts",
   "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+  "tests/backend/storage/maintenance/windows-root-custody.windows-native.integration.test.ts",
   "tests/backend/storage/private-path.windows-native.integration.test.ts",
   "tests/backend/storage/private-path.macos-native.integration.test.ts",
   "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",

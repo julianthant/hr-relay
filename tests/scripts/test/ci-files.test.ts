@@ -58,6 +58,7 @@ describe("CI file selection", () => {
     expect(selectCiFiles(listed, "integration", "windows", { job: 1, jobs: 1, durations }).sort()).toEqual([
       "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
       "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+      "tests/backend/storage/maintenance/windows-root-custody.windows-native.integration.test.ts",
       "tests/backend/storage/private-path.windows-native.integration.test.ts",
       "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",
       "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
