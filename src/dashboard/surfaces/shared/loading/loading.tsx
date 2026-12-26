@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, Skeleton, Table, TableScroll, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { Field, ResultRow, Skeleton } from "../../../ds/ui.js";
 import { dsBorder, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
@@ -78,15 +78,4 @@ export function RunPanelSkeleton() {
     <LogTimelineSkeleton />
     <div className="min-h-0 flex-1 overflow-hidden"><LogFeedPadding><LogSkeleton /></LogFeedPadding></div>
   </section>;
-}
-
-function MappingTableSkeleton() {
-  return <TableScroll><Table label="Column mapping loading" on="page">
-    <THead><TR><TH>Field</TH><TH>Column in your file</TH><TH>Suggested column</TH></TR></THead>
-    <TBody>{Array.from({ length: 5 }, (_, row) => <TR key={row}>
-      <TD className="align-top"><SkeletonText className="w-36 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
-      <TD className="align-top"><Skeleton className="h-9 w-full" /></TD>
-      <TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
-    </TR>)}</TBody>
-  </Table></TableScroll>;
 }

@@ -147,7 +147,10 @@ export function checkWorkbookBoundaries(): void {
     const moved = surfaces.map(surface => ({ ...surface, egress }));
     const violations = auditSurfaceOrigins(moved, origins);
     assert.ok(violations.some(problem => problem.includes("cells[].value") && problem.includes("may not carry at all")));
-    assert.ok(violations.some(problem => problem.includes("request.payload.correctedValue") && problem.includes("may not carry at all")));
+    const stream = REDACTION_SURFACES.filter(surface => surface.id === "wire/stream-envelope");
+    const streamOrigins = SURFACE_LEAF_ORIGINS.filter(entry => entry.surface === "wire/stream-envelope");
+    const forbidden = auditSurfaceOrigins(stream.map(surface => ({ ...surface, egress })), streamOrigins);
+    assert.ok(forbidden.some(problem => problem.includes("target.request.payload.correctedValue") && problem.includes("may not carry at all")));
   }
   const added = surfaces.map(surface => surface.id === "wire/saved-workbook"
     ? { ...surface, schema: z.strictObject({ snapshot: surface.schema, unclassified: z.string() }) } : surface);

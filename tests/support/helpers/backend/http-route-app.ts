@@ -155,7 +155,7 @@ function routeActivity({ clock, database, profile }: Storage,
 }
 
 function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: ReturnType<typeof routeActivity>,
-  { projection, report, credentials, options }: Pick<RouteContext, "projection" | "report" | "credentials" | "options">):
+  { workflows, projection, report, credentials, options }: Pick<RouteContext, "workflows" | "projection" | "report" | "credentials" | "options">):
   Pick<DashboardAppDeps, "protectedCommandAcceptedAt" | "requestIdentity" | "ocr" | "notifications" |
     "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "workbooks" | "bootstrap"> {
   return {
@@ -174,8 +174,8 @@ function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: Retur
     bootstrap: {
       appVersion: "0.1.0",
       clock,
-      modules: [{ descriptor: fixtureDescriptor, role: defineWorkflowRole({ kind: "standalone" }) }],
-      descriptorSetHash: descriptorSetHash([fixtureDescriptor.contractFingerprint]),
+      modules: workflows.map(descriptor => ({ descriptor, role: defineWorkflowRole({ kind: "standalone" }) })),
+      descriptorSetHash: descriptorSetHash(workflows.map(workflow => workflow.contractFingerprint)),
       settingsSchemaHash: descriptorSetHash(["settings-schema"]),
       projection,
       actorLabel: () => "Fixture Operator",
@@ -225,7 +225,7 @@ function routeQueries({ database, clock, artifacts, ids, artifactReader }: Stora
 }
 
 function composeRoutes(storage: Storage, options: RouteOptions) {
-  const queue = routeProjection(storage);
+  const queue = routeProjection(storage, options.descriptors);
   const runDetailDeps = routeDetails(storage, queue, options);
   const settings = routeSettings(storage, options);
   const commands = routeCommands(storage, queue, settings, options);

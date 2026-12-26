@@ -19,12 +19,11 @@ export type HeaderCandidate = z.infer<typeof HeaderCandidateSchema>;
 
 export const ServedHeaderCandidateSchema = HeaderCandidateSchema.omit({ signals: true });
 
-const HeaderDiscoverySchema = z.strictObject({
-  headerRowIndex: z.number().int().nonnegative().nullable(),
-  candidates: z.array(HeaderCandidateSchema),
-  reason: z.enum(["preselected", "no-confident-candidate", "ambiguous-candidates", "no-rows"]),
-});
-export type HeaderDiscovery = z.infer<typeof HeaderDiscoverySchema>;
+export type HeaderDiscovery = {
+  headerRowIndex: number | null;
+  candidates: HeaderCandidate[];
+  reason: "preselected" | "no-confident-candidate" | "ambiguous-candidates" | "no-rows";
+};
 
 export const HEADER_SCAN_DEPTH = 20;
 export const HEADER_PRESELECT_FLOOR = 0.7;

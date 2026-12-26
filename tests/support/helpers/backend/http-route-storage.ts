@@ -27,7 +27,7 @@ import { type DashboardStreamHub, type DashboardStreamHubDeps } from "../../../.
 import { initialSettingsFileRecord, settingsRuntimeIdentity } from "../../../../src/models/config/settings.js";
 import { type PreflightDeadlineScheduler } from "../../../../src/models/preflight/preflight.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { fixtureChildDescriptor, fixtureDescriptor } from "../../fixtures/descriptor-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -93,6 +93,7 @@ function installCommandAuditInsertFault(database: AuthorityDatabase, fault: Comm
 }
 
 export type RouteOptions = {
+  readonly descriptors?: readonly AnyWorkflowDescriptor[];
   readonly ids?: ReturnType<typeof sequentialIdFactory>;
   readonly reopen?: boolean;
   readonly observeArtifactOpen?: () => void;
@@ -173,10 +174,10 @@ export async function openRouteStorage(options: RouteOptions) {
 
 export type Storage = Awaited<ReturnType<typeof openRouteStorage>>;
 
-export function routeProjection({ database, clock, stateRoot }: Storage) {
+export function routeProjection({ database, clock, stateRoot }: Storage, workflows: readonly AnyWorkflowDescriptor[] = [fixtureDescriptor]) {
   bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
   const descriptors = {
-    resolve: (workflowId: string) => (workflowId === "fixture-graph" ? fixtureDescriptor : undefined),
+    resolve: (workflowId: string) => workflows.find(workflow => workflow.id === workflowId),
   };
   const projection = createRunQueueProjection({
     assistantUsage: (from, to, generatedAt) => queryAssistantUsage(database, { from, to, generatedAt }),
@@ -185,7 +186,7 @@ export function routeProjection({ database, clock, stateRoot }: Storage) {
     stateRoot,
     clock,
     appVersion: "0.1.0",
-    descriptorSetHash: descriptorSetHash([fixtureDescriptor.contractFingerprint]),
+    descriptorSetHash: descriptorSetHash(workflows.map(workflow => workflow.contractFingerprint)),
     ledger: createTransactionHistory(database.authority),
     authority: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
@@ -211,11 +212,11 @@ export function routeProjection({ database, clock, stateRoot }: Storage) {
     pid: 4242,
   });
   const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-  return { descriptors, projection, spans, noteWriter };
+  return { descriptors, workflows, projection, spans, noteWriter };
 }
 
 export function routeDetails({ database, clock, timelineLog, stateRoot, artifactReader }: Storage,
-  { projection }: ReturnType<typeof routeProjection>, options: RouteOptions) {
+  { projection, descriptors, workflows }: ReturnType<typeof routeProjection>, options: RouteOptions) {
   const runDetailDeps = { timeline: { ...database.authority.timelineEvents, page: timelineLog.page, highWaterMark: timelineLog.highWaterMark,
     withReadSnapshot: timelineLog.withReadSnapshot }, runReader: sqliteRunReader(database, clock),
     stateRoot,
@@ -228,10 +229,8 @@ export function routeDetails({ database, clock, timelineLog, stateRoot, artifact
       getWriteIntent: (writeIntentId: string) => database.authority.writeIntents.get(writeIntentId),
       listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId),
     },
-    descriptors: {
-      resolve: (workflowId: string) => (workflowId === fixtureDescriptor.id ? fixtureDescriptor : undefined),
-    },
-    trust: createReceiptService({ database, runReader: sqliteRunReader(database, clock), descriptors: [fixtureDescriptor] }),
+    descriptors,
+    trust: createReceiptService({ database, runReader: sqliteRunReader(database, clock), descriptors: workflows }),
     captures: {
       runReader: sqliteRunReader(database, clock),
       authority: options.runCaptureAuthority?.(database.authority.diagnosticBundles)

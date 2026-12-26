@@ -19,8 +19,9 @@ import { DashboardDayWireSchema } from "../../../../src/models/dashboard/project
 import { IntakeSessionSchema } from "../../../../src/models/intake/session.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
-import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
-import { personLookupIntake, personLookupWorkflow } from "../../../../src/workflows/person-lookup/workflow.js";
+import { RunDetailWireSchema } from "../../../../src/models/dashboard/run-detail.js";
+import { personLookupDescriptor } from "../../helpers/registered-workflows.js";
+import { personLookupIntake } from "../../../../src/workflows/person-lookup/workflow.js";
 import { disposeHttpRouteHarness, harness, OPERATOR_JSON_HEADERS } from "../../helpers/backend/http-route-harness.js";
 import { personLookupQueuedRun } from "../../helpers/phase1f-executor-harness.js";
 import { HASH_A, HASH_B, NOW, UUID_1, UUID_4, UUID_5, UUID_6, UUID_7, UUID_8 } from "../phase1c-contract-fixtures.js";
@@ -36,7 +37,7 @@ async function storedBatch() {
   const ids = sequentialIdFactory("c");
   const opens: number[] = [];
   const observeArtifactOpen = () => opens.push(1);
-  const options = { ids, observeArtifactOpen, profileFixture: async () => ({ ...profile, close: () => Promise.resolve() }) };
+  const options = { descriptors: [personLookupDescriptor], ids, observeArtifactOpen, profileFixture: async () => ({ ...profile, close: () => Promise.resolve() }) };
   const warm = await harness(options);
   async function reopen() {
     await disposeHttpRouteHarness();
@@ -130,19 +131,25 @@ it("reads a stored intake batch in Queue, Logs, Records, Analytics and Rerun wit
   }
   const { app, database, clock } = current;
   const reader = testRunService(database, clock);
+  const detail = await app.request(`/api/v1/runs/${runId}`);
+  assert.equal(RunDetailWireSchema.parse(await detail.json()).header.workflowId, run.envelope.workflow);
   const logs = await app.request(`/api/v1/runs/${runId}/logs`);
   assert.equal(logs.status, 200);
   const records = createDailyRecordsReader({ database, records: WORKFLOW_RECORDS, sourceIdentity: "synthetic-profile", clock, personKey: "f".repeat(64), labels: {} });
   const page = DailyRecordsWireSchema.parse(await records.read({ month: day.slice(0, 7), from: day, to: day }));
   assert.deepEqual(page.rows.map(record => record.runId).sort(), runIds);
+  assert.deepEqual(page.rows.map(record => record.workflowId), members.map(member => member.envelope.workflow));
   const activity = await app.request(`/api/v1/reports/activity?from=${day}&to=${day}`);
-  assert.equal(ActivityReportSelectionSchema.parse(await activity.json()).totalRuns, 2);
+  const report = ActivityReportSelectionSchema.parse(await activity.json());
+  assert.equal(report.totalRuns, 2);
+  assert.equal(report.workflows.find(row => row.workflowId === run.envelope.workflow)?.runs, 2);
   const stored = database.authority.runs.get(runId);
   assert.ok(stored);
-  const { descriptor } = compileWorkflow(personLookupWorkflow);
-  const values = readRerunValues({ database, reader, descriptors: { resolve: () => descriptor } }, { runId, expectedVersion: stored.version });
+  const descriptors = { resolve: (id: string) => id === personLookupDescriptor.id ? personLookupDescriptor : undefined };
+  const values = readRerunValues({ database, reader, descriptors }, { runId, expectedVersion: stored.version });
   assert.ok(values.state === "available", JSON.stringify(values));
   assert.equal(values.snapshot.source.runId, runId);
+  assert.equal(values.snapshot.source.workflow, run.envelope.workflow);
   assert.equal(database.getMeta().authorityGeneration, generation);
   assert.deepEqual(stored.input.parsed.protectedBindings, []);
   assert.deepEqual(database.authority.runs.listByWorkflow(run.envelope.workflow).map(record => record.envelope.runId).sort(), runIds);
@@ -214,6 +221,7 @@ it("replays an applied intake enqueue after restart without reading its missing 
   const refused = CommandResultSchema.parse(await divergent.json());
   assert.ok(refused.state === "rejected");
   assert.equal(refused.code, "command-divergent");
+  assert.equal(refused.message, "Cannot replay a changed spreadsheet request");
   assert.deepEqual(inventory(path), before);
   assert.equal(cold.database.getMeta().authorityGeneration, generation);
   assert.deepEqual(ids.minted(), minted);

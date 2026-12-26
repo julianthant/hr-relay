@@ -227,7 +227,12 @@ describe("control-command-single-path", () => {
       if (request.type === "fail-read-back") {
         assert.ok(result.state === "rejected" && result.code === "target-not-found", key);
       }
-      if (result.state === "rejected") {
+      if (request.family === "intake") {
+        assert.deepEqual(result, { state: "rejected", commandId: request.commandId, code: "capability-unavailable",
+          message: "Spreadsheet intake is no longer available" }, key);
+        assert.deepEqual(harness.database.authority.commands.get(request.commandId), request);
+        assert.deepEqual(harness.database.authority.commandAudits.findByCommand(request.commandId)?.result, result);
+      } else if (result.state === "rejected") {
         assert.notEqual(result.code, "capability-unavailable", `${key} must execute`);
       }
     }
