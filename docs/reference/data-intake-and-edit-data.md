@@ -182,8 +182,10 @@ release keep their separate current-build and freshness checks.
 Under Documents, choose Standalone OCR, select Oath, Emergency Contact or I-9 and attach a PDF.
 Saved roster requires a current spreadsheet and worksheet. No roster is an explicit choice and
 sends no workbook references. An unavailable roster blocks a saved selection. Start shows the
-form and roster choice before submission. Rerun keeps the PDF, form and roster revision and waits
-for Start. Retry checks the original page evidence before reusing a successful reading.
+form, roster choice and selected worksheet names. Planning and confirmation check the PDF name
+against the retained upload. Rerun keeps the PDF, form and roster revision and waits for Start.
+Retry verifies and reuses a successful extraction even when cancellation came before the page
+reading was saved. Notifications for this run and its children omit filenames and people.
 Records keeps the original pages and editable corrections. Standalone OCR has no approval or filing step.
 
 OCR defaults to review-only completion. Explicit release mode parks on its registered operator
