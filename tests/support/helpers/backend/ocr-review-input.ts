@@ -76,7 +76,7 @@ async function uploadReview(context: Review) {
   const upload = await sources.upload({ actorId: "local-operator", fileName: "source.pdf", mediaType: "application/pdf",
     bytes: options.documentBytes ?? new TextEncoder().encode("%PDF-1.7\nSynthetic renderer fixture\n%%EOF") });
   const pageBytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64");
-  const image = await artifacts.put(pageBytes, { mediaType: "image/png" });
+  const image = await artifacts.put(new Uint8Array(pageBytes), { mediaType: "image/png" });
   rendered.value = { pageCount: options.pageCount ?? 1, pages: Array.from({ length: options.pageCount ?? 1 }, (_, index) => ({ sourcePage: index + 1, image })) };
   const manifest = buildOcrSourceManifest(upload.artifact, rendered.value);
   if (options.lookupNames !== undefined) { assert.equal(options.lookupNames.length, manifest.pageCount); assert.equal(options.record, true); }
