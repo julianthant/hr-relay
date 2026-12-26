@@ -8,13 +8,13 @@ import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/p
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { upgradeStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { OcrPageInputSchema } from "../../../../src/models/workflows/ocr/source-manifest.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
 import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
 import { runRecordOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
 import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
 import { boundProfileCredentials, withOfflineMaintenance, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
-
 const interleave = vi.hoisted(() => ({
   root: "",
   sync: undefined as ((fd: number) => void) | undefined,
@@ -161,7 +161,7 @@ it.each([
     original.release();
     const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "stage-reclaim" }, { clock, credentials: boundProfileCredentials(admission) });
     try {
-      database.authority.ocrExtractions.insert(donePage({ ...sourceFixture(1).inputs[0], image: ref }).output);
+      database.authority.ocrExtractions.insert(donePage(OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: ref })).output);
     } finally { database.close(); }
     const root = admission.artifactRoot;
     const path = join(root, `${ref.sha256}.artifact`);

@@ -41,7 +41,7 @@ it.each(["unbound-source", "source-bound", "conflicting IDs", "conflicting sizes
       if (binding === "unbound-source") stored = storeUnbound();
       else stored = database.authority.ocrExtractions.insert(reading).record;
       if (binding === "conflicting IDs" || binding === "conflicting sizes") {
-        const image = binding === "conflicting IDs" ? { ...shared.ref, id: sourceFixture(1).inputs[0].image.id } : { ...shared.ref, bytes: shared.ref.bytes + 1 };
+        const image = binding === "conflicting IDs" ? { ...input.image, id: sourceFixture(1).inputs[0].image.id } : { ...input.image, bytes: input.image.bytes + 1 };
         database.authority.ocrExtractions.insert(donePage({ ...input, image }).output);
       }
     } finally { database.close(); }

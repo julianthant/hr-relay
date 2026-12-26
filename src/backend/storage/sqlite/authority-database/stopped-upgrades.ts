@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { LogoutOperation } from "../../../../models/profiles/profile.js";
+import { ArtifactIdSchema } from "../../../../rules/identity/ids.js";
 import { authorityUpgradeJournalOf } from "../../../../rules/storage/upgrade-journal.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -96,7 +97,8 @@ function publicationReference(database: DatabaseSync, root: string, candidate: A
   let conflict = false;
   const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
     stages,
-    observeId(id) {
+    observeId(value) {
+      const id = ArtifactIdSchema.parse(value);
       if (id !== candidate.id && ids.has(id)) conflict = true;
     },
     observe(ref, source) {
