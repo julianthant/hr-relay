@@ -133,6 +133,7 @@ export const queueStreamCatalog: {
       { surface: "wire/dashboard-day", path: "queueSurfaces[].subtitle.reason", origin: "repository-authored" },
       { surface: "wire/dashboard-day", path: "queueSurfaces[].subtitle.value", origin: "captured-hr-value" },
       { surface: "wire/dashboard-day", path: "queueSurfaces[].title", origin: "captured-hr-value" },
+      { surface: "wire/dashboard-day", path: "failedStarts[].people[]", origin: "captured-hr-value" },
     ],
     dayAndStream: [
       { surface: "wire/dashboard-day", path: "queueSurfaces[].warnings.first", origin: "external-text" },
@@ -147,7 +148,6 @@ export const queueStreamCatalog: {
       { surface: "wire/dashboard-day", path: "workerCards[].currentRun.reason", origin: "repository-authored" },
       { surface: "wire/dashboard-day", path: "workerCards[].refusal.summary", origin: "repository-authored" },
       { surface: "wire/dashboard-day", path: "workerCards[].browserRequirements.reason", origin: "repository-authored" },
-      // Sessions: projector-authored reasons, parsed prod/test instance, and bounded worker-control outcomes.
       { surface: "wire/dashboard-day", path: "workerCards[].browsers[].observation.instance", origin: "repository-authored" },
       { surface: "wire/dashboard-day", path: "workerCards[].browsers[].observation.reason", origin: "repository-authored" },
       { surface: "wire/dashboard-day", path: "workerCards[].lastBrowsers[].observation.instance", origin: "repository-authored" },
@@ -170,6 +170,7 @@ export const queueStreamCatalog: {
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].subtitle.reason", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].subtitle.value", origin: "captured-hr-value" },
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].title", origin: "captured-hr-value" },
+      { surface: "wire/stream-envelope", path: "payload.failedStarts[].people[]", origin: "captured-hr-value" },
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].warnings.first", origin: "external-text" },
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].actions[].confirm.body", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].actions[].confirm.confirmLabel", origin: "repository-authored" },
@@ -205,7 +206,6 @@ export const queueStreamCatalog: {
       { surface: "wire/stream-envelope", path: "payload.workerCards[].currentRun.reason", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.workerCards[].refusal.summary", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.workerCards[].browserRequirements.reason", origin: "repository-authored" },
-      // Sessions: projector-authored reasons, parsed prod/test instance, and bounded worker-control outcomes.
       { surface: "wire/stream-envelope", path: "payload.workerCards[].browsers[].observation.instance", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.workerCards[].browsers[].observation.reason", origin: "repository-authored" },
       { surface: "wire/stream-envelope", path: "payload.workerCards[].lastBrowsers[].observation.instance", origin: "repository-authored" },

@@ -39,8 +39,11 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   const queueMember = route.view?.queueMember;
   const calls = useSteadyCalls({ selectRun, openRelatedRun, openMember: openQueueMember, onWells, setBatchGrouping: actions.setBatchGrouping,
     runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle });
-  const { surfaces, counts, hidden, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
-    allRows: rows.runRows, cards: rows.cards, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId: rows.activeWorkflowId,
+  const { starts, activeWorkflowId, unavailableScopes } = rows;
+  const scopedStarts = useMemo(() => starts?.filter(row => row.workflowId === activeWorkflowId || unavailableScopes.has(row.workflowId)),
+    [starts, activeWorkflowId, unavailableScopes]);
+  const { surfaces, counts, hidden, failedStarts, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
+    allRows: rows.runRows, cards: rows.cards, starts: scopedStarts, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId,
     kept: dayView.served === undefined, filter, selectedRunId: route.run, openWells, now: dayView.clock.now, sort, selectedMember: queueMember, ...calls,
   });
   const groups = useMemo(() => groupChoices(surfaces), [surfaces]);
@@ -62,6 +65,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
   const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, queueView.group, keyMoves]);
-  const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, group, sortNowIso, filter, scope]);
+  const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope, failedStarts }),
+    [sort, order, group, sortNowIso, filter, scope, failedStarts]);
   return { surfaces, counts, hidden, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
 }

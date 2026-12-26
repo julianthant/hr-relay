@@ -14,7 +14,8 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
-import { applied, applyAdministrative, rollbackSettings, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
+import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
+  commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
@@ -210,9 +211,8 @@ const failCommand = (dependencies: CommandKernelDependencies, error: unknown, re
     throw error;
   }
   try {
-    settleUnsettled(dependencies, request, refusal ?? (parentCommandId === undefined ? undefined
-      : bulkChildFailure(request)),
-    parentCommandId);
+    const outcome = refusal ?? unexpectedStartFailure(request, error);
+    settleUnsettled(dependencies, request, outcome ?? (parentCommandId === undefined ? undefined : bulkChildFailure(request)), parentCommandId);
   } catch (settlementError) {
     throw new AggregateError([error, settlementError], `command ${request.commandId} failed and its outcome could not be recorded`, { cause: settlementError });
   }
@@ -293,6 +293,16 @@ const settleUnsettled = (dependencies: CommandKernelDependencies, request: Comma
     }
   });
 };
+
+export function refuseInterruptedStarts(repositories: AuthorityRepositories, clock: Clock) {
+  for (const request of repositories.commands.listStarts("admitted")) {
+    if (!isAdmittedUnsettled(repositories, request)) continue;
+    repositories.commandAudits.insert({
+      auditId: lifecycleCommandId("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
+      completedAt: clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [],
+    });
+  }
+}
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
   return {

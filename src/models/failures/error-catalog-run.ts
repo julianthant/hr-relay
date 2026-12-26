@@ -21,6 +21,7 @@ export const RUN_ERRORS = Object.freeze({
     EmptyParametersSchema,
   ),
   RUN_DELETE_SAVE_UNRESOLVED: catalogEntry("A save linked to this run is still unresolved. Resolve that save first.", EmptyParametersSchema),
+  RUN_START_FAILED: catalogEntry("Relay could not start this work. No run was created.", EmptyParametersSchema),
   RUN_START_PLAN_EXPIRED: catalogEntry(
     "This plan expired. Review a fresh plan before starting.",
     EmptyParametersSchema,
