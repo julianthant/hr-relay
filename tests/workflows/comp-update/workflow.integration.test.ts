@@ -12,8 +12,8 @@ import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-ha
 import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { legacyCompensationResolution } from "../../support/fixtures/comp-update/legacy-resolution.js";
 import { compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
-
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { workflowPreflightScope } from "../../../src/backend/runs/start/preflight-scope.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
 
 const world = createRunExecutorTestWorld();
@@ -198,9 +198,12 @@ it.each(["staging", "production"])("refuses a queued development dry run in a fr
   const f = await setup({}, selected);
   const queued = f.execution.start(selected, { emplId: "10000001" }, { dryRun: true });
   vi.stubEnv(RUNTIME_PROFILE_ENV, profile);
+  assert.throws(() => workflowPreflightScope(selected, queued.envelope), /only available in development/u);
   const restarted = f.execution.freshExecutor();
   const settled = await restarted.execute(queued, world.SIGNAL);
   assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "failed");
+  const failures = f.database.authority.failures.listByRun(queued.envelope.runId);
+  assert.match(failures[0].summary, /only available in development/u);
   assert.deepEqual(f.events, []);
   assert.deepEqual(f.database.authority.writeIntents.listByRun(queued.envelope.runId), []);
 });

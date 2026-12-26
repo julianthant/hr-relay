@@ -39,3 +39,8 @@ it.each([17, 18.25, 22])("refuses a constant starting rate of %s outside the pro
   const result = evaluateCompensationHistory(COMP_JOB, [start, { ...start, action: "Data Change", sequence: 1 }], "08/03/2026");
   assert.equal(result.state, "ineligible");
 });
+
+it("refuses two distinct starting rows for the same job", () => {
+  const second = { ...COMP_HISTORY[0], effectiveDate: "05/01/2026", action: "Rehire" };
+  assert.throws(() => evaluateCompensationHistory(COMP_JOB, [...COMP_HISTORY, second], "08/03/2026"), /multiple starting rows/u);
+});
