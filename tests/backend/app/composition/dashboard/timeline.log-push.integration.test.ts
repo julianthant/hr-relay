@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { createOperatorProjection } from "../../../../../src/backend/app/composition/dashboard/queue.js";
-import { createOperatorRunDetail, runDetailLane } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
+import { createOperatorRunDetail, runDetailLane, panelCoverageKey } from "../../../../../src/backend/app/composition/dashboard/run-detail.js";
 import { createComposedDashboardReadHost } from "../../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { runQueuedSpanEvent } from "../../../../../src/backend/runs/commands/run-queued-span.js";
 import { bindRunDetailReadLane } from "../../../../../src/backend/runs/queries/run-detail/read-lane.js";
@@ -14,13 +14,20 @@ import { createTimelineEmitter } from "../../../../../src/backend/storage/events
 import { createDashboardBackgroundReader } from "../../../../../src/backend/storage/sqlite/dashboard-background-read-worker.js";
 import { createTransactionHistory } from "../../../../../src/backend/storage/sqlite/transaction-history.js";
 import { createDashboardStreamHub, type DashboardStreamConnection } from "../../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
-import { dashboardEventStreamBody } from "../../../../../src/backend/transports/http/subscriptions/sse-response.js";
+import { Hono } from "hono";
+import type { DashboardApp } from "../../../../../src/backend/transports/http/routes/api-types.js";
+import { registerShellEventRoute } from "../../../../../src/backend/transports/http/routes/shell-reads.js";
+import { VerifiedArtifactSourceMissingError } from "../../../../../src/backend/storage/artifacts/server-verified-artifact-reader.js";
+import { RunPanelSchema } from "../../../../../src/models/dashboard/subscription.js";
+import { DiagnosticBundleSchema } from "../../../../../src/models/trust/diagnostic.js";
+import { deriveDiagnosticContentDigest } from "../../../../../src/models/trust/diagnostic-capture.js";
+import { HASH_B } from "../../../../support/fixtures/phase1c-contract-fixtures.js";
 import { createDashboardClient } from "../../../../../src/dashboard/client/index.js";
 import { createRowStore } from "../../../../../src/dashboard/client/subscriptions/row-store.js";
 import { searchPartitionDay } from "../../../../../src/models/dashboard/search-calendar.js";
 import { LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
-import { DESCRIPTOR_SET_HASH } from "../../../../support/helpers/backend/dashboard-harness.js";
+import { DESCRIPTOR_SET_HASH, uuidOf } from "../../../../support/helpers/backend/dashboard-harness.js";
 import { trustWorld } from "../../../../support/helpers/backend/trust-authority-fixture.js";
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
@@ -48,8 +55,34 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       appVersion: "0.1.0", descriptorSetHash: DESCRIPTOR_SET_HASH, descriptors: { resolve: () => personLookupDescriptor },
       ledger: createTransactionHistory(database.authority) });
     projection.rebuildFromAuthority();
+    let evidence: "none" | "saved" | "missing" | "damaged" | "purged" = "none";
+    const at = clock.now().toISOString();
+    const content = {
+      runId, origin: { kind: "operator-request", requestedBy: LOCAL_OPERATOR_ACTOR_ID },
+      configFingerprint: run.envelope.configFingerprint, descriptorFingerprint: run.envelope.contractFingerprint,
+      redaction: { fields: [], warnings: [] },
+      attachments: [{ kind: "screenshot", artifactId: uuidOf(3), mediaType: "image/png", byteLength: 1,
+        digest: HASH_B, width: 1, height: 1, sensitivity: "restricted" }],
+    };
+    const bundle = DiagnosticBundleSchema.parse({ ...content, bundleId: uuidOf(4), createdAt: at,
+      contentDigest: deriveDiagnosticContentDigest({ ...content, capturedAt: at }),
+      retention: { kind: "ordinary", purgeAfter: at } });
     const detail = createOperatorRunDetail({ database, projection, runReader: fixture.reader, stateRoot: profile.stateRoot,
-      operatorName: () => "Fixture Operator" });
+      operatorName: () => "Fixture Operator",
+      captures: {
+        authority: {
+          listByRun: () => evidence === "none" || evidence === "purged" ? [] : [bundle],
+          get: () => bundle,
+          listAttachments: () => bundle.attachments.map(attachment => ({ bundleId: bundle.bundleId, attachment, createdAt: at })),
+        },
+        artifactReader: {
+          prepare: async () => assert.fail("unexpected download"),
+          async verify() {
+            if (evidence === "missing") throw new VerifiedArtifactSourceMissingError();
+            if (evidence === "damaged") throw new Error("damaged fixture");
+          },
+        },
+      } });
     bindRunDetailReadLane(detail, lanes, runDetailLane, logs.waitForPending);
     await Promise.all([logs.ready, lanes.ready]);
     await readRunPanel(detail, runId, new AbortController().signal);
@@ -61,6 +94,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     let drop = false, dropped = 0, panelReads = 0;
     const hub = createDashboardStreamHub({ projection, backfillGaps: { detected: () => assert.fail("unexpected cursor gap") },
       runPanels: { describeRefusal: failureStatus,
+        coverageKey: () => panelCoverageKey(database, logs, detail, lanes.model),
         read(id, signal) {
           panelReads++;
           return readRunPanel(detail, id, signal);
@@ -79,6 +113,15 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     });
     const rows = createRowStore();
     let connection: DashboardStreamConnection | undefined;
+    const app: DashboardApp = new Hono();
+    const connect = hub.connect.bind(hub);
+    vi.spyOn(hub, "connect").mockImplementation(async (input, signal) => {
+      const next = await connect(input, signal);
+      connection = next;
+      signal?.addEventListener("abort", () => next.close(), { once: true });
+      return next;
+    });
+    registerShellEventRoute(app, { hub });
     const resumeCursors: (string | null)[] = [];
     const client = createDashboardClient({
       baseUrl: "http://fixture.test",
@@ -93,12 +136,8 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         assert.equal(path.searchParams.get("topics"), `dashboard-day:${day},run:${runId}`);
         const cursor = request.headers.get("last-event-id");
         resumeCursors.push(cursor);
-        const next = await hub.connect({ day, run: runId,
-          ...(cursor === null ? {} : { lastEventId: cursor, lastProjectionGeneration: Number(request.headers.get("dashboard-projection-generation")) }),
-        }, request.signal);
-        connection = next;
-        request.signal.addEventListener("abort", () => next.close(), { once: true });
-        return new Response(dashboardEventStreamBody(next), { headers: { "content-type": "text/event-stream" } });
+        assert.equal(request.headers.get("dashboard-logs-through"), "1");
+        return app.request(request);
       },
     });
     const subscription = client.subscribeDay({ day, run: runId, rows, onDay: () => {}, onState: () => {}, reconnectDelayMs: 0 });
@@ -153,6 +192,57 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       assert.equal(fresh.section, "logs");
       assert.deepEqual(panelLogs().rows, fresh.payload.rows);
       assert.deepEqual(panelLogs().notes, fresh.payload.notes);
+      drop = false;
+      const fullPoll = async (message: string) => {
+        const before = panelReads;
+        const previous = rows.runPanel(runId);
+        emit(message);
+        await vi.waitFor(() => assert.equal(panelLogs().notes.at(-1)?.message, message));
+        const delivered = rows.runPanel(runId);
+        assert.ok(delivered !== previous);
+        await poll();
+        const opened = await readRunPanel(detail, runId, new AbortController().signal);
+        await vi.waitFor(() => assert.deepEqual(rows.runPanel(runId), RunPanelSchema.parse(JSON.parse(JSON.stringify(opened)))), { timeout: 5_000 });
+        assert.equal(panelReads, before + 1);
+        return opened;
+      };
+      if (state === "terminal") {
+        logs.publish({ kind: "prune", timelineBefore: "2099-01-01" });
+        await logs.waitForPending();
+        const after = await fullPoll("After pruning");
+        assert.deepEqual(after.logs.rows.flatMap(row => row.kind === "note" ? [row.note.message] : []), ["After pruning"]);
+      }
+      evidence = "saved";
+      await logs.reconcile();
+      assert.equal((await fullPoll("Evidence saved")).detail.captures?.state, "available");
+      evidence = "missing";
+      const missing = (await fullPoll("Evidence missing")).detail.captures;
+      assert.ok(missing?.state === "error" && missing.code === "DIAGNOSTIC_BUNDLE_BYTES_MISSING");
+      evidence = "damaged";
+      const damaged = (await fullPoll("Evidence damaged")).detail.captures;
+      assert.ok(damaged?.state === "error" && damaged.code === "DIAGNOSTIC_BUNDLE_CORRUPT");
+      evidence = "purged";
+      assert.equal((await fullPoll("Evidence removed")).detail.captures?.state, "absent");
+      subscription.close();
+      const legacy = await hub.connect({ day, run: runId });
+      try {
+        const initial = [...legacy.initial];
+        while (!initial.some(frame => frame.type === "snapshot")) {
+          const frame = await legacy.next();
+          assert.ok(frame);
+          initial.push(frame);
+        }
+        emit("Older window");
+        let note = await legacy.next();
+        while (note?.type === "health") note = await legacy.next();
+        assert.equal(note?.type, "run-notes");
+        await poll();
+        const update = await legacy.next();
+        assert.ok(update?.type === "change" && !("logsThrough" in update));
+        assert.deepEqual(update.rows.find(row => row.model === "run-panel")?.value, await readRunPanel(detail, runId, new AbortController().signal));
+      } finally {
+        legacy.close();
+      }
       assert.deepEqual(faults, []);
     } finally {
       unsubscribe();
