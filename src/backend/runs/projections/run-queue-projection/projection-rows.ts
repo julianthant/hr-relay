@@ -204,7 +204,7 @@ function prepareRow(input: QueueRowInput) {
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
-    ...failureFacts(input), notStarting: notStarting(input, status) };
+    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(input, status) };
 }
 
 type PreparedRow = ReturnType<typeof prepareRow>;
@@ -269,7 +269,8 @@ function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["l
   return liveMessage(input, row);
 }
 
-function cardLine({ lifecycle }: RunRecord, { failure, pauseControl }: PreparedRow): string | undefined {
+function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
   if (pauseControl.state === "paused") return undefined;
   if (lifecycle.state === "parked-write") return "Confirm the save";
   if (lifecycle.state === "parked-gate") {
@@ -332,7 +333,7 @@ function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): b
   return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
 }
 
-function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked }: PreparedRow) {
+function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, unresolvedWrite }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
@@ -344,7 +345,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
     parkedWrite: run.lifecycle.state === "parked-write",
-    unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
+    unresolvedWrite,
     writeInFlight: hasWriteInFlight({ run, deps }),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",

@@ -22,12 +22,10 @@ import { compileWorkflow } from "../../../../../../src/workflow-kit/workflow-def
 import { onboardingWorkflow } from "../../../../../../src/workflows/onboarding/workflow.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { DialogScene, visitSettings } from "./run-dialog-story-host.js";
-
 const dialog = (page: Page) => page.getByRole("dialog");
 const press = (page: Page, name: string) => dialog(page).getByRole("button", { name, exact: true }).click();
 const current = (page: Page) => dialog(page).locator('[aria-current="step"]');
 const at = (page: Page, stage: string) => current(page).filter({ hasText: stage }).waitFor();
-
 const START_PATH = ["Input", "Start"] as const;
 const RERUN_PATH = ["Steps", "Start"] as const;
 async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = RUN_DIALOG_TYPED): Promise<void> {
@@ -42,7 +40,6 @@ async function reach(page: Page, stage: RunStartStage, rerun: boolean, typed = R
     if (next === stage) return;
   }
 }
-
 interface SceneOptions { readonly catalog?: typeof RUN_DIALOG_CATALOG; readonly workflowId?: string; readonly typed?: string; readonly rerun?: boolean; readonly then?: (page: Page) => Promise<void> }
 const scene = (title: string, client: () => DashboardClient, stage: RunStartStage, extra: Partial<Story> & SceneOptions = {}): Story => {
   const { rerun = false, then, catalog, workflowId, typed, ...story } = extra;
@@ -65,13 +62,16 @@ const rerunClient = (served: Partial<DashboardClient> = {}, outcome: "failed" | 
 const writeRerunClient = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ rerunValues: async () => runDialogWriteRerunSnapshot(), previewRerunWarnings: async () => runDialogRerunWarning(false), ...served });
 const planning = (served: Partial<DashboardClient> = {}) => () => runDialogClient({ submitStartPlan: async () => runDialogPlan(), executeCommand: async () => RUN_DIALOG_APPLIED, ...served });
 const start = (page: Page) => press(page, "Start run");
-
 const stage = scene;
 const WORK_STUDY_RERUN = { catalog: RUN_DIALOG_WRITE_RERUN_CATALOG, workflowId: RUN_DIALOG_WORK_STUDY } as const;
-
 const customizeSteps = (page: Page) => dialog(page).getByRole("switch", { name: "Customize steps" }).click();
-
 const STAGE = {
+  NoMatches: stage("No matching workflow", () => runDialogClient(), "Input", { then: async page => { await dialog(page).getByRole("searchbox").fill("Missing"); } }),
+  Draft: stage("Edited input before Next", () => runDialogClient(), "Input", { then: async page => { await dialog(page).locator("textarea").fill("Rivera, Ana"); } }),
+  Many: stage("Several pages of people", () => runDialogClient(), "Input", { then: async page => {
+    await dialog(page).locator("textarea").fill(Array.from({ length: 30 }, (_, index) => String(10000001 + index)).join("\n"));
+  } }),
+  Ambiguous: stage("Mixed comma list", () => runDialogClient(), "Input", { then: async page => { await dialog(page).locator("textarea").fill("10000001, Bad!!, 12"); } }),
   Input: stage("Input, nothing typed", () => runDialogClient(), "Input"),
   RerunSteps: stage("A rerun's Steps, each step as the source ended", rerunClient(), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG }),
   Warning: stage("A succeeded write run's rerun, warned that the source already filed", rerunClient({ previewRerunWarnings: async () => runDialogRerunWarning() }, "done"), "Steps", { rerun: true, catalog: RUN_DIALOG_RERUN_CATALOG,
@@ -86,7 +86,6 @@ const STAGE = {
   CancelledWarning: stage("That rerun warned before its filing step files again", writeRerunClient({ previewRerunWarnings: async () => runDialogWriteRerunWarning() }), "Start", { rerun: true, ...WORK_STUDY_RERUN,
     then: async page => { await press(page, "Start live run"); await dialog(page).getByText("already submitted").waitFor(); } }),
 } satisfies Record<string, Story>;
-
 const CHECKS = {
   checking: stage("Checks still being read", () => runDialogClient({ readPreflight: never }), "Start"),
   ready: stage("Checks with a warning", reading(PASS, WARN), "Start"),
@@ -94,7 +93,6 @@ const CHECKS = {
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Synthetic sample reason." }) }), "Start"),
   unavailable: stage("Checks that could not be read", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }) }), "Start"),
 } satisfies Record<RunChecksState["state"], Story>;
-
 const CHECK_COMBINATION = {
   "fixable-failure": stage("A failed check with a Fix button", reading(PASS, FIXABLE), "Start"),
   "unfixable-failure": stage("A failed check with no Fix button", reading(UNFIXABLE, PASS), "Start"),
@@ -103,7 +101,6 @@ const CHECK_COMBINATION = {
   "duo-key-missing": stage("A missing Duo key blocks Start", reading({ check: PreflightCheckIdSchema.parse("browser.duo-key"), status: "fail",
     summary: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text }), "Start", { ready: '[data-run-check-fix="browser.duo-key"]' }),
 } satisfies Record<string, Story>;
-
 const RERUN_LOAD = {
   loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true, slowFetch: { region: '[aria-label="Loading the earlier run"]' } }),
   failed: stage("A rerun whose source could not be read", () => runDialogClient({ rerunValues: async () => { throw new Error("The source run could not be read."); } }), "Steps", { rerun: true }),
@@ -136,10 +133,10 @@ const failingAtStart = () => {
 };
 const failedCheckRefusal = stage("A start refused by a check that failed after the list was read", failingAtStart, "Start", { then: async page => {
   await start(page);
-  await dialog(page).getByText("A check failed.", { exact: true }).waitFor();
+  await dialog(page).getByText("A check failed", { exact: true }).waitFor();
   await visitSettings(page);
   await dialog(page).getByText("1 check failed", { exact: true }).last().waitFor();
-  await dialog(page).getByText("A check failed.").waitFor({ state: "detached" });
+  await dialog(page).getByText("A check failed").waitFor({ state: "detached" });
 } });
 const REFUSAL = {
   "input-invalid": refusal("input-invalid"), "active-run-exists": refusal("active-run-exists"), "dry-run-unsupported": refusal("dry-run-unsupported"),
@@ -154,7 +151,7 @@ const ANSWER = {
     executeCommand: async () => { throw new DashboardClientError({ kind: "network", message: "offline", retryable: true }); }, startCommandResult: never,
   }), "Start", { then: async page => {
     await start(page);
-    await dialog(page).getByText("Relay has not answered yet").waitFor();
+    await dialog(page).getByText("The run may have started, check the Queue first").waitFor();
   } }),
 } satisfies Record<string, Story>;
 
@@ -170,7 +167,10 @@ const pdfFile = (name: string, contents = "%PDF-1.4 story") => ({ name, mimeType
 const attach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await dialog(page).locator('input[type="file"]').setInputFiles(files.map(({ name, mimeType, contents }) => ({ name, mimeType, buffer: Buffer.from(contents) }))); };
 const pdfStage = (title: string, served: Partial<DashboardClient>, at: RunStartStage, then?: (page: Page) => Promise<void>): Story =>
   stage(title, () => runDialogClient({ uploadOcrSource: runDialogUpload, ...served }), at, { catalog: RUN_DIALOG_PDF_CATALOG, ...(then === undefined ? {} : { then }) });
-const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await attach(...files)(page); await dialog(page).getByText(/PDFs? selected|Choose valid|refused|could not/u).first().waitFor(); };
+const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => {
+  await attach(...files)(page);
+  await dialog(page).getByText(/PDFs? selected|Choose valid|refused|[Cc]ould not/u).first().waitFor();
+};
 const PDF = {
   none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input", page => dialog(page).getByRole("button", { name: "Add PDFs" }).waitFor()),
   reading: pdfStage("PDFs being read", { uploadOcrSource: never }, "Input", attach(pdfFile("first.pdf"))),

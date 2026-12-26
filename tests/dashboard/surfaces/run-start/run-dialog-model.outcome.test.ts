@@ -1,3 +1,4 @@
+import { commandFeedback } from "../../../../src/dashboard/app/commands/command-reply.js";
 import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
@@ -155,6 +156,15 @@ describe("start and the outcome", () => {
       assert.equal(result.next.prepared, undefined, "the refused command cannot be sent again");
       assert.deepEqual(result.effects, [{ kind: "feedback" }]);
     }
+  });
+
+  it("gives a generic conflict one recovery instruction and clears the answered plan", () => {
+    const view = { view: "conflict", feedback: commandFeedback("COMMAND_CONFLICT") } as const;
+    const result = moved(at({ stage: "Start", shown: shownA, prepared: command(PLAN_A), activity: submitting() }), settled(view));
+    assert.equal(result.next.problem, "Refresh and review the newer change");
+    assert.equal(result.next.shown, undefined);
+    assert.equal(result.next.prepared, undefined);
+    assert.deepEqual(result.effects, [{ kind: "feedback" }]);
   });
 
   it("confirmation-required sets the problem and drops the plan and its command", () => {

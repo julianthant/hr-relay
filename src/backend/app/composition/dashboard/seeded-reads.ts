@@ -3,6 +3,7 @@ import { ConfigSchema } from "../../../../models/config/schema.js";
 import type { ProfileAccount } from "../../../../models/profiles/public-profile.js";
 import { LocalOperatorActorSchema } from "../../../../rules/identity/ids.js";
 import { systemClock } from "../../../../rules/time/clock.js";
+import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
 import { BackfillGapObservationSchema } from "../../../runs/notifications/backfill-gap.js";
 import { createActivityPopulationService } from "../../../runs/queries/activity-population.js";
 import { createFailureResolutionQuery } from "../../../runs/queries/failure-resolution.js";
@@ -76,7 +77,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
   rebuildSeededProjection(projection);
   const actorLabel = () => seededActorLabel(account);
   const runDetail = createOperatorRunDetail({ stateRoot, projection, database: history, workerMembers, operatorName: () => account.timekeeper,
-    timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority) });
+    timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority), cancelledAnswerAudit });
   bindSeededRunRead(runDetail, store);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors,
     notificationReads,
