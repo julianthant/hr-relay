@@ -1,3 +1,7 @@
+import { canonicalInputSamples } from "../../../../src/models/workflow/canonical-input.js";
+import { masksTransferEvidence } from "../../../../src/models/workflows/salary-cost-transfer/input.js";
+import { ONBASE_IMPORT_HOSTS } from "../../../../src/models/workflows/onbase-import/input.js";
+import { CONTACT_FILING_HOSTS, EmergencyContactInputSchema, EmergencyContactCanonicalInput } from "../../../../src/models/workflows/emergency-contact/input.js";
 import { createHash } from "node:crypto";
 import { build } from "esbuild";
 import { expect, it } from "vitest";
@@ -6,13 +10,32 @@ import { detailDescriptors } from "../../../../src/backend/app/composition/dashb
 import { STEP_PROOF_MODULES } from "../../../../src/backend/app/registries/step-proof-modules.js";
 import { TASK_STORES } from "../../../../src/backend/app/registries/task-registry.js";
 import {
-  descriptorSetHash, PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, READABLE_WORKFLOW_IDS, readableWorkflowDescriptor, stepProofDescriptorOf,
+  workflowQueueCapabilities, descriptorSetHash, PUBLIC_WORKFLOW_DESCRIPTORS, publicWorkflowDescriptor, READABLE_WORKFLOW_IDS, readableWorkflowDescriptor, stepProofDescriptorOf,
 } from "../../../../src/backend/app/registries/workflow-descriptors.js";
 import { DESCRIPTORS, descriptorSetHash as registryDescriptorSetHash, READABLE_WORKFLOW_MODULES, SERVER_REGISTRY } from "../../../../src/backend/app/registries/workflow-registry.js";
 
 const storeSystems = new Map(TASK_STORES.flatMap(store => store.kind === "browser"
   ? Object.values(store.tasks).map(({ contract }) => [String(contract.id), String(store.driver.system)] as const) : []));
 const modules = [...READABLE_WORKFLOW_MODULES, ...STEP_PROOF_MODULES];
+
+it("limits recovery, transfer masking and filing to the registered owners", () => {
+  const ids = [...modules.map(({ descriptor }) => String(descriptor.id)), "salary-cost-transfer-copy", "standalone-ocr-copy", "onbase-import-copy"];
+  expect(ids.filter(id => workflowQueueCapabilities(id)?.standaloneReadingRecovery)).toEqual(["standalone-ocr"]);
+  expect(ids.filter(masksTransferEvidence)).toEqual(["salary-cost-transfer", "salary-cost-transfer-transfer"]);
+  expect(ids.filter(id => ONBASE_IMPORT_HOSTS.includes(id))).toEqual(["onbase-import", "onbase-import-members"]);
+  expect(ids.filter(id => CONTACT_FILING_HOSTS.includes(id))).toEqual(["emergency-contact", "emergency-contact-members"]);
+});
+
+it("requires an explicit filing choice for the whole contact run", () => {
+  const { onbaseFiling: _pick, ...input } = EmergencyContactInputSchema.parse(canonicalInputSamples(EmergencyContactCanonicalInput)[0]);
+  for (const id of CONTACT_FILING_HOSTS) {
+    const schema = detailDescriptors.resolve(id)?.input;
+    expect(schema?.safeParse(input).success).toBe(false);
+    for (const onbaseFiling of ["file", "skip"]) {
+      expect(schema?.parse({ ...input, onbaseFiling })).toMatchObject({ onbaseFiling });
+    }
+  }
+});
 
 it("gives every data origin the system of the store that implements its task, including step proofs", () => {
   const origins = modules.flatMap(module => dataOriginViewsOf(module));

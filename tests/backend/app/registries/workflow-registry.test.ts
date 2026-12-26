@@ -1,3 +1,4 @@
+import { STEP_PROOF_MODULES } from "../../../../src/backend/app/registries/step-proof-modules.js";
 import { salaryCostTransferWorkflow } from "../../../../src/workflows/salary-cost-transfer/workflow.js";
 import { processEidWorkflow } from "../../../../src/workflows/process-eid/workflow.js";
 import { crmDocDownloadModule, emergencyContactModule, i9CheckStartModule, onboardingModule, personLookupModule, registeredModule, separationsModule } from "../../../support/helpers/registered-workflows.js";
@@ -152,4 +153,12 @@ it.each(["production", "staging", "development"] as const)("lists Work-Study onl
   const listed = listedWorkflowModules(WORKFLOW_MODULES, profile);
   expect(listed.some(module => module.descriptor.id === "work-study")).toBe(profile === "development");
   expect(listed.filter(module => module.descriptor.id !== "work-study")).toEqual(WORKFLOW_MODULES.filter(module => module.descriptor.id !== "work-study"));
+});
+
+it.each(["production", "staging", "development"] as const)("keeps the Work-Study family out of release Explorer lists on %s", profile => {
+  const modules = [...STEP_PROOF_MODULES, syntheticModule("work-study-synthetic"), syntheticModule("work-studycase")];
+  const hidden = ["work-study-transaction", "work-study-ucpath-auth", "work-study-reference-check", "work-study-synthetic"];
+  expect(listedWorkflowModules(modules, profile).map(({ descriptor }) => descriptor.id)).toEqual(
+    modules.map(({ descriptor }) => descriptor.id).filter(id => profile === "development" || !hidden.includes(id)),
+  );
 });
