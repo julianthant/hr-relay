@@ -40,6 +40,25 @@ async function visitor(file: string, command: boolean) {
   });
 }
 
+function maskCommand(resources: AsyncDisposableStack, pid: number, owner: string, statuses: (number | null)[]) {
+  const target = `$p.ProcessId -eq ${String(pid)}`;
+  const query = profileProcessQuery.spawnSync;
+  const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+  resources.defer(() => calls.mockRestore());
+  calls.mockImplementation((command, args, options) => {
+    const script = args?.at(-1);
+    assert.ok(args && script);
+    const masked = script.replace("$command = $p.CommandLine", `$command = if (${target}) { $null } else { $p.CommandLine }`)
+      .replace("Read($p.ProcessId,", `Read($(if (${target}) { 0 } else { $p.ProcessId }),`);
+    const sid = owner === "unknown" ? "@{ ReturnValue = 2 }" : '@{ ReturnValue = 0; Sid = "S-1-5-18" }';
+    const changed = owner === "same user" ? masked : masked.replace("Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid",
+      `if (${target}) { ${sid} } else { $& }`);
+    const result = query(command, [...args.slice(0, -1), changed], options);
+    statuses.push(result.status);
+    return result;
+  });
+}
+
 async function setup(resources: AsyncDisposableStack, closed = true) {
   const fixture = await createBoundProfileFixture({ windowsSeed: true });
   resources.defer(() => fixture.close());
@@ -151,7 +170,25 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
     }), /windows-profile-census-changed/u);
   });
 
-  it.each(["replacement", "addition", "late command", "unreadable"])("invalidates closure after %s during the probe", async scenario => {
+  it.each(["same user", "unknown", "system", "system reader"])("checks an unreadable command during the probe for %s", async owner => {
+    await using resources = new AsyncDisposableStack();
+    const { run, file } = await setup(resources);
+    const statuses: (number | null)[] = [];
+    const probe = vi.fn(async () => {
+      const child = await visitor(file, owner !== "system reader");
+      resources.defer(child.stop);
+      assert.ok(child.child.pid);
+      maskCommand(resources, child.child.pid, owner, statuses);
+    });
+    if (owner === "system") await run(probe);
+    else await assert.rejects(run(probe), { message: owner === "system reader" ? "windows-root-busy" : "windows-root-unproved" });
+    const expected = owner === "same user" ? 33 : owner === "unknown" ? 21 : 0;
+    assert.ok(statuses.length > 0);
+    assert.deepEqual(statuses, statuses.map(() => expected));
+    assert.equal(probe.mock.calls.length, 1);
+  });
+
+  it.each(["replacement", "addition", "late command"])("invalidates closure after %s during the probe", async scenario => {
     await using resources = new AsyncDisposableStack();
     const { run, file, fixture } = await setup(resources);
     const probe = vi.fn(async () => {
@@ -161,13 +198,8 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
       }
       if (scenario === "addition") writeFileSync(file + ".new", "synthetic");
       if (scenario === "late command") resources.defer((await visitor(file, true)).stop);
-      if (scenario === "unreadable") {
-        const query = vi.spyOn(profileProcessQuery, "spawnSync");
-        resources.defer(() => query.mockRestore());
-        query.mockReturnValueOnce({ pid: 1, output: [], status: 39, signal: null, stdout: "", stderr: "" });
-      }
     });
-    const message = scenario === "late command" ? "windows-root-command" : scenario === "unreadable" ? "windows-root-unreadable" : "windows-root-changed";
+    const message = scenario === "late command" ? "windows-root-command" : "windows-root-changed";
     await assert.rejects(run(probe), { message });
     assert.equal(probe.mock.calls.length, 1);
   });
