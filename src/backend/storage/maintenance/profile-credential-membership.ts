@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, readdirSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
 import { z } from "zod";
+import { bindErrorOrigin, type INVENTORY_CHECKS, type INVENTORY_FILE_KINDS } from "../../../models/failures/error-origins.js";
 import { PositiveIntSchema } from "../../../rules/identity/ids.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { ProcessStartIdentitySchema } from "../admission/process-identity.js";
@@ -18,16 +19,20 @@ const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1),
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
 
-type FileKind = "evidence" | "credential" | "database" | "browser" | "other";
-type UnsafeCheck = "symlink" | "type" | "link-count" | "owner" | "mode";
+type FileKind = typeof INVENTORY_FILE_KINDS[number];
+type UnsafeCheck = typeof INVENTORY_CHECKS[number];
 
 class ProfileInventoryRefused extends Error {
-  readonly code: string;
+  readonly #reason: `unsafe-${UnsafeCheck}-${FileKind}`;
+
+  static {
+    bindErrorOrigin(ProfileInventoryRefused, error => ({ key: "inventory-refusal", reason: error.#reason }));
+  }
 
   constructor(check: UnsafeCheck, kind: FileKind, message: "profile-inventory-path-unsafe" | "profile-inventory-log-database-unsafe" = "profile-inventory-path-unsafe") {
     super(message, { cause: new Error(`profile-inventory-${check}`) });
     this.name = "ProfileInventoryRefused";
-    this.code = `unsafe-${check}-${kind}`.toUpperCase().replaceAll("-", "_");
+    this.#reason = `unsafe-${check}-${kind}`;
   }
 }
 

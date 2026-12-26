@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
+import { constants } from "node:os";
 import { z } from "zod";
 import { ErrorCatalogCodeSchema } from "../../../models/failures/error-catalog.js";
-import { serializeErrorCauses, serializeTokenedErrorCauses } from "../../../models/failures/error-origins.js";
+import { INVENTORY_CHECKS, INVENTORY_FILE_KINDS, serializeErrorCauses, serializeTokenedErrorCauses } from "../../../models/failures/error-origins.js";
 import { systemClock } from "../../../rules/time/clock.js";
 import { STORE_WITNESS_REASONS } from "../../storage/admission/store-witness-reasons.js";
 import { appendLocalDebug } from "../../storage/events/local-debug-log.js";
@@ -14,7 +15,7 @@ const shutdownErrorTypes = new Set([...errorTypes,
   "ArtifactReadClosureUnprovedError", "AuthoritySourceClosureUnprovedError", "AuthorityWriterBusyError", "BrowserLaunchUncertainError",
   "BrowserSessionClosureUnprovedError", "ChatGptDeliveryUncertainError", "ChatGptResourceClosureUnprovedError", "CloseProofDeadline",
   "CommandBrowserClosureError", "CredentialKeyCustodyError", "CredentialStoreCommitUncertainError", "NativeBrowserClosureUnprovedError",
-  "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileInventoryRefused", "ProfileRestoreBrowserCustodyUnprovedError",
+  "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileRestoreBrowserCustodyUnprovedError",
   "RuntimeCustodyUncertainError", "StorageBackupClosureUnprovedError", "StorageMaintenanceCustodyUnavailableError", "StoreWitnessRefused",
   "UncertainHostedBrowserLaunch", "UnprovedRetiredTargetError", "WorkerLaunchUncertainError", "WorkerLoginReleaseError",
   "WorkerPoolError", "WorkerSessionClosureUnprovedError",
@@ -40,6 +41,7 @@ const helperReasons = [
 ];
 const shutdownReasons = new Set([
   ...helperReasons,
+  ...Object.keys(constants.signals).map(signal => `witness-write-exit-signal-${signal.toLowerCase()}`),
   "aggregate-cause", "authority-readonly-source-changed", "authority-source-closure-unproved", "cause-chain-truncated", "custody-unproved",
   "health-observation-stopped", "live-authority-identity-changed", "live-authority-identity-invalid",
   "log-writer-commit-timeout", "log-writer-exited-before-drain", "log-writer-failed",
@@ -48,9 +50,9 @@ const shutdownReasons = new Set([
   "witness-write-admission-exited", "witness-write-admission-release-unproved",
   "witness-write-outcome-unknown", "witness-write-startup-timeout",
 ]);
-const inventoryReasons = new Set(["symlink", "type", "link-count", "owner", "mode"].flatMap(check =>
-  ["evidence", "credential", "database", "browser", "other"].map(kind => `unsafe-${check}-${kind}`)));
-const numberedReason = /^(?:witness-write-exit-code-\d{1,3}|witness-write-exit-signal-sig[a-z]+|sqlite-errcode-\d{1,4})$/u;
+const inventoryReasons = new Set(INVENTORY_CHECKS.flatMap(check =>
+  INVENTORY_FILE_KINDS.map(kind => `unsafe-${check}-${kind}`)));
+const numberedReason = /^(?:witness-write-exit-code-\d{1,3}|sqlite-errcode-\d{1,4})$/u;
 
 function shutdownReason(reason: string): boolean {
   return shutdownReasons.has(reason) || numberedReason.test(reason);
@@ -81,20 +83,17 @@ export function workerExitCauses(error: unknown) {
   return serializeErrorCauses(error).map(({ name, code }) => ({ name, code }));
 }
 
-function inventoryReason(name: string, code: string) {
-  if (name !== "ProfileInventoryRefused") return undefined;
-  const reason = code.toLowerCase().replaceAll("_", "-");
-  return inventoryReasons.has(reason) ? reason : undefined;
-}
-
 export function dashboardStopCauses(error: unknown) {
   try {
-    return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => ({
-      name: shutdownErrorTypes.has(name) ? name : "Error",
-      code: shutdownCode(code) ? code : "INTERNAL_FAILURE",
-      origin: inventoryReason(name, code) ?? (shutdownReason(reason) ? reason : token !== undefined && shutdownReason(token) ? token
-        : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable"),
-    }));
+    return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => {
+      if (name === "ProfileInventoryRefused" && inventoryReasons.has(reason)) return { name, code, origin: reason };
+      return {
+        name: shutdownErrorTypes.has(name) ? name : "Error",
+        code: shutdownCode(code) ? code : "INTERNAL_FAILURE",
+        origin: shutdownReason(reason) ? reason : token !== undefined && shutdownReason(token) ? token
+          : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable",
+      };
+    });
   } catch {
     return [{ name: "Error", code: "INTERNAL_FAILURE", origin: "cause-unavailable" }];
   }
