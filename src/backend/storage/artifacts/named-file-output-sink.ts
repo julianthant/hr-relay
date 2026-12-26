@@ -3,7 +3,7 @@ import { crmArchiveLock, reclaimCrmArchiveStages } from "./crm-archive-stages.js
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
-import { link, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
+import { link, mkdir, mkdtemp, open, readFile, realpath, rename, rmdir, unlink } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { ArtifactCollectionManifestSchema, NamedArtifactOutputSchema, type ArtifactRef } from "../../../models/artifacts/artifacts.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -199,6 +199,32 @@ async function stageFiles({ options, target, request, custody }: {
   return staged;
 }
 
+async function removeStage(file: StagedFile, links: number, changed: Error) {
+  const directory = await mkdtemp(`${file.stage}.claim-`);
+  const claimed = join(directory, "stage");
+  try { await rename(file.stage, claimed); }
+  catch (error) {
+    await rmdir(directory);
+    throw error;
+  }
+  try {
+    const current = await asyncFileStatus(claimed);
+    if (!current.isFile() || current.isSymbolicLink() || current.dev !== file.identity.dev || current.ino !== file.identity.ino
+      || privateFileNumber(current.nlink) !== links) throw changed;
+    await unlink(claimed);
+  } catch (error) {
+    try {
+      await link(claimed, file.stage);
+      await unlink(claimed);
+    } catch (restore) {
+      throw new AggregateError([error, restore], String(error), { cause: error });
+    }
+    await rmdir(directory);
+    throw error;
+  }
+  await rmdir(directory);
+}
+
 async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeof parentCustody>, error: unknown, prepared: boolean) {
   const failures: unknown[] = [];
   for (const file of staged) {
@@ -206,14 +232,14 @@ async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeo
       await custody.assertRoot();
       if (!prepared) {
         await assertStageIdentity(file);
-        await unlink(file.stage);
+        await removeStage(file, 1, new Error("named-file-output-staged-bytes-changed"));
         continue;
       }
       const current = await optionalStat(file.stage);
       if (!current) continue;
       if (![1, 2].includes(privateFileNumber(current.nlink))) throw new Error("named-file-output-link-changed");
       if (current.dev !== file.identity.dev || current.ino !== file.identity.ino || !current.isFile()) throw new Error("named-file-output-stage-owner-changed");
-      await unlink(file.stage);
+      await removeStage(file, privateFileNumber(current.nlink), new Error("named-file-output-stage-owner-changed"));
     } catch (failure) { failures.push(failure); }
   }
   if (failures.length) throw new AggregateError([error, ...failures], String(error), { cause: error });
@@ -239,7 +265,7 @@ async function verifyPublished(staged: StagedFile[], conflict: () => ArtifactSin
     const stage = await asyncFileStatus(file.stage);
     if (!stage.isFile() || stage.isSymbolicLink() || stage.dev !== published.dev || stage.ino !== published.ino
       || privateFileNumber(stage.nlink) !== 2) throw conflict();
-    await unlink(file.stage);
+    await removeStage(file, 2, conflict());
   }
 }
 

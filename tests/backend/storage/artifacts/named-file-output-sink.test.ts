@@ -201,7 +201,6 @@ it("refuses changed staging before preparing or publishing the output", async ()
   } finally { f.close(); }
 });
 
-
 it.skipIf(process.platform !== "linux")("publishes named output with exact high file and directory IDs", async () => {
   const f = await fixture(), restore = forceExactFileMetadata(f.directory);
   try {
@@ -374,9 +373,9 @@ it.each(["staged", "prepared", "directory-synced"] as const)("preserves a CRM re
     armed = true;
     if (point !== "directory-synced") throw new Error("interrupted");
   });
-  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const row = { ...f.request.row, projectionId: "crm-run-archives" }, status = identities.asyncFileStatus;
   const stage = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
-  const status = identities.asyncFileStatus;
+  let preserved = stage;
   const spy = vi.spyOn(identities, "asyncFileStatus").mockImplementation(async path => {
     const current = await status(path);
     if (armed && path === stage) {
@@ -385,12 +384,15 @@ it.each(["staged", "prepared", "directory-synced"] as const)("preserves a CRM re
       writeFileSync(stage, "foreign", { flag: "wx" });
       if (point === "directory-synced") linkSync(stage, join(f.root, "second-link"));
     }
+    if (point === "staged" && path.startsWith(`${stage}.claim-`)) {
+      preserved = path; writeFileSync(stage, "new occupant", { flag: "wx" });
+    }
     return current;
   });
   try {
-    const request = { ...f.request, row, lockPath: await f.sink.writerLockPath(row) };
-    await assert.rejects(f.sink.project(request), point === "directory-synced" ? /destination-collision/u : /interrupted/u);
-    assert.equal(readFileSync(stage, "utf8"), "foreign");
+    await assert.rejects(f.sink.project({ ...f.request, row, lockPath: await f.sink.writerLockPath(row) }), point === "directory-synced" ? /destination-collision/u : /interrupted/u);
+    assert.equal(readFileSync(preserved, "utf8"), "foreign");
+    if (point === "staged") assert.equal(readFileSync(stage, "utf8"), "new occupant");
     assert.deepEqual(readFileSync(join(f.root, "moved")), f.bytes);
     assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
     if (point === "directory-synced") assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "July 6", "July 6.zip")), f.bytes);
