@@ -153,8 +153,7 @@ const sameReply = (shown: ReplyProps, next: ReplyProps) => shown.message === nex
 
 const Reply = memo(function Reply({ message, sessions, currentOrigin, onOpen }: ReplyProps) {
   const origin = <OriginNote label={originLabel(message.origin, currentOrigin)} />;
-  if (message.code !== undefined) return message.code === "ASSISTANT_CANCELLED"
-    ? <AssistantReply>{origin}<p role="status" className="reply-text reply-marked"><Ban aria-hidden />{message.text}</p></AssistantReply> : null;
+  if (message.code === "ASSISTANT_CANCELLED") return <AssistantReply>{origin}<p role="status" className="reply-text reply-marked"><Ban aria-hidden />{message.text}</p></AssistantReply>;
   if (message.parts === undefined) return <>{origin}<AssistantText text={message.text} /></>;
   if (message.parts.length === 0) return null;
   return <>{origin}<AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={onOpen} /></>;

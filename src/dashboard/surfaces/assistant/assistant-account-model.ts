@@ -48,7 +48,7 @@ function accountAction({ usingApiKey, checking, account, accountPort }: AccountA
 }
 
 function connectedNotice(account: ChatGptAccountSnapshot): string {
-  return account.state === 'connected' && account.planUsage === 'limit-reached' ? ASSISTANT_FAILURES.ASSISTANT_USAGE_LIMIT : ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED;
+  return account.state === 'connected' && account.planUsage === 'limit-reached' ? 'ChatGPT message limit reached' : 'Cannot use this ChatGPT plan';
 }
 
 function accountNotice(account: ChatGptAccountSnapshot, usingApiKey: boolean, failure: string | undefined): string {
@@ -56,7 +56,7 @@ function accountNotice(account: ChatGptAccountSnapshot, usingApiKey: boolean, fa
   if (failure !== undefined) return failure;
   switch (account.state) {
     case 'loading': return 'Loading ChatGPT account…';
-    case 'signing-in': return 'Finish signing in to ChatGPT in your browser.';
+    case 'signing-in': return 'Continue in your browser';
     case 'connected': return connectedNotice(account);
     case 'signed-out': return ACCOUNT_NOT_CONNECTED;
     case 'unavailable': return ACCOUNT_READ_FAILED;

@@ -1,7 +1,7 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type {
-  AssistantApprovalMode, AssistantFailureCode, AssistantReplyPart,
+  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart,
   AssistantScreen, AssistantSessionView, AssistantTurnQueue, AssistantWorksheetScope,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
@@ -28,6 +28,7 @@ export interface AssistantMessage {
   readonly text: string;
   readonly at?: string;
   readonly parts?: readonly AssistantReplyPart[];
+  readonly chain?: AssistantM1ConversationWire['chain'];
   readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];
   readonly code?: AssistantFailureCode;

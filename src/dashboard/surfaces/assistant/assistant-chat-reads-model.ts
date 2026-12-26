@@ -1,15 +1,14 @@
 import { ASSISTANT_CHANGED_CHATS_MAX, type AssistantChanges } from '../../../models/dashboard/subscription.js';
 import type { RowStore } from '../../client/index.js';
-import type { AssistantMessage, AssistantState } from './assistant-model.js';
+import { assistantSetupCommand, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import type { FreshRead } from './assistant-history-store.js';
-import type { ProgressTimer } from './assistant-respond-model.js';
 
 const MISSING_RUN_READS = 3;
 
 type ReadPorts = Readonly<{
   takeFresh?: () => FreshRead | undefined;
   read: (signal: AbortSignal) => Promise<unknown>;
-  timer: ProgressTimer;
+  timer: (run: () => void) => ReturnType<typeof setTimeout>;
 }>;
 type ChatReadPorts = ReadPorts & Readonly<{
   chatId: string;
@@ -34,6 +33,7 @@ function missingRunIds(state: AssistantState): string {
   return state.messages.flatMap(startedRunIds).filter(runId => !served.has(runId)).join(',');
 }
 
+export const directReply = ({ turn }: AssistantState) => turn.state === 'waiting' && assistantSetupCommand(turn.prompt) === undefined;
 const replyWaits = ({ turnQueue }: AssistantState) => turnQueue !== undefined && (turnQueue.activeId !== null || turnQueue.items.length > 0);
 const isHidden = () => document.visibilityState === 'hidden';
 
@@ -45,7 +45,7 @@ function createRunFollow(snapshot: ChatReadPorts['snapshot']) {
     follows: () => {
       const state = snapshot();
       const runIds = missingRunIds(state);
-      return replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
+      return directReply(state) || replyWaits(state) || isNew(runIds) || runIds !== '' && missingReads < MISSING_RUN_READS;
     },
     newRuns: () => isNew(missingRunIds(snapshot())),
     countRead: () => {
@@ -119,7 +119,8 @@ function createServedReads(ports: ServedReads) {
       readNow();
     };
     const visibilityChanged = () => {
-      if (open || memory.behind || runs.follows()) readNow();
+      memory.behind ||= open || runs.follows();
+      if (memory.behind) readNow();
       else follow();
     };
     const stops = [ports.subscribe?.(follow), rows?.subscribe(rowsChanged)];

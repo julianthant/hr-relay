@@ -10,6 +10,8 @@ import { publishAssistantModelChoice } from "../../../../../../src/dashboard/sur
 import { assistantOpen } from "../../../../../../src/dashboard/surfaces/shell/assistant-launcher-model.js";
 import { HubShell } from "../../../../../../src/dashboard/surfaces/shell/hub-shell.js";
 import type { HubChat } from "../../../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
+import { createSessionDraft } from "../../../../../../src/dashboard/surfaces/shell/composer-model.js";
+import { AssistantTurnDeliveryUnknown } from "../../../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js";
 import { AssistantPanel } from "../../../../../../src/dashboard/surfaces/shell/assistant-panel.js";
 import type { AssistantConversationPort, AssistantFile } from "../../../../../../src/dashboard/surfaces/shell/assistant-panel-model.js";
 import { ChatGptAccountContext, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
@@ -35,6 +37,8 @@ export interface AssistantHostProps {
   readonly modelPreference?: AssistantModelPreferenceView["preference"];
   readonly modelChoices?: boolean;
   readonly fullAccess?: boolean;
+  readonly missingFile?: boolean;
+  readonly unknown?: boolean;
   readonly queue?: "waiting" | "queued" | "many" | "steering" | "conflict";
 }
 
@@ -55,6 +59,7 @@ function Panel({ props }: { props: AssistantHostProps }) {
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
     async removeQueued(messageId) {
+      if (props.unknown) throw new AssistantTurnDeliveryUnknown();
       setTurnQueue(current => {
         const items = current.items.filter(item => item.messageId !== messageId);
         return { ...current, revision: current.revision + 1, items: props.queue === "conflict" ? items.map(item => ({ ...item, message: "Show closed requests." })) : items };
@@ -74,7 +79,9 @@ function Panel({ props }: { props: AssistantHostProps }) {
     message.parts === undefined ? message : { ...message, proposal: { from: 0, state: "open" as const, plan: PROPOSAL_PLAN } }) } : served.state;
   const shown = props.queue === undefined ? { ...served, state } : { ...served, queue, state: { ...served.state, turnQueue,
     messages: [{ id: ACTIVE, role: "operator" as const, text: "What changed in the queue today?" }] } };
-  return <AssistantPanel served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
+  const [draft] = useState(() => createSessionDraft("", undefined, props.missingFile
+    ? [{ id: "file", name: "Summer hiring requests for the residence halls.pdf", status: "Attached", missing: true }] : []));
+  return <AssistantPanel draft={draft} served={shown} conversationPort={CONVERSATION} onAttachFile={attached}
     history={{ loading: props.loading ?? false, notice: props.historyNotice, onRetry: noop, modelPreference: props.modelPreference }}
     controls={{ title: "New chat", onOpenSettings: noop, onClose: noop, onNewChat: noop }} />;
 }

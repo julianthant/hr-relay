@@ -7,14 +7,13 @@ import { assistantSetupCommand, assistantReducer, type AssistantAction, type Ass
 import { replyText } from './assistant-reply-parts-model.js';
 import { ASSISTANT_UNSAVED_REPLY } from './assistant-transcript-model.js';
 import {
-  abortTurn, announceEdit, announceMissingSource, publish, publishSettled, refreshProgress, refreshSessions, retainEdit,
+  abortTurn, announceEdit, publish, publishSettled, refreshSessions, retainEdit,
   type AssistantControllerHistory, type Binding, type ControllerContext, type Outstanding,
 } from './assistant-controller-state.js';
 import { savePreference } from './assistant-controller-commands.js';
 
 type AssistantM1Result = Extract<AssistantM1RespondEnvelope, { kind: 'result' }>['result'];
 type SentTurn = Exclude<AssistantTurn, { state: 'idle' }>;
-export type ProgressTimer = (run: () => void) => ReturnType<typeof setTimeout>;
 
 const live = (ctx: ControllerContext, request: Outstanding) =>
   !ctx.retired && ctx.outstanding === request && !request.abort.signal.aborted && ctx.binding === request.binding;
@@ -33,7 +32,6 @@ const hasSession = (message: AssistantMessage) => message.parts?.some(part => pa
 function notifyEdit(binding: Binding, message: AssistantMessage): void {
   const edit = message.parts?.find(part => part.kind === "text" && part.editId !== undefined);
   if (edit?.kind === "text") announceEdit(binding, edit.editId);
-  if (message.code === "ASSISTANT_VALUE_NEEDS_SOURCE") announceMissingSource(binding);
 }
 
 async function settleStored(ctx: ControllerContext, request: Outstanding): Promise<boolean> {
@@ -133,40 +131,19 @@ async function sendTurn(ctx: ControllerContext, request: Outstanding, turn: Sent
   settleAnswer(ctx, request, result, reply);
 }
 
-function watchProgress(ctx: ControllerContext, request: Outstanding, timer: ProgressTimer): () => void {
-  const progress = new AbortController();
-  const signal = AbortSignal.any([request.abort.signal, progress.signal]);
-  const current = () => live(ctx, request);
-  let handle: ReturnType<typeof setTimeout> | undefined;
-  const watch = () => {
-    if (ctx.client.assistantConversation === undefined || signal.aborted || !current()) return;
-    handle = timer(() => { void refreshProgress(ctx, signal, current).then(watch); });
-  };
-  watch();
-  return () => {
-    progress.abort();
-    clearTimeout(handle);
-  };
-}
-
-async function respond(ctx: ControllerContext, turn: SentTurn, timer: ProgressTimer, action: AssistantAction) {
+async function respond(ctx: ControllerContext, turn: SentTurn, action: AssistantAction) {
   const { requestId, prompt, messageId = crypto.randomUUID() } = turn;
   const onReceived = action.type === 'send' ? action.onDispatch?.() : undefined;
   const request = { requestId, messageId, onReceived, abort: new AbortController(), binding: ctx.binding };
   ctx.outstanding = request;
   const setup = assistantSetupCommand(prompt);
-  const stopProgress = setup === 'model' ? undefined : watchProgress(ctx, request, timer);
   try {
     if (setup === 'model') await runModelCommand(ctx, request, prompt);
     else await sendTurn(ctx, request, turn);
   } catch {
     if (live(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
-    stopProgress?.();
-    if (ctx.outstanding === request) {
-      ctx.outstanding = undefined;
-      ctx.chainPreview = undefined;
-    }
+    if (ctx.outstanding === request) ctx.outstanding = undefined;
   }
 }
 
@@ -181,7 +158,7 @@ function editDraft(ctx: ControllerContext, action: Extract<AssistantAction, { ty
   else retainEdit(ctx, next);
 }
 
-export function controllerAction(ctx: ControllerContext, action: AssistantAction, timer: ProgressTimer): void {
+export function controllerAction(ctx: ControllerContext, action: AssistantAction): void {
   const { type } = action;
   if (ctx.retired || type === 'settle' || type === 'fail' || type === 'uncertain') return;
   if (action.type === 'edit') {
@@ -195,5 +172,5 @@ export function controllerAction(ctx: ControllerContext, action: AssistantAction
     ? { ...action, messageId: action.messageId ?? crypto.randomUUID(), screen: ctx.screen, subjectRef: ctx.subjectRef, origin: ctx.origin }
     : action));
   const { turn } = ctx.state;
-  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, timer, action);
+  if (ctx.state !== previous && turn.state === 'waiting' && (type === 'send' || type === 'retry')) void respond(ctx, turn, action);
 }

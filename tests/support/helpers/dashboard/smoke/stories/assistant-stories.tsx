@@ -53,7 +53,10 @@ const TURN = {
   waiting: after("A reply being prepared", { client: { reply: "never" } }, 'text="Preparing a reply…"'),
   failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable"'),
 
-} satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
+  cancelled: after("A stopped request", { ...approvalProps, client: { reply: { refused: "ASSISTANT_CANCELLED" } } }, ".reply-marked"),
+  unknown: scene("A queue change without confirmation", { ...approvalProps, queue: "queued", unknown: true },
+    { play: press("Remove"), ready: ".hub-chat-notice" }),
+} satisfies Record<AssistantTurn["state"], Story>;
 const QUEUE = {
   many: scene("Long queued messages", { ...approvalProps, modelChoices: true, queue: "many" }, { ready: ".hub-queue li:nth-child(5)" }),
   steering: scene("A message waiting for the current tool", { ...approvalProps, modelChoices: true, queue: "steering" }, { ready: 'button[aria-label="Steer"]:disabled' }),
@@ -61,10 +64,14 @@ const QUEUE = {
     play: then(press("Edit"), async page => { await page.locator("textarea").fill("Show the latest requests."); }, press("Remove")),
     ready: ".hub-composer-wrap .hub-chat-notice",
   }),
+  large: scene("A full queued draft", { ...approvalProps, queue: "queued" }, {
+    play: then(press("Edit"), async page => { await page.locator("textarea").fill("Check the open requests. ".repeat(160)); }),
+    ready: 'button[aria-label="Save message"]',
+  }),
   editing: scene("Editing a queued message", { ...approvalProps, modelChoices: true, queue: "queued" }, { play: press("Edit"), ready: 'button[aria-label="Save message"]' }),
   waiting: scene("An editable composer while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
   queued: scene("A follow-up queued while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "queued" }, { ready: '[data-assistant-queued]' }),
-} satisfies Record<NonNullable<AssistantHostProps["queue"]> | "editing", Story>;
+} satisfies Record<NonNullable<AssistantHostProps["queue"]> | "large" | "editing", Story>;
 
 const reply = (script: AssistantReplyScript): AssistantHostProps => ({ client: { reply: script } });
 const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "undo-edit", message: string): Story =>
@@ -83,6 +90,7 @@ const REPLY = {
 } satisfies Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: unknown }>, Story>;
 
 const REFUSAL = {
+  source: after("A change needs a source", { ...approvalProps, client: { reply: { refused: "ASSISTANT_VALUE_NEEDS_SOURCE" } } }, ".hub-chat-notice"),
   "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, 'text="Your ChatGPT plan cannot be used here"'),
   "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, 'text="ChatGPT is limiting requests"'),
 };
@@ -99,10 +107,11 @@ const attach = (name: string, mediaType: string) => async (page: Page): Promise<
 };
 const attached = (title: string, file: Parameters<typeof attach>, ready: string, props: AssistantHostProps = {}): Story => scene(title, props, { play: attach(...file), ready });
 const ATTACHMENT = {
+  missing: scene("A file removed before sending", { ...approvalProps, missingFile: true }, { ready: 'text="File not found"' }),
   ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-file:not([aria-busy])'),
   spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-file:not([aria-busy])'),
   unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], 'text="Type not supported"'),
-} satisfies Record<AssistantFileStage["state"] | "unsupported", Story>;
+} satisfies Record<AssistantFileStage["state"] | "unsupported" | "missing", Story>;
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   ({ title, render: () => <ChatListHost chats={chats} />, slowFetch: { region: "#hub-shell-assistant" }, play: then(press("History"), ...more), ready });
@@ -112,6 +121,14 @@ const editChat = (action: "Rename" | "Delete") => async (page: Page) => {
   await row.getByRole("button", { name: new RegExp(`^${action} chat `, "u") }).click();
 };
 const CHATS = {
+  single: chatList("One chat on hover", [{ id: "single", minutes: 5, group: "Today", title: "Summer hiring requests for all residence halls" }],
+    ".hub-chat-row", async page => { await page.locator(".hub-chat-row").hover(); }),
+  keyboard: chatList("Keyboard focus in saved chats", ASSISTANT_STORY_CHATS, ".hub-chat-row .hub-icon:focus", async page => {
+    await page.locator(".hub-chat-open").first().press("ArrowDown");
+  }),
+  long: chatList("Editing a long chat title", ASSISTANT_STORY_CHATS, '[aria-label="Chat title"]', editChat("Rename"), async page => {
+    await page.getByLabel("Chat title").fill("Summer hiring requests for all residence halls and dining locations");
+  }),
   rename: chatList("Rename a chat", ASSISTANT_STORY_CHATS, '[aria-label="Chat title"]', editChat("Rename")),
   blank: chatList("A blank chat title", ASSISTANT_STORY_CHATS, '[role="dialog"] button[type="submit"]:disabled', editChat("Rename"), async page => {
     await page.getByLabel("Chat title").fill("");
@@ -125,7 +142,7 @@ const CHATS = {
   "no-match": chatList("A search that matches no chat", ASSISTANT_STORY_CHATS, 'text="No matching chats"', async page => { await page.getByLabel("Search chats").fill("zzzz"); }),
   "read-only": { title: "Saved chats in a sample", render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS} readOnly />, slowFetch: { region: "#hub-shell-assistant" },
     play: then(press("History"), async page => { await page.locator(".hub-chat-open").first().focus(); }), ready: ".hub-chat-row .hub-icon:disabled" },
-} satisfies Record<ChatListView | "read-only" | "rename" | "blank" | "delete" | "failed", Story>;
+} satisfies Record<ChatListView | "long" | "single" | "keyboard" | "read-only" | "rename" | "blank" | "delete" | "failed", Story>;
 
 const activity = (title: string, ready: string, read: NonNullable<ReturnType<typeof inertDashboardClient>["assistantActivity"]>, search = false): Story => ({
   title, ready, slowFetch: { region: "#hub-shell-assistant" },
@@ -140,14 +157,23 @@ const ACTIVITY = {
   loading: activity("Reading activity", '[aria-label="Loading activity"]', () => new Promise(() => undefined)),
   failed: activity("Activity unavailable", 'text="Could not load activity"', async () => { throw new Error("Unavailable"); }),
   empty: activity("No activity", 'text="No activity today"', async () => ({ day: "2026-11-16", rows: [] })),
+  many: activity("Several activities", "text=Changed the job end date", async () => ({
+    day: "2026-11-16", rows: Array.from({ length: 12 }, (_, index) => ({
+      id: crypto.randomUUID(), label: index === 0 ? "Changed the job end date" : `Renamed summer hiring spreadsheet ${String(index)}`, at: "2026-11-16T14:00:00.000Z",
+    })),
+  })),
   listed: activity("One activity", 'text="Renamed a spreadsheet"', activityList),
   "no-match": activity("No matching activity", 'text="No matching activity"', activityList, true),
 };
 
 const MENU = {
+  attach: scene("Attach file menu", approvalProps, { play: press("Add files"), ready: '[data-menu="attach"][data-open]' }),
+  choices: scene("Model and thinking effort", { ...approvalProps, modelChoices: true }, {
+    play: async page => { await page.locator("#hub-model-trigger").click(); }, ready: '[data-menu="model"][data-open]',
+  }),
   model: scene("Served model choices in the composer", { account: CONNECTED, modelPreference: { slug: "gpt-6.1-sol", effort: "medium" }, modelChoices: true },
     { ready: "#hub-model-trigger" }),
-} satisfies Record<Extract<ComposerMenu, "model">, Story>;
+} satisfies Record<Exclude<ComposerMenu, "approval"> | "choices", Story>;
 
 const APPROVAL = {
   off: scene("Approval menu with Full access off", { ...approvalProps, fullAccess: false }, { play: openApproval, ready: '[data-menu="approval"][data-open]' }),

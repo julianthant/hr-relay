@@ -1,4 +1,5 @@
 import { ASSISTANT_FAILURES, type AssistantM1ConversationWire, type AssistantProposalMark, type AssistantReplyPart } from '../../../models/dashboard/assistant.js';
+import { canonicalJsonStringify } from '../../../rules/validation/canonical-json.js';
 import type { AssistantMessage, AssistantState } from './assistant-model.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
 import { handOver, replyText } from './assistant-reply-parts-model.js';
@@ -70,7 +71,32 @@ export function withStartedRuns(messages: readonly AssistantMessage[]): readonly
   return next;
 }
 
-export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap): AssistantState | undefined {
+function chainMessage(chain: NonNullable<AssistantM1ConversationWire['chain']>, origin: AssistantOrigin | undefined): AssistantMessage {
+  return withOrigin({ id: `chain-${chain.id}`, role: 'assistant', chain, text: replyText(chain.parts), parts: chain.parts }, origin);
+}
+
+export function progressMessages(previous: readonly AssistantMessage[], messages: readonly AssistantMessage[],
+  chain?: AssistantM1ConversationWire['chain'], origin?: AssistantOrigin): readonly AssistantMessage[] {
+  const next = messages.filter(message => message.chain === undefined);
+  const saved = (parts: readonly AssistantReplyPart[]) => {
+    const content = canonicalJsonStringify(parts);
+    return next.some(message => message.chain === undefined && message.parts !== undefined && canonicalJsonStringify(message.parts) === content);
+  };
+  let pending = chain;
+  for (const [index, message] of previous.entries()) {
+    if (message.chain === undefined) continue;
+    if (pending && message.chain.id === pending.id) {
+      if (!saved(pending.parts)) next.splice(index, 0, chainMessage(pending, message.origin ?? origin));
+      pending = undefined;
+    } else if (message.chain.state === 'stopped' && !saved(message.chain.parts)) {
+      next.splice(index, 0, message);
+    }
+  }
+  if (pending && !saved(pending.parts)) next.push(chainMessage(pending, origin));
+  return withStartedRuns(next);
+}
+
+export function restoredState(view: AssistantM1ConversationWire, origins?: OriginMap, previous: readonly AssistantMessage[] = []): AssistantState | undefined {
   const explained = quotaExplained(view), marks = new Map(view.proposals?.map(mark => [mark.messageId, mark]));
   const framed = new Set(view.proposals?.flatMap(mark => mark.state === 'answered' ? [mark.answer.messageId] : []));
   const messages: AssistantMessage[] = view.importTotal === 0 ? importNotice(view) : [];
@@ -78,9 +104,11 @@ export function restoredState(view: AssistantM1ConversationWire, origins?: Origi
     messages.push(rowMessage(row, explained, { mark: marks.get(row.id), framed, origins, imported: row.ordinal <= view.importTotal }), ...deliveryMessages(row, view, explained, origins));
     if (row.ordinal === view.importTotal) messages.push(...importNotice(view));
   }
-  if (messages.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
+  const active = view.turnQueue?.activeId;
+  const shown = progressMessages(previous, messages, view.chain, active == null ? undefined : origins?.get(active));
+  if (shown.length === 0 && !view.draft && view.turnQueue === undefined) return undefined;
   return {
-    draft: view.draft, messages: withStartedRuns(messages), sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
+    draft: view.draft, messages: shown, sequence: view.messages.length, restored: true, turn: { state: 'idle' }, sessions: view.sessions,
     ...(view.turnQueue === undefined ? {} : { turnQueue: view.turnQueue }),
   };
 }

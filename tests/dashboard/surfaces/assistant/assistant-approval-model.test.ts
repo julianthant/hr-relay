@@ -86,7 +86,8 @@ it("asks before the request when a plan of several steps was served without its 
   const evidence = [[plain("UCPath shows T01234567 saved 11/28.")]], ask = "Reply yes to approve these steps and save.";
   const parts = [text(DRY, bold(LABEL)), LIST, ...lines(BROWSER, STOPS), text(bold(LABEL)), LIST, ...lines(BROWSER, SAVES), { kind: "bullets" as const, items: evidence }, ...lines(ask)];
   const mixed = draw(parts, { ...OPEN, plan: { steps: [step(0, { dryRun: true, facts: NOTHING }), step(4, { facts: REAL })] } });
-  assert.deepEqual(notes(mixed), [`Start these steps? ${ask}`, "1. Dry run of Emergency Contact for 2 people", "2. Emergency Contact for 2 people", ""]);
+  assert.deepEqual(mixed.blocks[0], { kind: "bullets", items: evidence });
+  assert.deepEqual(notes(mixed), ["", `Start these steps? ${ask}`, "1. Dry run of Emergency Contact for 2 people", "2. Emergency Contact for 2 people"]);
   const older = draw([...parts.slice(0, 8), ...lines("Reply yes to approve these steps.")], { ...OPEN, plan: { steps: [step(0, { dryRun: true }), step(4)] } });
   assert.deepEqual(notes(older), ["Start these steps? Reply yes to approve these steps.", `1. Dry run of Emergency Contact for 2 people. Saves nothing. ${BROWSER} ${STOPS}`, `2. Emergency Contact for 2 people. ${BROWSER} ${SAVES}`]);
 });

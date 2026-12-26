@@ -80,7 +80,8 @@ function readSteps(said: readonly SaidPart[], placed: ReadonlyMap<AssistantReply
     if (isTitle(part)) own = false;
     if (!own) step.rest.push(part);
     else if (line === undefined) {
-      if (step.table === undefined || !placed.has(said[at - 1])) step.rest.push(part);
+      if (!placed.has(said[at - 1])) before.push(part);
+      else if (step.table === undefined) step.rest.push(part);
     } else if (!step.facts.some(fact => fact.line === line)) step.lines.push(line);
   });
   return { before, steps };

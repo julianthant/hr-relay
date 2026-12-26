@@ -52,3 +52,4 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 :is(.reply-link,.reply-more):focus-visible{outline:2px solid var(--ui-primary);outline-offset:2px}
 .reply-answered{display:flex;align-items:center;gap:6px;align-self:flex-end;margin:-8px 0 0;color:var(--ui-muted)}
 .reply-answered svg{width:14px;height:14px;flex:none}
+.hub-history .hub-transcript:has(>[data-slot=empty-state]:only-child){display:flex;flex-direction:column;justify-content:center;padding-block:0}

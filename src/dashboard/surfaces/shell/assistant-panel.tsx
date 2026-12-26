@@ -70,7 +70,8 @@ function panelView(served: Served, loading: boolean, context: Parameters<typeof 
   const historyFailed = assistantHistoryState(loading, context.historyNotice) === 'failed';
   const shown = historyFailed ? justSent(state.messages, replyWaits(state)) : state.messages;
   const historyNotice = historyFailed ? undefined : context.historyNotice;
-  return { historyFailed, shown, notice: loading ? undefined : chatNotice({ ...served, state: { ...state, messages: shown } }, { ...context, historyNotice }) };
+  const notice = loading ? undefined : chatNotice({ ...served, state: { ...state, messages: shown } }, { ...context, historyNotice });
+  return { historyFailed, shown: notice?.reply ? shown.slice(0, -1) : shown, notice };
 }
 
 function automaticTitle(title: string | undefined, messages: Messages): string | undefined {
@@ -167,7 +168,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
       {headerAction("New chat", <Plus aria-hidden />, onNewChat, !onNewChat || busy || served.readOnlyReason !== undefined)}
       {headerAction("Close assistant", <X aria-hidden />, onClose)}</div>
   </header>;
-  const card = queueCard(served, model, queueEdit, panel);
+  const rows = queueCard(served, model, queueEdit, panel);
+  const card = (mode?: AssistantApprovalMode) => <>{rows(mode)}{notice && <ChatNotice notice={notice} />}</>;
   const editor = queueEdit.edit && <QueuedMessageEditor key={queueEdit.edit.item.messageId} edit={queueEdit.edit} disabled={busy}
     onEdit={queueEdit.change} onSend={queueEdit.submit} onCancel={queueEdit.end}>{card()}</QueuedMessageEditor>;
   const composer = () => <ComposerInput key={conversation.id} autoFocus={queueEdit.returned} onSend={onSend} onAttachFile={onAttachFile && model.attachFile}
@@ -184,7 +186,6 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
         <button type="button" className="hub-scroll-bottom" aria-label="Scroll to latest message" onClick={model.latest}><ArrowDown aria-hidden /></button></Tooltip>}</div>
       {sampleNote(served, loading)}
       {returnToRun(onReturnToRun)}
-      {notice && <ChatNotice notice={notice} />}
       {editor ?? composer()}
     </div>
   </section>;

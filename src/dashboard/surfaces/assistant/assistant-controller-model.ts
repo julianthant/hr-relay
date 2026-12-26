@@ -3,23 +3,18 @@ import { useEffect, useLayoutEffect, useMemo, useState, useSyncExternalStore } f
 import type { AssistantQueries, RowStore } from '../../client/index.js';
 import type { AssistantRunWatchEvent, AssistantModelCatalog } from '../../../models/dashboard/assistant.js';
 import { readWithDeadline } from '../../client/read-deadline.js';
-import { createChatReads, createListReads } from './assistant-chat-reads-model.js';
+import { createChatReads, createListReads, directReply } from './assistant-chat-reads-model.js';
 import { originFor } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
-import { historyFor, type AssistantControllerHistory, type Binding } from './assistant-controller-state.js';
+import { historyFor, type Binding } from './assistant-controller-state.js';
 import { buildAssistantController } from './assistant-controller-factory.js';
 import type { createTurnQueue } from './assistant-turn-queue-model.js';
 import { controllerActions } from './assistant-controller-commands.js';
-import type { ProgressTimer } from './assistant-respond-model.js';
 import { accountPresentation, useAccountAccess, type AccountAccess } from './assistant-account-model.js';
 
 const CHAT_READ_MS = 2000;
-const PROGRESS_POLL_MS = 500;
-const chatTimer: ProgressTimer = run => setTimeout(run, CHAT_READ_MS);
-const progressTimer: ProgressTimer = run => setTimeout(run, PROGRESS_POLL_MS);
-export function createAssistantController(client: AssistantQueries, initialBinding: Binding, history?: AssistantControllerHistory) {
-  return buildAssistantController(client, initialBinding, progressTimer, history);
-}
+const chatTimer = (run: () => void) => setTimeout(run, CHAT_READ_MS);
+export const createAssistantController = buildAssistantController;
 type Controller = ReturnType<typeof createAssistantController>;
 const WATCH_TONES = { finished: 'success', failed: 'danger', 'needs-you': 'warning' } as const;
 export function watchToast({ id, state, title }: AssistantRunWatchEvent): Parameters<NonNullable<Binding["toast"]>>[0] {
@@ -46,17 +41,11 @@ function useControllerBinding(controller: Controller, controllers: Map<string, C
   }, [controller, controllers, binding, accountPort]);
 }
 
-function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, history: AssistantHistory | undefined, writable: boolean): void {
+function useControllerLifecycle(controller: Controller, controllers: Map<string, Controller>, writable: boolean): void {
   useEffect(() => () => {
     if (writable && controller.snapshot().turn.state === 'waiting') controller.action({ type: 'cancel' });
     else controller.abort();
   }, [controller, writable]);
-  useEffect(() => {
-    if (history === undefined || !controller.snapshot().restored || controller.snapshot().turnQueue !== undefined) return;
-    const request = new AbortController();
-    void controller.restoreProgress(request.signal);
-    return () => request.abort();
-  }, [controller, history]);
   useEffect(() => () => { for (const current of controllers.values()) current.abort(); }, [controllers]);
 }
 
@@ -74,8 +63,9 @@ function useListReads(history: AssistantHistory | undefined, toast: Binding["toa
 
 function useChatReads(controller: Controller, chatId: string, served: Readonly<{ history: AssistantHistory | undefined; reads: boolean; open: boolean; rows: RowStore | undefined }>): void {
   const { history, reads, open, rows } = served;
-  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer, takeFresh: () => history?.takeFresh(chatId),
-    read: signal => readWithDeadline(current => controller.followQueue(current), 'DASHBOARD_READ_FAILED', undefined, signal),
+  const start = useMemo(() => createChatReads({ chatId, snapshot: controller.snapshot, subscribe: controller.subscribe, timer: chatTimer,
+    takeFresh: () => controller.snapshot().turnQueue && history?.takeFresh(chatId),
+    read: signal => readWithDeadline<unknown>(controller.snapshot().turnQueue ? controller.followQueue : controller.readProgress, 'DASHBOARD_READ_FAILED', undefined, signal),
   }), [controller, chatId, history]);
   useEffect(() => reads ? start(open, rows) : undefined, [start, reads, open, rows]);
 }
@@ -93,6 +83,10 @@ function useModelCatalog(client: AssistantQueries, readModels: boolean, accountA
     return () => request.abort();
   }, [readModels, accountAvailable, accountBinding, client]);
   return models;
+}
+
+function readsChat(state: ReturnType<Controller["snapshot"]>, servedQueue: boolean, history?: AssistantHistory): boolean {
+  return directReply(state) || history !== undefined && (servedQueue || state.restored === true && !state.turnQueue);
 }
 
 function hasServedQueue(client: AssistantQueries, state: ReturnType<Controller["snapshot"]>, writable: boolean): boolean {
@@ -120,11 +114,11 @@ export function useAssistantController(client: AssistantQueries, authority: unkn
   const currentOrigin = useMemo(() => originFor(view, subjectRef, runLabel), [view, subjectRef, runLabel]);
   const { controller, controllers, servedClient } = useChatController(client, history, chatId);
   useControllerBinding(controller, controllers, binding, accountPort);
-  useControllerLifecycle(controller, controllers, liveHistory, writable);
+  useControllerLifecycle(controller, controllers, writable);
   useListReads(liveHistory, toast, opensChat(options), servedRows(commands));
   const state = useSyncExternalStore(controller.subscribe, controller.snapshot);
   const servedQueue = hasServedQueue(client, state, writable);
-  useChatReads(controller, chatId, { history: liveHistory, reads: servedQueue && liveHistory !== undefined && client.assistantConversation !== undefined,
+  useChatReads(controller, chatId, { history: liveHistory, reads: writable && client.assistantConversation !== undefined && readsChat(state, servedQueue, liveHistory),
     open: opensChat(options), rows: servedRows(commands) });
   const queue: Omit<ReturnType<typeof createTurnQueue>, 'refreshQueue' | 'followQueue'> | undefined = servedQueue ? controller : undefined;
   const account = accountPresentation(access);

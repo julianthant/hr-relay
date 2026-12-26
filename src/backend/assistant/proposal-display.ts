@@ -151,8 +151,8 @@ function endsWithOwnRequest(parts: readonly AssistantReplyPart[], { steps, chain
   return isDeepStrictEqual(last, plain(chain ? stepsRequest(savesAny(steps)) : confirmation(steps[0], rowCount)));
 }
 
-function planAsk(steps: readonly AssistantProposalStep[]): string {
-  if (savesAny(steps)) return "Reply yes to start and save.";
+function planAsk({ steps, chain }: RenderedAssistantProposal): string {
+  if (savesAny(steps)) return chain ? stepsRequest(true) : "Reply yes to start and save.";
   const facts = steps.flatMap(step => step.facts ?? []);
   return steps.length > 1 || facts.some(fact => fact.label === SAVES_NOTHING.label) ? "Reply yes to start." : "Reply yes to make this change.";
 }
@@ -167,7 +167,7 @@ function proposalPlan(parts: readonly AssistantReplyPart[], from: number, propos
   }
   if (placed.length === 0) return {};
   const whole = placed.length === steps.length && steps.every(step => step.facts !== undefined);
-  return { plan: { steps: placed, ...(whole && endsWithOwnRequest(parts, proposal) ? { ask: planAsk(steps) } : {}) } };
+  return { plan: { steps: placed, ...(whole && endsWithOwnRequest(parts, proposal) ? { ask: planAsk(proposal) } : {}) } };
 }
 
 type ViewedMessage = AssistantM1ConversationView["messages"][number];
