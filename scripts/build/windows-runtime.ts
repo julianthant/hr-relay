@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { appendFileSync, copyFileSync, globSync, mkdirSync, readFileSync, realpathSync, unlinkSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
 import { build, type Metafile } from "esbuild";
 import project from "../../package.json" with { type: "json" };
 import { BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
@@ -9,7 +9,7 @@ import { buildBackend, type SourcePatch } from "./backend.js";
 import { copyTrackedRuntime } from "./package-runtime.js";
 import { windowsRuntimeDigest } from "./windows-integrity.js";
 import { fileHash } from "./windows-modules.js";
-import { moduleHashes, stageWindowsPackages } from "./windows-packages.js";
+import { moduleHashes, stageObserverPackages, stageWindowsPackages } from "./windows-packages.js";
 import { packageWindowsObserverPolicy } from "./windows-observer-policy.js";
 
 const root = realpathSync(resolve(import.meta.dirname, "../.."));
@@ -32,11 +32,7 @@ function installWindowsRuntime(resources: string, runtime: string): void {
   const node = join(resources, "node");
   mkdirSync(node);
   copyFileSync(process.execPath, join(node, "node.exe"));
-  const npm = join(dirname(process.execPath), "node_modules", "npm", "bin", "npm-cli.js");
-  execFileSync(process.execPath, [npm, "ci", "--omit=dev", "--ignore-scripts", "--no-bin-links", "--no-audit", "--no-fund", "--prefer-offline"],
-    { cwd: runtime, stdio: "inherit", timeout: 120_000 });
-  checkNativeModules(runtime);
-  mkdirSync(join(runtime, "node_modules", "playwright-core", ".local-browsers"));
+  stageObserverPackages(runtime);
 }
 
 async function prelude(expected: { manifest: string; inventory?: string }, generation?: string, gate?: string): Promise<string> {
@@ -124,6 +120,7 @@ export async function prepareWindowsRuntime(destination: string, additionalEntri
     windowsPrelude: async metadata => {
       const manifest = stageWindowsPackages(runtime, [window, metadata]);
       checkNativeModules(runtime);
+      mkdirSync(join(runtime, "node_modules", "playwright-core", ".local-browsers"));
       return await windowsStubs(manifest);
     },
   });
