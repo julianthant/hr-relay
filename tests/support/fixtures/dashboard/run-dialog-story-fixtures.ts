@@ -18,6 +18,7 @@ import { FIXTURE_CHATGPT_OCR_AVAILABLE } from "./fixture-chatgpt-account.js";
 import bootstrapSnapshot from "./run-dialog-bootstrap.json" with { type: "json" };
 import workStudySnapshot from "./run-dialog-work-study.json" with { type: "json" };
 import separationsSnapshot from "./run-dialog-separations.json" with { type: "json" };
+import processEidSnapshot from "./run-dialog-process-eid.json" with { type: "json" };
 import onboardingSnapshot from "./run-dialog-onboarding.json" with { type: "json" };
 
 export const RUN_DIALOG_BOOTSTRAP = FrontendBootstrapWireSchema.parse(bootstrapSnapshot);
@@ -46,6 +47,7 @@ export const RUN_DIALOG_WORKFLOWS = startWorkflows(FIXTURE_BOOTSTRAP.workflows);
 export const RUN_DIALOG_CATALOG = buildWorkflowCatalog(RUN_DIALOG_WORKFLOWS,
   Object.freeze(Object.fromEntries(RUN_DIALOG_WORKFLOWS.map(flow => [flow.workflowId, "served" as const]))));
 
+export const EID_CATALOG = buildWorkflowCatalog(startWorkflows([processEidSnapshot]), { "process-eid": "served" });
 export const RUN_DIALOG_ONBOARDING_CATALOG = buildWorkflowCatalog(startWorkflows([onboardingSnapshot]), { onboarding: "served" });
 
 const catalogOf = (patch: (flow: RunStartWorkflow) => RunStartWorkflow) => { const flows = RUN_DIALOG_WORKFLOWS.map(patch);

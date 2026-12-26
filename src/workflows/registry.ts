@@ -6,11 +6,11 @@ import { registration as emergencyContactMember } from "./emergency-contact-memb
 import { registration as i9Check } from "./i9-check/index.js";
 import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as i9Lookup } from "./i9-lookup/index.js";
-import { registration as ocr } from "./ocr/index.js";
-import { registration as ocrPage } from "./ocr-page/index.js";
+import { registration as ocr, ocrPage } from "./ocr/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
 import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
+import { registration as processEid, processEidRow, processEidResults } from "./process-eid/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
@@ -23,6 +23,7 @@ import { registration as oathUpload } from "./oath-upload/index.js";
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   ucpathTransactionLookup,
+  processEid,
   separations,
   onboarding,
   workStudy,
@@ -37,6 +38,8 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
 
 export const CHILD_ONLY_WORKFLOWS = Object.freeze([
+  processEidRow,
+  processEidResults,
   emergencyContactMember,
   i9Check,
   i9Lookup,

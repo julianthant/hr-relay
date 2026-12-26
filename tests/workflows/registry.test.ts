@@ -110,6 +110,7 @@ describe("workflow descriptor registry", () => {
     expect(DESCRIPTORS.map(({ id }) => String(id))).toEqual([
       "person-lookup",
       "ucpath-transaction-lookup",
+      "process-eid",
       "separations",
       "onboarding",
       "work-study",
@@ -124,6 +125,7 @@ describe("workflow descriptor registry", () => {
     expect(WORKFLOW_MODULES.map(({ descriptor }) => String(descriptor.id))).toEqual([
       "person-lookup",
       "ucpath-transaction-lookup",
+      "process-eid",
       "separations",
       "onboarding",
       "work-study",
@@ -136,7 +138,7 @@ describe("workflow descriptor registry", () => {
       "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
-      "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",
+      "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
       "work-study", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "ucpath-check",
     ]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {

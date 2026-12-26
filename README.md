@@ -28,6 +28,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | --- | --- | --- |
 | Person Lookup | Finds an employee and reports whether they are active | Running |
 | Search Smart HR Transactions | Lists one employee's Smart HR transactions in UCPath | In review |
+| Process EID | Looks up missing employee IDs from a saved onboarding roster and saves a separate workbook | Built |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
 | OnBase Document Lookup | Checks whether an employee has Emergency Contact documents in OnBase | In review |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |

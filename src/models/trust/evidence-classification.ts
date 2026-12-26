@@ -33,6 +33,7 @@ export { evidenceLeaves, type EvidenceLeaf } from "./evidence-leaf.js";
 
 export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
   ...ucpathWriteWorkflowRows,
+  ...ucpathReadEvidence.processEidEvidence,
   ...separationsReferenceRows,
   ...ocrAndIntakeRows,
   ...onboardingRows,

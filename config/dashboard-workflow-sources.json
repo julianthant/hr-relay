@@ -4,6 +4,7 @@
   "person-lookup": "served",
   "ucpath-check": "assistant-only",
   "ucpath-transaction-lookup": "served",
+  "process-eid": "hidden",
   "i9-lookup": "hidden",
   "work-study": "served",
   "ocr": "hidden",

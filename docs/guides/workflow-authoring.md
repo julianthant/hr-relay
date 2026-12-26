@@ -541,8 +541,10 @@ a rule for mixed statuses. The request authorizes reads and a new workbook.
 
 **Prepare the subjects.** Resolve missing IDs with Person Lookup where possible and submit each
 confirmed ID once. Keep the original worksheet and row numbers for manual reconciliation.
-The keyed workbook reader needs the submitted IDs. Taking every roster row as a run subject
-is a missing capability.
+The keyed workbook reader needs the submitted IDs. For a worksheet-only start, see
+[Process EID](../../src/workflows/process-eid/workflow.ts). Its `worksheetInput` supplies the
+parser value internally. The operator picks mapped worksheets and Relay captures every row
+in `all` mode, including any mapped `optionalFields`.
 
 **Reuse the contracts.**
 
@@ -702,7 +704,7 @@ roster output and historical-status verification are also unimplemented.
 - Generic Assistant starts and reruns that accept a required spreadsheet selection. Emergency
   Contact's PDF proposal uses its saved roster (§15).
 - Assistant duplicate review for a batch of employee IDs (§14).
-- A run that takes every row of a saved roster as its subjects.
+
 
 ## Activation
 

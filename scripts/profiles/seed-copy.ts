@@ -4,6 +4,7 @@ import { NotificationRecordSchema, NotificationTriggerSchema } from "../../src/m
 import { RunRecordSchema, type RunRecord } from "../../src/models/run/record.js";
 import { RunSessionRecordSchema } from "../../src/models/run/session.js";
 import { deriveSchemaHash } from "../../src/models/validation/schema-bound-value.js";
+import { PROCESS_EID_EXAMPLE } from "../../src/models/workflows/process-eid/input.js";
 import { canonicalInputSamples } from "../../src/models/workflow/canonical-input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
 import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload/input.js";
@@ -146,6 +147,7 @@ function sampleSession({ session, state, workflow }: ReturnType<typeof planLiveR
 }
 
 const seedInputs = new Map<string, unknown>([
+  ["process-eid", PROCESS_EID_EXAMPLE],
   ["person-lookup", { name: "Example, Person" }],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],

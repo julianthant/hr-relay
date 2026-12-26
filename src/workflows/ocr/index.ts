@@ -8,3 +8,4 @@ export const registration = deepFreeze({
   loadStore: async () => (await import("./task-registry.js")).ocrWorkflowStore,
   proofs: [defineStepProof(ocrWorkflow, ocrSourcePagesDefinition)],
 } as const);
+export { registration as ocrPage } from "../ocr-page/index.js";

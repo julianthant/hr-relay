@@ -178,6 +178,9 @@ describe("the workflow explorer projection", () => {
     assert.equal(roles.has("separations-kuali-read"), false);
     assert.deepEqual(roles.get("person-lookup"), { kind: "composition" });
     assert.deepEqual(roles.get("onboarding"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-row"), { kind: "composition" });
+    assert.deepEqual(roles.get("process-eid-results"), { kind: "composition" });
     assert.deepEqual(roles.get("emergency-contact"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-upload"), { kind: "composition" });
     assert.deepEqual(roles.get("oath-signature"), { kind: "composition" });
@@ -192,7 +195,8 @@ describe("the workflow explorer projection", () => {
           )
           .map(({ id }) => `${String(workflow.id)}:${String(id)}`),
       ),
-      ["onboarding:i9-lookup-child", "onboarding:i9-route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
+      ["process-eid:members", "process-eid:read-results",
+        "onboarding:i9-lookup-child", "onboarding:i9-route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
         "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "emergency-contact-member:onbase-filing",
         "i9-check:reference-person-lookup", "ocr:read-pages", "ocr:lookup-identities", "ocr:lookup-signers"],
 

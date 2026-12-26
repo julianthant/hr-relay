@@ -21,6 +21,7 @@ const KnownWorkbookFieldSchema = z.string().refine(value => SPREADSHEET_FIELDS.s
 export const WorkbookFieldRequirementSchema = z.strictObject({
   id: WorkbookIdSchema, keyFieldId: KnownWorkbookFieldSchema, mode: z.enum(["keys", "all"]),
   writableFields: z.array(KnownWorkbookFieldSchema).refine(fields => new Set(fields).size === fields.length),
+  optionalFields: z.array(KnownWorkbookFieldSchema).refine(fields => new Set(fields).size === fields.length).optional(),
 });
 
 export const WorkbookCheckRequirementSchema = z.strictObject({ id: WorkbookIdSchema, keyFieldId: KnownWorkbookFieldSchema });
@@ -136,6 +137,7 @@ export const WorkbookActiveSnapshotRequestSchema = z.strictObject({
   kind: z.literal("selected-source"), typeId: WorkbookIdSchema, keyFieldId: KnownWorkbookFieldSchema,
   fields: z.array(KnownWorkbookFieldSchema).min(1),
   writableFields: z.array(KnownWorkbookFieldSchema),
+  optionalFields: z.array(KnownWorkbookFieldSchema).refine(fields => new Set(fields).size === fields.length).optional(),
   mode: z.enum(["keys", "all"]), keys: z.array(z.string().min(1)),
   libraryId: WorkbookIdSchema, sheetId: WorkbookIdSchema,
   expectedVersion: WorkbookRevisionSchema,

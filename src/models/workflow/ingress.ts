@@ -117,6 +117,7 @@ export const InputRunSurfaceSchema = z.strictObject({
   placeholder: z.string().min(1),
   parser: InputParserSpecSchema,
   assistantOnly: z.literal(true).optional(),
+  worksheetInput: z.string().min(1).optional(),
   workbookRows: z.strictObject({
     typeId: z.string().min(1).refine(value => value.trim().length > 0), inputField: InputFieldNameSchema,
   }).optional(),

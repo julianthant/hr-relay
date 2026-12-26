@@ -1,6 +1,10 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const WORKFLOW_ERRORS = Object.freeze({
+  PROCESS_EID_ROSTER_INVALID: catalogEntry("Could not read the roster", EmptyParametersSchema),
+  PROCESS_EID_ROSTER_CONFLICT: catalogEntry("The roster repeats this transaction", EmptyParametersSchema),
+  PROCESS_EID_TRANSACTION_UNREADABLE: catalogEntry("Could not verify the UCPath transaction", EmptyParametersSchema),
+  PROCESS_EID_NAME_MISMATCH: catalogEntry("Neither roster name matches UCPath", EmptyParametersSchema),
   OATH_IDENTITY_MISMATCH: catalogEntry("The displayed employee does not match the Oath Signature signer.", EmptyParametersSchema),
   OATH_DATE_CONFLICT: catalogEntry("The Oath Signature dates conflict. Review the existing and requested dates before saving.", EmptyParametersSchema),
   OATH_PROFILE_UNREADABLE: catalogEntry("UCPath did not show a complete, unambiguous Oath Signature date set.", EmptyParametersSchema),
