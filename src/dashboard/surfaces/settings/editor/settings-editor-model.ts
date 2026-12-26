@@ -62,7 +62,7 @@ function withStreamFailure(unavailable: boolean, editor: EditableSettingsState):
 function acceptNewer(row: EditableSettingsWire | undefined, shown: EditableSettingsWire | undefined, adopt: (row: EditableSettingsWire) => void): void {
   if (row !== undefined && (shown === undefined || row.revision > shown.revision)) adopt(row);
 }
-function useEditorReads(input: EditorInput, binding: Binding) {
+function useEditorReads(input: EditorInput, binding: Binding, setCredentialsUncertain: (uncertain: boolean) => void) {
   const client = useSettingsClient();
   const [request, generation, visitRead] = useRequestLifecycle(client, binding, input);
   const [resource, observed, held, stale, shownEditor, setEditor] = useEditorObservation(client, input, request);
@@ -83,6 +83,7 @@ function useEditorReads(input: EditorInput, binding: Binding) {
     const read = (requestSignal: AbortSignal) => currentDocument(client, resource, requestSignal);
     try {
       const document = await (publish ? resource.read(read, INITIAL_READ_UNAVAILABLE, undefined, visitRead.current?.signal) : readWithDeadline(read, INITIAL_READ_UNAVAILABLE, undefined, signal));
+      if (isLive() && document.protectedSettings.state === "available") setCredentialsUncertain(false);
       if (publish && isLive()) accept(document);
       return document;
     } catch (error) {
@@ -90,7 +91,7 @@ function useEditorReads(input: EditorInput, binding: Binding) {
       if (publish && isLive()) setReadProblem(failureText("SETTINGS_REFRESH_UNAVAILABLE"));
       throw new Error("settings-read-unavailable", { cause: error });
     }
-  }, [client, resource, visitRead, isLive, accept]);
+  }, [client, resource, visitRead, isLive, accept, setCredentialsUncertain]);
   useEffect(() => {
     let active = true;
     void refresh().catch(() => { if (active && resource.snapshot().value === undefined) setEditor({ state: "failed", message: failureText(INITIAL_READ_UNAVAILABLE) }); });
@@ -108,7 +109,8 @@ function useEditorReads(input: EditorInput, binding: Binding) {
   const current = editor.state === "loaded" && editor.document === held;
   const ports: EditorPorts = [isLive, accept, refresh, keepProtected, rowAt, acceptHeldRow];
   const refreshProblem = reportedProblem ?? (streamUnavailable ? failureText("SETTINGS_REFRESH_UNAVAILABLE") : undefined);
-  return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current, reportedProblem, refreshProblem, observed === "loading", ports] as const;
+  return [editor, accepted && observed === "loaded" && current, editor.state === "loaded" && accepted || current,
+    reportedProblem, refreshProblem, observed === "loading", ports] as const;
 }
 function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPorts, [{ draft, leaves }, , settle, current, conflict]: ReturnType<typeof useSettingsDrafts>) {
   const [savingPaths, setSavingPaths] = useState<readonly string[]>([]);
@@ -147,13 +149,14 @@ function useOrdinarySave(binding: Binding, input: EditorInput, ports: EditorPort
       setSavingPaths([]);
     }
   };
-  return [savingPaths, busy, save, uncertain, setUncertain] as const;
+  return [savingPaths, busy, save, uncertain] as const;
 }
 
 export function useEditableSettings(input: EditorInput) {
   const binding = useDashboardCommandBinding();
   const installed = useContext(DashboardAccessContext) === "installed";
-  const [editor, readReady, verified, reportedProblem, readProblem, refreshing, ports] = useEditorReads(input, binding);
+  const [credentialsUncertain, setCredentialsUncertain] = useState(false);
+  const [editor, readReady, verified, reportedProblem, readProblem, refreshing, ports] = useEditorReads(input, binding, setCredentialsUncertain);
   const [isLive, accept, refresh] = ports;
   const document = editor.state === "loaded" ? editor.document : undefined;
   const editable = installed && verified && readProblem === undefined;
@@ -166,12 +169,10 @@ export function useEditableSettings(input: EditorInput) {
   const discard = useMemo(() => ({ pending: discardPending, ref: discardPendingRef }), [discardPending]);
   const drafts = useSettingsDrafts(editable, document);
   const [{ draft, errors, dirtyCount }, saveAtOnce] = drafts;
-  const [savingPaths, busy, save, uncertain, setUncertain] = useOrdinarySave(binding, input, ports, drafts);
+  const [savingPaths, busy, save, uncertain] = useOrdinarySave(binding, input, ports, drafts);
   const protectedEditor = useProtectedSettings({ ...input,
-    onSaveProblem: problem => {
-      if (problem.title === settingsSaveFailure(true).title) setUncertain(document);
-      input.onSaveProblem?.(problem);
-    }, readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
+    onUnconfirmed: () => setCredentialsUncertain(true),
+    readReady: installed && readReady && reportedProblem === undefined, editable: installed && verified && reportedProblem === undefined,
     document, refresh, readCurrent: signal => refresh(false, signal),
     acceptReadback: readback => { if (isLive()) accept(readback); } }, discard);
   const saveState = document && drafts[4](document) ? CONFLICT : IDLE_SAVE;
@@ -192,6 +193,6 @@ export function useEditableSettings(input: EditorInput) {
     } else if (Object.keys(draft).some(key => path === key || path.startsWith(`${key}.`))) submit();
   };
   return Object.freeze({ ...drafts[0], editor, savingPaths, refreshing, uncertain: !!document && uncertain === document, save: saveState,
-    protectedEditor, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
+    protectedEditor, credentialsUncertain, readProblem, locked: !editable, submit, onFieldBlur, setDiscardChecking,
     reload: (): void => { void refresh().catch(() => undefined); }, readCurrent: () => refresh() });
 }

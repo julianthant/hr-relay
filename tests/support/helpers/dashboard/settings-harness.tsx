@@ -23,6 +23,7 @@ import { PersonPreferencesContext } from "../../../../src/dashboard/lib/person-p
 import { createPersonPreferences } from "../../../../src/dashboard/state/person-preferences-model.js";
 import { useEditableSettings } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor-model.js";
 import { EditableSettingsSection } from "../../../../src/dashboard/surfaces/settings/editor/settings-editor.js";
+import { KeyboardSection } from "../../../../src/dashboard/surfaces/settings/navigation/settings-keyboard.js";
 import { SettingsAuthoritySection } from "../../../../src/dashboard/surfaces/settings/editor/settings-authorities.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -95,6 +96,7 @@ export async function mountSettingsHarness(authority: Awaited<ReturnType<typeof 
     const binding = useDashboardCommandBinding();
     useEffect(() => preferences === undefined || binding === undefined ? undefined : preferences.connect(client, binding, () => binding), [binding]);
     editor = useEditableSettings({ actorId: "local-operator", descriptorFingerprint: "d".repeat(64), onSaved: notice => notices.push(notice), onSaveProblem: notice => problems.push(notice) });
+    if (sectionId === "keyboard") return createElement(KeyboardSection, {});
     const page = ["credentials", "protected-store", "provider-env", "runtime-isolation"].includes(sectionId)
       ? createElement(SettingsAuthoritySection, { profileName: "Synthetic Operator", editor, sectionId }) : createElement(EditableSettingsSection, { editor, sectionId });
     return page;

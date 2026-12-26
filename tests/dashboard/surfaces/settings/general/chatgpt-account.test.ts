@@ -350,11 +350,16 @@ describe("Assistant connection row", () => {
   });
 });
 
-it("only reads status on Retry after losing sign-in and its readback", async () => {
+it.each(["Connect", "Cancel"])("only reads status on Retry after losing %s and its readback", async action => {
+  let cancellations = 0;
   let starts = 0, reads = 0;
   const port = createServedChatGptAccountPort({
     chatGptAccount: async () => {
       reads++;
+      if (reads === 2 && action === "Cancel") return chatGptStatusFixture({
+        state: "signing-in", account: { state: "signed-out" }, attemptId: "00000000-0000-4000-8000-000000000001",
+        authorizationUrl: "https://auth.openai.com/api/accounts/authorize?state=synthetic", expiresAt: "2099-01-01T00:05:00.000Z",
+      });
       if (reads === 2 || reads === 3) throw new Error("offline");
       return chatGptStatusFixture({ state: "signed-out" });
     },
@@ -364,7 +369,10 @@ it("only reads status on Retry after losing sign-in and its readback", async () 
     },
     checkChatGptAccount: async () => { throw new Error("unexpected"); },
     completeChatGptSignIn: async () => { throw new Error("unexpected"); },
-    cancelChatGptSignIn: async () => { throw new Error("unexpected"); },
+    cancelChatGptSignIn: async () => {
+      cancellations++;
+      throw new Error("lost");
+    },
     signOutChatGpt: async () => { throw new Error("unexpected"); },
     testChatGptOcr: async () => { throw new Error("unexpected"); },
   }, { open: () => ({ navigate() {}, close() {} }) });
@@ -373,11 +381,16 @@ it("only reads status on Retry after losing sign-in and its readback", async () 
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
-    for (const label of ["Connect", "Retry", "Retry"]) {
+    for (const label of ["Connect", action === "Cancel" ? "Cancel" : "Retry", "Retry"]) {
       const button = [...host.querySelectorAll("button")].find(node => nameOf(node) === label);
       assert.ok(button);
       await act(async () => button.click());
+      if (label === "Cancel") {
+        assert.ok(!host.querySelector('button[aria-label="Cancel"]'));
+        await act(async () => port.cancelSignIn());
+      }
     }
+    assert.equal(cancellations, action === "Cancel" ? 1 : 0);
     assert.equal(reads, 4);
     assert.equal(starts, 1);
     assert.equal(port.getSnapshot().state, "signed-out");

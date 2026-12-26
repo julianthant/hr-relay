@@ -166,7 +166,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
       };
     },
 
-    async change(patch: SettingsPatch): Promise<boolean | "recovered"> {
+    async change(patch, validate): Promise<boolean | "recovered"> {
       if (!Object.keys(patch).every(path => path.startsWith("preferences."))) throw new Error("person-preferences-path-invalid");
       if (mode === "sample" && !Object.keys(patch).every(path => path === "preferences.selectedWorkflowId")) return false;
       if (mode !== "preview" && mode !== "sample") {
@@ -178,6 +178,7 @@ export function createPersonPreferences(mode: keyof typeof OPENING_STATE, previe
             publishPreferences(model, { ...model.state, problem: "Settings changed in another window" });
             return false;
           }
+          validate?.(model.state.value);
           return savePreferences(model, patch);
         });
       }

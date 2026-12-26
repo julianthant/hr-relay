@@ -17,7 +17,7 @@ const CREDENTIAL_IDS: Readonly<Record<ProtectedSettingsName, string>> = {
 };
 
 export type SettingsRead = "answer" | "never" | "fail" | "fail-once" | "hold-later";
-export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "rejected" | "lost" | "never";
+export type SettingsSave = "applied" | "restart" | "replayed" | "conflict" | "rejected" | "lost" | "lost-credential" | "never";
 export type SettingsCredentials = "saved" | "username-only" | "empty" | "unavailable";
 
 export interface SettingsStoryServerOptions {
@@ -54,7 +54,7 @@ type SettingsState = ReturnType<typeof settingsState>;
 function documentOf(state: SettingsState): EditableSettingsWire {
   const { credentials, credentialRevision, stored, settings, saved, revision, restart } = state;
   const entry = (name: ProtectedSettingsName) => ({ valueId: CREDENTIAL_IDS[name], updatedAt: UPDATED_AT });
-  const protectedSettings = credentials === "unavailable"
+  const protectedSettings = credentials === "unavailable" || state.save === "lost-credential" && state.commands.length > 0
     ? { state: "unknown" as const, rows: BASE.protectedSettings.rows, reason: "credential-store-unavailable" as const }
     : { state: "available" as const, rows: BASE.protectedSettings.rows, protectedSchemaHash: PROTECTED_SETTINGS_SCHEMA_HASH,
       readback: { revision: credentialRevision, entries: Object.fromEntries((Object.keys(CREDENTIAL_IDS) as ProtectedSettingsName[]).map(name =>
@@ -92,7 +92,7 @@ function saveSettings(state: SettingsState, payload: string) {
   const body: unknown = JSON.parse(payload);
   commands.push(body);
   if (save === "never") return never();
-  if (save === "lost") throw new TypeError("Failed to fetch");
+  if (save === "lost" || save === "lost-credential") throw new TypeError("Failed to fetch");
   const ordinary = SettingsCommandRequestSchema.safeParse(body);
   const protectedRequest = ProtectedSettingsCommandRequestSchema.safeParse(body);
   const commandId = ordinary.success ? ordinary.data.commandId : protectedRequest.success ? protectedRequest.data.commandId : undefined;

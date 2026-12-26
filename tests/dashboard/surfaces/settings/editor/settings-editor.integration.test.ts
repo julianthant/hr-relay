@@ -168,3 +168,42 @@ it("publishes failed reload, keeps its draft, and blocks new submissions", async
   assert.deepEqual(h.controller().draft["actor.label"], { kind: "set", raw: "Retained after reload" });
   await settingsAction(() => h.controller().submit()); assert.equal(h.commands.length, 0);
 });
+
+it("refuses a queued Next run shortcut taken by Previous run while Send waits", async () => {
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  const h = await mountSettingsHarness(authority, "keyboard", undefined, true);
+  cleanups.push(h.close);
+  const reply = Promise.withResolvers<void>();
+  h.ports.execute = async request => {
+    const result = authority.execute(request);
+    await reply.promise;
+    return result;
+  };
+  const click = (selector: string) => settingsAction(() => {
+    const target = document.querySelector<HTMLElement>(selector);
+    assert.ok(target);
+    target.click();
+  });
+  await click('button[aria-label="Send shortcut"]');
+  await click('[role="option"][data-value="mod-enter"]');
+  assert.equal(h.commands.length, 1);
+  await click('button[aria-label="Edit Next run shortcut"]');
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Next run shortcut 1"]');
+  assert.ok(field);
+  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true })); });
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
+  assert.ok(save);
+  await settingsAction(() => save.click());
+  assert.equal(save.getAttribute("aria-disabled"), "true");
+  assert.equal(authority.apply({ "preferences.shortcuts.bindings.previous": { set: ["x"] } }).state, "applied");
+  await settingsAction(h.ports.deliver);
+  await settingsAction(() => reply.resolve());
+  assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Shortcut already assigned");
+  assert.equal(field.value, "x");
+  assert.equal(save.disabled, true);
+  assert.equal(h.commands.length, 1);
+  const bindings = authority.read().sections.flatMap(section => section.leaves);
+  assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.previous")?.effectiveValue, ["x"]);
+  assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.next")?.effectiveValue, ["j", "ArrowDown"]);
+});

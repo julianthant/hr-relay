@@ -19,6 +19,7 @@ export type ProtectedDraft = Partial<Record<ProtectedSettingsName, ProtectedDraf
 export type ProtectedInput = {
   actorId: string; readReady: boolean; editable: boolean; document: EditableSettingsWire | undefined;
   refresh: () => Promise<EditableSettingsWire>; readCurrent: (signal?: AbortSignal) => Promise<EditableSettingsWire>;
+  onUnconfirmed?: () => void;
   acceptReadback: (document: EditableSettingsWire) => void; onSaved?: SettingsSaveListener; onSaveProblem?: SettingsSaveProblemListener;
 };
 type SaveSetters = readonly [
@@ -64,6 +65,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     pending.current = undefined;
     setSave({ state: "idle" });
     if (landed) clearDraft(names);
+    if (unknown) input.onUnconfirmed?.();
     if (!landed) input.onSaveProblem?.(unknown ? settingsSaveFailure(true) : { ...settingsSaveFailure(), title: "Credentials weren't saved" });
   };
   const settleUnknown = (attempt: ProtectedReadbackAttempt): void => {
@@ -94,10 +96,7 @@ export function createProtectedSaver(binding: DashboardCommandBinding | undefine
     if (document !== undefined) input.acceptReadback(document);
     if (outcome.kind === "conflict") void input.refresh().catch(() => undefined);
     const view = commandAttemptView(outcome);
-    if (view.view === "unknown") {
-      settleUnknown(command);
-      return;
-    }
+    if (view.view === "unknown") return settleUnknown(command);
     if (!(view.view === "call-refused" && view.reason === "locked")) pending.current = undefined;
     const next = outcome.kind === "refused" && outcome.reason === "locked" ? settingsScopeRecoveryState() : commandSaveState(outcome);
     setSave(next);

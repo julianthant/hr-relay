@@ -25,7 +25,11 @@ export function validateShortcutPreferences(value: unknown): ShortcutPreferences
 }
 export async function saveShortcutPreferences(value: ShortcutPreferences, port: PersonPreferencesPort, action?: ShortcutAction): Promise<boolean | "recovered"> {
   const validated = validateShortcutPreferences(value);
-  if (action) return port.change({ [`preferences.shortcuts.bindings.${action}`]: { set: [...validated.bindings[action]] } });
+  if (action) {
+    const keys = validated.bindings[action];
+    return port.change({ [`preferences.shortcuts.bindings.${action}`]: { set: keys } }, ({ shortcuts }) =>
+      validateShortcutPreferences({ ...shortcuts, bindings: { ...shortcuts.bindings, [action]: keys } }));
+  }
   const patch = { "preferences.shortcuts.numberMode": { set: validated.numberMode },
     ...Object.fromEntries(Object.entries(validated.bindings).map(([action, keys]) => [`preferences.shortcuts.bindings.${action}`, { set: [...keys] }])) };
   return port.change(patch);

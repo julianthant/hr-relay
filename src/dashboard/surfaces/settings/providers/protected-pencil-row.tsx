@@ -55,7 +55,7 @@ export function ProtectedPencilRow({ editor, name, label }: {
   const typed = operation?.kind === "set" ? operation.raw.trim() : "";
   const changed = typed !== "" && !sameUsername(name, stored, typed);
   const waiting = pendingUsername(name, open, typed, credentials.deferredField === name || credentials.savingNames.includes(name));
-  const shown = shownCredential(name, stored, waiting);
+  const shown = authority.state === "unknown" ? "Unavailable" : shownCredential(name, stored, waiting);
   const close = (): void => { credentials.reset(name); setOpen(false); };
   return <div data-settings-path={`protected.${name}`}>
     <ResultRow label={label} value={<span className="inline-flex items-center justify-end gap-3">

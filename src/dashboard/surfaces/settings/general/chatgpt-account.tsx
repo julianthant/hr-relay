@@ -44,7 +44,7 @@ function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loadin
 }
 
 function rowAlert(sentence: string | undefined) {
-  return sentence !== undefined && <span role="alert" className="mt-2 inline-flex rounded-md border border-[var(--ds-border)] px-2 py-1 text-ui-muted">{sentence}</span>;
+  return sentence !== undefined && <span role="alert" className="ml-3 inline-flex rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">{sentence}</span>;
 }
 
 function iconLink(label: string, href: string, readOnly: boolean) {
@@ -94,7 +94,7 @@ function accountRow(account: ChatGptAccountSnapshot, port: ChatGptAccountPort, a
     {connect()}
     {(plan !== undefined && displayed === account || expired && renewalRefused) && button("Disconnect", Unplug, actions.confirm, "sign-out")}
   </>;
-  return <ResultRow className={FIT} label="ChatGPT" description={rowAlert(sentence())}
+  return <ResultRow className={FIT} label={<>ChatGPT{rowAlert(sentence())}</>}
     value={<div className="flex min-w-0 max-w-full items-center justify-end gap-3">
       {!erroring && accountStatus(displayed)}
       <span className={ICONS}>{recovery()}{session()}</span>
@@ -182,7 +182,7 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
     }).finally(() => { if (mounted.current) setAccessDraft(undefined); });
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
-  return <ResultRow label="Connection" description={accessError ? rowAlert("Could not confirm the change") : keyNotice(problem, "status")}
+  return <ResultRow label={<>Connection{accessError && rowAlert("Could not confirm the change")}</>} description={!accessError && keyNotice(problem, "status")}
     value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
       disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
