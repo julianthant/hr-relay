@@ -248,9 +248,10 @@ function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: stri
   });
 }
 
-function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: string) {
-  const rows = connection.prepare("SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation").all(WriteIntentIdSchema.parse(writeIntentId));
-  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts",row,WriteAttemptRecordSchema)));
+function listAttemptsByIntent(connection: WriteIntentConnection, writeIntentId: string, scope: "all" | "latest") {
+  const order = scope === "latest" ? "DESC LIMIT 1" : "ASC";
+  const rows = connection.prepare(`SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation ${order}`).all(WriteIntentIdSchema.parse(writeIntentId));
+  return Object.freeze(rows.map((row) => connection.parseNativeRow("write_attempts", row, WriteAttemptRecordSchema)));
 }
 
 function createWriteIntentRepository(connection: WriteIntentConnection): WriteRepositories["writeIntents"] {
@@ -290,11 +291,8 @@ export function createWriteRepositories(connection: WriteIntentConnection): Writ
     writeIntents: createWriteIntentRepository(connection),
     writeAttempts: Object.freeze({
       get: (writeAttemptId: string) => connection.readRecord("write_attempts", writeAttemptId, WriteAttemptRecordSchema),
-      latestForIntent: (id: string) => {
-        const row = connection.prepare("SELECT * FROM write_attempts WHERE intent_id = ? ORDER BY generation DESC LIMIT 1").get(WriteIntentIdSchema.parse(id));
-        return row === undefined ? undefined : connection.parseNativeRow("write_attempts", row, WriteAttemptRecordSchema);
-      },
-      listByIntent: (writeIntentId: string) => listAttemptsByIntent(connection, writeIntentId),
+      latestForIntent: (id: string) => listAttemptsByIntent(connection, id, "latest")[0],
+      listByIntent: (id: string) => listAttemptsByIntent(connection, id, "all"),
     }),
   };
 }

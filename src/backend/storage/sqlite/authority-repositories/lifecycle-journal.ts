@@ -11,14 +11,14 @@ import type { AuthorityRepositories } from "../authority-repositories.js";
 import { commandFromRow } from "../command-record-row.js";
 import { CanonicalPauseRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityConnection, AuthorityNativeOperations, LifecycleLookupRow } from "./connection.js";
-
 type JournalConnection = Pick<AuthorityConnection, "assertCommandIdentity" | "authorityWrite" | "hasCompetingWriteTransition" | "parseNativeRow" | "prepare" | "projectedLifecycleRows"
-  | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
+  | "readCommandRow" | "readDelegationInvocations" | "readProjectedAudit" | "readProjectedCommand" | "readRecord"> & Readonly<{
   runQueries: Pick<AuthorityConnection["runQueries"], "historyOwned">;
   nativeOperations: Pick<AuthorityNativeOperations, "insertNativeCommand" | "readDelegationRefreshCommands" | "settleNativeCommand">;
 }>;
 type LifecycleCommand = z.infer<typeof RunLifecycleCommandRecordSchema>;
 type LifecycleAudit = z.infer<typeof RunLifecycleCommandAuditRecordSchema>;
+const CommandOutcomeSchema = z.object({ state: z.string(), outcome_json: z.string().nullable() }).optional();
 const InvocationMatchRowSchema = z.looseObject({ ambiguous: z.literal([0, 1]) });
 function lifecycleCommandOrder(left: LifecycleLookupRow, right: LifecycleLookupRow): number {
   return left.commandId < right.commandId ? -1 : left.commandId > right.commandId ? 1 : 0;
@@ -44,7 +44,6 @@ function findAuditByCommand(connection: JournalConnection, commandId: string) {
     return connection.parseNativeRow("command_audits",row,AuthorityCommandAuditRecordSchema);
   });
 }
-
 function auditOfCommand(connection: JournalConnection, command: LifecycleCommand): LifecycleAudit | undefined {
   const audit = findAuditByCommand(connection, command.commandId);
   if (audit === undefined || !("kind" in audit) || audit.kind !== "run-lifecycle"
@@ -274,11 +273,12 @@ function insertAudit(connection: JournalConnection, input: unknown) {
     return { result: Object.freeze({ state: "inserted" as const, record }), changes: sqliteChanges(result.changes) };
   });
 }
-
 export function createLifecycleJournalRepository(connection: JournalConnection): AuthorityRepositories["lifecycleJournal"] {
   return Object.freeze({
-    matchesOutcome: (audit: LifecycleAudit) => connection.prepare("SELECT 1 FROM commands WHERE id=? AND state='succeeded' AND outcome_json=?")
-      .get(audit.request.commandId, canonicalJsonStringify(audit)) !== undefined,
+    matchesOutcome: (audit: LifecycleAudit) => {
+      const row = CommandOutcomeSchema.parse(connection.readCommandRow(audit.request.commandId));
+      return row?.state === "succeeded" && row.outcome_json === canonicalJsonStringify(audit);
+    },
     hasCompetingWriteTransition: connection.hasCompetingWriteTransition,
     findRunResume: (runId: string, throughVersion?: number) => findRunResume(connection, runId, throughVersion),
     findContinuationIssue: (runId: string, appliedVersion?: number) => findContinuationIssue(connection, runId, appliedVersion),
