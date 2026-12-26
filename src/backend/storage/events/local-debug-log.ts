@@ -12,7 +12,8 @@ import { developmentDebugMirrorEnabled } from "../../../models/config/secrets.js
 import { diagnosticRequestRoute } from "../../../models/events/debug-report.js";
 import { descriptorStatus, fileChanged, fileModified, fileStatus, privateFileNumber } from "../file-identity.js";
 import { fsyncPath, privatePathRejects, replacePrivateFile } from "../private-path.js";
-import { lockWindowsFileDescriptor, NATIVE_BRIDGE_VERSION } from "../windows-private-path.js";
+import { NATIVE_BRIDGE_VERSION } from "../../app/host/native-koffi.js";
+import { lockWindowsFileDescriptor } from "../windows-private-path.js";
 import { DebugTimelineAppendSchema, LogAppendRefusalSchema, type DebugTimelineAppend } from "./log-mutations.js";
 
 const MAX_BYTES = 5 * 1024 * 1024;

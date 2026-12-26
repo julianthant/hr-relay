@@ -100,5 +100,3 @@ export function exact(value: number | bigint): bigint {
   requireFact(typeof value === "bigint" || Number.isSafeInteger(value), "unsafe-numeric-identity");
   return BigInt(value);
 }
-
-export { isNativeKoffi, NATIVE_BRIDGE_VERSION } from "../app/host/native-koffi.js";

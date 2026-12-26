@@ -4,7 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { build, type Metafile } from "esbuild";
 import project from "../../package.json" with { type: "json" };
 import { BACKEND_ENTRIES } from "../../src/backend/app/host/backend-entry.js";
-import { NATIVE_BRIDGE_VERSION } from "../../src/backend/storage/windows-path-security.js";
+import { NATIVE_BRIDGE_VERSION } from "../../src/backend/app/host/native-koffi.js";
 import { buildBackend, type SourcePatch } from "./backend.js";
 import { copyTrackedRuntime } from "./package-runtime.js";
 import { windowsRuntimeDigest } from "./windows-integrity.js";
@@ -93,17 +93,14 @@ export function patchWindowsDashboard(url: string, source: string): string {
   return source;
 }
 
-async function windowsStubs(entries: Readonly<Record<string, string>>, manifest: string) {
+async function windowsStubs(manifest: string) {
   const verify = await prelude({ manifest });
-  const gate = entries["windows-worker-job"];
-  let launcher: string | undefined;
-  if (gate) {
-    const source = readFileSync(join(root, gate), "utf8");
-    const direct = "waitForAssignment(5);";
-    if (!source.includes(direct) || !source.includes("waitForAssignment(4);")) throw new Error("windows-job-gate-layout-changed");
-    launcher = await prelude({ manifest }, undefined, source);
+  const source = readFileSync(join(root, BACKEND_ENTRIES["windows-worker-job"]), "utf8");
+  for (const fd of [4, 5]) {
+    if (source.split(`waitForAssignment(${fd});`).length !== 2) throw new Error("windows-job-gate-layout-changed");
   }
-  return (name: string) => name === "windows-worker-job" && launcher ? launcher : `${verify}\nprocess.env.PLAYWRIGHT_BROWSERS_PATH = "0";\nawait import("./app/${name}.js");\n`;
+  const launcher = await prelude({ manifest }, undefined, source);
+  return (name: string) => name === "windows-worker-job" ? launcher : `${verify}\nprocess.env.PLAYWRIGHT_BROWSERS_PATH = "0";\nawait import("./app/${name}.js");\n`;
 }
 
 export async function prepareWindowsRuntime(destination: string, additionalEntries: Readonly<Record<string, string>> = {}): Promise<string> {
@@ -127,7 +124,7 @@ export async function prepareWindowsRuntime(destination: string, additionalEntri
     windowsPrelude: async metadata => {
       const manifest = stageWindowsPackages(runtime, [window, metadata]);
       checkNativeModules(runtime);
-      return await windowsStubs(entries, manifest);
+      return await windowsStubs(manifest);
     },
   });
   unlinkSync(join(backend, ".build.lock"));

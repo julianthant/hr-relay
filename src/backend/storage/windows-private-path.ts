@@ -3,7 +3,7 @@ import { lstat } from "node:fs/promises";
 import type { PathStat, PrivacyRule } from "./private-path.js";
 import { loadNative } from "./windows-native-path.js";
 import { requireFact } from "./windows-path-security.js";
-export { NATIVE_BRIDGE_VERSION, parseWindowsAcl, parseWindowsSid, WindowsPrivatePathError, windowsSecurityRejects,
+export { parseWindowsAcl, parseWindowsSid, WindowsPrivatePathError, windowsSecurityRejects,
   type WindowsAce, type WindowsSecurity } from "./windows-path-security.js";
 
 let native: ReturnType<typeof loadNative> | undefined;

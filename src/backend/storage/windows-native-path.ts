@@ -3,7 +3,8 @@ import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
 import { retainAuthoritySourceClosure } from "./source-closure.js";
 import type { PathStat, PrivacyRule } from "./private-path.js";
-import { exact, isNativeKoffi, parseWindowsAcl, parseWindowsSid, requireFact, WindowsPrivatePathError, windowsSecurityRejects, type WindowsSecurity } from "./windows-path-security.js";
+import { isNativeKoffi } from "../app/host/native-koffi.js";
+import { exact, parseWindowsAcl, parseWindowsSid, requireFact, WindowsPrivatePathError, windowsSecurityRejects, type WindowsSecurity } from "./windows-path-security.js";
 
 function nativeAsync(invoke: (callback: (error: unknown, result: unknown) => void) => void): Promise<unknown> {
   return new Promise((resolve, reject) => invoke((error, result) => {

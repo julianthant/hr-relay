@@ -1,6 +1,7 @@
+import { Writable } from "node:stream";
 import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
-import { isNativeKoffi } from "../../../src/backend/storage/windows-path-security.js";
+import { isNativeKoffi } from "../../../src/backend/app/host/native-koffi.js";
 import { captureNode, spawnIpcNode } from "./owned-child.js";
 
 function loadKernel() {
@@ -104,9 +105,9 @@ export function captureWindowsTree(args: string[], options: WindowsRun) {
 
 type IpcChild = ReturnType<typeof spawnIpcNode>;
 
-export function runWindowsIpc(args: string[], options: WindowsRun, connect: (child: IpcChild, fail: (error: unknown) => void) => Promise<void> | void) {
+export function runWindowsIpc(args: string[], options: WindowsRun, connect?: (child: IpcChild, fail: (error: unknown) => void) => Promise<void> | void) {
   return withWindowsJob(options, async job => {
-    const child = spawnIpcNode([preload, "--no-global-search-paths", ...args], options);
+    const child = spawnIpcNode(args, options, !connect);
     const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     child.once("exit", job.stop);
     let failure: Error | undefined;
@@ -116,16 +117,17 @@ export function runWindowsIpc(args: string[], options: WindowsRun, connect: (chi
       child.kill();
     };
     child.on("error", fail);
-    child.stdin?.on("error", fail);
+    const gate = child.stdio.at(connect ? 4 : 5);
     let stdout = "";
     let stderr = "";
     try {
-      if (child.pid === undefined || !child.stdin || !child.stdout || !child.stderr) throw new Error("windows-runtime-ipc-start");
+      if (child.pid === undefined || !(gate instanceof Writable) || !child.stdout || !child.stderr) throw new Error("windows-runtime-ipc-start");
       child.stdout.setEncoding("utf8").on("data", (chunk: string) => { stdout += chunk; });
       child.stderr.setEncoding("utf8").on("data", (chunk: string) => { stderr += chunk; });
       job.assign(child.pid);
-      child.stdin.end("go");
-      await connect(child, fail);
+      gate.on("error", fail);
+      gate.end(Buffer.of(1));
+      await connect?.(child, fail);
       await closed;
       if (failure !== undefined) throw failure;
       if (child.exitCode !== 0) throw new Error(`Windows IPC child exited with ${child.signalCode ?? child.exitCode}: ${stderr}`);

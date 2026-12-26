@@ -11,7 +11,7 @@ import { assertLiveProfileDatabaseBinding } from "../../../src/backend/storage/s
 import { createReadonlyAuthoritySnapshot } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/sqlite/migrations.js";
 import { windowsObserverPolicyPrelude } from "../../../src/backend/storage/windows-observer-policy.js";
-import { isNativeKoffi } from "../../../src/backend/storage/windows-path-security.js";
+import { isNativeKoffi } from "../../../src/backend/app/host/native-koffi.js";
 import { backendEntry, workerExecArgv } from "../../../src/backend/app/host/backend-entry.js";
 import { currentBuildId } from "../../../src/backend/runtime/build-id.js";
 

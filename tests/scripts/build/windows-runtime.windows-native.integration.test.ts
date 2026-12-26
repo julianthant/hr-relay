@@ -55,11 +55,11 @@ async function allocateWorker(profile: Profile) {
   }
 }
 
-async function runWorker(profile: Profile, folder: string, preload: string, options: WindowsRun) {
+async function runWorker(profile: Profile, folder: string, preload: string[], options: WindowsRun) {
   const slot = await allocateWorker(profile);
   const { activeProfileId, sessionGeneration } = profile.machine.readProfileRegistry();
   if (!activeProfileId) throw new Error("synthetic profile inactive");
-  const args = [preload, join(folder, "secure-env-bootstrap.js"), "cli", "worker", slot.workflow, "--pool-index", String(slot.poolIndex),
+  const args = [...preload, join(folder, "secure-env-bootstrap.js"), "cli", "worker", slot.workflow, "--pool-index", String(slot.poolIndex),
     "--worker-id", slot.workerId, "--ordinal", String(slot.ordinal), "--launch-command-id", randomUUID(),
     "--profile-id", activeProfileId, "--session-generation", String(sessionGeneration)];
   let fault: Error | undefined;
@@ -105,7 +105,11 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
       if (name === "@napi-rs/keyring") return { url: ${JSON.stringify(fake)}, shortCircuit: true };
       return next(name, context);
     }});`;
-  const preload = "--import=data:text/javascript," + encodeURIComponent(hook);
+  const gate = join(folder, "windows-worker-job.js");
+  const preload = ["--import=" + pathToFileURL(gate).href, "--no-global-search-paths", "--import=data:text/javascript," + encodeURIComponent(hook)];
+  const marker = join(options.cwd, "browser-started");
+  await runWindowsIpc([gate, options.executable, "-e", 'require("node:fs").writeFileSync(process.argv[1], "ready")', marker], options);
+  expect(readFileSync(marker, "utf8")).toBe("ready");
   const lock = await RuntimeLifetimeLock.acquire(rebuildRuntimeIsolation.lockPort);
   let backupDirectory: string;
   const env: NodeJS.ProcessEnv = { ...options.env, [HOST_PRIMARY_DISPLAY_ENV]: "none" };
@@ -124,7 +128,7 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
     await lock.close();
   }
   const messages: unknown[] = [];
-  await runWindowsIpc([preload, join(folder, "relay-backend.js")], { ...options, env }, child => {
+  await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env }, child => {
     child.on("message", (message: unknown) => {
       messages.push(message);
       if (messages.length === 1 && typeof message === "object" && message !== null && "type" in message
@@ -169,6 +173,10 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     reportSize(resources, "Windows resources");
     reportSize(join(resources, "relay", "node_modules"), "Runtime packages");
     reportSize(join(resources, "relay", "src"), "Dashboard identity sources");
+    const native = "src/backend/app/host/native-koffi.ts";
+    const policyInputs = z.strictObject({ version: z.literal(1), artifact: z.string(), inputs: z.array(z.strictObject({ path: z.string(), digest: z.string() })) })
+      .parse(JSON.parse(readFileSync(join(resources, "relay", "dist", "windows-observer-policy.cjs.json"), "utf8")));
+    expect(policyInputs.inputs).toContainEqual({ path: native, digest: fileHash(join(resources, "relay", native)) });
     const generation = readFileSync(join(resources, "relay", "dist", "backend", "current"), "utf8");
     const cwd = join(resources, "relay");
     const entry = join(cwd, "dist", "backend", generation, "observer-probe.js");
