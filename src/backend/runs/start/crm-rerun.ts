@@ -28,7 +28,7 @@ export function crmRerunSubmissions(repositories: AuthorityRepositories, run: Ru
     const owners = new Set(selected.map(row => row.subject));
     prior = CrmSourceRowsSchema.parse([...prior.filter(row => !owners.has(row.subject)), ...selected]);
   }
-  return submissions.map(value => {
+  return submissions.map((value): StartPlanIngress["submissions"][number] => {
     const { people } = z.strictObject({ people: z.string() }).parse(value);
     return prior.length === 0 ? { people } : { people, sourceRows: prior };
   });

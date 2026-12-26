@@ -1,3 +1,4 @@
+import { CrmDocDownloadCanonicalInput } from "../../../src/models/workflows/crm-doc-download/input.js";
 import { crmPdf } from "../../support/fixtures/crm-pdf.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { buffer } from "node:stream/consumers";
@@ -118,6 +119,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
       const plan = h.database.authority.startPlans.get(planned.startPlanId); assert.ok(plan);
       assert.equal(plan.planned.length, 1); assert.deepEqual(plan.refused, []);
       const entry = plan.planned[0]; assert.ok(entry?.workbookReferences);
+      if (rerun && partial) assert.equal(CrmDocDownloadCanonicalInput.parse(entry.input.value).sourceRows?.length, 2);
       if (manualOmission) assert.equal(entry.outputs, undefined);
       if (mode === "split" || mode === "split-blank" || mode === "complete") assert.equal(entry.workbookReferences.length, 2);
       const start = h.kernel.execute({ ...world.startCommand(plan), requestedAt: f.clock.now().toISOString() });

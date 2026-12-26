@@ -121,6 +121,11 @@ async function readPdf(response: APIResponse, target: URL) {
   return body;
 }
 
+function assertSoleViewer(page: Page, frame: Frame, url: URL) {
+  const current = page.frames().filter(viewer);
+  if (frame.isDetached() || current.length !== 1 || current[0] !== frame || frame.url() !== url.href) throw new Error("CRM iDocs viewer changed");
+}
+
 export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
   raw: z.input<typeof CrmIdocsReadInputSchema>): Promise<z.infer<typeof CrmIdocsBytesSchema>> {
   const input = CrmIdocsReadInputSchema.parse(raw);
@@ -136,8 +141,7 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
   const total = await documentCount(frame, url, count, assertRecord);
   const assertViewer = () => {
     assertRecord();
-    const current = page.frames().filter(viewer);
-    if (frame.isDetached() || current.length !== 1 || current[0] !== frame || frame.url() !== url.href) throw new Error("CRM iDocs viewer changed");
+    assertSoleViewer(page, frame, url);
   };
   assertViewer();
   if (total === 0 && input.docIndices === undefined) return CrmIdocsBytesSchema.parse({ identity, totalDocuments: 0, documents: [] });
