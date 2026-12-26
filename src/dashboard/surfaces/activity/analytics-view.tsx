@@ -46,6 +46,15 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   const { draft, finished } = dates;
   const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
   const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
+  const workflowMenu = <DropdownMenu>
+    <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+      {triggerLabel}
+    </Button></DropdownMenuTrigger>
+    <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
+      <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
+      {workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
+    </DropdownMenuRadioGroup></DropdownMenuContent>
+  </DropdownMenu>;
   const told = draft?.from === shown.from && draft.to === shown.to;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
@@ -56,15 +65,7 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
           && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>}
         <ReadingSpinner reading={reading} />
       </span>
-      <span className="ml-auto flex items-center gap-2"><DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
-          {triggerLabel}
-        </Button></DropdownMenuTrigger>
-        <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
-          <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
-          {workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
-        </DropdownMenuRadioGroup></DropdownMenuContent>
-      </DropdownMenu></span>
+      <span className="ml-auto flex items-center gap-2">{workflowMenu}</span>
       <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
     </div>
   </>;

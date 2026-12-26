@@ -1,17 +1,15 @@
-import { useCallback, useId, useMemo, useState, type ContextType, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
 import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
-import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
+import { logPlainText, type LogStep } from "./log-feed-model.js";
 import { ServedDraftsContext } from "./log-decision-model.js";
-import { BLOCK_ENTRIES, screenshotBlocks } from "./log-feed-text.js";
+import { feedReach, useFeedBrowsing, useFeedSteps } from "./log-feed-browsing-model.js";
 import { EVERY_BLOCK, type Near } from "./log-feed-window.js";
 import { FeedStep, type LogDecisionHandler, type StepFeed } from "./log-feed-entry.js";
 import { useLogScroll } from "./log-feed-scroll.js";
 import { useLogSearch, type SearchLogNotes } from "./log-feed-search.js";
-
-const LOG_WINDOW_FROM = 200;
 
 export type LogTools = Readonly<{
   query: string;
@@ -66,13 +64,6 @@ function feedItemContent(index: number, step: LogStep, ctx: FeedContext) {
   return <div className="flow-root">{feedStep(index, step, ctx)}</div>;
 }
 
-function blockStarts(steps: readonly LogStep[]): readonly number[] {
-  const starts = [0];
-  for (const step of steps) starts.push(starts[starts.length - 1] + Math.ceil(step.entries.length / BLOCK_ENTRIES));
-  return starts;
-}
-
-type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
 function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: ReturnType<typeof useLogScroll>, ctx: FeedContext) {
@@ -85,30 +76,6 @@ function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: Return
 
 function feedEnd(area: FeedArea | undefined, empty: boolean) {
   return area?.trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
-}
-
-function useFeedSteps(steps: readonly LogStep[]) {
-  const [{ drafts, kept }] = useState<FeedMemory>(() => ({ drafts: new Map(), kept: { entries: new Map(), steps: new Map() } }));
-  return useMemo(() => {
-    const visual = keepUnchanged(visualLogSteps(steps), kept);
-    const many = visual.length > LOG_WINDOW_FROM;
-    return { drafts, visual, many, opening: openingStep(visual), starts: blockStarts(visual), stops: screenshotBlocks(visual),
-      long: many || visual.reduce((count, step) => count + step.entries.length, 0) > LOG_WINDOW_FROM };
-  }, [steps, kept, drafts]);
-}
-
-function useFeedBrowsing() {
-  const [browsing, setBrowsing] = useState(false);
-  const watchReverseTab = useCallback((end: HTMLDivElement | null) => {
-    if (!end) return undefined;
-    const enter = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !event.shiftKey || !(event.target instanceof Node)) return;
-      if (end.compareDocumentPosition(event.target) & Node.DOCUMENT_POSITION_FOLLOWING) setBrowsing(true);
-    };
-    document.addEventListener("keydown", enter);
-    return () => document.removeEventListener("keydown", enter);
-  }, []);
-  return [browsing, setBrowsing, watchReverseTab] as const;
 }
 
 export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
@@ -129,8 +96,9 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const [copyState, setCopyState] = useState<LogTools["copyState"]>("idle");
   const { drafts, visual, many, opening, starts, stops, long } = useFeedSteps(steps);
   const needle = query.trim();
-  const windowed = many && !needle && !browsing;
-  const scroll = useLogScroll(visual, windowed ? "listed" : long ? "near" : "every", stops, openingReady ? initialStepId ?? opening : null);
+  const reach = feedReach(many, long, needle, browsing);
+  const windowed = reach === "listed";
+  const scroll = useLogScroll(visual, reach, stops, openingReady ? initialStepId ?? opening : null);
   const search = useLogSearch(needle, visual, searchNotes, scroll);
   const tools: LogTools = {
     query, position: search.position, total: search.total, searchFailed: search.searchFailed, step: search.step, copyState, canCopy: visual.length > 0,
