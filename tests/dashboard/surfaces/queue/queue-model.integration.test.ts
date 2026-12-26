@@ -405,32 +405,39 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     }
   });
 
-  it_m1("shows a row action pending until the reply arrives, ignores a second press, and frees it on a refusal", async () => {
+  it_m1.each([
+    { grouped: false, opener: "[data-queue-open]" },
+    { grouped: true, opener: "[data-queue-member-open]" },
+  ])("holds a pending action on its row, ignores a second press and frees it on refusal, grouped $grouped", async ({ grouped, opener }) => {
     const pause = { kind: "command", key: "bump", command: "bump", label: "Bump", expectedVersion: 12, intent: "neutral", placement: ["footer"], icon: "bump" };
-    const row = lookupRow(1, { rowRevision: 12, actions: [pause] });
+    const run = lookupRow(1, { session: row(1, grouped).session, rowRevision: 12, actions: [pause] });
     const sent: unknown[] = [];
     let reply: () => void = () => undefined;
     const handlers: QueueHandlers_m1 = { onSelect: () => undefined, onAction: (action, target) => { sent.push([action, target]); return new Promise<void>(resolve => { reply = resolve; }); } };
-    await render([row], handlers, row.runId);
+    await render([run], handlers, run.runId);
     const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-row-actions] button[aria-label="Bump"]');
     const before = button(); assert_m1.ok(before);
     assert_m1.equal(before.disabled, false);
+    const title = before.closest(`[data-demo-row-id="${run.runId}"]`)?.querySelector(opener);
+    assert_m1.ok(title);
     await act_m1(async () => before.focus());
+    assert_m1.ok(document.activeElement === before);
     await act_m1(async () => before.click());
     const pending = button();
     assert_m1.ok(pending);
     assert_m1.equal(pending.getAttribute("aria-busy"), "true");
-    assert_m1.ok(document.activeElement === pending.closest("[data-demo-row-id]")?.querySelector("[data-queue-open]"));
+    assert_m1.ok(document.activeElement === title);
     assert_m1.equal(pending.disabled, true);
     assert_m1.ok(pending.querySelector(".animate-spin"));
     await act_m1(async () => pending.click());
     assert_m1.equal(sent.length, 1);
     await act_m1(async () => reply());
+    assert_m1.ok(document.activeElement === title);
     assert_m1.equal(button()?.disabled, false);
     assert_m1.equal(button()?.querySelector(".animate-spin") === null, true);
     await act_m1(async () => button()?.click());
     assert_m1.equal(button()?.disabled, true);
-    await render([lookupRow(1, { rowRevision: 13, actions: [{ ...pause, expectedVersion: 13 }] })], handlers, row.runId);
+    await render([lookupRow(1, { session: run.session, rowRevision: 13, actions: [{ ...pause, expectedVersion: 13 }] })], handlers, run.runId);
     await act_m1(async () => reply());
     assert_m1.equal(button()?.disabled, false);
   });
