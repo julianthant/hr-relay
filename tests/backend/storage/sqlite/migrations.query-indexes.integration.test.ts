@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it } from "vitest";
 import { z } from "zod";
+import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION, QUERY_INDEXES, QUERY_INDEX_MIGRATION, QUERY_INDEX_SCHEMA_VERSION, SCHEMA_37_QUERY_INDEXES, SQLITE_MIGRATIONS, auditMigrationTableCoverage, migrationTableNames } from "../../../../src/backend/storage/sqlite/migrations.js";
 import { restoreSchema36QueryIndexes } from "../../../support/fixtures/storage/historical-run-schema.js";
@@ -100,4 +101,24 @@ describe("query index migration 37", () => {
       } finally { upgraded.close(); }
     } finally { await f.dispose(); }
   });
+});
+
+it("upgrades schema 65 to the fresh save decision index without changing command evidence", () => {
+  using prior = schema36();
+  using fresh = new DatabaseSync(":memory:");
+  for (const migration of SQLITE_MIGRATIONS) {
+    for (const sql of migration.statements) {
+      fresh.exec(sql);
+      if (migration.version > 36 && migration.version <= 65) prior.exec(sql);
+    }
+  }
+  const index = "commands_target_write_attempt_idx";
+  assert.equal(indexNames(prior).includes(index), false);
+  const evidence = () => prior.prepare("SELECT rowid,* FROM commands ORDER BY rowid").all();
+  const before = evidence();
+  assert.equal(before.length, 1);
+  applyAuthorityMigrationsAfter(prior, 65, { now: AT, captureFile: () => { throw new Error("unexpected capture"); } });
+  assert.ok(indexNames(prior).includes(index));
+  assert.deepEqual(schemaObjects(prior), schemaObjects(fresh));
+  assert.deepEqual(evidence(), before);
 });

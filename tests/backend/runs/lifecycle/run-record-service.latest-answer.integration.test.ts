@@ -246,6 +246,34 @@ it("reads save owners once across selection and claim in an unchanged transactio
   }
 });
 
+it("seeks both run and attempt on a cold claim and holds a conflicting cross-run check", async () => {
+  const { h, runId, check } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const intent = parkedIntent(h.database);
+  assert.ok(intent.status === "parked");
+  const run = h.database.authority.runs.get(runId);
+  assert.ok(run);
+  h.database.withAuthorityTransaction(() => {
+    for (let i = 0; i < 128; i++) check(randomUUID(), true, randomUUID());
+    check(randomUUID());
+  });
+  const reads = vi.spyOn(StatementSync.prototype, "all");
+  try {
+    h.database.withAuthorityTransaction(authority => {
+      assert.equal(canRestoreQueuedWrite(authority, { ...run, cancelRequested: true }, intent), false);
+    });
+    const queries = reads.mock.contexts.flatMap(statement => statement instanceof StatementSync
+      && statement.sourceSQL.includes("$.target.writeAttemptId") && statement.sourceSQL.includes("check-parked-write") ? [statement.sourceSQL] : []);
+    assert.equal(queries.length, 1);
+    using raw = new DatabaseSync(h.profile.path, { readOnly: true });
+    const details = raw.prepare(`EXPLAIN QUERY PLAN ${queries[0]}`).all(runId, intent.currentAttemptId).map(row => row.detail);
+    for (const key of ["run", "write_attempt"]) {
+      assert.ok(details.includes(`SEARCH commands USING INDEX commands_target_${key}_idx (family=? AND <expr>=?)`), JSON.stringify(details));
+    }
+    assert.doesNotMatch(details.join("\n"), /SCAN commands\b/u);
+  } finally { reads.mockRestore(); }
+});
+
 it("returns only matching decision rows before and after a proof cache invalidation", async () => {
   const { h, runId, check } = await waiting();
   assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
