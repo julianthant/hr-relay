@@ -41,8 +41,8 @@ function sourceLocation(outdir: string, patch: SourcePatch, packagedRoot: string
   } };
 }
 
-const entryStub = (outdir: string, name: string, packaged: boolean) => [
-  ...(packaged ? [
+const entryStub = (outdir: string, name: string, packaged: boolean, windowsPrelude?: string) => [
+  ...(windowsPrelude !== undefined ? [windowsPrelude] : packaged ? [
     'process.env.PLAYWRIGHT_BROWSERS_PATH = "0";',
     'process.env.PLAYWRIGHT_HOST_PLATFORM_OVERRIDE = process.arch === "arm64" ? "mac14-arm64" : "mac14";',
   ] : [
@@ -92,9 +92,10 @@ const POINTER_STAGE = /^current\.[a-f0-9-]{36}\.tmp$/u;
 type BuildInputs = {
   readonly entries?: Readonly<Record<string, string>>; readonly patch?: SourcePatch; readonly starts?: string;
   readonly packagedRoot?: string;
+  readonly windowsPrelude?: string;
 };
 
-async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, pins = [], onBlocked }: BuildInputs & {
+async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch = (_url, source) => source, starts, packagedRoot, windowsPrelude, pins = [], onBlocked }: BuildInputs & {
   readonly pins?: readonly number[]; readonly onBlocked?: () => void;
 } = {}): Promise<string> {
   mkdirSync(dirname(outdir), { recursive: true });
@@ -119,7 +120,7 @@ async function publishBundles(outdir: string, { entries = BACKEND_ENTRIES, patch
   });
   const bundled = new Map<string, Uint8Array>([
     ...result.outputFiles.map(file => [relative(placeholder, file.path).split(sep).join("/"), file.contents] as const),
-    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined))] as const),
+    ...Object.keys(entries).map(name => [`${name}.js`, Buffer.from(entryStub(placeholder, name, packagedRoot !== undefined, windowsPrelude))] as const),
   ]);
   const outputs = new Map<string, Uint8Array>([...bundled, [BUILD_ID_MANIFEST, Buffer.from(bundleBuildManifest(ROOT, bundled))] as const]
     .sort(([left], [right]) => left < right ? -1 : 1));
@@ -165,11 +166,11 @@ function publishGeneration({ generation, target, id, outputs }: { generation: st
   }
 }
 
-export async function buildBackend(outdir: string, { entries, patch, starts, packagedRoot }: BuildInputs = {}): Promise<string> {
+export async function buildBackend(outdir: string, { entries, patch, starts, packagedRoot, windowsPrelude }: BuildInputs = {}): Promise<string> {
   const inside = (parent: string, child: string) => { const path = relative(parent, child); return path === "" || !path.startsWith("..") && !isAbsolute(path); };
   const [shared, own] = [physical(BACKEND_BUILD_DIR), physical(outdir)];
   if (inside(shared, own) || inside(own, shared)) throw new Error("relay-shared-bundle-build-unbound: build dist/backend with buildRelay");
-  return await publishBundles(outdir, { entries, patch, starts, packagedRoot: packagedRoot === undefined ? undefined : physical(packagedRoot) });
+  return await publishBundles(outdir, { entries, patch, starts, windowsPrelude, packagedRoot: packagedRoot === undefined ? undefined : physical(packagedRoot) });
 }
 
 export interface RelayBuildOptions {

@@ -11,7 +11,7 @@
     "tests/architecture/runs/fixtures/command-result/{aliased-copy,private-copy,retained-copy,shared-outcome}.ts",
     "tests/architecture/runtime/fixtures/duo-lease-recipe-violation.ts",
     "tests/backend/app/composition/profile-store-startup.ts",
-    "tests/electron/bundle/{electron-binding-probe,relay-backend}.ts",
+    "tests/electron/bundle/{electron-binding-probe,relay-backend,windows-runtime-probe}.ts",
     "tests/support/helpers/credential-keychain-process-preload.mjs",
     "tests/support/helpers/geocode/nominatim-{client,parent}.ts",
     "tests/support/processes/{dashboard-signal-child,fixture-pool-worker,onboarding-native-orphan-owner,owned-child-probe,worker-composition-child,worker-stub-cli}.ts",

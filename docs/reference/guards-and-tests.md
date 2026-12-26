@@ -53,9 +53,16 @@ Only Windows observer calls validate the metadata's confined public source/depen
 artifact SHA256; the child checks its artifact again before loading the shared native policy. Missing,
 stale or changed assets refuse explicitly. There is no runtime build or TypeScript loader. POSIX
 children retain plain CommonJS and never read this Windows asset. Restart source tools after changing
-canonical policy inputs. Future desktop packaging must embed and bind expected metadata, ship the
-artifact and Koffi, and validate independently before bundling; absent source files never imply a
-packaged mode. That packaging mode is not implemented by this source build.
+canonical policy inputs.
+
+On Windows x64, `node --import tsx scripts/build/windows-runtime.ts <new-folder>` stages the pinned
+Node executable, production packages, dashboard, backend and Electron entry. The build writes the
+observer and its metadata under `relay/dist` and pins the metadata digest in the backend. The staged
+reader checks the same input files, including the esbuild package description. It needs no build cache.
+The Electron entry pins the backend generation. Each entry checks the generation and the raw bytes
+and names under `node` and `relay` before loading Koffi. Setup and updates must authenticate the entry
+and the executable before launch. The empty `relay/node_modules/playwright-core/.local-browsers`
+directory reserves the browser location.
 
 ## 1. Test layers and ownership
 
