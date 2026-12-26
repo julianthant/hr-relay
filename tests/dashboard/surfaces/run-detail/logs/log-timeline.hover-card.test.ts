@@ -48,6 +48,18 @@ describe("Logs timeline hover card", () => {
     assert.match(buttons[2].ariaLabel ?? "", /Pending terminations · /u);
   });
 
+  it("identifies the current step and names every bar in a crowded strip", async () => {
+    await mount(Array.from({ length: 8 }, (_, index) => index === 4
+      ? { ...stages[0], label: "Pending terminations" }
+      : { ...stages[1], id: String(index), label: `Review record ${index}` }));
+    const current = document.querySelectorAll('nav [aria-current="step"]');
+    assert.equal(current.length, 1);
+    assert.equal(current[0].ariaLabel, "Pending terminations · In progress · 09:10:00");
+    assert.equal(document.querySelectorAll('nav button[aria-label$=" · Upcoming"]').length, 7);
+    await focus(/Pending terminations/u);
+    assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Pending terminations");
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);
