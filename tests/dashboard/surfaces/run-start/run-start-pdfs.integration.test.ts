@@ -535,7 +535,7 @@ it.each(["saved", "none"])("reviews the %s roster choice before planning standal
   expect(executeCommand).not.toHaveBeenCalled();
 });
 
-it.each(["current", "edited", "missing", "stale worksheet"])("checks the %s saved roster revision before planning a completed OCR rerun", async revision => {
+async function checkRosterRerun(revision: string) {
   const { parent, flow } = standaloneFlow();
   const { document, readingId, formType } = OCR_INPUT_EXAMPLE;
   const restored = RerunValuesSnapshotSchema.parse({
@@ -548,7 +548,7 @@ it.each(["current", "edited", "missing", "stale worksheet"])("checks the %s save
   const plans: unknown[] = [], executeCommand = vi.fn();
   const served = client({
     rerunValues: async () => ({ state: "available", snapshot: restored }),
-    workbookCatalog: async () => [{ ...reference, version, worksheets: TWO_SHEETS }],
+    workbookCatalog: async () => [{ ...reference, version, worksheets: revision === "incomplete catalog" ? reference.worksheets : TWO_SHEETS }],
     workbookCompatibility: async () => {
       const result = compatibilityFor(parent, parent.requiredWorkbookFields, TWO_SHEETS, version);
       if (revision === "stale worksheet") result.workflows[0].sources[1].version++;
@@ -571,7 +571,7 @@ it.each(["current", "edited", "missing", "stale worksheet"])("checks the %s save
     rerunSource: { runId: restored.source.runId, expectedVersion: restored.source.version } }, undefined, child => createElement(CaptureSession, { dialog: child }));
   await settleAll();
   const unavailable = "The original roster version is unavailable. Use Start run.";
-  if (revision === "missing" || revision === "stale worksheet") {
+  if (revision !== "current" && revision !== "edited") {
     expect(dialog.disabled("Next")).toBe(true);
     expect(dialog.text()).toContain(unavailable);
     await dialog.press("Next");
@@ -592,4 +592,8 @@ it.each(["current", "edited", "missing", "stale worksheet"])("checks the %s save
   if (revision === "current") expect(StartPlanRequestSchema.parse(plans[0]).workbookReferences).toMatchObject(
     TWO_SHEETS.map(({ id }) => ({ libraryId: reference.libraryId, sheetId: id, expectedVersion: reference.version })));
   expect(executeCommand).not.toHaveBeenCalled();
-});
+}
+
+it("plans a completed OCR rerun with both current saved roster sheets", () => checkRosterRerun("current"));
+it.each(["edited", "missing", "stale worksheet", "incomplete catalog"])(
+  "refuses a completed OCR rerun with an unavailable saved roster (%s)", revision => checkRosterRerun(revision));

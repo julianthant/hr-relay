@@ -105,6 +105,7 @@ type RunStartWorkbookRowsOptions = Readonly<{
   inputRun: RunStartWorkflow["inputRun"];
 }>;
 
+type RowLibrary = SpreadsheetLibrary["catalog"][number];
 type RowReference = launchDraft.LaunchDraft["referenceSelections"][string];
 type WorksheetSource = ReturnType<typeof checkSelectionsOf>[number];
 
@@ -116,8 +117,6 @@ function rowSheetsServed(rowReference: RowReference, version: number, worksheetS
 function catalogSettled(library: SpreadsheetLibrary): boolean {
   return !library.catalogLoading && !library.catalogRefreshing && !library.catalogError;
 }
-
-type RowLibrary = SpreadsheetLibrary["catalog"][number];
 
 function rowReadReady(library: SpreadsheetLibrary, rowLibrary: RowLibrary | undefined, rowReference: RowReference | undefined, worksheetSources: readonly WorksheetSource[]): boolean {
   return catalogSettled(library) && rowLibrary !== undefined && rowReference !== undefined && rowSheetsServed(rowReference, rowLibrary.version, worksheetSources);
@@ -169,7 +168,8 @@ function referenceIssue({ referenceId, worksheetSources, rosterChoice, library }
   const entry = localLibraries(library.catalog).find(item => item.libraryId === selection?.libraryId);
   if (!selection || !entry || !rowSheetsServed(selection, entry.version, worksheetSources)) return "roster";
   return saved.length === selection.sheetIds.length && saved.every(pick => pick.libraryId === entry.libraryId
-    && pick.version === entry.version && selection.sheetIds.includes(pick.sheetId)) ? null : "roster";
+    && pick.version === entry.version && selection.sheetIds.includes(pick.sheetId)
+    && entry.worksheets.some(sheet => sheet.id === pick.sheetId)) ? null : "roster";
 }
 
 function checkPicksChanged({ checkSelections, workbookCheck }: RunStartSpreadsheets, snapshot: RerunValuesSnapshot | null): boolean {
