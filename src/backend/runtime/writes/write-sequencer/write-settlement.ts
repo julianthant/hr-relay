@@ -52,6 +52,13 @@ type VerifiedSettlementInput = Readonly<{
   deliverCommitEnd?: () => void;
 }>;
 
+export function buildCancelledProof(repositories: WriteSequencerRepositories, input: Parameters<typeof buildCommittedSettlement>[0]) {
+  const saved = { intent: input.intent, commitContract: input.commitContract, proof: input.proofValue };
+  if (input.proofSource === "operator-attestation") requireUnclaimedRecord(repositories, saved);
+  else requireNoEarlierAttestation(repositories, saved);
+  return buildCommittedSettlement(input);
+}
+
 function settlementNow(deps: Pick<SettlementDeps, "clock">): IsoInstant {
   return IsoInstantSchema.parse(deps.clock.now().toISOString());
 }
