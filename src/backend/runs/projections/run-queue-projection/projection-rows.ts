@@ -167,14 +167,17 @@ function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | unde
     ...(descriptor === undefined || pauseUnavailable || command === undefined ? {} : { command }) };
 }
 
+function blocksRetry(code: string | undefined) {
+  return code === "EARLIER_RUN_DELETED" || code === "EARLIER_HIRE_UNREADABLE" || code === "EARLIER_SAVE_UNREADABLE";
+}
+
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED"
-    || failure?.code === "EARLIER_HIRE_UNREADABLE" || failure?.code === "EARLIER_SAVE_UNREADABLE" };
+  return { failure, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -321,11 +324,9 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
-    availableSections: [
-      "logs",
+    availableSections: ["logs",
       ...(reviewAvailable ? ["review"] : []),
-      "context-data",
-      "context-attempts",
+      "context-data", "context-attempts",
       ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : []),
     ],
   };
@@ -378,8 +379,7 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
   const row = prepareRow(input);
   const base = {
     ...rowIdentity(input, row),
-    ...rowExecution(input, row),
-    ...rowPresentation(input, row),
+    ...rowExecution(input, row), ...rowPresentation(input, row),
     actions: actionsOf(input, row),
     rowRevision: run.version,
   };

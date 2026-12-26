@@ -148,22 +148,38 @@ export function withHirePlan(database: AuthorityDatabase, { envelope, input }: R
   return { authority: { ...authority, runCheckpoints }, withAuthorityReadSnapshot: database.withAuthorityReadSnapshot.bind(database) };
 }
 
+type DriverOptions = Partial<Parameters<typeof createDeterministicI9Driver>[0]>;
+type HireOptions = Omit<Parameters<typeof deterministicHireOperations>[0], "now">;
+
+function onboardingSessions(options: DriverOptions, hireOptions?: HireOptions) {
+  const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
+  const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
+  const baseUcpath = createDeterministicUcpathPersonOrgDriver();
+  const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
+    id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
+  const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+  return { driver, hire, sessions };
+}
+
+async function onboardingStore(disposers: (() => Promise<void>)[]) {
+  const profile = await createBoundProfileFixture();
+  const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
+  const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
+  disposers.push(async () => {
+    database.close();
+    await profile.close();
+  });
+  database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+  return { profile, clock, database };
+}
+
 export function createOnboardingWriteWorld() {
   const disposers: (() => Promise<void>)[] = [];
-  async function harness(options: Partial<Parameters<typeof createDeterministicI9Driver>[0]> = {},
-    hireOptions?: Omit<Parameters<typeof deterministicHireOperations>[0], "now">, flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
+  async function harness(options: DriverOptions = {}, hireOptions?: HireOptions,
+    flushDiagnostics: () => Promise<void> = () => Promise.resolve(),
     checkpointReads?: Pick<WriteSequencerRepositories["runCheckpoints"], "listByRunNodeAttempt">) {
-    const profile = await createBoundProfileFixture();
-    const clock = manualClock(new Date(WRITE_FIXTURE_NOW));
-    const database = AuthorityDatabase.open({ path: profile.path, busyTimeoutMs: 250, migrationOwner: "i9-write-proof" }, { clock });
-    disposers.push(async () => { database.close(); await profile.close(); });
-    database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
-    const driver = createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: WRITE_FIXTURE_NOW, ...options });
-    const hire = deterministicHireOperations({ now: WRITE_FIXTURE_NOW, ...hireOptions });
-    const baseUcpath = createDeterministicUcpathPersonOrgDriver();
-    const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
-      id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
-    const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
+    const { profile, clock, database } = await onboardingStore(disposers);
+    const { driver, hire, sessions } = onboardingSessions(options, hireOptions);
     const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), logger = recordingLogger();
     const { log } = logger;
     const emitter = recordingTimelineEmitter(database, clock);
@@ -193,10 +209,13 @@ export function createOnboardingWriteWorld() {
           sessions: manager, emitter: emitter.emitter, clock, ids, scheduler, taskDeadlineMs: 60_000,
           operator: "local-operator", log, flushDiagnostics }),
       });
-      const current = database.authority.runs.get(runId); assert.ok(current);
+      const current = database.authority.runs.get(runId);
+      assert.ok(current);
       return current;
     }
     return { database, clock, driver, hire, captures, run, example, logs: logger.entries, spans: emitter.events, path: profile.path, profile, combinedDescriptor };
   }
-  return { harness, cleanup: async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); } };
+  return { harness, cleanup: async () => {
+    for (const dispose of disposers.splice(0).reverse()) await dispose();
+  } };
 }

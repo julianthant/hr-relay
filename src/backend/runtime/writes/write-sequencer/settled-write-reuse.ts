@@ -89,6 +89,12 @@ function checkPublication(deps: ReuseDeps, stored: RunCheckpointRecord, intent: 
   }
 }
 
+function ownsCheckpoint({ stored, envelope }: CheckpointReplayInput) {
+  return stored.runId === envelope.runId || envelope.continuation?.checkpoints.some(reference =>
+    reference.runId === stored.runId && reference.nodeId === stored.nodeId
+    && reference.attempt === stored.attempt && reference.claimGeneration === stored.claimGeneration) === true;
+}
+
 function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput) {
   const { context, commitContract, stored, system, key, keyDigest } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
@@ -108,7 +114,9 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
       + "recovery-probe path under its own run and is never reused as this node's settlement",
     );
   }
-  const outcome = readEarlierSave(commitContract.id, () => TransactionOutcomeSchema.parse(stored.output.value), durable.writeIntentId);
+  const owned = ownsCheckpoint(input);
+  const decode = () => TransactionOutcomeSchema.parse(stored.output.value);
+  const outcome = owned ? decode() : readEarlierSave(commitContract.id, decode, durable.writeIntentId);
   const durableProof = durable.status === "committed" ? durable.completionProof : durable.observedProof;
   const expectedProofHash = deriveSchemaHash(commitContract.writeSafety.completion.proofSchema, "output");
   const durableHash = deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "write-proof", id: durable.writeIntentId, generation: durable.generation }, durable, durableProof.schemaHash, expectedProofHash) ?? durableProof.schemaHash;
@@ -122,7 +130,7 @@ function intentMatchingCheckpoint(deps: ReuseDeps, input: CheckpointReplayInput)
     );
   }
   assertSettlementIdentity(input, durable);
-  return { intent: durable, outcome };
+  return { intent: durable, outcome, owned };
 }
 
 function assertNoCheckpointDrift(
@@ -144,7 +152,7 @@ function assertNoCheckpointDrift(
 function replayCheckpoint(
   deps: ReuseDeps,
   input: CheckpointReplayInput,
-  { intent, outcome }: ReturnType<typeof intentMatchingCheckpoint>,
+  { intent, outcome, owned }: ReturnType<typeof intentMatchingCheckpoint>,
 ): unknown {
   const { context, commitContract, stored } = input;
   assertNoCheckpointDrift(context, commitContract, stored);
@@ -158,8 +166,9 @@ function replayCheckpoint(
   if ((deps.authority.runLifecycle?.evidenceSchemaHash({ kind: "checkpoint-output", id: checkpointRecordKey(stored) }, stored, outcome.output.schemaHash, deriveSchemaHash(commitContract.output, "output")) ?? outcome.output.schemaHash) !== deriveSchemaHash(commitContract.output, "output")) {
     throw new Error(`transaction node "${context.node.id}" stored output is bound to a different output schema; refusing to replay`);
   }
-  const proof = parseMatchingProof(input, outcome.proof.value, intent);
-  const output = readEarlierSave(commitContract.id, () => commitContract.output.parse(outcome.output.value), intent.writeIntentId);
+  const proof = parseMatchingProof(input, outcome.proof.value, owned ? undefined : intent);
+  const decode = () => commitContract.output.parse(outcome.output.value);
+  const output = owned ? decode() : readEarlierSave(commitContract.id, decode, intent.writeIntentId);
   checkPublication(deps, stored, intent, outcome.disposition);
   if (canonicalJsonStringify(output) !== canonicalJsonStringify(commitContract.output.parse(Reflect.apply(completion.outputFromProof, undefined, [proof])))) {
     throw new Error(`${commitContract.id} checkpoint output disagrees with the retained proof`);

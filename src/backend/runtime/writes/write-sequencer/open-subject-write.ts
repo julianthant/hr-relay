@@ -18,6 +18,12 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
   const { commitContract } = write;
   if (commitContract.writeSafety.idempotency.oneOpenWrite === undefined) return;
   const recorded = readEarlierSave(commitContract.id, () => repositories.writeIntents.listBySystem(write.system, "recorded"));
+  const blocker = matchingBlocker(repositories, write, recorded);
+  if (blocker !== undefined) throw earlierWriteError(commitContract, blocker);
+}
+
+function matchingBlocker(repositories: OpenWriteRepositories, write: SubjectWrite, recorded: readonly WriteIntentRecord[]) {
+  const { commitContract } = write;
   let damaged: TaskError | undefined;
   let unclear: WriteIntentRecord | undefined;
   let saved: WriteIntentRecord | undefined;
@@ -34,8 +40,7 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
     else unclear ??= other;
   }
   if (damaged !== undefined) throw damaged;
-  const blocker = unclear ?? saved;
-  if (blocker !== undefined) throw earlierWriteError(commitContract, blocker);
+  return unclear ?? saved;
 }
 
 function earlierWriteError(commitContract: AnyCommitTaskContract, earlier: WriteIntentRecord) {

@@ -514,6 +514,10 @@ If reading earlier saves fails during admission, preview or the fence check, Rel
 `EARLIER_HIRE_UNREADABLE` for a hire or `EARLIER_SAVE_UNREADABLE` for another write. It keeps a
 validated intent ID when available and discards the decoder message and cause. A damaged parked
 or attempting save can therefore stop a different item before Relay compares the two.
+A run keeps the validation error for its own checkpoint or one verified against its continuation.
+If the store detects a malformed write intent or attempt while committing the queue entry, it
+rolls back the entry and reports a fixed integrity error without the damaged text or its cause.
+In that case there is no new run to show in Logs.
 
 For all writes, a foreign attempt takes priority over a parked save, including on sibling and retired
 keys. Run Detail checks the linked set again. It links the run when readable and withholds Retry while

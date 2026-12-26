@@ -118,7 +118,8 @@ function parkedResolution(deps: AdmissionDeps, { run, node, commitContract }: Re
 
 function readAdmission(deps: AdmissionDeps, input: RealTransaction) {
   const { node, commitContract, envelope } = input;
-  const storedCheckpoint = readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+  const read = () => readRunCheckpoint(deps.authority.authority, envelope, String(node.id));
+  const storedCheckpoint = envelope.sourceBound !== undefined && envelope.continuation === undefined ? read() : readEarlierSave(commitContract.id, read);
   const sourceBound = envelope.continuation !== undefined && storedCheckpoint !== undefined && storedCheckpoint.runId !== envelope.runId
     ? undefined : envelope.sourceBound;
   const replaysCommittedOutcome = storedCheckpoint !== undefined && (sourceBound === undefined || storedCheckpoint.runId === envelope.runId);
