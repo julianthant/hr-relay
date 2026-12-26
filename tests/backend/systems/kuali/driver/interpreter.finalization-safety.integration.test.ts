@@ -396,15 +396,20 @@ describe("Kuali finalization safety", () => {
     await assert.rejects(fixture.commit(), /checklist/iu);
     assert.deepEqual(fixture.forwarded, []);
   });
-  it.each(["transient task", "persistent task", "renamed button"])("blocks the Save handler after pointerdown with %s", async variant => {
+  it.each(["transient task", "persistent task", "renamed button", "external label"])("blocks the Save handler after pointerdown with %s", async variant => {
     const fixture = await stageSave(saveVariables());
     await page.getByRole("button", { name: "Save" }).evaluate((button, change) => {
+      const label = document.createElement("span");
+      label.id = "other-action";
+      label.textContent = "Mark Complete";
+      document.body.append(label);
       button.addEventListener("click", () => {
         document.body.dataset.wrongTask = "clicked";
         const instruction = document.querySelector("p");
         if (instruction && change === "transient task") instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1";
       }, true);
       button.addEventListener("pointerdown", () => {
+        if (change === "external label") return button.setAttribute("aria-labelledby", label.id);
         if (change === "renamed button") return button.setAttribute("aria-label", "Mark Complete");
         const instruction = document.querySelector("p");
         if (instruction) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";

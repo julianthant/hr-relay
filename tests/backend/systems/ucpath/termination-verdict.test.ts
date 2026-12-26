@@ -11,7 +11,7 @@ ucpathTerminationVerdict,
 import {
 ucpathPendingTransactionSetDigest
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
-import { isUcpathTerminationAction } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { isUcpathTerminationAction, UcpathPendingSweepTargetSchema, UcpathPendingSweepSettlementProofSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type {
 UcpathTerminationEmploymentRecordObservation,
 UcpathTransactionRow,
@@ -172,6 +172,19 @@ describe("ucpath termination verdicts", () => {
       { ...identified, pendingGridIds: [pending.transactionId] },
     );
     assert.equal(dirty.state, "absent");
+  });
+
+  it("opens a stored Terminate sweep and receipt without accepting the label as filing proof", () => {
+    const pending = row({ action: "Terminate" });
+    const stored = { ...SWEEP_TARGET, observedSet: { ...EMPTY_SET, eligible: [pending] } };
+    const target = UcpathPendingSweepTargetSchema.parse(stored);
+    assert.deepEqual(target, stored);
+    const receipt = { kind: "ucpath-pending-terminations-clear", emplId: EID, scannedRowCount: 0, observedAt: OBSERVED_AT,
+      source: "ss-smart-hr-detail-read", version: 2, selectedTransactionIds: pending.transactionId,
+      protectedTransactionIds: "none", setDigest: ucpathPendingTransactionSetDigest(stored.observedSet) };
+    assert.deepEqual(UcpathPendingSweepSettlementProofSchema.parse(receipt), receipt);
+    assert.equal(isUcpathTerminationAction(pending.action), false);
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([pending], [record()])).state, "unknown");
   });
 
   it("settles only when the exact selected IDs are absent and protected rows survive", () => {

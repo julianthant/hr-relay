@@ -106,7 +106,7 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
       <button onclick="advance('job')">Continue</button>
     </template>
     <template id="job">
-      ${detail === "blocked" ? '<div role="dialog">Access denied</div>' : ""}
+      ${detail.endsWith("blocked") ? '<div role="dialog">Access denied</div>' : ""}
       ${detail === "malformed" ? "Employee Record: invalid" : ""}
       <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${detail === "different receipt" ? "T009999999" : row.transactionId}</span>
       Employee ID: ${row.emplId} Employee Record: ${detail === "foreign" ? "1" : "0"} (Fixture)
@@ -190,6 +190,21 @@ it.each(["exact", "chooser", "blocked", "malformed", "old first", "undated secon
     }
   },
 );
+
+it("keeps the pending review reason when the job cannot be opened", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await routeSweepFixture(page, false, "pending blocked");
+    const query = { emplId: EID, effectiveDate: transactionRow().startDate };
+    const result = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, query, OBSERVED_AT);
+    assert.ok(result.state === "unreadable");
+    assert.equal(result.reason, "PENDING_TERMINATIONS");
+    assert.equal(await page.evaluate(() => Reflect.has(window, "submits")), false);
+  } finally {
+    await browser.close();
+  }
+});
 
 it("skips a blocked historical job during a typed recheck but refuses it on the requested date", async () => {
   const browser = await chromium.launch({ headless: true });

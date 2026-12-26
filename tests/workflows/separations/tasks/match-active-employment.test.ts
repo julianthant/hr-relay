@@ -3,7 +3,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { matchActiveEmploymentTask } from "../../../../src/workflows/separations/tasks/match-active-employment.js";
 
-const { DOCUMENT, taskContext, cell, jobRow, jobSummary } = createSeparationTaskFixtures();
+import { IDENTITY_CHECK_OMISSION } from "../../../../src/workflows/separations/steps/identity-check/identity-check-omission.js";
+import { MatchActiveEmploymentOutputSchema } from "../../../../src/models/workflows/separations/match-active-employment.js";
+
+const { EID, NOW, DOCUMENT, taskContext, cell, jobRow, jobSummary } = createSeparationTaskFixtures();
 const BLANK_REQUEST = {
   studentTitleCode: { state: "present", value: "- - -" },
   additionalComments: { state: "absent", reason: "the field rendered empty" },
@@ -49,4 +52,15 @@ describe("separations workflow task wrappers", () => {
     }), (error: unknown) => error instanceof TaskRefusal && error.code === "no-active-employment");
     assert.deepEqual(refusal.records, []);
   });
+});
+
+it("carries a manually selected inactive record without calling it active", () => {
+  const facts = { emplId: EID, emplRecord: "0", department: "000412 - Housing/Dining/Hospitality", payrollTitleCode: "004921", payrollTitle: "STDT 2" };
+  const summary = jobSummary([jobRow({ hrStatus: cell("Terminated") })]);
+  const produce = IDENTITY_CHECK_OMISSION.produces["employment"];
+  assert.ok(produce);
+  const output = produce({ facts, scope: { input: {}, outputs: { "job-summary": summary } }, assertedAt: NOW });
+  const employment = MatchActiveEmploymentOutputSchema.parse(output);
+  assert.equal(employment.hrStatus, "Terminated");
+  assert.equal(employment.positionNumber, "40012345");
 });

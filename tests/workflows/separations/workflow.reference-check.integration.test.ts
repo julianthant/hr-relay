@@ -33,6 +33,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
+    missingEffectiveJob?: boolean;
     beforeScan?: (input: { effectiveDate?: string }) => void;
     loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
@@ -61,6 +62,10 @@ describe("Separations composition with a reference spreadsheet", () => {
           readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
             if (options.personMissing?.() === true) {
               return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+            }
+            if (input.asOf === "2026-06-20") {
+              if (options.missingEffectiveJob) return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
+              return driver.readJobSummary(input);
             }
             const title = options.onJobSummary?.();
             const read = await driver.readJobSummary(input);
@@ -146,6 +151,32 @@ describe("Separations composition with a reference spreadsheet", () => {
     const run = await c.execute(c.begin([], false, variant === "after sweep" ? OMIT_KRONOS : [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]));
     const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
     assert.equal(failure?.nodeId, "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+  });
+
+  it.each(["changed", "missing"])("stops before filing when the same record has a %s position on the effective date", async variant => {
+    const c = await composition({ missingEffectiveJob: variant === "missing" });
+    c.ucpath.effectivePosition = "40012346";
+    const run = await c.execute(c.begin([]));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, "file-termination");
+    assert.equal(projectFailureForOperator(failure, true).summary, "Check the position for the selected UCPath job.");
+    assert.deepEqual(c.commits(), []);
+    assert.deepEqual(c.writeIntents(run), []);
+    assert.equal(c.ucpath.staged, undefined);
+  });
+
+  it.each([
+    ["Pending", true], ["Pending", false], ["Pushed Back", true], ["Pushed Back", false],
+  ] as const)("holds an earlier unclassified %s action with sweep included %s", async (approvalStatus, sweep) => {
+    const c = await composition();
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: sweep ? "Terminate" : "TRMN",
+      approvalStatus, displayedName: COMPOSITION_UCPATH_NAME, startDate: "06/15/2026" });
+    const run = await c.execute(c.begin([], false, sweep ? OMIT_KRONOS : [...OMIT_KRONOS, { step: "pending-termination", facts: {} }]));
+    const [failure] = c.database.authority.failures.listByRun(run.envelope.runId);
+    assert.equal(failure?.nodeId, sweep ? "clear-pending" : "file-termination");
     assert.equal(projectFailureForOperator(failure, true).summary, "Review the pending terminations in UCPath, then start again.");
     assert.deepEqual(c.commits(), []);
     assert.deepEqual(c.writeIntents(run), []);
