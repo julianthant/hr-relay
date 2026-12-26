@@ -12,7 +12,7 @@ const logs = () => document.querySelector('[aria-label="Selected run logs"]');
 const question = () => logs()?.querySelector('form[aria-label="Did the pay rule save in New Kronos?"]') ?? null;
 
 async function election(emplId: string) {
-  const relay = await world.open();
+  const relay = await world.open("pay-rule-journey");
   const sheet = await relay.importSpreadsheet({ name: "Overtime elections", sheet: "July", fields: ELECTION_FIELDS,
     rows: [[emplId, "Example, Alex", "SX", "SX-8-CT-30", "CT", "CASH", ""]] });
   const start = (dryRun: boolean) => relay.start(workflow, { emplId }, {

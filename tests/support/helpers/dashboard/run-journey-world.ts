@@ -109,7 +109,7 @@ export function createRunJourneyWorld(workflowComposition?: ComposeWorkflows) {
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "hire-journey" | "fail-run-insert", capturedAt?: string) {
+  async function open(fault?: "pay-rule-journey" | "hire-journey" | "fail-run-insert", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}
