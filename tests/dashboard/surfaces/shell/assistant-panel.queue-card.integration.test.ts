@@ -250,13 +250,15 @@ it.each(['open', 'parked'])('preserves the %s edit until a second save against t
   if (state === 'parked') await panel.press('Edit');
   await panel.show([{ ...FIRST, message: 'Other revision' }, SECOND]);
   if (state === 'parked') await panel.press('Edit');
+  const editNotice = () => panel.host.querySelector('.hub-composer-wrap > .hub-chat-notice[role="status"]')?.textContent;
   for (const message of ['Other revision', 'Another change']) {
     await panel.show([{ ...FIRST, message }, SECOND]);
-    assert.equal(panel.host.querySelector('.hub-chat-notice')?.textContent, 'Changed in another window');
+    assert.equal(panel.host.querySelector('[data-notice] .hub-chat-notice-copy')?.textContent?.trim(), 'Connect ChatGPT to use the assistant.');
+    assert.equal(editNotice(), 'Changed in another window');
     await panel.press('Save message');
     assert.equal(panel.editQueued.mock.calls.length, 0);
     assert.equal(panel.box()?.value, 'My revision');
-    assert.equal(panel.host.querySelector('.hub-chat-notice')?.textContent, 'Changed in another window');
+    assert.equal(editNotice(), 'Changed in another window');
   }
   const save = Promise.withResolvers<void>();
   panel.editQueued.mockImplementationOnce(() => save.promise);

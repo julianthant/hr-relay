@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { z } from "zod";
 import { AssistantChangeOutput, AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
+import { AssistantAcceptedTurnSchema } from "../../../src/models/dashboard/assistant.js";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { completedResponseStream, partialTextStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
@@ -567,7 +568,10 @@ it("recognizes a padded reference for the same submission after a message joins"
 it.each(["Alex Reed;Sam Lee", "   "])("answers an invalid lookup entry %j and accepts a corrected call", async entry => {
   const w = await world(), chat = chatOf(w), s = sessionAuthorizationFixture();
   try {
-    const calls = countStarts(w, (accepted, request) => s.start({ ...accepted, ...s.owner }, request.workflowId, request.entries));
+    const calls = countStarts(w, (accepted, request) => {
+      const turn = AssistantAcceptedTurnSchema.parse({ ...accepted, ...s.owner });
+      return s.start(turn, request.workflowId, request.entries);
+    });
     w.script.push(call("start_session", { ...START, entries: [entry] }), () => {
       assert.equal(s.submitted.length, 0);
       return call("start_session", START);
