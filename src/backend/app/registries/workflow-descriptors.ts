@@ -43,6 +43,7 @@ export function workflowQueueCapabilities(workflowId: string): Readonly<{
   sessionItemScope?: boolean;
   groupedBatchLayout?: boolean;
   retryBatchMembers?: boolean;
+  failedStartPeople?: (value: unknown) => readonly string[];
 }> | undefined {
   const registration = WORKFLOW_REGISTRATIONS.find(({ definition }) => String(definition.id) === workflowId);
   return registration !== undefined && "queueCapabilities" in registration ? registration.queueCapabilities : undefined;
