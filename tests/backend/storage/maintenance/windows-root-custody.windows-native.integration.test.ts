@@ -4,6 +4,7 @@ import { linkSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "nod
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, vi } from "vitest";
+import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
@@ -59,8 +60,7 @@ async function hold(path: string, mode: string) {
     stopMs: 3000,
     stdio: "ipc",
     async ready(child, signal) {
-      const [message]: unknown[] = await once(child, "message", { signal });
-      assert.equal(message, "ready");
+      z.tuple([z.literal("ready"), z.undefined()]).parse(await once(child, "message", { signal }));
     },
   });
 }
