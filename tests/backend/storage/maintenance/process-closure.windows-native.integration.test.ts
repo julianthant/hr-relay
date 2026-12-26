@@ -36,8 +36,7 @@ async function visitor(file: string, command: boolean) {
     env: { ...process.env, HOLD: command ? "" : file },
     stdio: "ipc", readyMs: 5000, stopMs: 3000,
     async ready(child, signal) {
-      const [message]: unknown[] = await once(child, "message", { signal });
-      assert.equal(message, "ready");
+      assert.equal((await once(child, "message", { signal }))[0], "ready");
     },
   });
 }
