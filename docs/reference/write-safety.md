@@ -185,11 +185,14 @@ a fresh matching read and the existing saved-record checks for the draft ID and 
 Cancellation preserves the unresolved attempt. Reopening the store cannot authorize a retry.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
-`src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
-kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
-existing row is never taken as this person's filing. After Save and Submit the commit read-back and the verifier
-take as proof the one filed work-study row now on that date and nothing else; two such rows are ambiguous, and any
-other row on the date, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown and parks.
+`src/rules/work-study/transaction-verdict.ts`. Before Save, the probe reports absence only after a
+complete search finds no row on the effective date or, when supplied, the original requested date.
+Any row on either date makes the result unknown and stops the run before staging. A corrected hire
+date is for dry-run preview only. The driver refuses a target with an original date before clicking Save and Submit.
+After Save and Submit, the commit read-back and verifier check only the effective date. Proof requires
+one filed work-study row and no other row on that date. Multiple work-study rows are ambiguous.
+Another transaction, a Denied, Error or Pushed Back row, or a capped or unreadable search is unknown
+and parks the write.
 The driver checks the reviewed position number when it opens the record to stage and immediately before clicking
 Save and Submit, after the final tab transition. An existing employee-and-date-only intent blocks a new Save for
 that employee and date. An audited "Saved" recheck reconstructs the fenced target from retained checkpoint
