@@ -16,22 +16,26 @@ const DashboardReadySchema = z.strictObject({ type: z.literal("hrauto-dashboard-
 
 const CHECKOUT_PROFILE = /^(?:staging|development|branch:.+)$/u;
 
-const installedData = join(app.getPath("appData"), "Relay", "electron");
+const windows = app.isPackaged && process.platform === "win32";
+const installedData = windows ? undefined : join(app.getPath("appData"), "Relay", "electron");
 const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
 
-app.setName("Relay");
-const windowsBackend = app.isPackaged && process.platform === "win32"
-  ? await import("./backend-launch.ts").then(({ prepareWindowsBackend }) => prepareWindowsBackend(process.resourcesPath)).catch((error: unknown) => {
-    dialog.showErrorBox("Relay stopped", error instanceof Error ? error.message : String(error));
-    app.exit(1);
-    throw error;
-  }) : undefined;
-if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
+if (!windows) app.setName("Relay");
+
+function startupFailure(error: unknown): "failed" {
+  dialog.showErrorBox("Relay stopped", error instanceof Error ? error.message : String(error));
+  app.exit(1);
+  return "failed";
+}
+
+const host = windows ? await import("./backend-launch.ts").then(({ prepareWindowsHost }) => prepareWindowsHost(app)).catch(startupFailure) : undefined;
+const windowsBackend = typeof host === "object" ? host : undefined;
+if (installedData !== undefined && app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
   mkdirSync(installedData, { recursive: true, mode: 0o700 });
   app.setPath("userData", installedData);
 }
 
-const bootLog = join(app.getPath("userData"), "backend.log");
+const bootLog = windows ? windowsBackend?.path : join(app.getPath("userData"), "backend.log");
 const mac = app.isPackaged && process.platform === "darwin" ? await import("./update/mac-updater.js") : undefined;
 const readinessAddress = mac !== undefined && app.commandLine.hasSwitch(mac.UPDATE_READY_SWITCH)
   ? app.commandLine.getSwitchValue(mac.UPDATE_READY_SWITCH) : undefined;
@@ -54,6 +58,7 @@ function hasOwnData(): boolean {
 }
 
 function claimStartup() {
+  if (host !== undefined) return typeof host === "string" ? host : "normal";
   if (!app.requestSingleInstanceLock()) return "blocked";
   return mac?.macUpdateStartup(app.getPath("userData"), readinessAddress) ?? "normal";
 }
@@ -98,7 +103,7 @@ function openBackendWindow(address: string | undefined, ready: boolean): void {
 
 async function startBackend(): Promise<void> {
   if (windowsBackend !== undefined) {
-    watchBackend(windowsBackend(), undefined, undefined);
+    watchBackend(windowsBackend.start(), undefined, undefined);
     return;
   }
   const { node, root } = sidecar();
@@ -124,7 +129,7 @@ async function startBackend(): Promise<void> {
 
 function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: Error | undefined) {
   const unpin = () => { if (pin !== undefined) rmSync(pin, { force: true }); };
-  const log = createWriteStream(bootLog, { mode: 0o600 });
+  const log = windowsBackend?.log ?? createWriteStream(bootLog!, { mode: 0o600 });
   backend = child;
   child.stderr?.pipe(log, { end: false });
   if (child.stderr) createInterface({ input: child.stderr }).on("line", showBackupNotice);
@@ -179,7 +184,10 @@ function stopBackend(child: ChildProcess): void {
   else child.kill("SIGTERM");
   forceTimer = setTimeout(() => {
     if (backend !== child) return;
-    closureFailures = forceStop(child);
+    if (windows) {
+      child.kill();
+      closureFailures = [{ code: "BROWSER_CLOSURE_UNPROVED", pid: child.pid! }];
+    } else closureFailures = forceStop(child);
   }, STOP_TIMEOUT_MS).unref();
 }
 
@@ -217,9 +225,13 @@ if (updateStartup === "refused") {
   process.stderr.write("A checkout never opens the installed Relay's data. Start this checkout's window with npm run app.\n");
   app.exit(1);
 } else if (updateStartup === "blocked") app.exit(0);
-else {
+else if (updateStartup !== "failed") {
   if (trialBoot) process.once("SIGTERM", stopTrial);
   app.on("second-instance", () => {
+    if (windows && (stopping || exiting)) {
+      void dialog.showMessageBox({ type: "info", message: "Relay is closing. Open it again once it closes." });
+      return;
+    }
     if (trialBoot || window === undefined || window.isDestroyed()) return;
     if (window.isMinimized()) window.restore();
     window.show();
@@ -228,7 +240,7 @@ else {
   });
   app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
-  void app.whenReady().then(() => {
+  const opening = app.whenReady().then(() => {
     window = openDashboardWindow({ show: !trialBoot, origin: () => origin, onCredential: credential => {
       if (credential === sessionCredential) return;
       sessionCredential = credential;
@@ -261,4 +273,11 @@ else {
       });
     }
   });
+  if (windowsBackend) {
+    windowsBackend.log.on("error", error => { showFailure(error.message); });
+    void opening.catch((error: unknown) => {
+      windowsBackend.log.destroy();
+      startupFailure(error);
+    });
+  }
 }

@@ -1,20 +1,30 @@
 import { spawn } from "node:child_process";
-import { realpathSync, statSync } from "node:fs";
-import { join, win32 } from "node:path";
+import { createWriteStream, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
+import { join } from "node:path";
+import type { App } from "electron";
+import { existingWindowsLocalFolder } from "../src/backend/app/config/windows-local-data.ts";
 import { currentGeneration } from "../scripts/build/output-lock.ts";
 import { windowsLocalApplicationData, WORKER_PROCESS_MECHANIC_KEYS, workerBootstrapEnvironment } from "../src/models/config/secrets.ts";
 
-function windowsBackendEnvironment(parent: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+function localFolder(parent: NodeJS.ProcessEnv): string {
   const local = windowsLocalApplicationData(parent);
-  if (!local || !/^[a-z]:\\/iu.test(local) || win32.resolve(local) !== local || !statSync(local, { throwIfNoEntry: false })?.isDirectory()) {
-    throw new Error("LOCALAPPDATA must point to an existing Windows local data folder.");
+  const message = "Set LOCALAPPDATA to an existing folder on a local drive.";
+  try {
+    if (local !== undefined && existingWindowsLocalFolder(local)) return local;
+  } catch (cause) {
+    throw new Error(message, { cause });
   }
+  throw new Error(message);
+}
+
+function windowsBackendEnvironment(parent: NodeJS.ProcessEnv) {
+  const local = localFolder(parent);
   const bootstrap = workerBootstrapEnvironment(parent);
-  const env: NodeJS.ProcessEnv = { LOCALAPPDATA: local };
+  const env: NodeJS.ProcessEnv = { LOCALAPPDATA: local, NODE_V8_COVERAGE: undefined, NODE_OPTIONS: undefined };
   for (const key of WORKER_PROCESS_MECHANIC_KEYS) {
     if (bootstrap[key] !== undefined) env[key] = bootstrap[key];
   }
-  return env;
+  return { env, data: join(local, "Relay", "electron") };
 }
 
 export function prepareWindowsBackend(resources: string, parent: NodeJS.ProcessEnv = process.env) {
@@ -26,6 +36,20 @@ export function prepareWindowsBackend(resources: string, parent: NodeJS.ProcessE
   const generation = currentGeneration(join(root, "dist", "backend"));
   const entry = generation && join(generation, "relay-backend.js");
   if (!entry || !statSync(entry, { throwIfNoEntry: false })?.isFile()) throw new Error("The installed app is missing its backend.");
-  const env = windowsBackendEnvironment(parent);
-  return () => spawn(node, [entry], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  const { env, data } = windowsBackendEnvironment(parent);
+  const start = () => spawn(node, [entry], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  return { data, start };
+}
+
+export function prepareWindowsHost(app: App) {
+  app.setName("Relay");
+  if (app.commandLine.hasSwitch("user-data-dir")) throw new Error("Start Relay without the user-data-dir switch.");
+  const { data, start } = prepareWindowsBackend(process.resourcesPath);
+  mkdirSync(data, { recursive: true, mode: 0o700 });
+  app.setPath("userData", data);
+  app.setPath("sessionData", data);
+  if (!app.requestSingleInstanceLock()) return "blocked";
+  const path = join(data, "backend.log");
+  const log = createWriteStream(path, { fd: openSync(path, "w", 0o600) });
+  return { start, log, path };
 }
