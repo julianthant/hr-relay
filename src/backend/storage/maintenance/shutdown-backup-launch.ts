@@ -17,7 +17,7 @@ import { createReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import { assertStoppedProfileResourcesClosed } from "./profile-custody.js";
-import { verifyWindowsBackup, windowsBackupScope, withWindowsBackupCustody } from "./windows-backup-custody.js";
+import { backupRefusalMessage, verifyWindowsBackup, windowsBackupScope, withWindowsBackupCustody } from "./windows-backup-custody.js";
 import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
 
 export const FINISH_SHUTDOWN_BACKUP = "finish-shutdown-backup";
@@ -166,10 +166,8 @@ type LaunchOptions = {
 };
 
 async function backupOne(person: Omit<StartupReceiptIssuer, "build"> & { startupBuild: () => string }, owned: RuntimeAdmission[], browserClosure: ProfileBrowserClosure,
-  { workspace, clock }: { workspace: string; clock: Clock }) {
+  { workspace, clock, operation }: { workspace: string; clock: Clock; operation: OfflineMaintenanceOperation }) {
   const { machine, profileId, startupBuild } = person;
-  assertMaintenanceCustodyAvailable("backup");
-  const operation = machine.machine.maintenanceOperation();
   if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
     const repair = machine.profiles.admitStoppedProfileRepair(profileId, operation);
     owned.push(repair);
@@ -183,6 +181,18 @@ async function backupOne(person: Omit<StartupReceiptIssuer, "build"> & { startup
     join(admission.stateRoot, "state.db"));
 }
 
+function notedBackup(run: (workspace: string, lifetime: RuntimeLifetimeLock, clock: Clock) => Promise<ReadonlySet<string>>): ShutdownBackup {
+  return async (workspace, lifetime, clock) => {
+    try {
+      settlePendingShutdownBackup(workspace, await run(workspace, lifetime, clock));
+    } catch (error) {
+      if (process.platform !== "win32" || !(error instanceof AutomaticShutdownBackupError) || hasUnprovedSourceClosure(error)) throw error;
+      lifetime.assertHeld();
+      process.stderr.write(`[dashboard] ${backupRefusalMessage(error.cause)}\n`);
+    }
+  };
+}
+
 function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: LaunchOptions) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
@@ -194,13 +204,17 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
     if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) throw new Error("shutdown-backup-installation-missing");
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        machine.machine.maintenanceOperation().consume();
+        const operation = machine.machine.maintenanceOperation();
+        operation.consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
+        if (ready.length !== 0 && process.platform !== "win32") assertMaintenanceCustodyAvailable("backup");
         const registered = registeredPeople(machine);
         const settled = new Set([...only ?? []].filter(person => !registered.has(person)));
         for (const row of ready) {
           const person = { machine, profileId: row.profileId, startupBuild };
-          await withWindowsBackupCustody(machine, row.profileId, () => backupOne(person, owned, profileBrowserClosure, { workspace, clock }));
+          const run = () => backupOne(person, owned, profileBrowserClosure, { workspace, clock, operation });
+          if (process.platform === "win32") await withWindowsBackupCustody(machine, row.profileId, run);
+          else await run();
           settled.add(row.profileId);
         }
         return settled;
@@ -218,9 +232,7 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
     if (people.length > 0) addPendingShutdownBackup(workspace, people, true);
   }
 
-  const backupNotedPeopleAtCleanShutdown: ShutdownBackup = async (workspace, lifetime, clock) => {
-    settlePendingShutdownBackup(workspace, await backupRegisteredPeopleAtCleanShutdown(workspace, lifetime, clock));
-  };
+  const backupNotedPeopleAtCleanShutdown = notedBackup(backupRegisteredPeopleAtCleanShutdown);
 
   return { backupRegisteredPeopleAtCleanShutdown, backupNotedPeopleAtCleanShutdown, noteShutdownBackup, shutdownBackupPeople, withStoppedMachineStorage };
 }

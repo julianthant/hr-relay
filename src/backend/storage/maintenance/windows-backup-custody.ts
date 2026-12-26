@@ -7,6 +7,24 @@ import { loadNative } from "../windows-native-path.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { windowsClosureCensus } from "./windows-root-custody.js";
 
+export function backupRefusalMessage(error: unknown) {
+  const seen = new Set<unknown>();
+  while (error instanceof Error && !seen.has(error)) {
+    seen.add(error);
+    switch (error.message) {
+      case "windows-root-busy":
+      case "windows-root-command": return "Backup not made. A file is busy.";
+      case "windows-root-unproved": return "Backup not made. Windows could not confirm that the files were closed.";
+      case "authority-readonly-source-journal-unsettled": return "Backup not made. A database journal is unfinished.";
+      case "authority-readonly-source-changed":
+      case "windows-root-changed": return "Backup not made. A database file changed during the copy.";
+      case "windows-backup-stage-changed": return "Backup not made. An unfinished backup file could not be identified.";
+    }
+    error = error.cause;
+  }
+  return "Backup not made. Relay could not verify the backup files.";
+}
+
 type Scope = {
   active: boolean;
   root: string;
