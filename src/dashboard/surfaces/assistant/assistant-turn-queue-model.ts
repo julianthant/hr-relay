@@ -168,9 +168,9 @@ export function createTurnQueue(ctx: ControllerContext) {
     return { view, shown: true };
   }
   const refreshQueue = async (signal: AbortSignal, owner = ctx.binding) => (await readQueue(signal, owner))?.view;
-  async function followQueue(signal: AbortSignal): Promise<AssistantM1ConversationWire | undefined> {
+  async function followQueue(signal: AbortSignal): Promise<AssistantM1ConversationWire | 'deferred' | undefined> {
     const read = await readQueue(signal, ctx.binding);
-    return read?.shown === true ? read.view : undefined;
+    return read?.shown === false ? 'deferred' : read?.view;
   }
   async function change(operation: AssistantTurnOperation): Promise<void> {
     if (ctx.retired || client.assistantChangeTurn === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_UNAVAILABLE);

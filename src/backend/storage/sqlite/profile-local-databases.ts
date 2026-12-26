@@ -476,9 +476,7 @@ function openLogReader(root: string, binding: ProfileDatabaseBinding, spec: LogS
     };
   } catch (error) { if (readImage === undefined) db.close(); throw error; }
 }
-
 const LogRevisionSchema = z.strictObject({ revision: z.number().int().nonnegative() });
-
 export function visitTimelineLogSpans(root: string, binding: ProfileDatabaseBinding, timeout: number,
   visit: (record: TimelineEventRecord, earlier: EarlierRunEvents) => void): void {
   const spanTypes: z.input<typeof TimelinePageRequestSchema>["spanTypes"] = ["run.queued", "run.claimed", "run.requeued",
@@ -522,19 +520,21 @@ export function openTimelineLogReader(root: string, binding: ProfileDatabaseBind
       const scope = runId === undefined ? "" : " AND event.run_id=?";
       const args = runId === undefined ? [] : [runId];
       return reader.withReadSnapshot(() => {
+        const needle = text.toLocaleLowerCase("en");
+        const message = "json_extract(event.payload_json,'$.payload.note.message')";
         const rows = [...text].length >= 3
           ? db.prepare(`SELECT event.* FROM timeline_notes_fts JOIN timeline_events event ON event.cursor=timeline_notes_fts.rowid
             WHERE timeline_notes_fts MATCH ?${scope} ORDER BY event.cursor`).all(`"${text.replaceAll('"', '""')}"`, ...args)
           : db.prepare(`SELECT event.* FROM timeline_events event WHERE event.kind='note'
-            AND json_extract(event.payload_json,'$.payload.note.level')='step'${scope} ORDER BY event.cursor`).all(...args);
-        const needle = text.toLocaleLowerCase("en");
+            AND json_extract(event.payload_json,'$.payload.note.level')='step'${scope}
+            AND (instr(lower(${message}), ?) OR length(CAST(${message} AS BLOB)) <> length(${message})
+              OR typeof(${message}) <> 'text') ORDER BY event.cursor`).all(...args, needle);
         return rows.map(timelineEventFromRow).filter(record => record.payload.kind === "note"
           && record.payload.note.message.toLocaleLowerCase("en").includes(needle));
       });
     },
   };
 }
-
 export function openDashboardLogReader(root: string, binding: ProfileDatabaseBinding, timeout: number) {
   const { db: _db, ...reader } = openLogReader(root, binding, dashboard, { timeout });
   return reader;

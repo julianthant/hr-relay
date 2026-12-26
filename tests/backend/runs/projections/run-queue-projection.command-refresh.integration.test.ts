@@ -1,10 +1,35 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { queueDaySnapshotRun } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { OcrReviewRefusedError } from "../../../../src/backend/processing/ocr/review-authority.js";
 import { declareProjectionWorker, makeWorld, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import type { RunQueueProjectionChange } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 
 afterEach(() => { vi.restoreAllMocks(); });
+
+it.each(["reviewAvailable", "recordMembers"])("isolates a refused %s read to its Queue row", async read => {
+  const world = await makeWorld({ runStateFacts: {
+    list: () => [], lastClaim: () => undefined, changes: () => ({ position: 0, runIds: [], evidenceRunIds: [] }),
+  } });
+  const { authority, projection } = world;
+  try {
+    authority.put(runRecordOf({ seed: 1, shape: "operation" }));
+    authority.put(runRecordOf({ seed: 2, displayName: "Other record" }));
+    Object.assign(authority, { [read]: (source: string | ReturnType<typeof runRecordOf>) => {
+      if ((typeof source === "string" ? source : source.envelope.runId) === uuidOf(1)) throw new OcrReviewRefusedError();
+      return undefined;
+    } });
+    projection.rebuildFromAuthority();
+    const affected = projection.queueSurface(uuidOf(1));
+    assert.equal(affected?.cardLine, "Could not load records");
+    assert.deepEqual(affected.actions, []);
+    assert.ok(!affected.availableSections.includes("review"));
+    assert.deepEqual(projection.queueSurface(uuidOf(2))?.displayName, { state: "present", value: "Other record" });
+    assert.equal(projection.health().state, "live");
+  } finally {
+    await world.dispose();
+  }
+});
 
 async function emergencyContactBatch(daySnapshots: boolean) {
   const world = await makeWorld({ runStateFacts: {

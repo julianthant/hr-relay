@@ -16,7 +16,7 @@ export function ReviewDialog({ open, onOpenChange, subject, children }: { open: 
       description={<span className="block truncate text-ui-secondary md:group-has-[[data-review-notice]]/dialog:max-w-52">{subject}</span>}
       className="[&>header]:bg-[var(--ds-dialog-bg)]! [&>header>div]:gap-0 h-[min(800px,calc(100vh-48px))] max-h-[calc(100vh-48px)]
         max-md:[&:has([data-review-notice])>header>div]:opacity-0">
-      <DialogBody className="flex min-w-0 flex-col overflow-hidden"><ReviewEscape.Provider value={exitFullscreen}>{children}</ReviewEscape.Provider></DialogBody>
+      <DialogBody className="flex min-w-0 flex-col overflow-visible"><ReviewEscape.Provider value={exitFullscreen}>{children}</ReviewEscape.Provider></DialogBody>
     </DialogContent>
   </Dialog>;
 }

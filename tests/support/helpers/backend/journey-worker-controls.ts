@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { existsSync, readdirSync, rmSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DuoSetupRefusal } from "../../../../src/backend/storage/configuration/duo-signing.js";
 import type { WorkerBrowserSessionFactory } from "../../../../src/workflow-kit/session.js";
@@ -16,11 +17,20 @@ async function pushApproved(controls: string, signal: AbortSignal) {
 }
 
 export function contactControls(folder: string) {
+  const staged = () => readdirSync(folder).filter(name => name.startsWith("staged-contact-"));
   const mark = (name: string) => writeFileSync(join(folder, name), "");
   return {
     loseResponse: () => mark("lose-contact"),
     race: () => mark("race-contact"),
-    staged: () => readdirSync(folder).filter(name => name.startsWith("staged-contact-")),
+    staged,
+    async firstStage(signal: AbortSignal) {
+      const observer = watch(folder);
+      try {
+        while (staged().length === 0) await once(observer, "change", { signal });
+      } finally {
+        observer.close();
+      }
+    },
     submissions: () => readdirSync(folder).filter(name => name.startsWith("submitted-contact-")),
     release() {
       mark("release-contact");

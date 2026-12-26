@@ -62,7 +62,7 @@ function useSessionCore(client: DashboardClient, enabled: boolean, setSettlement
     lifetime.current = controller;
     const { generation: requests, live: sessionLive } = core;
     const current = core.watch(++requests.current);
-    void readSession(core, current);
+    queueMicrotask(() => { if (current()) void readSession(core, current); });
     return () => {
       sessionLive.current = false;
       requests.current++;

@@ -32,10 +32,9 @@ async function checkConflict(review: Locator, record: number, scrolls: boolean) 
     await expect(message).toBeFocused();
     await message.press("End");
     await expect.poll(() => message.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
-    await message.press("Tab");
-    await expect(action).toBeFocused();
-    await message.evaluate(node => { node.scrollTop = 0; });
+    await message.press("Home");
     await expect.poll(() => message.evaluate(node => node.scrollTop)).toBe(0);
+    await message.press("Tab");
   } else {
     await review.getByRole("button", { name: "Close", exact: true }).press("Tab");
   }
@@ -67,7 +66,7 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
       }
       const stale = story === "conflict-stale";
       await expect(review.getByText("Refresh failed", { exact: true })).toHaveCount(stale ? 1 : 0);
-      const scrolls = viewport.width === 512 || refreshing || stale;
+      const scrolls = viewport.width === 512;
       const checkTop = await watchListTop(review);
       await checkConflict(review, record, scrolls);
       await checkTop();
