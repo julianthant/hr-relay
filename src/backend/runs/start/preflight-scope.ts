@@ -52,6 +52,6 @@ export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: bo
 export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
   const requirement = descriptor.capabilities?.requiresInquiryReceipt;
   if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
-    return "Oath Upload is dry run only until Relay can check the PDF in ServiceNow";
+    return "Oath Upload requires a dry run";
   }
 }

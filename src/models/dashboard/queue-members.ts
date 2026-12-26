@@ -31,7 +31,9 @@ const MemberPresentationFields = {
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({
-  kind: z.literal("record"), record: DelegatedRecordRefSchema, ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
+  kind: z.literal("record"), record: DelegatedRecordRefSchema,
+  skipReason: z.enum(["No CRM record", "Oath not signed in CRM", "Save preview unavailable"]).optional(),
+  ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
 }).superRefine((member, context) => {
   if (new Set(member.childRunIds).size !== member.childRunIds.length
     || member.filing !== undefined && !member.childRunIds.includes(member.filing.current.runId)

@@ -92,14 +92,11 @@ interface FanOutContext {
   versionChanges: VersionChange[];
 }
 
-function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges }: FanOutContext,
+function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, affectedTargets, versionChanges }: FanOutContext,
   entry: PlannedRunInsert) {
   const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
   if (descriptor.enqueue === "reject-active" && active.length > 0) {
-    refuse(
-      `${envelope.workflow} item ${entry.itemId} (${entry.matchKey}) already has an active run `
-      + `(${active[0].envelope.traceId}); nothing from ${origin} was started`,
-    );
+    refuse("This item already has an active run");
   }
   if (descriptor.enqueue !== "supersede-active") return;
   for (const activeRun of active) {

@@ -139,7 +139,7 @@ function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["paren
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
   const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
-  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
+  return { ...link, ...fact, title: link.workflowId === "oath-upload" ? link.label : read.title(parent, read.receipt(parent, link.status)),
     ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 

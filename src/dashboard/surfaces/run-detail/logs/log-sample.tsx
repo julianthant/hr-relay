@@ -113,7 +113,9 @@ export function LogSample({ selection, initialStepId, confirm, reviewOpen, revie
     lastStepId, preview, duoWait, waitStepId: shown.waitStepId, updatedAt,
   }),
     [unconfirmed, refreshFailed, content, searchNotes, shownStepId, state, findings, runId, checking, onUcpathDecision, lastStepId, preview, duoWait, shown.waitStepId, updatedAt]);
-  return <><LogPanel title={snapshot?.detail.header.title ?? queueRowTitle(selection.row)} steps={commands.steps} timeline={shown.timeline}
+  const title = selection.row.workflowId === "oath-upload" || selection.row.workflowId === "oath-signature"
+    ? selection.workflowLabel : snapshot?.detail.header.title ?? queueRowTitle(selection.row);
+  return <><LogPanel title={title} steps={commands.steps} timeline={shown.timeline}
     onDecision={resource.onDecision === undefined && !commands.navigationDecision ? undefined : commands.decide} onCancelRun={commands.cancelRun} header={header} body={body} />
     {reviewSectionAvailable(snapshot) && <ReviewDialog open={Boolean(reviewOpen)} onOpenChange={open => { if (!open) onLogs?.(); }}
       subject={selection.workflowLabel}>

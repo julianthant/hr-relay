@@ -6,8 +6,26 @@ export function FullDryRunPreview({ stages, facts }: { stages: readonly DryRunPr
   const applicable = stages.filter(stage => stage.state !== "skipped");
   const exercised = applicable.filter(stage => stage.state === "exercised" || stage.state === "not-clicked" || stage.state === "done").length;
   return <Panel variant="card" role="region" aria-label="Full dry-run preview" className="max-w-[560px] overflow-hidden">
-    <header className="flex items-center justify-between gap-3 border-b border-ui-stroke px-4 py-3"><h4 className="m-0 text-control font-medium">Dry run result</h4><span className="text-caption text-ui-muted">{exercised} of {applicable.length} steps exercised</span></header>
-    <dl className="m-0 divide-y divide-ui-stroke">{facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{fact.label}</dt><dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted"><span className="tabular-nums">{fact.value}</span>{fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}</dd></div>)}{stages.filter(stage => stage.state !== "exercised").map(stage => <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body"><dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt><dd className="m-0"><Badge tone={stage.state === "unavailable" ? "warning" : "neutral"}>{stage.state === "not-clicked" ? "Not clicked" : stage.state === "done" ? "Done" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}</Badge></dd></div>)}</dl>
+    <header className="flex items-center justify-between gap-3 border-b border-ui-stroke px-4 py-3">
+      <h4 className="m-0 text-control font-medium">Dry run result</h4>
+      <span className="text-caption text-ui-muted">{exercised} of {applicable.length} steps exercised</span></header>
+    <dl className="m-0 divide-y divide-ui-stroke">
+      {facts.map(fact => <div key={fact.label} role="group" aria-label={fact.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body">
+        <dt>{fact.label}</dt>
+        <dd className="m-0 flex min-w-0 items-center gap-2 text-ui-muted">
+          <span className="tabular-nums">{fact.value}</span>
+          {fact.sample && <Badge tone="neutral" aria-label="Dry-run sample" className="border-dashed bg-transparent text-ui-info">Sample</Badge>}
+        </dd>
+      </div>)}
+      {stages.filter(stage => stage.state !== "exercised").map(stage =>
+        <div key={stage.id} role="group" aria-label={stage.label} className="flex items-center justify-between gap-4 px-3.5 py-2.5 text-body">
+          <dt>{stage.label}<span className="block text-caption text-ui-muted">{stage.detail}</span></dt>
+          <dd className="m-0"><span className="inline-flex items-center gap-1.5 text-caption text-ui-muted">
+            <span aria-hidden className="size-1.5 rounded-full bg-current" />
+            {stage.state === "not-clicked" ? "Not clicked" : stage.state === "done" ? "Done" : stage.state === "unavailable" ? "Unavailable" : "Skipped"}
+          </span></dd>
+        </div>)}
+    </dl>
   </Panel>;
 }
 

@@ -1,3 +1,5 @@
+import { readRunPreviewResult } from "../../../models/run/result.js";
+import { signerSkipReason } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
 import { ocrSnapshotDigest } from "../../../models/ocr/review.js";
@@ -137,7 +139,11 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running", statusLabel,
+  const terminal = member.terminal;
+  const skipReason = statusLabel === "Previewed" && terminal?.state === "satisfied" && child.envelope.workflow === "oath-signature"
+    ? signerSkipReason(repositories, terminal.run, readRunPreviewResult(terminal.result)) : undefined;
+  return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running",
+    statusLabel: skipReason ? "Skipped" : statusLabel, skipReason,
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
 }
 

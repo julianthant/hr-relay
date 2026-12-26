@@ -24,12 +24,14 @@ export const DelegationPreviewOutputSchema = z.strictObject({
 
 export function delegationPreviewSatisfied(edgeId: string, schema: z.ZodType, previews: readonly (RunPreviewResult | undefined)[]): boolean {
   if (edgeId !== "approved-records" || schema !== OathSignatureResultSchema) return true;
-  return previews.every(preview => {
-    if (preview?.kind !== "dry-run-preview" || preview.coverage.state !== "full") return false;
-    const signature = preview.steps.filter(step => step.nodeId === "signature-save");
-    const step = signature[0];
-    return signature.length === 1 && step?.state === "transaction-preview" && step.preview.nodeId === step.nodeId;
-  });
+  return previews.every(signatureSavePreviewed);
+}
+
+export function signatureSavePreviewed(preview: RunPreviewResult | undefined): boolean {
+  if (preview?.kind !== "dry-run-preview" || preview.coverage.state !== "full") return false;
+  const signature = preview.steps.filter(step => step.nodeId === "signature-save");
+  const step = signature[0];
+  return signature.length === 1 && step?.state === "transaction-preview" && step.preview.nodeId === step.nodeId;
 }
 
 export function refreshedRunSettlement(run: RunRecord, result: RunResultRecord): z.infer<typeof RefreshedRunSettlementSchema> | undefined {
