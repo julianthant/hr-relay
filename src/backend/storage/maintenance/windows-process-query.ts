@@ -16,6 +16,8 @@ public static class CommandReader {
     [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool GetProcessTimes(IntPtr handle, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError=true)]
+    static extern bool GetExitCodeProcess(IntPtr handle, out uint code);
+    [DllImport("kernel32.dll", SetLastError=true)]
     static extern bool CloseHandle(IntPtr handle);
     [DllImport("ntdll.dll")]
     static extern int NtQueryInformationProcess(IntPtr handle, int kind, IntPtr buffer, int size, out int returned);
@@ -28,11 +30,13 @@ public static class CommandReader {
 
     static bool SameProcess(IntPtr handle, uint id, long expected, out long created) {
         long exited, kernel, user;
+        uint code;
         created = 0;
         uint observed = GetProcessId(handle);
         if (observed == 0) Fail("GetProcessId", Marshal.GetLastWin32Error());
         else if (!GetProcessTimes(handle, out created, out exited, out kernel, out user)) Fail("GetProcessTimes", Marshal.GetLastWin32Error());
-        else if (observed != id || expected <= 0 || created / 10 != expected / 10 || exited != 0) Fail("ProcessIdentity", -1);
+        else if (!GetExitCodeProcess(handle, out code)) Fail("GetExitCodeProcess", Marshal.GetLastWin32Error());
+        else if (observed != id || expected <= 0 || created / 10 != expected / 10 || code != 259) Fail("ProcessIdentity", -1);
         else return true;
         return false;
     }
