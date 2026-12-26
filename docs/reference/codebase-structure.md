@@ -500,6 +500,12 @@ OCR Page and form-specific identity lookups to Person Lookup or I-9 Lookup. Only
 neither has a public start surface. Their retained proofs live at `ocr/steps/source-pages/step.ts`
 and `ocr-page/steps/read-page/step.ts` and enter `STEP_PROOF_MODULES` through their registrations.
 
+`src/workflows/standalone-ocr/` owns the public review-only PDF entry. Its input lives in
+`src/models/workflows/standalone-ocr/input.ts`. Under `src/backend/runs/`,
+`start/standalone-ocr-rerun.ts` checks the PDF and roster revision and
+`lifecycle/standalone-ocr-page-replay.ts` checks retained page evidence for Retry.
+`src/workflow-kit/validation/registry.ts` binds delegated workflows and validates row choices.
+
 `src/workflow-kit/approved-ocr-records.ts` implements `buildApprovedOcrRecords`.
 It awaits one OCR child, retrieves the authenticated snapshot
 and delegates to members in order. Target, selection

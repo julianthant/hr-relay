@@ -179,6 +179,13 @@ together; later schema additions do not rewrite that evidence or substitute toda
 The retained value must still parse through the current review schema. Workflow replay and snapshot
 release keep their separate current-build and freshness checks.
 
+Under Documents, choose Standalone OCR, select Oath, Emergency Contact or I-9 and attach a PDF.
+Saved roster requires a current spreadsheet and worksheet. No roster is an explicit choice and
+sends no workbook references. An unavailable roster blocks a saved selection. Start shows the
+form and roster choice before submission. Rerun keeps the PDF, form and roster revision and waits
+for Start. Retry checks the original page evidence before reusing a successful reading.
+Records keeps the original pages and editable corrections. Standalone OCR has no approval or filing step.
+
 OCR defaults to review-only completion. Explicit release mode parks on its registered operator
 gate. `resolve-gate` verifies the exact current revision, digest and selected record IDs, freezes
 the snapshot and settles the gate in one authority transaction. Approval rechecks the registered

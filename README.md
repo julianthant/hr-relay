@@ -35,6 +35,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
+| Standalone OCR | Reads a PDF and keeps editable records and original pages without filing | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |
 | More to come | New workflows are on the way | Planned |
 
