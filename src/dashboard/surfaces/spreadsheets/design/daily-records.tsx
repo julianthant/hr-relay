@@ -201,8 +201,8 @@ type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
 
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
-  const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
+  const label = useUnreadableRun(failure, metadata);
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
     action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 

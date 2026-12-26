@@ -248,13 +248,13 @@ const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
   empty: /No records yet/u,
   "no-match": /No records match these filters/u,
-  unreadable: new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
-  "unreadable-run": new RegExp(`Could not read run ${shortRun}`, "u"),
+  unreadable: /Could not read a run in Person Lookup/u,
+  "unreadable-run": /Could not read a run/u,
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
   "export-error": /Could not download records/u,
-  "unreadable-export": new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
+  "unreadable-export": /Could not read a run in Person Lookup/u,
 };
 
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
@@ -317,6 +317,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
+      assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(shortRun, 'u'));
       await act(async () => button('Open Logs')?.click());
       assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);
       assert.ok(button('Retry') === undefined);
@@ -489,8 +490,16 @@ it("stops saying that there are no records when reading Today again fails", asyn
     assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
     assert.ok(exportReason() === null);
     assert.equal(button("Retry").length, 1);
-    dailyRecords.mockImplementationOnce(async query => dailyRecordsFixture(query));
+    const retry = Promise.withResolvers<void>();
+    dailyRecords.mockImplementationOnce(async query => {
+      await retry.promise;
+      return dailyRecordsFixture(query);
+    });
     await act(async () => button("Retry")[0]?.click());
+    assert.ok(host.querySelector('[aria-label="Loading records"]'));
+    assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
+    assert.equal(exportReason(), null);
+    await act(async () => retry.resolve());
     await vi.waitFor(() => assert.match(host.textContent ?? "", /101 records/u));
     assert.ok(alertText(host) === undefined);
   } finally {
