@@ -27,11 +27,11 @@ describe("the descriptor prose the modal draws", () => {
     }
   });
 
-  it("exposes the I-9 Check and Emergency Contact PDF starts without giving a workflow two start methods", () => {
+  it("exposes the I-9 Check, Emergency Contact and Standalone OCR PDF starts without giving a workflow two start methods", () => {
 
     assert.deepEqual(
       DESCRIPTORS.filter((descriptor) => descriptor.surfaces.uploadRun !== undefined).map((d) => d.id),
-      ["i9-check-start", "emergency-contact", "oath-upload", "onbase-import"],
+      ["i9-check-start", "emergency-contact", "oath-upload", "onbase-import", "standalone-ocr"],
     );
     for (const descriptor of DESCRIPTORS) {
       assert.ok(Number(descriptor.surfaces.uploadRun !== undefined) + Number(descriptor.surfaces.inputRun !== undefined) <= 1, descriptor.id);
@@ -124,6 +124,7 @@ describe("workflow descriptor registry", () => {
       "onbase-lookup",
       "comp-update",
       "kronos-pay-rule",
+      "standalone-ocr",
       "ucpath-check",
     ]);
     expect(WORKFLOW_MODULES.map(({ descriptor }) => String(descriptor.id))).toEqual([
@@ -143,11 +144,12 @@ describe("workflow descriptor registry", () => {
       "onbase-lookup",
       "comp-update",
       "kronos-pay-rule",
+      "standalone-ocr",
       "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
-      "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "ucpath-check",
+      "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "standalone-ocr", "ucpath-check",
     ]);
     for (const descriptor of STEP_PROOF_DESCRIPTORS) {
       expect(() => workflowModuleOf(descriptor.id)).toThrow(/not registered/u);

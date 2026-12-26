@@ -3,7 +3,7 @@ import type { LogWriter } from "../../../storage/events/log-writer.js";
 import type { WorkflowDescriptorResolver } from "../../../runs/commands/run-command-context.js";
 import { runContinuationPort } from "../../../runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../runtime/writes/write-recovery.js";
-import { createContentAddressedArtifactWriter } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
+import { createContentAddressedArtifactWriter, inspectArtifactDeletionFile } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
 import type { createOperatorProjection } from "./queue.js";
 import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
@@ -55,7 +55,7 @@ export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admis
   const runDetailDeps = createOperatorRunDetail({
     stateRoot, projection, database: history, ...(timeline === undefined ? {} : { timeline }),
     workerMembers, operatorName, runReader: reader,
-    canonical: { reader, database: history, descriptors: detailDescriptors },
+    canonical: { reader, database: history, descriptors: detailDescriptors, verifyOcrRerunPdf: ref => { inspectArtifactDeletionFile(admission, ref); } },
     trust: detailTrust, cancelledAnswerAudit,
     captures: { ...historicalReads.captures, withReadProof: read => admission.machine.withDashboardReadProof(read) },
   });

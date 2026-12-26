@@ -28,7 +28,7 @@ export function pdfRunSwitchValue(field: Readonly<{ field: string; initial: bool
 }
 export function pdfRunSelectValue(field: Readonly<{ field: string }>, picks: PdfRunPicks): string {
   const pick = picks[field.field];
-  return typeof pick === "string" ? pick : "";
+  return typeof pick === "string" ? pick : field.field === "rosterMode" ? "saved" : "";
 }
 const OCR_FIELD = "extractWithOcr";
 const ManualReadingSchema = z.object({ reading: z.object({ kind: z.literal("manual"), actorId: z.string() }) });
@@ -50,13 +50,15 @@ export function pdfRunOcrFooter(surface: UploadRunSurface, draft: PdfRunDraft | 
   return { manual: "Manual reading", off: "OCR off", subscription: "OCR on" }[pdfRunReadingMode(surface, draft, picks)];
 }
 export function unpickedPdfRunField(surface: UploadRunSurface, picks: PdfRunPicks) {
-  return pdfRunLaunchFields(surface).flatMap(field => field.kind === "select" ? [field] : []).find(field => field.required && !field.options.some(option => option.value === picks[field.field])) ?? null;
+  return pdfRunLaunchFields(surface).find(field => field.kind === "select" && field.required
+    && !field.options.some(option => option.value === pdfRunSelectValue(field, picks))) ?? null;
 }
 
 function pickedLaunchValues(surface: UploadRunSurface, draft: PdfRunDraft, picks: PdfRunPicks) {
   return Object.fromEntries(pdfRunLaunchFields(surface).flatMap(field => {
     if (field.kind === "boolean") return draft.input !== undefined && picks[field.field] === undefined ? [] : [[field.field, pdfRunSwitchValue(field, picks)]];
-    return field.options.some(option => option.value === picks[field.field]) ? [[field.field, picks[field.field]]] : [];
+    const value = pdfRunSelectValue(field, picks);
+    return field.options.some(option => option.value === value) ? [[field.field, value]] : [];
   }));
 }
 
@@ -101,6 +103,7 @@ function restoredFile(original: JsonRecord, record: JsonRecord, actorId: string)
 export function restorePdfRun(surface: UploadRunSurface, value: unknown, actorId: string): { draft: PdfRunDraft; picks: PdfRunPicks } | null {
   const input = surface.pdfInput, record = JsonObjectSchema.safeParse(value).data;
   if (input === undefined || record === undefined) return null;
+  if (surface.fields.some(field => field.field === "rosterMode") && record.rosterMode !== "saved" && record.rosterMode !== "none") return null;
   const documents = restoredDocuments(input, record);
   const about = restoredAbout(input, record);
   if (documents === undefined || about === undefined) return null;

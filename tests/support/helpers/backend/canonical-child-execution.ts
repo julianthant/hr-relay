@@ -34,6 +34,7 @@ interface ChildOptions {
   checkpointPublication?: (reader: Pick<RunRecordService, "read">, run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) => NonNullable<RunExecutorDependencies["publishCheckpoint"]>,
   options?: Readonly<{ poolIndex?: number; workbooks?: StartPlannerDeps["workbooks"]; protectedSecrets?: ProtectedSecretSource;
     ocrProviderAvailable?: () => boolean;
+    verifyOcrRerunPdf?: Parameters<typeof createStartPlanService>[0]["verifyOcrRerunPdf"];
     diagnostics?: Parameters<typeof createDurableChildRunExecutor>[0]["diagnostics"];
     resolveParkedWrites?: boolean;
     resolutionDescriptor?: AnyWorkflowDescriptor;
@@ -55,6 +56,7 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
   const kernel = createCommandKernel({ ...(deps.inquiryReceipt === undefined ? {} : { inquiryReceipt: deps.inquiryReceipt }),
     authority: database, lifecycle, clock, ids: { uuid: randomUUID }, appVersion: "0.1.0",
     workbookRows,
+    ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
     ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
     ensureReceipt: runId => {
       const run = database.authority.runs.get(runId); assert.ok(run);
@@ -169,6 +171,7 @@ function childPlans(database: AuthorityDatabase, { clock, inquiryReceipt }: RunE
       const planner = createStartPlanService({ ...receipt, authority: database, authorityRead: database, descriptors: { resolve },
         ...(options?.workbooks === undefined ? {} : { workbooks: options.workbooks }),
         ...(options?.protectedSecrets === undefined ? {} : { protectedSecrets: options.protectedSecrets }),
+        ...(options?.verifyOcrRerunPdf === undefined ? {} : { verifyOcrRerunPdf: options.verifyOcrRerunPdf }),
         ...(options?.ocrProviderAvailable === undefined ? {} : { ocrProviderAvailable: options.ocrProviderAvailable }),
         clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: LOCAL_OPERATOR_ACTOR_ID,
         configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId,

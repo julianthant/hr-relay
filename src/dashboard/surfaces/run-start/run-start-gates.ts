@@ -60,7 +60,10 @@ function problemReason(preview: RunInputPreview): string {
 
 function inputBlockedReason({ draft, spreadsheets, savedRows, pdfSurface, pdfInput, preview, inputRun }: GateFacts): string | null {
   const referenceMissing = spreadsheets.requiredTypes.some(typeId => draft.referenceSelections[typeId] === undefined);
-  if (pdfSurface !== undefined) return pdfBlockedReason(pdfInput, preview, referenceMissing);
+  if (pdfSurface !== undefined) {
+    if (spreadsheets.rosterChoice && unpickedPdfRunField(pdfSurface, pdfInput.picks)) return "Choose a form";
+    return pdfBlockedReason(pdfInput, preview, referenceMissing);
+  }
   if (inputRun.state !== "present") return inputRun.reason;
   if (preview.problem !== null && (savedRows.rowCapability === undefined || preview.submissions.length === 0))
     return problemReason(preview);

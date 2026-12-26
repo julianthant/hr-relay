@@ -14,6 +14,7 @@ import { workStudyWorkflow } from "../../../../src/workflows/work-study/workflow
 import { oathUploadWorkflow } from "../../../../src/workflows/oath-upload/workflow.js";
 import { oathSignatureWorkflow } from "../../../../src/workflows/oath-signature/workflow.js";
 import { kronosPayRuleWorkflow } from "../../../../src/workflows/kronos-pay-rule/workflow.js";
+import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
 import { ucpathCheckWorkflow } from "../../../../src/workflows/ucpath-check/workflow.js";
 import { onbaseImportWorkflow } from "../../../../src/workflows/onbase-import/workflow.js";
 import { onbaseLookupWorkflow } from "../../../../src/workflows/onbase-lookup/workflow.js";
@@ -49,11 +50,11 @@ describe("workflow descriptor registry", () => {
       personLookupModule, registeredModule(ucpathTransactionLookupWorkflow), registeredModule(processEidWorkflow), separationsModule, onboardingModule,
       registeredModule(workStudyWorkflow), registeredModule(salaryCostTransferWorkflow), i9CheckStartModule, crmDocDownloadModule, emergencyContactModule,
       registeredModule(oathSignatureWorkflow), registeredModule(oathUploadWorkflow), registeredModule(onbaseImportWorkflow), registeredModule(onbaseLookupWorkflow),
-      registeredModule(compensationWorkflow), registeredModule(kronosPayRuleWorkflow), registeredModule(ucpathCheckWorkflow),
+      registeredModule(compensationWorkflow), registeredModule(kronosPayRuleWorkflow), registeredModule(standaloneOcrWorkflow), registeredModule(ucpathCheckWorkflow),
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "process-eid", "separations", "onboarding",
-      "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "ucpath-check",
+      "work-study", "salary-cost-transfer", "i9-check-start", "crm-doc-download", "emergency-contact", "oath-signature", "oath-upload", "onbase-import", "onbase-lookup", "comp-update", "kronos-pay-rule", "standalone-ocr", "ucpath-check",
     ]);
 
     for (const module of WORKFLOW_MODULES) {

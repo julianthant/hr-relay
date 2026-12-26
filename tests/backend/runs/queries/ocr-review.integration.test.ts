@@ -95,6 +95,45 @@ it("projects editable native records, persists corrections/exclusions and freeze
   assertApproved(read());
 });
 
+it("keeps completed review-only OCR editable without granting approval or starting work", async () => {
+  const f = await world.fixture({ record: true, release: false });
+  const { runId } = f.run.envelope;
+  const reader = f.canonical.lifecycle;
+  const { stateRoot } = f.harness.authority;
+  const { authority } = f.database;
+  const projection = createOperatorProjection({
+    database: f.database, stateRoot, clock: f.clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: descriptorSetHash([f.root.descriptor.contractFingerprint]),
+    ledger: createTransactionHistory(authority), descriptors: { resolve: f.resolve } });
+  const deps = createOperatorRunDetail({ database: f.database, stateRoot, projection, runReader: reader,
+    canonical: { reader, database: f.database, descriptors: { resolve: f.resolve } } });
+  const read = () => {
+    const section = buildOcrReviewSection(deps, runId);
+    assert.ok(section.section === "review" && section.payload.ocr);
+    return section.payload.ocr;
+  };
+  const initial = read();
+  assert.equal(initial.editing?.state, "available");
+  assert.equal(initial.approval, undefined);
+  const children = authority.runs.listChildren(runId).map(child => child.envelope.runId);
+
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  const refused = f.canonical.kernel.execute(f.approval());
+  assert.ok(refused.state === "rejected" && refused.code === "invalid-state");
+
+  const current = read();
+  assert.equal(current.revision.revision, 2);
+  assert.equal(current.revision.records[0].assertedEid, "10800000");
+  assert.deepEqual(current.revision.seed, initial.revision.seed);
+  assert.equal(current.editing?.state, "available");
+  assert.equal(current.approval, undefined);
+  assert.deepEqual(current.approvedSnapshots, []);
+  assert.deepEqual(authority.gateResults.listByRun(runId), []);
+  assert.deepEqual(authority.runs.listChildren(runId).map(child => child.envelope.runId), children);
+  const completed = authority.runs.get(runId)?.lifecycle;
+  assert.ok(completed?.state === "terminal" && completed.outcome === "done");
+});
+
 it("authenticates an original correction after a later native revision replaces its value", async () => {
   const f = await world.fixture({ record: true, release: true });
   const reader = f.canonical.lifecycle, { stateRoot } = f.harness.authority;

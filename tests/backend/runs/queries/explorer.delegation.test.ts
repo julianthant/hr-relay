@@ -200,7 +200,7 @@ describe("the workflow explorer projection", () => {
       ["process-eid:members", "process-eid:read-results", "onboarding:i9-lookup-child", "onboarding:i9-route", "salary-cost-transfer:route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
         "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "onbase-import:read-document", "onbase-import:members",
         "comp-update:eligibility-route", "comp-update:work-history-route",
-        "kronos-pay-rule:election-route", "emergency-contact-member:onbase-filing",
+        "kronos-pay-rule:election-route", "standalone-ocr:read-document", "emergency-contact-member:onbase-filing",
         "i9-check:reference-person-lookup", "ocr:read-pages", "ocr:lookup-identities", "ocr:lookup-signers"],
 
     );

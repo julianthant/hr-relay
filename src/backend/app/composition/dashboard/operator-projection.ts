@@ -2,7 +2,7 @@ import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
 import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
-import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
+import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, standaloneReadingRecovery, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
 import type { CopySamples } from "./copy-samples.js";
@@ -32,7 +32,8 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "needsSaveAnswer" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "needsSaveAnswer" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable"
+  | "standaloneReadingRecovery" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   return {
     needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
@@ -42,6 +43,7 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
     requiresDaySnapshot: queueDaySnapshotRun,
     earlierSave: failure => queueEarlierSave(input, failure),
     batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
+    standaloneReadingRecovery: run => standaloneReadingRecovery(database.authority, input.reader, run, id => descriptors.resolve(id)),
     aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };
 }

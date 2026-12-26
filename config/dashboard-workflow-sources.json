@@ -10,6 +10,7 @@
   "comp-update": "served",
   "salary-cost-transfer": "hidden",
   "ocr": "hidden",
+  "standalone-ocr": "served",
   "emergency-contact": "served",
   "oath-signature": "served",
   "oath-upload": "served",

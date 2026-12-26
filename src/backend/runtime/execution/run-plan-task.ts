@@ -1,4 +1,5 @@
 import { readAttemptOrContinuationCheckpoint, readRunCheckpoint, RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
+import { readStandaloneOcrPageReplay, standaloneOcrPageRetryRoot } from "../../runs/lifecycle/standalone-ocr-page-replay.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
 import { ReadWorkbookReference } from "../../../models/processing/workbooks/read-reference.js";
 import { CompareReferenceFields } from "../../../models/processing/workbooks/reference-fields.js";
@@ -128,7 +129,7 @@ export function requiresAttemptWorkbookEvidence(node: RuntimeFlowNode, nodes: re
 }
 
 function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) {
-  const { deps, envelope, runId, nodes } = p.context;
+  const { deps, envelope, initial, runId, nodes } = p.context;
   const { postWriteReview, reviewCheckpoint } = p;
   const { retainedAccounting, recheckAncestor } = flags;
   if (postWriteReview !== undefined || recheckAncestor) return reviewCheckpoint(node);
@@ -136,6 +137,14 @@ function taskCheckpoint(p: Planning, node: TaskRuntimeNode, flags: ReplayFlags) 
     .filter(record => record.runId === runId).at(-1);
   if (requiresAttemptWorkbookEvidence(node, nodes)) {
     return readAttemptOrContinuationCheckpoint(deps.authority.authority, envelope, String(node.id));
+  }
+  const nodeId = String(node.id);
+  if (nodeId === "extract" || nodeId === "read-page-reading") {
+    const root = standaloneOcrPageRetryRoot(deps.authority.authority.runs, initial);
+    if (root !== undefined) {
+      if (deps.authority.withAuthorityTransaction === undefined) throw new RunContinuationRefusedError("standalone-ocr-page-replay-unavailable");
+      return deps.authority.withAuthorityTransaction(repositories => readStandaloneOcrPageReplay(repositories, { root, page: initial, nodeId }));
+    }
   }
   return readRunCheckpoint(deps.authority.authority, envelope, String(node.id), true,
     node.when?.of.from === "reference" ? node.when.of.typeId : undefined);

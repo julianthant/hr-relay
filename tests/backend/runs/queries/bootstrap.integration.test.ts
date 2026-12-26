@@ -95,6 +95,7 @@ describe("bootstrap start-surface block", () => {
   it("serves, for every registered workflow, exactly what its descriptor declares", async () => {
     const world = await makeWorld();
     try {
+      expect(world.database.authority.workbooks.catalog()).toEqual([]);
       const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
       const served = new Map(
         WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
@@ -111,6 +112,7 @@ describe("bootstrap start-surface block", () => {
         onboarding: { "crm-data": ["crm"], "ucpath-search": ["ucpath"], "i9-search": [], "hire-review": ["ucpath"], "reference-check": [],
           "i9-creation": ["i9"], "ucpath-hire": ["ucpath"], "master-results": [] },
         "emergency-contact": { "read-document": [], members: [] },
+        "standalone-ocr": { "read-document": [] },
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
@@ -193,6 +195,18 @@ describe("bootstrap start-surface block", () => {
       expect(upload.start.liveHold).toBeUndefined();
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);
+    } finally {
+      await world.dispose();
+    }
+  });
+
+  it("serves the saved roster mode for Standalone OCR PDF starts", async () => {
+    const world = await makeWorld();
+    try {
+      const wire = FrontendBootstrapWireSchema.parse(await buildBootstrap(depsOf(world)));
+      const standalone = WorkflowBootstrapPrimitiveSchema.array().parse(wire.workflows)
+        .find((entry) => entry.id === "standalone-ocr");
+      expect(standalone?.start).toHaveProperty("uploadRun.pdfInput.fixed.rosterMode", "saved");
     } finally {
       await world.dispose();
     }

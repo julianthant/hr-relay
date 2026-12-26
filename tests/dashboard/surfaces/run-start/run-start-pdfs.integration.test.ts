@@ -19,6 +19,7 @@ import { DashboardClientError } from "../../../../src/dashboard/client/errors.js
 import { WorkbookLibraryEntrySchema, projectWorkbookCompatibility } from "../../../../src/models/dashboard/workbook-library.js";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { EmergencyContactInputSchema } from "../../../../src/models/workflows/emergency-contact/input.js";
 
@@ -474,4 +475,52 @@ it("lists five PDFs of a large pick until the rest are asked for", async () => {
   expect(listed()).toBe(5);
   await dialog.press("Show 2 more");
   expect(listed()).toBe(7);
+});
+
+it.each(["saved", "none"])("reviews the %s roster choice before planning standalone OCR", async mode => {
+  const parent = compileWorkflow(standaloneOcrWorkflow).descriptor;
+  const flow: RunStartWorkflow = { ...workflow, launchModes: launchModes(parent), workflowId: parent.id, label: parent.label, version: parent.version,
+    steps: projectStartSteps(parent), rows: projectStartRows(parent).map(startRowWire), uploadRun: parent.surfaces.uploadRun,
+    requiredWorkbookFields: parent.requiredWorkbookFields, workbookReference: parent.workbookReference };
+  const plans: unknown[] = [];
+  const executeCommand = vi.fn();
+  const dialog = await h.openDialog(client({
+    uploadOcrSource: async request => OcrSourceUploadSchema.parse({
+      fileName: request.fileName, uploadedBy: "local-operator", uploadedAt: "2026-08-03T00:00:00.000Z",
+      artifact: { id: "00000000-0000-4000-8000-000000000001", mediaType: "application/pdf",
+        bytes: request.bytes.length, sha256: createHash("sha256").update(request.bytes).digest("hex") },
+    }),
+    submitStartPlan: async request => {
+      plans.push(request);
+      throw new DashboardClientError({ kind: "network", message: "Plan unavailable" });
+    },
+    executeCommand,
+  }, parent.requiredWorkbookFields, parent), { workflows: [flow], panelWorkflowId: flow.workflowId });
+  const radio = (value: string) => {
+    const control = document.querySelector<HTMLInputElement>(`input[type="radio"][value="${value}"]`);
+    assert.ok(control);
+    return control;
+  };
+  await attach([pdf("sample.pdf", "%PDF sample")]);
+  expect(radio("saved").checked).toBe(true);
+  await act(async () => radio("oath").click());
+  expect(dialog.disabled("Next")).toBe(true);
+  await act(async () => radio("none").click());
+  expect(dialog.disabled("Next")).toBe(false);
+  await act(async () => radio("saved").click());
+  expect(dialog.disabled("Next")).toBe(true);
+  await h.chooseReference("Action History.xlsx", "Action History");
+  if (mode === "none") await act(async () => radio("none").click());
+  await dialog.press("Next");
+  expect(dialog.text()).toContain(mode === "none" ? "No roster" : "Saved roster");
+  expect(dialog.text().includes("Action History.xlsx · Action History")).toBe(mode === "saved");
+  expect(plans).toEqual([]);
+  await dialog.press("Start run");
+  expect(plans).toHaveLength(1);
+  const request = StartPlanRequestSchema.parse(plans[0]);
+  expect(request.dryRun).toBe(false);
+  expect(request.submissions).toMatchObject([{ formType: "oath", rosterMode: mode }]);
+  if (mode === "none") expect(request).not.toHaveProperty("workbookReferences");
+  else expect(request.workbookReferences).toMatchObject([{ libraryId: reference.libraryId, sheetId: "history", expectedVersion: 3 }]);
+  expect(executeCommand).not.toHaveBeenCalled();
 });

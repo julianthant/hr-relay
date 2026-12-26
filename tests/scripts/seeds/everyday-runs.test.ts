@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { demoPeople, demoPersonName, demoPlan, previewSeedPlan } from "../../../scripts/seeds/everyday-runs.js";
-import { demoRunInput } from "../../../scripts/seeds/everyday.js";
+import { demoRunInput, everydayHistory } from "../../../scripts/seeds/everyday.js";
 import { planCopySeed } from "../../../scripts/profiles/seed-copy.js";
 import { WORKFLOW_MODULES, workflowQueueCapabilities } from "../../../src/backend/app/registries/workflow-registry.js";
 import { COPY_HISTORY_SEED_BUILD } from "../../../src/backend/storage/sqlite/isolated-history-store.js";
@@ -76,5 +76,18 @@ it("plans an Oath Upload PDF preview without a ticket write or an approved signe
     expect(write).toBeUndefined();
     expect(run.input.parsed.value).toMatchObject({ fileName: "Oaths.pdf", roster: null, reading: { kind: "subscription" } });
     expect(run.input.parsed.value).not.toHaveProperty("approval");
+  }
+});
+
+it("keeps standalone OCR in everyday history with no saved roster binding", () => {
+  const history = everydayHistory(seed.now, seed.profileId).build([]);
+  const standalone = history.runs.filter(({ run }) => run.envelope.workflow === "standalone-ocr");
+
+  expect(history.readOnlyWorkflows).toContain("standalone-ocr");
+  expect(standalone.length).toBeGreaterThan(0);
+  for (const { run, write } of standalone) {
+    expect(run.input.parsed.value).toMatchObject({ rosterMode: "none", rosterChoice: "not-required", roster: null });
+    expect(run.input.workbookReferences).toBeUndefined();
+    expect(write).toBeUndefined();
   }
 });

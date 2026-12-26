@@ -99,6 +99,7 @@ export interface RunDetailQueryDeps {
   }>;
   readonly runReader?: CanonicalRunReader;
   readonly canonical?: {
+    readonly verifyOcrRerunPdf?: import("../start/standalone-ocr-rerun.js").VerifyOcrRerunPdf;
     readonly reader: Pick<RunRecordService, "read" | "list">;
     readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & { readonly runLifecycle?: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> };
     readonly descriptors: {

@@ -23,7 +23,7 @@ import { queueReview, type QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "standaloneReadingRecovery" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
@@ -135,7 +135,8 @@ function failureFacts({ run, read, deps }: QueueRowInput) {
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
+  const reading = run.envelope.workflow === "standalone-ocr" ? deps.authority.standaloneReadingRecovery?.(run) : undefined;
+  return { failure, reading, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -231,6 +232,7 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 }
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
+  if (row.reading?.message !== undefined) return { state: "present", value: row.reading.message };
   if (row.damaged) return { state: "present", value: DAMAGED_ENDING };
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
   if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
@@ -275,7 +277,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : row.recordsUnavailable ? "Could not load records" : cardLine(run, row);
+  const line = row.damaged ? DAMAGED_ENDING : row.recordsUnavailable ? "Could not load records" : row.reading?.message ?? cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,
@@ -312,7 +314,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, reading, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -334,6 +336,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: !retryBlocked && deps.authority.batchMemberRetryAvailable?.(run) === true,
     aggregateMemberRetryAvailable: aggregateRetry(input, retryBlocked),
+    cancelledReadingRetryAvailable: !retryBlocked && status === "cancelled" && reading?.retry === true,
   });
 }
 

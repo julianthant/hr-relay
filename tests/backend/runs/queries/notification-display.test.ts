@@ -1,3 +1,4 @@
+import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
 import { onboardingModule, separationsDescriptor } from '../../../support/helpers/registered-workflows.js';
 import assert from "node:assert/strict";
@@ -237,4 +238,17 @@ it("reads the stored name of a linked run whose workflow is unavailable", async 
   const regular = await queuedDeps(current, onboarding, 4, QUEUED_TITLE);
   assert.deepEqual(notificationDisplayContext(notice("failed", [failureLink(current)]), { ...regular, descriptor: () => undefined }),
     { state: "available", workflow: "Unavailable workflow", subject: "Retained run name" });
+});
+
+it.each([false, true])("hides Standalone OCR filenames and lookup subjects on failure, hosted %s", async hosted => {
+  const owner = workflowModuleOf("standalone-ocr").descriptor;
+  const rootId = "33333333-3333-4333-8333-333333333333";
+  const root = RunRecordSchema.parse({ ...run, displayName: "Reed.pdf", envelope: { ...run.envelope, workflow: owner.id, runId: hosted ? rootId : run.envelope.runId } });
+  const lookup = RunRecordSchema.parse({ ...run, envelope: { ...run.envelope,
+    parent: { runId: rootId, tracePrefix: run.envelope.traceId, edgeId: "lookup-identities" } } });
+  const display = notificationDisplayContext(row, { ...await deps([checkpoint()]),
+    read: id => ({ state: "present", disposition: "live", run: hosted && id !== rootId ? lookup : root }),
+    descriptor: id => id === owner.id ? owner : descriptor });
+  const label = hosted ? descriptor.label : owner.label;
+  assert.deepEqual(display, { state: "workflow-only", workflow: run.runNumber ? `${label} ${run.runNumber}` : label });
 });

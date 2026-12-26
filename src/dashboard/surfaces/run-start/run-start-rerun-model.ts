@@ -14,6 +14,8 @@ export function defaultRerunSteps(snapshot: RerunValuesSnapshot, workflow: RunSt
 }
 
 export function rerunsInOneClick(snapshot: RerunValuesSnapshot): boolean {
+  const input = snapshot.sourceInput;
+  if (input.state === "available" && typeof input.value === "object" && input.value !== null && "rosterMode" in input.value) return false;
   return snapshot.source.outcome === "done" && snapshot.failedMembers === undefined && !snapshot.spreadsheets?.length
     && [...snapshot.steps, ...(snapshot.children ?? []).flatMap(child => child.steps)].every(step => step.state !== "failed" && step.nodes.every(node => node.state !== "failed"));
 }

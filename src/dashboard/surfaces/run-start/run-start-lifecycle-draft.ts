@@ -161,7 +161,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const [currentStage, setCurrentStage] = useViewState("launchStage", "Input");
   const draftState = useDraftState(() => launchDraft.freshLaunchDraft(workflowById(workflows, defaultWorkflowId(workflows, panelWorkflowId)), today));
   const { draft } = draftState;
-  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, draft);
+  const spreadsheets = useRunStartSpreadsheets(open, workflows, workflowId, { ...draft, rosterMode: pdfInput.picks.rosterMode });
   const workflow = spreadsheets.selectedWorkflow;
   const typedDraft = launchDraft.typedDraftOf(draft, workflowId, workflow, today);
   const [customizeSteps, setCustomizeSteps] = useViewState("launchCustomize", false);

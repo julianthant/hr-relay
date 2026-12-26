@@ -84,6 +84,7 @@ it("reruns in one click only when the run is done, nothing failed, children incl
   const clean = RerunValuesSnapshotSchema.parse({ ...snapshot, source: done,
     steps: snapshot.steps.map(step => ({ ...step, state: "completed", nodes: step.nodes.map(node => ({ ...node, state: "completed", reason: "checkpoint" })) })) });
   assert.equal(rerunsInOneClick(clean), true);
+  assert.equal(rerunsInOneClick(variant({ sourceInput: { state: "available", value: { rosterMode: "none" } } })), false);
   assert.equal(rerunsInOneClick(snapshot), false);
   assert.equal(rerunsInOneClick(variant({ source: { ...done, outcome: "failed" } })), false);
   assert.equal(rerunsInOneClick(variant({ steps: [{ ...clean.steps[0], nodes: [{ nodeId: "read", state: "failed", reason: "failure" }] }] })), false);

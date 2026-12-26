@@ -14,6 +14,7 @@ import { type PlannedRun, type StartPlanRecord } from "../../../models/run/start
 import { StartStepOmissionRefusedError, resolveStartStepOmissions } from "../start/step-selection.js";
 import { isInterruptedRerunSource } from "../start/recovery-plan.js";
 import type { StartPlanServiceDeps } from "./start-plan-service.js";
+import { assertCompletedStandaloneOcrSelection } from "../start/standalone-ocr-rerun.js";
 
 interface RerunInput {
   readonly input: RunRecord["input"]["parsed"];
@@ -58,6 +59,7 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
   const rerunSource = ingress.rerunSource;
   return rerunSource === undefined ? undefined : deps.authority.withAuthorityTransaction((repositories): RerunInput => {
     const run = requireRerunSource(repositories, rerunSource);
+    assertCompletedStandaloneOcrSelection(descriptor, run, ingress, rerunSource);
     const testSubject = validateRerunSourcePlan(repositories, run)?.testSubject;
     if (testSubject !== undefined && !ingress.dryRun)
       throw new RerunRefusedError("invalid-value", "A test subject can only be rerun as a dry run.");

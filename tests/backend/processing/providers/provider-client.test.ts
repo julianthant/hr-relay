@@ -32,7 +32,7 @@ it("constructs disconnected OCR without budget or effects and preserves snapshot
   assert.deepEqual(await client.call({ schemaHash: fingerprint, value: {} } as never), {
     state: "unavailable", reason: { code: "adapter-unavailable", message: "OCR provider not connected" },
   });
-  assert.deepEqual(events, [{ capability: "ocr.extract", state: "adapter-unavailable" }]);
+  assert.deepEqual(events, [{ capability: "ocr.extract", state: "adapter-unavailable", ocrDispatch: "adapter-absent" }]);
   assert.throws(() => createProviderClient("ocr.extract", { ...dependencies, configFingerprint: "b".repeat(64) }), /inconsistent config snapshot/u);
 });
 }

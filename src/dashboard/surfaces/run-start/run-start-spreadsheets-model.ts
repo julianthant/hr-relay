@@ -67,11 +67,12 @@ function pickGone(sheet: CheckSheet): boolean {
 
 export function useRunStartSpreadsheets(
   open: boolean, workflows: readonly RunStartWorkflow[], workflowId: string,
-  { referenceDrafts, checkPicks }: launchDraft.LaunchDraft,
+  { referenceDrafts, checkPicks, rosterMode }: launchDraft.LaunchDraft & { rosterMode?: string | boolean | undefined },
 ) {
   const selectedWorkflow = workflowById(workflows, workflowId);
   const library = useSpreadsheetWiringAdapter(open && selectedWorkflow !== undefined && usesWorkbook(selectedWorkflow), null, true, false);
-  const workbookReference = selectedWorkflow?.workbookReference;
+  const rosterChoice = selectedWorkflow?.uploadRun?.fields.some(field => field.field === "rosterMode") === true;
+  const workbookReference = rosterChoice && rosterMode === "none" ? undefined : selectedWorkflow?.workbookReference;
   const requiredTypes = useMemo(() => workbookReference === undefined ? [] : [workbookReference.id], [workbookReference]);
   const referenceId = workbookReference?.id;
   const referenceLibraryId = referenceDrafts[referenceId ?? ""]?.libraryId;
@@ -89,7 +90,7 @@ export function useRunStartSpreadsheets(
   }, [workbookCheck, compatibility, catalog, referenceLibraryId, checkPicks]);
   const checkSelections = checkSelectionsOf(checkSheets);
   const checkPending = checkSheets.some(pickGone);
-  return { library, selectedWorkflow, workbookReference, workbookCheck, requiredTypes, referenceId,
+  return { library, selectedWorkflow, rosterChoice, workbookReference, workbookCheck, requiredTypes, referenceId,
     compatibilityMissing, referenceSources, checkSheets, checkPending, checkSelections, worksheetSources };
 }
 

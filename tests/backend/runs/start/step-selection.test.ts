@@ -382,6 +382,7 @@ describe("served start rows", () => {
     "comp-update": [["eligibility", "locked", null], ["work-history", "locked", null], ["transaction", "locked", "form-action"]],
     "kronos-pay-rule": [["election", "locked", null], ["update", "locked", "form-action"]],
     "salary-cost-transfer": [["transfer", "locked", "form-action"]],
+    "standalone-ocr": [["read-document", "locked", null]],
     "ucpath-check": [["job-row", "locked", null], ["transaction", "locked", null], ["emergency-contacts", "locked", null]],
   };
 

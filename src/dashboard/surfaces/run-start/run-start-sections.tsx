@@ -32,19 +32,20 @@ function typedDateFacts({ input: { draft, typedValues }, typedDeclaration }: Run
   });
 }
 
-function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes } } }: RunDialogView): Fact[] {
+function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes, rosterChoice } } }: RunDialogView): Fact[] {
   return (pdfSurface === undefined ? [] : requiredTypes).flatMap(typeId => {
     const selection = referenceSelections[typeId];
     const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
     if (selection === undefined || chosen === undefined) return [];
-    return [{ key: "Reference spreadsheet", value: chosen.name }];
+    const names = rosterChoice ? chosen.worksheets.filter(sheet => selection.sheetIds.includes(sheet.id)).map(sheet => sheet.name) : [];
+    return [{ key: "Reference spreadsheet", value: [chosen.name, ...names].join(" · ") }];
   });
 }
 
 function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView): Fact[] {
   return launchFields.flatMap(field => {
     if (field.kind === "boolean") return [];
-    const option = field.options.find(candidate => candidate.value === pdfInput.picks[field.field]);
+    const option = field.options.find(candidate => candidate.value === pdfRunSelectValue(field, pdfInput.picks));
     return option === undefined ? [] : [{ key: field.label, value: option.label }];
   });
 }
@@ -103,8 +104,19 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
   </RunListRow>;
 }
 
+function LaunchFields({ view }: { view: RunDialogView }) {
+  return view.launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />);
+}
+
+function InputSection({ view, update }: { view: RunDialogView; update: SectionActions["update"] }) {
+  return <>
+    {!view.isRerun && view.input.spreadsheets.rosterChoice && <RunList label="Document options"><LaunchFields view={view} /></RunList>}
+    <RunStartInput view={view.input} referencesOnly={view.isRerun} update={update} />
+  </>;
+}
+
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, input: { workflow, workflowId, sending } } = view;
   const { update, setCustomizeSteps } = actions;
   const { hold } = view;
   const changeCustomizeSteps = (next: boolean) => {
@@ -119,8 +131,14 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
       {(hold !== undefined || !isRerun && supportsDryRun) && <RunSwitchRow label="Dry run" note={hold ?? (view.input.pdfSurface ? "No submission or saving" : "No submission")}
         locked={sending || hold !== undefined && (dryRun || !supportsDryRun)} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
-      {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
+      {!view.input.spreadsheets.rosterChoice && <LaunchFields view={view} />}
     </>} />;
+}
+
+function confirmationFacts(view: RunDialogView) {
+  if (!view.onLastStage) return null;
+  const items = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  return items.length > 0 && <KeyValueList items={items} />;
 }
 
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
@@ -128,18 +146,19 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
-  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  const facts = confirmationFacts(view);
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
       <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
-        {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
+        {showInput && <InputSection view={view} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
+        {input.spreadsheets.rosterChoice && facts}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
-        {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
+        {!input.spreadsheets.rosterChoice && facts}
         {onLastStage && input.savedRows.workbookRows.state === "ready" && <WorksheetRows rows={input.savedRows.workbookRows.choices} preview={input.preview} />}
       </section>
     </DialogBody>

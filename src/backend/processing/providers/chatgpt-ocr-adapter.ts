@@ -16,7 +16,7 @@ import { CHATGPT_OCR_PROVIDER_POLICY } from "./chatgpt-ocr-policy.js";
 import { ChatGptImageMediaTypeSchema } from "../../../models/dashboard/chatgpt-account.js";
 
 export const CHATGPT_OCR_PROVIDER_ID = "chatgpt-subscription";
-export const CHATGPT_OCR_MODEL = "gpt-6.1-sol";
+export { CHATGPT_OCR_MODEL } from "./chatgpt-ocr-policy.js";
 
 interface ChatGptOcrPageDependencies {
   readonly account: Pick<ChatGptAccountService, "withOcrOperation">;

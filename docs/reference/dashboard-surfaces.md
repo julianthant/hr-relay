@@ -78,10 +78,10 @@ Preview capability does not establish executable registration. An unknown workfl
 rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
-Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-Oath Upload, OnBase Import, OnBase Document Lookup and I-9 Check are
-`served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, the single-page OnBase child Kronos Pay Rules and CRM Doc Download are
-`hidden`. Only development lists OnBase Import in Run, Explorer and the Assistant.
+Search Smart HR Transactions, Separations, Onboarding, Work-Study, Compensation Update, Emergency Contact, Oath Signature,
+Oath Upload, Standalone OCR, OnBase Import, OnBase Document Lookup and I-9 Check are
+`served`. UCPath Check is `assistant-only`. OCR, Process EID, I-9 Lookup, the single-page OnBase child, Salary Cost Transfer, Kronos Pay Rules and CRM Doc Download are
+`hidden`. Only development lists Compensation Update and OnBase Import in Run, Explorer and the Assistant.
 Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
