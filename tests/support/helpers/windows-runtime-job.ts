@@ -103,11 +103,51 @@ export function captureWindowsTree(args: string[], options: WindowsRun) {
   });
 }
 
+const workerSteps = [
+  "acquireWorker", "acquireSharedRuntimeAdmission", "admitRunner", "installProcessCrashHandlers", "assertNoMigratedEnvironmentKeys",
+  "dispatchAdmitted", "runCli", "startRebuildRuntime", "parseWorkerArguments", "openWorker", "captureSelectedProfileStorage",
+  "readWorkerStartup", "issueProfileAdmission", "openWorkerAuthority", "readWorkerSlot", "bindWorkerSlot", "acquireWorkerProfileSlot",
+  "resolveProfileSettings", "workerServices", "workerChannel", "runWorkerLoop", "executeWorker", "finishWorker", "runOwnedWorker",
+  "composeWorkerRuntime", "runAdmittedEnvironmentBootstrap", "runWorker",
+];
+
+const workerTrace = String.raw`
+  import { getCallSites } from "node:util";
+  const steps = new Set(${JSON.stringify(workerSteps)});
+  const format = Error.prepareStackTrace;
+  Error.prepareStackTrace = (error, frames) => {
+    if (getCallSites(16).some(site => site.functionName === "workerExitCauses")) {
+      const step = frames.find(frame => steps.has(frame.getFunctionName()));
+      if (step) process.stderr.write("worker-step:" + step.getFunctionName() + ":" + step.getLineNumber() + ":" + step.getColumnNumber() + "\n");
+    }
+    return format(error, frames);
+  };
+`;
+
+export function ipcFailure(stderr: string, phase: string) {
+  const step = /^worker-step:(\w+):(\d+:\d+)$/mu.exec(stderr);
+  const location = step && workerSteps.includes(step[1]) ? ` ${step[1]}:${step[2]}` : "";
+  const failure = /^\{"code":"WORKER_EXIT_FAILED","causes":\[\{"name":"\w+","code":"(\w+)"/mu.exec(stderr);
+  const code = failure && ["INTERNAL_FAILURE", "ENOENT", "EACCES", "EPERM", "ERR_MODULE_NOT_FOUND", "ERR_SQLITE_ERROR",
+    "RUNTIME_CUSTODY_UNCERTAIN", "WORKER_EXITED"].includes(failure[1]) ? failure[1] : "UNCLASSIFIED";
+  return phase + location + (failure ? " WORKER_EXIT_FAILED " + code : " IPC_EXIT");
+}
+
+function traceWorker(args: string[]) {
+  const index = args.indexOf("worker");
+  if (index < 2 || args[index - 1] !== "cli") return args;
+  return [...args.slice(0, index - 2), "--import=data:text/javascript," + encodeURIComponent(workerTrace), ...args.slice(index - 2)];
+}
+
 type IpcChild = ReturnType<typeof spawnIpcNode>;
 
 export function runWindowsIpc(args: string[], options: WindowsRun, connect?: (child: IpcChild, fail: (error: unknown) => void) => Promise<void> | void) {
   return withWindowsJob(options, async job => {
-    const child = spawnIpcNode(args, options, !connect);
+    const child = spawnIpcNode(traceWorker(args), options, !connect);
+    let phase = args.includes("worker") ? "before-ready" : connect ? "dashboard" : "browser-launcher";
+    child.on("message", (message: unknown) => {
+      if (message && typeof message === "object" && "kind" in message && message.kind === "worker-ready") phase = "after-ready";
+    });
     const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
     child.once("exit", job.stop);
     let failure: Error | undefined;
@@ -130,7 +170,7 @@ export function runWindowsIpc(args: string[], options: WindowsRun, connect?: (ch
       await connect?.(child, fail);
       await closed;
       if (failure !== undefined) throw failure;
-      if (child.exitCode !== 0) throw new Error(`Windows IPC child exited with ${child.signalCode ?? child.exitCode}: ${stderr}`);
+      if (child.exitCode !== 0) throw new Error(`Windows IPC child exited with ${child.signalCode ?? child.exitCode}: ${ipcFailure(stderr, phase)}`);
       return stdout;
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill();
