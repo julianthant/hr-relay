@@ -17,10 +17,12 @@ export function RetryNotice({ sentence, onRetry }: { sentence: string; onRetry: 
   return <FailureNotice form="row" sentence={sentence} {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry } })} />;
 }
 
-export function RunSwitchRow({ label, description, checked, locked, onChange }: {
-  label: string; description?: string | undefined; checked: boolean; locked: boolean; onChange: (next: boolean) => void;
+export function RunSwitchRow({ label, note, description, checked, locked, onChange }: {
+  label: string; note?: string; description?: string | undefined; checked: boolean; locked: boolean; onChange: (next: boolean) => void;
 }) {
-  return <RunListRow title={label} description={description}><Switch hideLabel disabled={locked} label={label} checked={checked} onCheckedChange={onChange} className="!min-h-0 !w-auto !py-0" /></RunListRow>;
+  return <RunListRow title={<>{label}{note && <span className="ml-2 text-caption text-ui-muted">{note}</span>}</>} description={description}>
+    <Switch hideLabel disabled={locked} label={label} checked={checked} onCheckedChange={onChange} className="!min-h-0 !w-auto !py-0" />
+  </RunListRow>;
 }
 
 export function RunOptionsLayout({ flags, locked = false, priority, onPriorityChange, browserMode, onBrowserModeChange }: {
