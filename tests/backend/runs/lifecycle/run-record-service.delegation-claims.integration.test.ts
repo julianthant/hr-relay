@@ -34,8 +34,11 @@ it("keeps a delegated child home null for an unreadable parent and claims it aft
   try {
     ancestor.prepare("UPDATE runs SET parent_id=? WHERE id=?").run(child.envelope.runId, f.root.envelope.runId);
     assert.throws(claim, /parent_id.*whole-record JSON/u);
-    const route = writes.mock.contexts.findIndex((statement, index) => statement instanceof StatementSync
-      && statement.sourceSQL.includes("INSERT INTO temp.claim_routes ") && writes.mock.calls[index]?.[0] === child.envelope.runId);
+    const route = writes.mock.contexts.findIndex((statement, index) => {
+      const boundId: unknown = writes.mock.calls[index]?.[0];
+      return statement instanceof StatementSync && statement.sourceSQL === "INSERT INTO temp.claim_routes VALUES(?,?)"
+        && boundId === child.envelope.runId;
+    });
     assert.deepEqual(writes.mock.calls[route], [child.envelope.runId, null]);
   } finally {
     writes.mockRestore();
