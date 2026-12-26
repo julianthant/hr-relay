@@ -102,7 +102,7 @@ interface WorkflowIdentitySpec<Input> {
 export interface WorkflowPresentationSpec<Input> {
   readonly hideSubject?: boolean;
   readonly keepGroup?: true;
-  readonly savePreview?: import("../models/workflow/dry-run.js").PreviewPresentation;
+  readonly savePreview?: import("./workflow-projections.js").PreviewPresentation;
   readonly title: (input: Input) => string;
   readonly subtitle?: (input: Input) => string | undefined;
 }

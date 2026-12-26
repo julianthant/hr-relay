@@ -221,7 +221,7 @@ it("cancels the review tree before opening ServiceNow", async () => {
 });
 it("refuses live submission before any upload or ticket intent without receipt capability", async () => {
   const events: string[] = [];
-  await expect(run("disabled", events)).rejects.toThrow(/dry run only/u);
+  await expect(run("disabled", events)).rejects.toThrow(/^Oath Upload requires a dry run$/u);
   expect(events).toEqual([]);
 });
 
@@ -300,7 +300,7 @@ it.each([
 });
 
 it("starts no live signer run from Oath Upload while the hold stands", async () => {
-  await expect(run("disabled")).rejects.toThrow(/dry run only/u);
+  await expect(run("disabled")).rejects.toThrow(/^Oath Upload requires a dry run$/u);
   const withdrawn = await run("resume");
   expect(withdrawn.children.map(child => child.envelope.workflow)).toEqual(["ocr"]);
   expect(withdrawn.events).not.toContain("prepare");

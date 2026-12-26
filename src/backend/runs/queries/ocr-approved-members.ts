@@ -9,10 +9,9 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
-import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { descriptorRuntimeNodes, workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { readMemberFiling } from "./emergency-contact-filing-presentation.js";
-import { retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
+import { assertPublishedCheckpoint, retainedField, originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-record-rows.js";
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
@@ -70,7 +69,6 @@ type ApprovalContext = {
   repositories: AuthorityRepositories;
   reader: Pick<RunRecordService, "read">;
   resolve: WorkflowResolver;
-  assertPublishedCheckpoint: (repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) => void;
 };
 
 function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: unknown) {
@@ -83,7 +81,7 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
   return snapshot;
 }
 
-function approvalBindings({ repositories, assertPublishedCheckpoint }: ApprovalContext, parent: RunRecord,
+function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
   snapshot: ReturnType<typeof approvalSnapshot>, approval: unknown) {
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");

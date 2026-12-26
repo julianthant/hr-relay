@@ -216,14 +216,15 @@ type PreparedRow = ReturnType<typeof prepareRow>;
 function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
   const queued = run.envelope;
   const { admission } = state;
-  const logTitle = privateRunTitle(run, deps.descriptors.resolve, id => read.findRun(id));
+  const resolve = (id: string) => deps.descriptors.resolve(id);
+  const logTitle = privateRunTitle(run, resolve, id => read.findRun(id));
   return {
     runId: queued.runId,
     itemId: queued.itemId,
     ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
     traceId: queued.traceId,
     attempt: queued.attempt,
-    parent: parentWire(read, run, deps.descriptors.resolve),
+    parent: parentWire(read, run, resolve),
     ...(logTitle === undefined ? {} : { logTitle }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
     ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),

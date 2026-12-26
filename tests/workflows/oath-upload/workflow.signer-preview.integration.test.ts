@@ -1,3 +1,4 @@
+import { createOathSignatureWorld, oathCompiled } from "../../support/helpers/backend/oath-signature-world.js";
 import { composeQueueSummaries } from "../../../src/backend/app/composition/dashboard/queue-summaries.js";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
@@ -38,6 +39,8 @@ import { OATH_PROFILE, OATH_TARGET, OATH_WITNESS } from "../../support/fixtures/
 import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 
+const standalone = createOathSignatureWorld();
+afterEach(standalone.cleanup);
 const world = createOcrReviewWorld();
 afterEach(world.cleanup);
 
@@ -351,7 +354,7 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
     const { queue, rollup, rows } = previewScreen(f, authority);
     const child = authority.runs.get(rows.members[1].target.runId);
     assert.ok(child);
-    const logs = dryRunPreviewForLogs({ canonical: { database: { authority, withAuthorityReadSnapshot: f.database.withAuthorityReadSnapshot },
+    const logs = dryRunPreviewForLogs({ canonical: { database: { authority, withAuthorityReadSnapshot: read => f.database.withAuthorityReadSnapshot(read) },
       descriptors: { resolve: f.resolve } }, authority: { getRun: id => authority.runs.get(id) } }, child, undefined);
     assert.ok(logs?.state === "available");
     expect(logs.stages.find(stage => stage.id === "signature-save")).toMatchObject({ state: "unavailable", detail: "Save preview unavailable" });
@@ -468,21 +471,21 @@ it("freezes the upload and signer presentation facts at definition and compilati
 });
 
 it("propagates damaged standalone Oath Signature results in Logs", async () => {
-  const f = await release([], undefined, 1);
-  await dispatchSigners(f);
-  await settleSignersAndParent(f);
-  const root = f.canonical.start(workflowModuleOf("oath-signature").descriptor, { emplId: OATH_TARGET.emplId }, { dryRun: true });
-  const { run } = await f.canonical.execute(root, f.signal);
+  const { run, database, profile, intents } = await standalone.run({ dryRun: true });
+  expect(intents).toEqual([]);
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
   assert.equal(run.envelope.parent, undefined);
-  const raw = new DatabaseSync(f.path);
-  try {
+  const descriptors = { resolve: (id: string) => id === oathCompiled.descriptor.id ? oathCompiled.descriptor : undefined };
+  const logs = () => dryRunPreviewForLogs({ canonical: { database, descriptors },
+    authority: { getRun: id => database.authority.runs.get(id) } }, run, undefined);
+  const preview = logs();
+  assert.ok(preview?.state === "available");
+  expect(preview.stages.find(stage => stage.id === "signature-save")?.proposedDate)
+    .toEqual({ label: "Proposed oath date", value: OATH_TARGET.signatureDate });
+  editOpenStore(DatabaseSync, { database, profile }, raw => {
     editStoredProof(raw, "run_results_immutable", "UPDATE run_results SET payload_json='{}' WHERE run_id=?", [run.envelope.runId]);
-  } finally {
-    raw.close();
-  }
-  expect(() => dryRunPreviewForLogs({ canonical: { database: f.database, descriptors: { resolve: f.resolve } },
-    authority: { getRun: id => f.authority.runs.get(id) } }, run, undefined)).toThrow("run-result-payload-invalid");
+  });
+  expect(logs).toThrow("run-result-payload-invalid");
 });
 
 it("refuses a missing refreshed result when the completion expectedVersion was lowered", async () => {

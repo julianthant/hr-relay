@@ -1,17 +1,9 @@
-import type { RunPreviewResult, RunResultRecord } from "../run/result.js";
 import { z } from "zod";
 import { TerminalNotRunReasonSchema } from "../run/lifecycle-vocabulary.js";
 import { NodeIdSchema } from "../../rules/identity/ids.js";
 import { TransactionDryRunPreviewSchema } from "../../rules/write-safety/write-safety-primitives.js";
 
-type SavePreview = Readonly<{ nodeId: string; state: "previewed"; date?: { label: string; value: string } }>
-  | Readonly<{ nodeId: string; state: "skipped"; reason: string }>
-  | Readonly<{ nodeId: string; state: "unavailable" }>;
-
-export type PreviewPresentation = (preview: RunPreviewResult, result: RunResultRecord, read: (nodeId: string) => unknown) => SavePreview | undefined;
-
 export const delegationPreview = Symbol("delegationPreview");
-export type PreviewTarget = z.ZodType & { readonly [delegationPreview]?: (preview: RunPreviewResult, result: RunResultRecord) => boolean };
 
 export const DRY_RUN_TRANSACTION_NUMBER = "T000000000000";
 export const DRY_RUN_I9_PROFILE_ID = "9999999";

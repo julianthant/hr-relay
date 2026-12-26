@@ -5,7 +5,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { SKIP_DETAILS } from "../../../models/dashboard/status-vocabulary.js";
 import { DryRunPreviewWireSchema } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { displayPreview, displayResult } from "../../storage/sqlite/preview-result.js";
+import { displayPreview, displayResult, readDisplayEvidence } from "../../storage/sqlite/preview-result.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
@@ -29,18 +29,14 @@ type Resolved = Extract<RunResultRecord["dependencies"][number], { state: "resol
 
 function checkpointValue(repositories: Repositories, dependency: Resolved) {
   const { checkpoint: key, nodeId } = dependency;
-  try {
-    const row = repositories.runCheckpoints.get({ ...key, nodeId });
-    if (!row || row.runId !== key.runId || row.nodeId !== nodeId || row.attempt !== key.attempt || row.claimGeneration !== key.claimGeneration
-      || row.workflowId !== key.workflowId || row.itemId !== key.itemId || row.implFingerprint !== dependency.implFingerprint
-      || row.contractFingerprint !== dependency.contractFingerprint || row.descriptorVersion !== dependency.descriptorVersion
-      || row.output.schemaHash !== dependency.outputSchemaHash || deriveCheckpointOutputDigest(row.output) !== dependency.outputDigest
-      || deriveCheckpointProvenanceDigest(row.provenance) !== dependency.provenanceDigest) return undefined;
-    return row.output.value;
-  } catch (error) {
-    if (!isStoredRecordIntegrityFailure(error)) throw error;
-    return undefined;
-  }
+  const { value: row } = readDisplayEvidence(() => repositories.runCheckpoints.get({ ...key, nodeId }), isStoredRecordIntegrityFailure);
+  if (!row || row.runId !== key.runId || row.nodeId !== nodeId || row.attempt !== key.attempt || row.claimGeneration !== key.claimGeneration
+    || row.workflowId !== key.workflowId || row.itemId !== key.itemId) return undefined;
+  if (row.implFingerprint !== dependency.implFingerprint || row.contractFingerprint !== dependency.contractFingerprint
+    || row.descriptorVersion !== dependency.descriptorVersion || row.output.schemaHash !== dependency.outputSchemaHash
+    || deriveCheckpointOutputDigest(row.output) !== dependency.outputDigest
+    || deriveCheckpointProvenanceDigest(row.provenance) !== dependency.provenanceDigest) return undefined;
+  return row.output.value;
 }
 
 function previewOutput(repositories: Repositories, { run, result }: Evidence, nodeId: string) {

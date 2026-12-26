@@ -58,8 +58,8 @@ it.each([
 it("holds live upload and delegated signer runs without an attachment reader", () => {
   const upload = compileWorkflow(registration.definition).descriptor;
   const signature = compileWorkflow(signer.definition).descriptor;
-  expect(inquiryHold(upload, false, undefined)).toMatch(/dry run only/u);
-  expect(inquiryHold(signature, false, undefined, true)).toMatch(/dry run only/u);
+  expect(inquiryHold(upload, false, undefined)).toMatch(/^Oath Upload requires a dry run$/u);
+  expect(inquiryHold(signature, false, undefined, true)).toMatch(/^Oath Upload requires a dry run$/u);
   expect(inquiryHold(signature, false, undefined)).toBeUndefined();
   expect(inquiryHold(upload, true, undefined)).toBeUndefined();
   expect(inquiryHold(signature, true, undefined, true)).toBeUndefined();

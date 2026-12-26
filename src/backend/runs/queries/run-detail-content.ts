@@ -81,7 +81,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
     ...(workflowAvailable ? { workflowId: authority.envelope.workflow } : { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
-    title: (deps.canonical && privateRunTitle(authority, deps.canonical.descriptors.resolve, id => deps.authority.getRun(id)))
+    title: (deps.canonical && privateRunTitle(authority, workflow => deps.canonical?.descriptors.resolve(workflow), id => deps.authority.getRun(id)))
       ?? readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
       ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
       ?? resolveSubjectTitle(

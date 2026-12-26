@@ -5,7 +5,7 @@ import type { RunRecord } from "./record.js";
 import { RefreshedRunSettlementSchema } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema } from "../workflow/graph.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
-import { delegationPreview, type PreviewTarget } from "../workflow/dry-run.js";
+import { delegationPreview } from "../workflow/dry-run.js";
 
 import { RunResultRecordSchema, terminalEvidenceResult, type RunResultRecord } from "./result-record.js";
 import { ChildTerminalDependencySchema, DelegationTerminalDependencySchema } from "./terminal-dependencies.js";
@@ -21,6 +21,8 @@ function singleDelegationResult(evidence: Extract<TerminalDependencyEvidence, { 
 export const DelegationPreviewOutputSchema = z.strictObject({
   state: z.literal("delegation-preview"), nodeId: NodeIdSchema, parentRunId: RunIdSchema, manifestId: DelegationManifestIdSchema,
 });
+
+type PreviewTarget = z.ZodType & { readonly [delegationPreview]?: (preview: RunPreviewResult, result: RunResultRecord) => boolean };
 
 export function delegationPreviewSatisfied(schema: PreviewTarget, children: DelegationTerminalEvidence["children"], previews: readonly (RunPreviewResult | undefined)[]): boolean {
   const policy = schema[delegationPreview];

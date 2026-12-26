@@ -31,6 +31,10 @@ export const queueStreamCatalog: {
   },
   origins: {
     recordMembersAndParents: [
+      { surface: "wire/queue-surface", path: "logTitle", origin: "captured-hr-value" },
+      { surface: "wire/dashboard-day", path: "queueSurfaces[].logTitle", origin: "captured-hr-value" },
+      { surface: "wire/stream-envelope", path: "payload.queueSurfaces[].logTitle", origin: "captured-hr-value" },
+      { surface: "wire/stream-envelope", path: "day.replacement.logTitle", origin: "captured-hr-value" },
       ...([
         ["wire/queue-surface", "recordMembers.members[]."],
         ["wire/dashboard-day", "queueSurfaces[].recordMembers.members[]."],

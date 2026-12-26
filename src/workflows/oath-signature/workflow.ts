@@ -1,6 +1,6 @@
 import { signatureBranch } from "../../models/workflows/oath-signature/result.js";
 import { ReadOathSignaturePlan } from "../../models/workflows/oath-signature/read-signature-plan.js";
-import type { PreviewPresentation } from "../../models/workflow/dry-run.js";
+import type { WorkflowPresentationSpec } from "../../workflow-kit/workflow.js";
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
 import { OathSignatureInputSchema, OathSignatureCanonicalInput, OATH_SIGNATURE_INPUT_PARSER, OATH_SIGNATURE_TYPED_INPUT } from "../../models/workflows/oath-signature/input.js";
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
@@ -10,7 +10,7 @@ import { crmWitnessDefinition } from "./steps/crm-witness/step.js";
 import { employmentDefinition } from "./steps/employment/step.js";
 import { signatureSaveDefinition } from "./steps/signature-save/step.js";
 
-const savePreview: PreviewPresentation = (preview, result, read) => {
+const savePreview: NonNullable<WorkflowPresentationSpec<never>["savePreview"]> = (preview, result, read) => {
   const nodeId = "signature-save";
   const branch = signatureBranch(preview, result);
   if (branch?.state === "previewed") return { nodeId, ...branch };

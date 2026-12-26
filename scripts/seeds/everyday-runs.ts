@@ -108,7 +108,7 @@ function previewRun(row: SeedRun) {
 }
 
 export function previewSeedPlan(plan: ReturnType<typeof planCopySeed>) {
-  const runs = plan.runs.filter(row => row.workflow.id !== "oath-upload" || row.state !== "succeeded").map(previewRun);
+  const runs = plan.runs.map(previewRun);
   const readOnlyWorkflows = [...new Set(runs.flatMap(row => descriptorRuntimeNodes(row.workflow).some(node => node.kind === "transaction") ? [] : [row.workflow.id]))];
   return { ...plan, runs, notifications: [], readOnlyWorkflows };
 }

@@ -13,30 +13,16 @@ import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-l
 import { authenticateOcrOperator, ocrReviewDescriptor, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
-import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import { checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
 import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
+import { assertPublishedCheckpoint, retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, readingMember, pageFailureMembers, recordRows } from "./ocr-record-rows.js";
 import { approvedParentMembers, displayHostMembers } from "./ocr-approved-members.js";
 import { dailyOcrFacts, type DailyOcrFacts } from "./ocr-record-facts.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
-
-function assertPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
-  const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint)), owner.envelope.runId);
-  const wrongCheckpoint = () => checkpoint.runId !== owner.envelope.runId || checkpoint.workflowId !== owner.envelope.workflow
-    || checkpoint.itemId !== owner.envelope.itemId || checkpoint.nodeId !== nodeId || checkpoint.attempt !== owner.envelope.attempt
-    || checkpoint.descriptorVersion !== owner.envelope.descriptorVersion || checkpoint.contractFingerprint !== owner.envelope.contractFingerprint;
-  if (wrongCheckpoint() || publication?.payload.kind !== "checkpoint-recorded" || publication.workflow !== checkpoint.workflowId
-    || publication.scope.kind !== "run" || publication.scope.runId !== owner.envelope.runId || publication.occurredAt !== checkpoint.writtenAt
-    || publication.payload.runId !== owner.envelope.runId || publication.payload.workflow !== checkpoint.workflowId
-    || publication.payload.attempt !== checkpoint.attempt || publication.payload.claimGeneration !== checkpoint.claimGeneration
-    || canonicalJsonStringify(publication.payload.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(checkpoint))) throw new OcrReviewRefusedError();
-}
 
 type Lookup = ReturnType<typeof readLookup>;
 function retainedHistory(lookups: readonly Lookup[], recordId: DelegatedRecordBinding["record"]["recordId"], member: AuthenticatedGroup["children"][number]) {
@@ -58,7 +44,7 @@ function readOcrRecordSource(repositories: AuthorityRepositories, runId: string)
   const retained = repositories.dependencies.groups(runId,"retained");
   const lookups = retained.filter(({ group }) => ["lookup-identities", "lookup-signers"].includes(group.invocation.nodeId)).map(({ group, manifest }) => {
     const family = group.invocation.nodeId === "lookup-identities" ? "person-lookup" : "i9-lookup";
-    return { group, manifest, ...readLookup(repositories, owner, group, { family, assertPublishedCheckpoint }) };
+    return { group, manifest, ...readLookup(repositories, owner, group, family) };
   });
   const current = lookups.filter(({ manifest }) => currentIds.has(manifest.manifestId));
   if (current.length === 0) return undefined;
@@ -285,7 +271,7 @@ function hostedMembers(context: QueueContext, member: HostedMember) {
     { resolve, applyLookupVisibility: !hasMembers, includeFacts: context.includeFacts, records: context.records }));
   if (source === undefined) return [];
   const members = approval !== null && hasMembers
-    ? approvedParentMembers({ repositories, reader, resolve, assertPublishedCheckpoint }, run, source.members, approval) : source.members;
+    ? approvedParentMembers({ repositories, reader, resolve }, run, source.members, approval) : source.members;
   return [{ ocrRunId: member.child.envelope.runId, members, facts: source.facts }];
 }
 

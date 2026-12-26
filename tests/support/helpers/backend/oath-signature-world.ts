@@ -149,7 +149,7 @@ async function runOathCase(world: ReturnType<typeof createRunExecutorTestWorld>,
     if (response.state !== "applied") throw new Error("Oath cancellation must be admitted");
   };
   const settled = await execution.execute(queued, world.SIGNAL);
-  return { ...settled, database, execution, events, clock, runId: queued.envelope.runId,
+  return { ...settled, database, profile: h.authority.profile, execution, events, clock, runId: queued.envelope.runId,
     result: database.authority.runResults.get(queued.envelope.runId), failures: database.authority.failures.listByRun(queued.envelope.runId),
     intents: database.authority.writeIntents.listByRun(queued.envelope.runId), again: async (input?: unknown) => {
       const next = execution.start(oathCompiled.descriptor, input === undefined ? submission : rawOathInput(input), { dryRun: false });

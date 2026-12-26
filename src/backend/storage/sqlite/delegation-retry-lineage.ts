@@ -82,7 +82,8 @@ export function readChildTerminalSettlement(child: RunRecord, readResult: () => 
     const preview = display ? displayPreview(result) : readRunPreviewResult(result);
     if (display && preview === undefined && isRunPreviewSchemaHash(result.resultSchemaHash)) return undefined;
     if (preview !== undefined && !child.envelope.dryRun) throw new Error("delegation-child-result-schema-mismatch");
-    return { state: "satisfied", kind: preview === undefined ? "ordinary" : "preview", preview, result };
+    return preview === undefined ? { state: "satisfied", kind: "ordinary", result }
+      : { state: "satisfied", kind: "preview", preview, result };
   }
   if (child.lifecycle.outcome === "failed") {
     if (evidence?.kind !== "failed-evidence" || child.completion?.kind !== "failed"

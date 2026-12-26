@@ -10,6 +10,10 @@ import { queueRowTitle } from "../../queue/queue-model.js";
 import { LogActionButton, LogHeaderButton } from "./log-action-button.js";
 import type { LogSelection } from "./log-selection-model.js";
 
+function currentFiling(history: NonNullable<RunDetailWire["filingAttempts"]>, revision: number) {
+  return history.stopAllowed && history.attempts.at(-1)?.version === revision;
+}
+
 export function MemberRunControls({ selection, onAction, filingAttempts, controlsReady }: {
   selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetailWire["filingAttempts"]; controlsReady?: boolean;
 }) {
@@ -21,7 +25,7 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
   const stop = row.actions.find(action => action.kind === "command" && action.command === "cancel");
   const run = (action: typeof stop) => { if (action !== undefined) void onAction?.(action, target); };
   if (filingAttempts?.currentRunId === row.runId && filingAttempts.stopAllowed !== undefined) {
-    if (stop === undefined || !filingAttempts.stopAllowed || filingAttempts.attempts.at(-1)?.version !== row.rowRevision) return null;
+    if (stop === undefined || !currentFiling(filingAttempts, row.rowRevision)) return null;
     return <LogHeaderButton label="Stop OnBase filing" disabled={disabled || !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />;
   }
   if (row.status !== "running") return null;

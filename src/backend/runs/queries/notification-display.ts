@@ -125,7 +125,7 @@ function subjectDisplay(run: RunRecord, descriptor: AnyWorkflowDescriptor, deps:
 function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {
   const { workflow } = run.envelope;
   const descriptor = deps.descriptor(workflow);
-  const title = privateRunTitle(run, deps.descriptor, id => {
+  const title = privateRunTitle(run, workflow => deps.descriptor(workflow), id => {
     const parent = deps.read(id);
     return parent.state === "present" ? parent.run : undefined;
   });
