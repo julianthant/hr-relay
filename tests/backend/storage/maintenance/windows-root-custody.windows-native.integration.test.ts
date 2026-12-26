@@ -150,13 +150,13 @@ function failFinalQuery(fault: string, work: Error) {
 describe.skipIf(process.platform !== "win32")("Windows stopped root custody", () => {
   it("proves the fixture command census with the real Windows query", async () => {
     await using resources = new AsyncDisposableStack();
-    const { workspace, run } = await setup(resources);
+    const { run } = await setup(resources);
     const query = profileProcessQuery.spawnSync;
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
     calls.mockImplementation((command, args, options) => {
       const script = args?.at(-1);
       assert.ok(args && script && script.includes("exit 23"));
-      const diagnostic = script.replace("exit 23", "[Console]::Write([IO.Path]::GetFileName($p.Name)); exit 23");
+      const diagnostic = script.replace(/exit (23|3[1-5]|37|38)\b/gu, '[Console]::Write([IO.Path]::GetFileName($p.Name) + " " + $failure); exit $1');
       return query(command, [...args.slice(0, -1), diagnostic], options);
     });
     resources.defer(() => calls.mockRestore());
@@ -169,6 +169,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       [28, "query process missing"], [29, "write result"], [30, "read user SID"],
       [31, "query command unavailable"], [32, "parent command unavailable"], [33, "same-user command visible on refresh"],
       [34, "same-user Node command unavailable"], [35, "same-user console host command unavailable"],
+      [36, "native command query"], [37, "process handle close"], [38, "process identity changed"],
     ]);
     try {
       run(() => undefined);
@@ -178,9 +179,9 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
         const { status, signal, error, stderr, stdout } = result.value;
         const code = error && "code" in error ? error.code : null;
         const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
-        const excerpt = (stderr ?? "").toString().replaceAll(workspace, "[fixture]").replaceAll(workspace.replaceAll("\\", "/"), "[fixture]").slice(0, 300);
+        const imageAndFailure = status && [23, 31, 32, 33, 34, 35, 37, 38].includes(status) ? stdout.toString() : undefined;
         assert.ok(!error && signal === null && stderr === "" && status === 0 && stdout === "clear",
-          JSON.stringify({ status, signal, code, step, stderr: excerpt, image: status === 23 ? stdout.toString() : undefined }));
+          JSON.stringify({ status, signal, code, step, imageAndFailure }));
       }
     }
     assert.ok(calls.mock.calls.length >= 4);

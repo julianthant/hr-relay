@@ -4,6 +4,7 @@ import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
 import { loadNative } from "../windows-native-path.js";
 import { profileProcessQuery } from "./process-closure.js";
+import { processScript } from "./windows-process-query.js";
 
 type Native = ReturnType<typeof loadNative>;
 type Reason = "busy" | "changed" | "command" | "unproved";
@@ -17,65 +18,6 @@ class CustodyError extends Error {
 function requireProof(value: unknown): asserts value {
   if (!value) throw new CustodyError("unproved");
 }
-
-const processScript = String.raw`
-$ErrorActionPreference = "Stop"
-$ProgressPreference = "SilentlyContinue"
-$stage = 10
-trap { exit $stage }
-$root = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))
-if (!$root) { exit 11 }
-$stage = 12
-$drive = $root.Substring(0, 2)
-$disk = @(Get-CimInstance Win32_LogicalDisk -Filter "DeviceID='$drive'")
-if ($disk.Count -ne 1) { exit 13 }
-if ($disk[0].DriveType -ne 3) { exit 14 }
-if ($disk[0].ProviderName) { exit 15 }
-$stage = 19
-$session = [Diagnostics.Process]::GetCurrentProcess().SessionId
-if ($null -eq $session) { exit 19 }
-$stage = 30
-$user = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-if (!$user) { exit 30 }
-$seen = $false
-$stage = 16
-foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Name,SessionId)) {
-  if (!$p.Name) { exit 17 }
-  if ($null -eq $p.ProcessId -or $null -eq $p.SessionId) { exit 18 }
-  if ($p.ProcessId -eq $PID) { $seen = $true }
-  if (!$p.CommandLine -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
-    $refusal = 0
-    try {
-      $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
-      if ($owner.ReturnValue -notin 0,2,3) { $refusal = 21 }
-      elseif ($owner.ReturnValue -eq 0 -and !$owner.Sid) { $refusal = 22 }
-      elseif ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $user) { $refusal = 23 }
-    } catch {
-      $refusal = 20
-    }
-    if ($refusal) {
-      $stage = 24
-      $fresh = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine -Filter "ProcessId=$PID OR ProcessId=$($p.ProcessId)")
-      if ($fresh.ProcessId -contains $p.ProcessId) {
-        if ($refusal -ne 23) { exit $refusal }
-        if ($p.ProcessId -eq $PID) { exit 31 }
-        $query = $fresh | Where-Object { $_.ProcessId -eq $PID }
-        if ($query.ParentProcessId -eq $p.ProcessId) { exit 32 }
-        if (($fresh | Where-Object { $_.ProcessId -eq $p.ProcessId }).CommandLine) { exit 33 }
-        if ($p.Name -eq "node.exe") { exit 34 }
-        if ($p.Name -eq "conhost.exe") { exit 35 }
-        exit 23
-      }
-      if ($fresh.Count -ne 1 -or $fresh[0].ProcessId -ne $PID) { exit 25 }
-    }
-  }
-  $stage = 26
-  if ($p.CommandLine -and $p.CommandLine.Replace('/', '\').IndexOf($root, [StringComparison]::OrdinalIgnoreCase) -ge 0) { exit 27 }
-}
-if (!$seen) { exit 28 }
-$stage = 29
-[Console]::Write("clear")
-`;
 
 function checkCommands(root: string): void {
   const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
