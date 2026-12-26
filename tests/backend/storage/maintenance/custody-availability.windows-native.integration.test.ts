@@ -161,7 +161,7 @@ function refused(error: unknown, reason: string) {
 }
 describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
   const profiles = useWindowsProfileTemplate(clock);
-  const { openProfile } = profiles;
+  const openProfile = profiles.openProfile.bind(profiles);
   it.each(["copy", "prior writer", "new journal", "hot journal"])("preserves stopped Windows WAL files during %s", async scenario => {
     await using f = await openProfile();
     const directory = join(f.stateRoot, "backups", "authority");
