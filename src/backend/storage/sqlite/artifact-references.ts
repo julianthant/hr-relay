@@ -5,12 +5,10 @@ import { canonicalJsonStringify } from "../../../rules/validation/canonical-json
 
 const ArtifactReferenceContainerSchema = z.record(z.string(), z.unknown());
 
-/** An object the record schema accepts unchanged: Object.prototype as its prototype and no symbol keys. Any other object still goes through the schema. */
 function isStringKeyedPlainObject(value: object): value is Record<string, unknown> {
   return Object.getPrototypeOf(value) === Object.prototype && Object.getOwnPropertySymbols(value).length === 0;
 }
 
-/** Returns a one-walk matcher: the digests of the candidates a value names by artifact id, sha256, digest or sourceSha256 anywhere inside it. */
 export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRef>): (value: unknown) => ReadonlySet<string> {
   const byId = new Map<string, string[]>(), byDigest = new Set<string>();
   for (const ref of candidates) { byId.set(ref.id, [...byId.get(ref.id) ?? [], ref.sha256]); byDigest.add(ref.sha256); }
@@ -34,17 +32,27 @@ export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRe
   };
 }
 
+export type ReclaimEvidence = {
+  stages: readonly ArtifactRef[];
+  observe: (ref: ArtifactRef, source: "deletion" | "stored") => void;
+};
 
-export function artifactReferencesIn(input: unknown): readonly ArtifactRef[] {
+export function managedArtifactCandidates(retained: ArtifactRef[], candidates: ArtifactRef[], evidence?: ReclaimEvidence) {
+  if (evidence === undefined) return artifactReferencesIn([...retained, ...candidates]);
+  for (const ref of retained) evidence.observe(ref, "deletion");
+  return [...retained, ...evidence.stages, ...candidates];
+}
+
+export function artifactReferencesIn(input: unknown, evidence?: ReclaimEvidence): readonly ArtifactRef[] {
   const references = new Map<string, ArtifactRef>();
   const add = (ref: ArtifactRef): void => {
+    evidence?.observe(ref, "stored");
     const prior = references.get(ref.sha256);
-    if (prior !== undefined && canonicalJsonStringify(prior) !== canonicalJsonStringify(ref)) throw new Error("artifact-reference-identity-mismatch");
+    if (evidence === undefined && prior !== undefined && canonicalJsonStringify(prior) !== canonicalJsonStringify(ref)) throw new Error("artifact-reference-identity-mismatch");
     references.set(ref.sha256, ref);
   };
   const visit = (value: unknown): void => {
     if (value === null || typeof value !== "object") return;
-    // Both schemas require a string sha256 or digest, so a node without one cannot parse and is not tried.
     if (typeof Reflect.get(value, "sha256") === "string") {
       const full = ArtifactRefSchema.safeParse(value);
       if (full.success) add(full.data);
@@ -57,7 +65,6 @@ export function artifactReferencesIn(input: unknown): readonly ArtifactRef[] {
     if (Array.isArray(value)) { for (const member of value) visit(member); return; }
     const record = isStringKeyedPlainObject(value) ? value : ArtifactReferenceContainerSchema.parse(value);
     if (typeof record.preparationJson === "string") visit(JSON.parse(record.preparationJson));
-    // The record schema drops an own "__proto__" key, so it is never visited.
     for (const [key, member] of Object.entries(record)) if (key !== "__proto__") visit(member);
   };
   visit(input);

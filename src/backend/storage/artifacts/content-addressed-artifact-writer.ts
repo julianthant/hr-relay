@@ -12,7 +12,7 @@ import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata,
 import { StoredArtifactSchema, type ContentAddressedArtifactWriterOptions, rejectSymlink, initializeArtifactRoot, readStoredArtifact, syncDirectory, assertMatchingMediaType } from "./stored-artifact.js";
 import { inspectDeletionFile, forgetDeletionProof } from "./artifact-deletion-proof.js";
 import { deadArtifactTemp } from "./artifact-temp-owners.js";
-import { syncArtifactDirectory, inspectStoredFile, inspectDiagnosticStage, assertDiagnosticStage, stageDiagnostic } from "./diagnostic-stage.js";
+import { assertDiagnosticPublication, syncArtifactDirectory, inspectStoredFile, inspectDiagnosticStage, assertDiagnosticStage, stageDiagnostic } from "./diagnostic-stage.js";
 
 export { ArtifactReadClosureUnprovedError, decodeStoredArtifact, type ArtifactWriteFaultStep, type ContentAddressedArtifactWriterOptions } from "./stored-artifact.js";
 export { inspectArtifactDeletionFile } from "./artifact-deletion-proof.js";
@@ -92,7 +92,8 @@ export function pendingDiagnosticArtifacts(admission: RuntimeAdmission, ordinary
   });
 }
 
-export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced: (ref: ArtifactRef) => boolean, operation?: OfflineMaintenanceOperation): number {
+export function reclaimDiagnosticStages(admission: RuntimeAdmission,
+  referenced: (ref: ArtifactRef, stages: readonly ArtifactRef[]) => boolean | "unresolved", operation?: OfflineMaintenanceOperation): number {
   const assertOwner = () => {
     admission.checks.assertExclusive();
     if (operation === undefined) admission.assertWritable();
@@ -103,43 +104,41 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
-  const stages = names.filter(name => name.endsWith(".diagnostic.tmp")).map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
-  const pinnedDigests = new Set(stages.filter(stage => stage.retention === "pinned").map(stage => stage.ref.sha256));
-  const inventory = stages.map(stage => {
+  const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
+    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
+  const inventory = Array.from(Map.groupBy(stages, stage => stage.ref.sha256).values(), siblings => {
+    const stage = siblings[0];
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
     let final: ReturnType<typeof inspectStoredFile> | undefined;
     try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-    const retained = referenced(final?.ref ?? stage.ref);
-    if (retained && final === undefined) throw new Error("diagnostic-stage-referenced-publication-missing");
-    const protectedPending = !retained && pinnedDigests.has(stage.ref.sha256);
-    if (final !== undefined && !retained && !protectedPending && !stages.some(owner => owner.device === final.device
+    const retained = referenced(final?.ref ?? stage.ref, siblings.map(owner => owner.ref));
+    const protect = retained === "unresolved" || (retained ? final === undefined : siblings.some(owner => owner.retention === "pinned"));
+    if (final !== undefined && !retained && !protect && !siblings.some(owner => owner.device === final.device
       && owner.inode === final.inode && owner.storedDigest === final.storedDigest)) {
       throw new Error("diagnostic-stage-shared-publication-unresolved");
     }
-    return { stage, final, finalPath, retained, protectedPending };
+    return { siblings, final, retained, protect };
   });
-  for (const { stage } of inventory) assertDiagnosticStage(admission, stage);
-  const removedFinals = new Set<string>();
+  for (const stage of stages) assertDiagnosticStage(admission, stage);
+  for (const { final, retained } of inventory) if (final !== undefined) assertDiagnosticPublication(admission, final, retained === true);
   let removed = 0;
-  for (const { stage, final, finalPath, retained, protectedPending } of inventory) {
-    if (protectedPending) continue;
-    if (final !== undefined && !removedFinals.has(finalPath)) {
-      const current = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim");
-      if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
+  inventory.forEach(({ siblings, final, retained, protect }) => {
+    if (protect) return;
+    if (final !== undefined && !retained) {
       assertOwner();
-      if (retained) syncArtifactDirectory(admission.artifactRoot);
-      else {
-        unlinkSync(finalPath);
-        removedFinals.add(finalPath);
-      }
+      assertDiagnosticPublication(admission, final);
+      unlinkSync(final.path);
     }
-    assertDiagnosticStage(admission, stage);
-    assertOwner();
-    unlinkSync(stage.path);
-    syncArtifactDirectory(admission.artifactRoot);
-    removed++;
-  }
+    for (const stage of siblings) {
+      assertDiagnosticStage(admission, stage);
+      assertOwner();
+      if (final !== undefined && retained) assertDiagnosticPublication(admission, final);
+      unlinkSync(stage.path);
+      syncArtifactDirectory(admission.artifactRoot);
+      removed++;
+    }
+  });
   return removed;
 }
 
