@@ -112,7 +112,7 @@ function waitForStep(child: ChildProcess, step: Step) {
       .then(() => reject(incomplete));
   }
   function boundStop() {
-    cancel ??= stopDeadline(process, expire, !step.ipc || failure !== undefined);
+    cancel ??= stopDeadline([process], expire, !step.ipc || failure !== undefined);
   }
   step.signal.addEventListener("abort", boundStop, { once: true });
   child.on("error", error => {

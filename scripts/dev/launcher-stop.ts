@@ -49,18 +49,25 @@ export async function leaveLauncherFiles(
   await recordStop(target, write);
 }
 
-export function stopDeadline(signals: EventEmitter, expire: (interrupt: boolean) => void, timed = true) {
-  const deadline = timed ? setTimeout(() => expire(false), LAUNCHER_STOP_MS) : undefined;
-  const sources = new Set<EventEmitter>(process.platform === "win32" ? [signals, process] : []);
+export function stopDeadline(signals: readonly EventEmitter[], expire: (interrupt: boolean) => void | Promise<void>, timed = true) {
+  let forcing = false;
+  const deadline = timed ? setTimeout(() => { void timeout(); }, LAUNCHER_STOP_MS) : undefined;
+  const sources = new Set(process.platform === "win32" ? signals : []);
+  async function timeout() {
+    forcing = true;
+    try { await expire(false); }
+    finally { forcing = false; }
+  }
   function cancel() {
     clearTimeout(deadline);
     for (const source of sources) source.off("SIGINT", interrupt);
   }
   function interrupt() {
+    if (forcing) return;
     cancel();
-    expire(true);
+    void expire(true);
   }
-  for (const source of sources) source.once("SIGINT", interrupt);
+  for (const source of sources) source.on("SIGINT", interrupt);
   return cancel;
 }
 

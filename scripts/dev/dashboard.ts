@@ -176,7 +176,8 @@ class DashboardSession {
     this.phase = "stopping";
     this.result = code;
     this.forwardedSignal = signal;
-    this.cancelDeadline = stopDeadline(this.config.signals, interrupt => { void this.expire(interrupt); });
+    const { signals, store } = this.config;
+    this.cancelDeadline = stopDeadline(store === undefined ? [signals, process] : [signals], interrupt => this.expire(interrupt));
     this.stopProgress();
     signalDashboard(this.managed, signal, this.config.profile);
     this.completeIfClosed();

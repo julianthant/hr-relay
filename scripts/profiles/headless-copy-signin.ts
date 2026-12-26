@@ -132,7 +132,7 @@ export function haltDashboard(processes: Processes) {
   }
   const completion = Promise.all(children.map(child => child.closed)).then(results => results.every(Boolean));
   if (process.platform !== "win32") return completion;
-  const cancel = stopDeadline(process, interrupt => { void expireDashboard(processes, interrupt); });
+  const cancel = stopDeadline([process], interrupt => expireDashboard(processes, interrupt));
   void completion.then(success => closed.resolve(!processes.expired && success));
   void closed.promise.then(cancel);
   return closed.promise;
