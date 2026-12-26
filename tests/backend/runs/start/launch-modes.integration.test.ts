@@ -8,7 +8,12 @@ import { boundProfileCredentials } from "../../../support/helpers/admission-fixt
 import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
 import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { taskId } from "../../../../src/rules/identity/ids.js";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+import { RUNTIME_PROFILE_ENV } from "../../../../src/models/config/secrets.js";
+import { SCT_INPUT_EXAMPLE } from "../../../../src/models/workflows/salary-cost-transfer/input.js";
+import { compensationWorkflow } from "../../../../src/workflows/comp-update/workflow.js";
+import { kronosPayRuleWorkflow } from "../../../../src/workflows/kronos-pay-rule/workflow.js";
+import { salaryCostTransferWorkflow } from "../../../../src/workflows/salary-cost-transfer/workflow.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { launchModes, launchRefusal } from "../../../../src/backend/runs/start/launch-modes.js";
 import { LaunchModesSchema } from "../../../../src/models/dashboard/bootstrap.js";
@@ -189,4 +194,35 @@ it.each([
   assert.deepEqual(launchModes(descriptor), { state: "preview-only", supportsDryRun: true, reason, stopPoint });
   assert.equal(launchRefusal(descriptor, false), reason);
   assert.equal(launchRefusal(descriptor, true), undefined);
+});
+
+it.each([
+  { descriptor: compileWorkflow(compensationWorkflow).descriptor, input: { emplId: "10000001" }, reason: "Compensation Update requires a dry run" },
+  { descriptor: compileWorkflow(salaryCostTransferWorkflow).descriptor, input: SCT_INPUT_EXAMPLE, reason: "Salary Cost Transfer requires a dry run" },
+  { descriptor: compileWorkflow(kronosPayRuleWorkflow).descriptor, input: { emplId: "10000001" }, reason: "Cannot verify how this workflow can start" },
+])("refuses restricted $descriptor.id starts before creating work", async ({ descriptor, input, reason }) => {
+  const h = await sourceBoundHarness(descriptor);
+  vi.stubEnv(RUNTIME_PROFILE_ENV, "development");
+  try {
+    const plan = (dryRun: boolean) => h.planner.plan({ workflowId: descriptor.id, submissions: [input], dryRun,
+      selectedStepKeys: descriptor.timeline.map(step => step.key) });
+    const unverified = descriptor.id === "kronos-pay-rule";
+    assert.equal(launchModes(descriptor).state, unverified ? "unverified" : "preview-only");
+    assert.throws(() => plan(false), { message: reason });
+    if (unverified) assert.throws(() => plan(true), { message: reason });
+    assert.deepEqual(h.planIds.minted(), []);
+    assert.deepEqual(h.lifecycleIds.minted(), []);
+    assert.deepEqual(h.queueRoots, []);
+    assert.equal(h.browserOpens(), 0);
+    assert.deepEqual(h.database.authority.runs.listByWorkflow(descriptor.id), []);
+    if (!unverified) {
+      const preview = plan(true);
+      assert.equal(preview.dryRun, true);
+      assert.equal(preview.planned.length, 1);
+      assert.deepEqual(preview.refused, []);
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    await h.dispose();
+  }
 });
