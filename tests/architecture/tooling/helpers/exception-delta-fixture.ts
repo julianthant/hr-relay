@@ -23,16 +23,20 @@ export function fixedExceptionDelta() {
     readGit(["init", "-q"]);
     write(helpers + "exception-rulings.json", "[]");
     write(helpers + "shape-baseline.json", '{"rule":{"file":1}}');
-    write("src/load.ts", 'export const load = () => import("./old.js");');
+    write("src/load.ts", 'export const load = () => [import("./old.js"), import("./first.js"), import("./second.js")];');
+    write("src/first.ts", 'export { load as first } from "./load.js";');
+    write("src/second.ts", 'export { load as second } from "./load.js";');
     write("src/old.tsx", 'export { load } from "./load.js";');
     write("src/removed.ts", moved);
     write("src/changed.ts", "keep(); existing();");
     commit();
     rmSync(join(cwd, "src/removed.ts"));
-    write("src/load.ts", 'export const load = () => [import("./old.js"), import("./new.js")];');
+    readGit(["mv", "src/first.ts", "src/moved.ts"]);
+    readGit(["mv", "src/second.ts", "src/doubled.ts"]);
+    write("src/load.ts", 'export const load = () => [import("./old.js"), import("./new.js"), import("./moved.js"), import("./doubled.js"), import("./doubled.js")];');
     write("src/new.ts", 'export { load } from "./load.js";');
     write(helpers + "lazy-import-cycles.json", JSON.stringify({
-      storage: {}, dashboard: {}, other: { "load.ts": { "old.tsx": 1, "new.ts": 1 } },
+      storage: {}, dashboard: {}, other: { "load.ts": { "old.tsx": 1, "new.ts": 1, "moved.ts": 1, "doubled.ts": 2 } },
     }));
     write("src/added.ts", moved + "\nthird(); fourth();");
     write("src/changed.ts", "keep(); existing();\n" + moved);

@@ -83,6 +83,7 @@ describe("exception growth", () => {
       "src/added.ts: joined statements third(); fourth();",
       "src/changed.ts: joined statements first(); second();",
       helpers + 'lazy-import-cycles.json: ["other","load.ts","new.ts"] 0 -> 1 requires a ruling',
+      helpers + 'lazy-import-cycles.json: ["other","load.ts","doubled.ts"] 1 -> 2 exceeds an absolute ceiling',
       shape + ': ["rule","file"] 1 -> 2 exceeds an absolute ceiling',
     ]);
   });
@@ -249,7 +250,6 @@ describe("exception growth", () => {
     delta[0].after = statement;
     assert.equal(audit("src/new.ts").length, 1);
   });
-
   it("tracks caller transfers between private targets and folder-wide access", () => {
     const targets = ["src/installation/a.ts", "src/flat-worker-custody.ts"];
     const row = (target: string, privateImporters?: string[]) => ({

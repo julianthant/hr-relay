@@ -30,9 +30,7 @@ REBUILD_UNIT_TEST_INCLUDE,
 } from "../../../vitest.config.js";
 import { gitVisibleFiles,REPO_ROOT,walkFiles } from "../support/helpers/guard-files.js";
 import {
-auditFailLoudCatchDefaults,
-auditReviewedCatchDefaults,
-auditRebuildRatchetArm,
+  auditFailLoudCatchDefaults, auditReviewedCatchDefaults, auditRebuildRatchetArm,
 } from "./helpers/ratchet-arms.js";
 import { REQUIRED_REBUILD_RATCHET_NAMES, rebuildRatchetFixture } from "./helpers/ratchet-specs.js";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./helpers/reviewed-catch-defaults.js";
@@ -340,10 +338,13 @@ describe("reviewed architecture guard manifest", () => {
     assertRejected(outer, reviewed([pin(inner, "try")]));
   });
 
-  it.each(["backend/storage", "dashboard"])("identifies the lazy edge owner in %s", owner => {
+  it.each([
+    ["backend/storage", '"./view.js"'], ["dashboard", '"./view.js"'],
+    ["backend/storage", '("./view.js")'], ["dashboard", '(("./" as const) + "view.js" satisfies string)!'],
+  ])("identifies the lazy edge owner in %s for %s", (owner, argument) => {
     const root = join(tmpdir(), `relay-lazy-cycle-${process.pid}-${Date.now()}`);
     try {
-      writeFixture(root, `src/${owner}/load.ts`, 'export const load = () => import("./view.js");');
+      writeFixture(root, `src/${owner}/load.ts`, `export const load = () => import(${argument});`);
       writeFixture(root, `src/${owner}/view.tsx`, 'export type Load = typeof import("./load.js");');
       assert.deepEqual(auditRebuildRatchetArm("import-cycles", root).violations, []);
       writeFixture(root, `src/${owner}/view.tsx`, 'export { load } from "./entry";');
@@ -356,7 +357,7 @@ describe("reviewed architecture guard manifest", () => {
       const pins = { storage: {}, dashboard: {}, other: {}, [key]: { [`${owner}/load.ts`]: { [`${owner}/view.tsx`]: 1 } } };
       const audit = () => auditRebuildRatchetArm("import-cycles", root, [], pins).violations;
       assert.deepEqual(audit(), []);
-      writeFixture(root, `src/${owner}/load.ts`, 'export const load = () => [import("./view.js"), import("./view.js")];');
+      writeFixture(root, `src/${owner}/load.ts`, `export const load = () => [import("./view.js"), import(${argument})];`);
       assert.match(audit().join("\n"), /lazy import cycle/u);
       writeFixture(root, `src/${owner}/load.ts`, 'export type Load = typeof import("./view.js");');
       assert.match(audit().join("\n"), /stale lazy import cycle/u);

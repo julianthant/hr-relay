@@ -3,6 +3,7 @@ import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
 import { z } from "zod";
 import { normalize, parse, visit } from "./ratchet-source.js";
+import { staticSpecifierResolver } from "./runner-source-ast.js";
 
 function erasedDependency(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
   if (ts.isExportDeclaration(node)) {
@@ -18,6 +19,8 @@ function erasedDependency(node: ts.ImportDeclaration | ts.ExportDeclaration): bo
 
 type Dependency = { specifier: string; kind: "static" | "lazy" | "type" };
 
+const staticSpecifier = staticSpecifierResolver();
+
 function moduleSpecifiers(source: ts.SourceFile) {
   const specs: Dependency[] = [];
   visit(source, (node) => {
@@ -25,8 +28,10 @@ function moduleSpecifiers(source: ts.SourceFile) {
       && node.moduleSpecifier && ts.isStringLiteral(node.moduleSpecifier)) {
       specs.push({ specifier: node.moduleSpecifier.text, kind: erasedDependency(node) ? "type" : "static" });
     }
-    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-      && node.arguments[0] && ts.isStringLiteralLike(node.arguments[0])) specs.push({ specifier: node.arguments[0].text, kind: "lazy" });
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword && node.arguments[0]) {
+      const specifier = staticSpecifier(node.arguments[0]);
+      if (specifier !== undefined) specs.push({ specifier, kind: "lazy" });
+    }
     if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument)
       && ts.isStringLiteral(node.argument.literal)) specs.push({ specifier: node.argument.literal.text, kind: "type" });
   });
@@ -73,7 +78,7 @@ function returnPath(edges: Map<string, Edge[]>, start: string, end: string) {
 }
 
 const ownerCycles = z.record(z.string(), z.record(z.string(), z.number().int().positive()));
-const cycleInventory = z.strictObject({ storage: ownerCycles, dashboard: ownerCycles, other: ownerCycles });
+export const cycleInventory = z.strictObject({ storage: ownerCycles, dashboard: ownerCycles, other: ownerCycles });
 
 function cycleOwner(source: string) {
   return source.startsWith("backend/storage/") ? "storage" : source.startsWith("dashboard/") ? "dashboard" : "other";

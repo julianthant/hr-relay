@@ -927,15 +927,17 @@ and its own violating scratch fixture. The scanners are not separate inventory g
 | `code-conventions` | `src` | Disallowed default exports, filenames, non-dashboard TSX, console calls, and raw control bytes. |
 | `frontend-tailwind-compliance` | `src/dashboard` | Palette literals, raw hex colors, arbitrary z-index, motion without reduced-motion handling, and images without alt text. `#245d9e` and `#ffffff` are allowed only in `src/dashboard/surfaces/shell/app-logo.ts`: they are the Baton app icon's fixed plate and white glyph. Any other hex there, or either color in another dashboard file, still fails. |
 
-The cycle check rejects every static cycle. For each executable `import()` with a relative
-string literal or a template without substitutions, it looks for a runtime path back to
-the caller. A new cyclic call reports a shortest return path.
+The cycle check rejects every static cycle. For each executable `import()` with a known
+relative path, it looks for a runtime path back to the caller. It reads string literals,
+templates without substitutions and concatenations of those strings through parentheses,
+`as`, `satisfies`, non-null assertions and `await`. A new cyclic call reports a shortest return path.
 
 The [lazy cycle inventory](../../tests/architecture/tooling/helpers/lazy-import-cycles.json)
 records the exact number of cyclic calls by owner, importer and lazy target. Paths start
 under `src/`. The importer assigns ownership to storage (`backend/storage/`), dashboard
-(`dashboard/`) or other. An existing count can never rise. A new pair requires an
-operator decision recorded in the exception ledger. When the development merge base has
+(`dashboard/`) or other. An existing count can never rise. A one-to-one rename detected
+by Git keeps the previous ceiling under the same owner. Copies receive no credit.
+A new pair requires an operator decision recorded in the exception ledger. When the development merge base has
 no inventory, the check measures the allowed pairs and counts from that commit’s source
 graph. Otherwise it uses that commit’s inventory. When a call stops participating in a
 cycle, lower its count or remove the entry at zero. Stale entries fail. The inventory
@@ -944,10 +946,10 @@ cannot authorize static cycles.
 Type imports, type exports and `typeof import()` stay in the layering check only.
 
 Resolution uses an existing relative path, a `.js` to `.ts` or `.tsx` substitution, or
-`index.ts` under the relative path. Only scanned source files enter the graph. The check
-does not evaluate variables, concatenation, interpolated templates, aliases, packages,
-loader hooks or CommonJS `require`. It does not infer extensionless file names or resolve
-query strings and fragments.
+`index.ts` under the relative path. Only scanned source files enter the graph.
+Computed paths the reader cannot resolve, including variables and interpolated templates,
+stay outside the graph. The check skips aliases, packages, loader hooks and CommonJS
+`require`. It does not infer extensionless file names or resolve query strings and fragments.
 
 The catch scanner's reviewed exceptions live in
 `tests/architecture/tooling/helpers/reviewed-catch-defaults.ts`. Each file keeps its reviewed reason

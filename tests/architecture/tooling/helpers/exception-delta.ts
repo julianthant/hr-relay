@@ -1,7 +1,7 @@
 import { git, trackedTypeScriptSourcesAt } from "./development-ratchet.js";
 import { rulings } from "./exception-entries.js";
 import { auditCatchGrowth, auditGrowth, auditModuleGrowth, auditShapeDelta, listRulingFiles } from "./exception-growth.js";
-import { measuredLazyCycles } from "./ratchet-imports.js";
+import { cycleInventory, measuredLazyCycles } from "./ratchet-imports.js";
 import { changedTypeScriptFiles } from "./touched-file-comments.js";
 
 function addedLines(base: string, path: string, readGit: typeof git) {
@@ -31,9 +31,26 @@ function prefetchChangedBlobs(base: string, readGit: typeof git) {
 }
 
 function previousInventory(path: string, base: string, readGit: typeof git) {
-  if (readGit(["ls-tree", "--name-only", base, "--", path]).length) return readGit(["show", base + ":" + path]).toString();
-  if (path !== "tests/architecture/tooling/helpers/lazy-import-cycles.json") return "";
-  return JSON.stringify(measuredLazyCycles(trackedTypeScriptSourcesAt(base, ["src"], readGit)));
+  const exists = readGit(["ls-tree", "--name-only", base, "--", path]).length > 0;
+  const previous = exists ? readGit(["show", base + ":" + path]).toString() : "";
+  if (path !== "tests/architecture/tooling/helpers/lazy-import-cycles.json") return previous;
+  const pins = exists ? cycleInventory.parse(JSON.parse(previous)) : measuredLazyCycles(trackedTypeScriptSourcesAt(base, ["src"], readGit));
+  const fields = readGit(["diff", "--relative=src", "--find-renames", "--diff-filter=R", "--name-status", "-z", base, "HEAD", "--", "src/"])
+    .toString().split("\0");
+  const moves = new Map<string, string>();
+  for (let i = 0; i < fields.length - 1; i += 3) {
+    moves.set(fields[i + 1], fields[i + 2]);
+  }
+  if (!moves.size) return JSON.stringify(pins);
+  for (const sources of Object.values(pins)) {
+    for (const [source, targets] of Object.entries(sources)) {
+      delete sources[source];
+      sources[moves.get(source) ?? source] = Object.fromEntries(
+        Object.entries(targets).map(([target, count]) => [moves.get(target) ?? target, count]),
+      );
+    }
+  }
+  return JSON.stringify(pins);
 }
 
 export function exceptionDelta(base: string, read: (path: string) => string, readGit = git) {
