@@ -26,12 +26,18 @@ it("closes a selected mount after a slow successful response at diagnostic capac
     app.get("/slow", c => { f.clock.advanceMonotonic(501); return c.text("ok"); });
     const server = await startDashboardHttpServer({ app, port: 0 });
     let attempts = 0;
+    let finished = false;
     try {
-      const mount = server.mount(app, () => true, { clock: f.clock, debugEvents: { emit(input) { attempts++; writer.emit(input); } } });
+      const mount = server.mount(app, () => true, { clock: f.clock, onResponseFinished: () => { finished = true; },
+        debugEvents: { emit(input) {
+          attempts++;
+          writer.emit(input);
+        } } });
       const response = await fetch(`http://127.0.0.1:${server.port}/slow`);
       assert.equal(response.status, 200);
       assert.equal(await response.text(), "ok");
       await mount.close();
+      assert.equal(finished, true);
       assert.equal(attempts, 1);
       assert.equal(timeline.highWaterMark(), before);
     } finally { await server.close(); }

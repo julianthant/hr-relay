@@ -172,7 +172,6 @@ function startReaders({ input, environment, startupCleanups, custody }: Startup,
     }
   })();
   startupCleanups.push(requiredClosure(() => readLanes.close()));
-  database.custody.sweepOrdinaryDiagnostics(clock.now().toISOString());
   return { logWriter, stopLogWriter, readLanes };
 }
 
