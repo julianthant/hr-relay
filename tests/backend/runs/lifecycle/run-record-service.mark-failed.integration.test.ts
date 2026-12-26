@@ -23,7 +23,7 @@ import {
   unprovableWriteFixture, writeFixtureQueuedRun, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { editStoredProof, shiftAuditedVersion } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { editStoredProof, shiftAuditedVersion, shiftOpenAudit } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -337,7 +337,7 @@ function queueFor({ database, clock, profile }: Harness) {
 describe("claiming past a damaged Mark as failed record", () => {
   it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => {
     const sessionId = randomUUID();
-    const { harness, run, unchanged } = await damagedEnding(false, BROKEN_PROOFS[0][1], sessionId);
+    const { harness, run, unchanged } = await damagedEnding(false, shiftOpenAudit, sessionId);
     const { database, clock, profile } = harness;
     const runId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
@@ -359,7 +359,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
   });
 
-  it.each(BROKEN_PROOFS)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
+  it.each([[BROKEN_PROOFS[0][0], shiftOpenAudit], BROKEN_PROOFS[1], BROKEN_PROOFS[2]] as const)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
     const { harness, run, unchanged } = await damagedEnding(false, damage);
     const projection = queueFor(harness);
     const day = projection.buildDashboardDayWire(harness.clock.todayLocal());
@@ -405,6 +405,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     const result = runCommand(harness, "resume");
     assert.ok(result.state === "rejected");
     assert.equal(result.message, `Could not resume the run: the Mark as failed record for run ${WRITE_FIXTURE_RUN_ID} is damaged.`);
+    assert.throws(() => harness.database.authority.runs.listPage({ offset: 0, limit: 1 }), /run-search-index-rebuild-required/u);
     unchanged();
   });
 });

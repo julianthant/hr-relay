@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
-import type { DatabaseSync } from "node:sqlite";
+import { DatabaseSync } from "node:sqlite";
+import { vi } from "vitest";
+import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
 
 export function editStoredProof(raw: DatabaseSync, trigger: string | undefined, sql: string, values: string[]) {
   raw.exec("BEGIN IMMEDIATE");
@@ -17,4 +19,16 @@ export function shiftAuditedVersion(raw: DatabaseSync, commandId: string, by: 1 
   editStoredProof(raw, "command_audits_immutable",
     "UPDATE command_audits SET payload_json=json_set(payload_json,'$.versionChanges[0].before',json_extract(payload_json,'$.versionChanges[0].before')+CAST(? AS INTEGER)) WHERE command_id=?",
     [String(by), commandId]);
+}
+
+export function shiftOpenAudit({ database, profile }: { database: AuthorityDatabase; profile: { path: string } }, commandId: string) {
+  const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+  try {
+    assert.equal(database.authority.runs.listPage({ offset: 0, limit: 1 }).length, 1);
+    const connection = exec.mock.contexts.find((db): db is DatabaseSync => db instanceof DatabaseSync && db.location() === profile.path);
+    assert.ok(connection);
+    shiftAuditedVersion(connection, commandId, -1);
+  } finally {
+    exec.mockRestore();
+  }
 }
