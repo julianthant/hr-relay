@@ -370,7 +370,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       assert.deepEqual(workspaceSnapshot(directory), previous);
     } finally { await f.close(); }
   });
-  it.each(["move", "torn", "missing", "linked"] as const)("recovers a Windows backup after %s", async scenario => {
+  it.each(["move", "torn", "missing", "linked", "linked move"] as const)("recovers a Windows backup after %s", async scenario => {
     const f = await openProfile();
     try { await checkInterruptedBackup(f, seedProfileId, scenario); }
     finally { await f.close(); }

@@ -7,6 +7,7 @@ import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secur
 import { backupNotedPeopleAtCleanShutdown, backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { initializeRegisteredPersonStores } from "../../../../src/backend/app/composition/startup-person-stores.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import * as closure from "../../../../src/backend/storage/maintenance/process-closure.js";
 import * as retention from "../../../../src/backend/storage/maintenance/clean-shutdown-backups.js";
 import { parseIsolatedImportBackupManifest } from "../../../../src/backend/storage/maintenance/isolated-library-import.js";
 import { readPendingShutdownBackup, writePendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
@@ -127,7 +128,50 @@ async function checkFinalMove(f: Profile, id: string, directory: string, previou
   } finally { await second.close(); }
 }
 
-export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked") {
+async function checkLinkedMove(f: Profile, directory: string, previous: string) {
+  await crashBackup(f.workspace, directory, "move");
+  const names = readdirSync(directory);
+  const interrupted = names.find(name => name.endsWith(".manifest.json") && name !== previous);
+  const note = names.find(name => name.endsWith(".attempt"));
+  assert.ok(interrupted && note);
+  assert.equal(names.some(name => name.endsWith(".logs.tmp")), false);
+  const final = join(directory, interrupted);
+  const stage = join(directory, note.replace(/attempt$/u, "manifest.json.tmp"));
+  const bytes = readFileSync(final);
+  const broken = join(directory, ".authority-00000000-0000-4000-8000-000000000001");
+  writePrivateStage(broken + ".sqlite.tmp", Buffer.from("keep"));
+  fs.linkSync(broken + ".sqlite.tmp", broken + ".attempt");
+  const snapshot = () => readdirSync(directory).sort().map(name => [name, readFileSync(join(directory, name))]);
+  const lifetime = await RuntimeLifetimeLock.acquire(0);
+  const restart = () => initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+  const proof = vi.spyOn(closure, "windowsCommandState").mockReturnValue("unproved");
+  try {
+    const linked = snapshot();
+    await restart();
+    assert.deepEqual(snapshot(), linked);
+    assert.equal(fs.lstatSync(broken + ".attempt").nlink, 2);
+    checkSetAside(final);
+    fs.unlinkSync(broken + ".attempt");
+    fs.unlinkSync(broken + ".sqlite.tmp");
+    const pending = snapshot();
+    proof.mockClear();
+    await restart();
+    assert.ok(proof.mock.calls.some(([root]) => root === f.stateRoot));
+    assert.deepEqual(snapshot(), pending);
+    checkSetAside(final);
+    proof.mockReturnValue({ protected: "clear" });
+    await restart();
+    assert.equal(existsSync(final), false);
+    assert.equal(existsSync(join(directory, note)), false);
+    assert.deepEqual(readFileSync(stage), bytes);
+    checkSetAside(stage);
+  } finally {
+    proof.mockRestore();
+    await lifetime.close();
+  }
+}
+
+export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
   f.admission.release();
   f.machine.release();
   await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, manualClock(new Date("2000-01-01T00:00:00Z")));
@@ -136,6 +180,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   const manifests = () => readdirSync(directory).filter(name => name.endsWith(".manifest.json"));
   const previous = manifests();
   assert.equal(previous.length, 1);
+  if (scenario === "linked move") return checkLinkedMove(f, directory, previous[0]);
   if (scenario === "move") return checkFinalMove(f, id, directory, previous[0]);
   const bytes = readFileSync(join(directory, previous[0]));
   await crashBackup(f.workspace, directory, "copy");
