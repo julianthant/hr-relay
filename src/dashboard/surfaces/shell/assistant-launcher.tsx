@@ -1,9 +1,10 @@
+import { shortcutLabel } from "../../lib/keyboard.js";
 import { useState } from "react";
 import { Tooltip } from "../../ds/ui.js";
 import { AssistantMark } from "./assistant-mark.js";
 import { assistantOpen, useAssistantNeedsYou, useAssistantMarkState, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLauncherPlace } from "./assistant-launcher-place.js";
-import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
+import { useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import "./assistant-launcher.css";
 
 export function AssistantLauncher({ profileId }: { profileId?: string }) {

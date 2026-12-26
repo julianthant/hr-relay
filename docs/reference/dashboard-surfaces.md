@@ -895,9 +895,14 @@ retained write evidence stay protected.
 
 The existing keyboard controls edit the current person’s ordinary settings through the typed client
 and settings command executor. The strict shared model rejects reserved keys and duplicate chords.
-Search defaults to `/` and Start run to `r`. Open assistant defaults to Command-J when that chord is
-free. Edit or remove it in Keyboard settings. The Assistant launcher shows the assigned key in its
-tooltip.
+Search defaults to `/` and Start run to `r`. Open assistant defaults to ⌘J on Mac and Ctrl+/ on
+Windows when the shortcut is free. Ctrl+J stays available for Downloads in Edge. Edit or remove the
+shortcut in Keyboard settings. The Assistant launcher shows the assigned key in its tooltip.
+
+Windows displays saved Command bindings with Ctrl and leaves the stored values intact. The keyboard
+editor and dashboard skip Windows and browser shortcuts and Ctrl+Alt combinations used by AltGr.
+Text fields keep their editing keys. In Logs, Ctrl+↑ and Ctrl+↓ jump to the first and last entries
+on Windows, as ⌘↑ and ⌘↓ do on Mac. Home and End work on both systems.
 
 Each command row has one pencil. Its dialog has one field and one bin for each key. A key press fills
 the focused field; Tab moves on and Escape closes the dialog. The bin empties its field, and Save drops

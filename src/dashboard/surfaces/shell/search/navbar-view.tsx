@@ -1,5 +1,6 @@
+import { editing, shortcutLabel } from "../../../lib/keyboard.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
-import { shortcutActionForEvent, shortcutLabel, useShortcutPreferences } from "../../settings/navigation/keyboard-preferences-model.js";
+import { shortcutActionForEvent, useShortcutPreferences } from "../../settings/navigation/keyboard-preferences-model.js";
 import { useContext, useEffect, useRef, useState } from "react";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { Search } from "lucide-react";
@@ -23,7 +24,7 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const target = event.target;
-      if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
+      if (editing(target) || target instanceof HTMLElement && target.closest("[role=dialog], [role=menu]")) return;
       if (!revealed || event.defaultPrevented || event.isComposing || shortcutActionForEvent(event, preferences) !== "search") return;
       event.preventDefault(); setQuery(""); setOpen(true);
     };

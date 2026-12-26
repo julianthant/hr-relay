@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../../lib/keyboard.js";
 import { ChevronRight, Inbox, Settings, Users } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import {
@@ -20,7 +21,6 @@ import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { Row, Section } from "./section.js";
 import { SAMPLE_STEPS } from "./specimens.js";
 
-/* --------------------------------------------------------------- Display */
 
 export function DisplaySection() {
   return (
@@ -64,7 +64,7 @@ export function DisplaySection() {
       <Row label="Kbd, a keycap">
         <Kbd>j</Kbd>
         <Kbd>k</Kbd>
-        <Kbd>⌘K</Kbd>
+        <Kbd>{shortcutLabel("Meta+k")}</Kbd>
         <Kbd>Esc</Kbd>
       </Row>
       <Row label="NavRow">

@@ -1,3 +1,4 @@
+import { editing, primaryKey } from "../../../lib/keyboard.js";
 import { Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
 import { ChevronDown } from 'lucide-react';
@@ -143,7 +144,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     catch { toast({ tone: 'danger', title: "Could not copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
-    if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;
+    if (!onMap || editing(event.target) || !primaryKey(event) || event.key !== 'c' || !box) return;
     event.preventDefault();
     void copyCells();
   }}>

@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { shortcutPlatforms } from '../../../../support/fixtures/dashboard/shortcut-platforms.js';
 import { PersonPreferencesContext } from '../../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../../src/dashboard/state/person-preferences-model.js';
 import { KeyboardSection } from '../../../../../src/dashboard/surfaces/settings/navigation/settings-keyboard.js';
@@ -292,4 +293,31 @@ it('shows no save notice when readback alone recovered a shortcut change', async
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod-enter"]')!.click());
     expect(saved).toEqual([]);
   } finally { done(); }
+});
+
+it.each(shortcutPlatforms)('shows and edits the saved binding on $platform', async ({ platform, modifier, label, custom, send }) => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    expect(host.textContent).toContain(label);
+    await click(byLabel(host, 'Send shortcut'));
+    expect(document.querySelector('[role="option"][data-value="mod-enter"]')?.textContent).toBe(send);
+    await click(document.querySelector<HTMLButtonElement>('[role="option"][data-value="mod-enter"]')!);
+    await click(byLabel(host, 'Edit Open assistant shortcut'));
+    const field = keyFields()[0];
+    if (platform === 'Win32') {
+      for (const init of [{ key: 'w' }, { key: 't' }, { key: 'n' }, { key: '@', altKey: true }, { key: 'F4', ctrlKey: false, altKey: true }, { key: 'F11', ctrlKey: false }]) {
+        expect((await press(field, { ctrlKey: true, ...init })).defaultPrevented).toBe(false);
+        expect(field.value).toBe(label);
+      }
+    }
+    await press(field, { key: 'b', ...modifier });
+    expect(field.value).toBe(custom);
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.assistant).toEqual([platform === 'Win32' ? 'Ctrl+b' : 'Meta+b']);
+    expect(host.textContent).toContain(custom);
+  } finally {
+    done();
+    system.mockRestore();
+  }
 });
