@@ -6,7 +6,6 @@ import type { DashboardClient } from "../client/index.js";
 import { createRunLaunchService } from "../surfaces/run-start/run-launch-model.js";
 import type { LogDecisionAnswer } from "../surfaces/run-detail/logs/log-decision-model.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import type { UcpathFoundDecision } from "../surfaces/run-detail/logs/ucpath-found-model.js";
 import { createRowWait } from "./row-wait.js";
 import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-answer-send.js";
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
@@ -106,25 +105,15 @@ function useDecisionAnswers(input: Readonly<{ session: RunCommandSession; facts:
     if (live.current?.answerable !== true || !loaded || detail === undefined || binding === undefined || decisionHeld(session, facts)) return;
     answerDecision({ session, binding, facts, detail, workflowLabel, confirm, preparing }, id, { picked, answer });
   }, [session, facts, loaded, workflowLabel, confirm]);
-  const { parked } = facts;
-  const onUcpathDecision = useCallback((decision: UcpathFoundDecision) => {
-    if (decision.kind !== "check-again" || parked?.ucpathFindings === undefined
-      || decision.transactionNumber !== undefined && !parked.acceptsTransactionId) return;
-    const wanted = decision.transactionNumber === undefined ? "check-again" : "saved";
-    const option = parked.decision?.options.find(candidate => candidate.id === wanted);
-    if (option !== undefined) onDecision(parked.writeIntentId, option, decision.transactionNumber === undefined ? {} : { text: decision.transactionNumber });
-  }, [parked, onDecision]);
-  return { onDecision, onUcpathDecision };
+  return { onDecision };
 }
 
 type RunHandlers = ReturnType<typeof useRetries> & ReturnType<typeof useDecisionAnswers>;
 
-function offeredHandlers({ detail, batchRetry, parked }: RunDecisionFacts, handlers: RunHandlers): Partial<RunHandlers> {
-  const checksParkedWrite = parked?.actions.some(action => action.kind === "command" && action.command === "check-parked-write") === true;
+function offeredHandlers({ detail, batchRetry }: RunDecisionFacts, handlers: RunHandlers): Partial<RunHandlers> {
   return { onDecision: handlers.onDecision,
     ...(detail?.childRetry === undefined ? {} : { onChildRetry: handlers.onChildRetry }),
-    ...(batchRetry === undefined ? {} : { onBatchMemberRetry: handlers.onBatchMemberRetry }),
-    ...(checksParkedWrite ? { onUcpathDecision: handlers.onUcpathDecision } : {}) };
+    ...(batchRetry === undefined ? {} : { onBatchMemberRetry: handlers.onBatchMemberRetry }) };
 }
 
 function useReplay(session: RunCommandSession, facts: RunDecisionFacts, shown: RunCommandAttempt | undefined, dayLoaded: boolean) {

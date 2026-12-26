@@ -26,10 +26,18 @@ describe("parkedWriteDecision", () => {
       ["saved", "Saved in UCPath", { via: "action", actionKey: "confirm-write-saved" }, true],
       ["not-saved", "Not saved, file it again", { via: "action", actionKey: "resolve-write-absent" }, undefined],
     ]);
-    assert.deepEqual(decision.options[0]?.input, { kind: "text", label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" });
+    assert.deepEqual(decision.options[0]?.input, { kind: "text", label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d{6,}$" });
     assert.equal(decision.options[1]?.input, undefined);
     assert.deepEqual(decision.options.map(({ hint }) => hint), ["Relay verifies this number first.", undefined]);
     assert.deepEqual(decision.options.map(({ confirm }) => confirm), [confirmOf("confirm-write-saved"), confirmOf("resolve-write-absent")]);
+  });
+
+  it("requires at least six digits in the served termination number", () => {
+    const input = parkedWriteDecision(TERMINATION, [RECHECK]).options[0]?.input;
+    assert.ok(input?.kind === "text" && input.pattern);
+    const pattern = new RegExp(input.pattern, "u");
+    assert.equal(pattern.test("T12345"), false);
+    assert.equal(pattern.test("T123456"), true);
   });
 
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {

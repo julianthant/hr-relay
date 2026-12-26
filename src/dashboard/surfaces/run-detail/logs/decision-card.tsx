@@ -21,7 +21,8 @@ export function RunLink({ href, label }: { href: string; label: string }) {
 
 const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex gap-2 text-body text-ui-secondary", answered.evidenceHref ? "items-start [&>svg]:mt-0.5" : "items-center")} data-answered={answered.kind}>
   {answeredGlyph[answered.kind]}
-  <span><span className="font-medium text-ui-primary">{answered.outcome}</span> · <span className="tabular-nums">{answered.time}</span>{answered.by && <> · {answered.by}</>}
+  <span className="min-w-0 break-words"><span className="font-medium text-ui-primary">{answered.outcome}</span>
+    <span className="whitespace-nowrap tabular-nums"> · {answered.time}</span>{answered.by && <> · {answered.by}</>}
     {answered.evidenceHref && <RunLink href={answered.evidenceHref} label="Check in UCPath" />}
   </span>
 </p>;
@@ -44,8 +45,8 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
       {children}
       {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
         {!none && <Button type="submit" variant="primary" disabled={disabled} loading={confirm.pending}
-          className={confirm.transaction ? "min-w-40 max-w-full px-2" : undefined}>
-          {confirm.transaction ? <span className={confirm.pending ? "sr-only" : "truncate"}>{label}</span> : label}
+          className={confirm.transaction ? "w-40 px-2" : undefined}>
+          {confirm.transaction ? <span className={confirm.pending ? "sr-only" : undefined}>{label}</span> : label}
         </Button>}
         {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
         {extra}

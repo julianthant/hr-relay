@@ -230,7 +230,7 @@ describe('compact run headers', () => {
       entries: [{ kind: 'decision', id: 'parked-submit', time: '13:02:03', decision: { ...exampleDecision('parked'), screenshots: undefined } }] },
       { id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
         entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }], timeline: [],
-      ucpathFindings: { stepId: 'parked-submit', attemptLabel: 'Attempt 1', presentation: { state: 'found', complete: true, authoritative: false,
+      ucpathFindings: { stepId: 'parked-submit', presentation: { state: 'found', complete: true, authoritative: false,
         rows: [{ transactionNumber: 'T123456', person: 'Fixture, Jordan', employeeId: '10800000', transactionType: 'Terminatn',
           effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));

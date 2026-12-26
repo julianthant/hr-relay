@@ -1380,8 +1380,11 @@ the original targets and request identity. Interrupted runs open Rerun with unfi
 Logs shows one question for an unclear termination save. The UCPath table sits above the
 answers and shows the transaction, person, employee ID, action, effective date, submission
 time, match and list quality. Only an exact match with verified detail from an authoritative
-list can fill the saved answer. A valid number changes Confirm to Saved as followed by the
-number. Choosing or typing a number supplies no proof. The same check and confirmation apply.
+list can fill the saved answer. A new check or loss of that match clears the pick. Typed
+numbers survive refusal for that save. Use T followed by at least six digits. The button
+reads Saved as followed by the number, or Saved when the full number fits only in the field.
+The answered card includes the number from the recorded answer when available.
+Choosing or typing a number supplies no proof. The same check and confirmation apply.
 A cancelled run with several unclear saves offers no answer.
 
 The served parked-termination section supplies the held check's retained registered-task findings

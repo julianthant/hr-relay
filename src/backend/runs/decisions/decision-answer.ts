@@ -18,7 +18,8 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
     if (command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) throw new Error(`DECISION_ANSWER_ACTOR_UNKNOWN: ${command.requestedBy}`);
     const name = operatorName(), person = name === undefined ? {} : { name };
     const evidence = command.type === "recheck-write" ? command.payload.assistantEvidence : undefined;
-    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: option.label, at,
+    const number = command.type === "recheck-write" && option.id === "saved" ? command.payload.transactionId : undefined;
+    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: number === undefined ? option.label : `${option.label} · ${number}`, at,
       actor: command.source.startsWith("assistant") ? { kind: "assistant", onBehalfOf: person } : { kind: "person", ...person },
       ...(evidence === undefined ? {} : { evidence: { runId: evidence.runId, day: evidence.day } }) });
   };

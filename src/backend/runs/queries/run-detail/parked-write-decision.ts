@@ -25,7 +25,8 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
     const text: { title?: string; context?: string } = record === undefined ? {} : parkedWriteText(record, readBack, parked.recordId);
     return withEarlierSave(parked.cancelled ? { ...text, context: ["Save unclear", text.context].filter(Boolean).join(". ") } : text, parked.earlierSave);
   };
-  const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern: "^T\\d+$" } : undefined;
+  const pattern = parked.taskId === "ucpath/create-termination" ? "^T\\d{6,}$" : "^T\\d+$";
+  const transaction = parked.acceptsTransactionId ? { kind: "text" as const, label: "Transaction number", placeholder: "T00000000", pattern } : undefined;
   const savedHint = savedChoiceHint(saved, record, transaction !== undefined);
   const staysParked = savedHint.hint === SAVED_STAYS_PARKED_HINT;
   const check = find("check-parked-write");

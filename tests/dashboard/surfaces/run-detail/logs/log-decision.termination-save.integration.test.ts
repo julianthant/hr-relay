@@ -35,6 +35,7 @@ it("keeps UCPath findings and the saved transaction in one question without anot
   await relay.ends(run, "done");
   await relay.waitFor(() => card()?.querySelector('[data-answered="done"]'), "the saved answer");
   assert.match(card()?.textContent ?? "", /Saved in UCPath/u);
+  assert.equal(card()?.querySelector('[data-answered="done"] span span')?.textContent, `Saved in UCPath · ${COMPOSITION_RECEIPT}`);
   assert.deepEqual(relay.stored.writes().find(write => write.task === "ucpath/create-termination"), { task: "ucpath/create-termination", status: "committed", tries: 1 });
   assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
   assert.deepEqual(relay.ucpath.clicks(), clicks);

@@ -61,8 +61,11 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
   };
 };
 
-const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? served?.spreadsheetDifferences?.[0].source
+function decisionContext(decision: LogDecision, served?: RunDecisionWire) {
+  const context = served?.context ?? served?.spreadsheetDifferences?.[0].source
   ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
+  return decision.findings && decision.attempt && decision.attempt > 1 ? [`Attempt ${decision.attempt}`, context].filter(Boolean).join(" · ") : context;
+}
 
 function decisionBody(decision: LogDecision, fieldLabel?: string, selected?: string, onSelect?: (text: string) => void) {
   const { field, comparison, served } = decision;
@@ -84,7 +87,7 @@ const cardHead = (decision: LogDecision, served: RunDecisionWire, option: Decisi
   option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
 
 function confirmLabel(choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined, number?: string) {
-  if (number) return `Saved as ${number}`;
+  if (number) return number.length > 10 ? "Saved" : `Saved as ${number}`;
   return choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 }
 
@@ -128,7 +131,7 @@ function transactionInput(findings: LogDecision["findings"], command: LogDecisio
   const disabled = onAnswer === undefined || pending || findings?.state === "checking" || findings?.state === "loading";
   const saved = findings !== undefined && option?.id === "saved" && option.input?.kind === "text";
   const number = saved ? answer.text?.trim() : undefined;
-  const pick = saved && !disabled && choices.some(choice => choice.id === "check-again") ? (text: string) => setAnswer({ text }) : undefined;
+  const pick = saved && !disabled && choices.some(choice => choice.id === "check-again") ? (text: string) => setAnswer({}, text) : undefined;
   return { disabled, number, pick, pending };
 }
 
@@ -138,9 +141,10 @@ function answerChoice(label: string | undefined, disabled: boolean, [choices, op
     options={choices.map(candidate => ({ value: candidate.id, label: candidate.label, hint: candidate.hint }))} />;
 }
 
-function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
+function ServedDecision({ decision, served, draftKey, command, onAnswer, onCancel }: {
+  draftKey: string;
   decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
-  const draft = useServedDraft(served);
+  const draft = useServedDraft(served, draftKey, decision.findings);
   const [choices, option, answer, , setAnswer] = draft;
   const [openedRefused] = useState(command?.state === "refused");
   const { disabled, number, pick, pending } = transactionInput(decision.findings, command, onAnswer, draft);
@@ -177,6 +181,10 @@ function previewDecision(decision: LogDecision) {
 
 export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
-  if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
+  if (decision.served) {
+    const draftKey = JSON.stringify([decision.writeKey, decision.served]);
+    return <ServedDecision key={draftKey + (decision.checkId ?? "")} draftKey={draftKey} decision={decision}
+      served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
+  }
   return previewDecision(decision);
 }

@@ -1,10 +1,9 @@
 import type { ReactNode } from "react";
 import { FailureNotice, Table, TableMark, TableScroll, TableStatus, THead, TBody, TR, TH, TD } from "../../../ds/ui.js";
-import type { FoundUcpathTransaction, UcpathFoundPresentation } from "./ucpath-found-model.js";
+import { exactVerified, type FoundUcpathTransaction, type UcpathFoundPresentation } from "./ucpath-found-model.js";
 
 type FoundPresentation = Extract<UcpathFoundPresentation, { state: "found" }>;
 
-const exactVerified = (candidate: FoundUcpathTransaction) => candidate.match === "exact" && candidate.detailVerified;
 const isAbsent = (found: FoundPresentation) => found.complete && found.authoritative && found.rows.every(candidate => candidate.match === "different" && candidate.detailVerified);
 const isUncertain = (found: FoundPresentation) => (!found.complete || !found.authoritative || found.rows.some(candidate => candidate.match === "ambiguous" || !candidate.detailVerified));
 function matchLabel(candidate: FoundUcpathTransaction): ReactNode {
