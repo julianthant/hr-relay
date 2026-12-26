@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { rename, rmdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, it, vi } from "vitest";
+import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
+import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { reclaimCrmArchiveStages } from "../../../../src/backend/storage/artifacts/crm-archive-stages.js";
+import { createNamedFileOutputSink } from "../../../../src/backend/storage/artifacts/named-file-output-sink.js";
+import { fixtureArtifactCollection } from "../../../support/fixtures/backend/artifact-collection.js";
+import { update } from "../../../support/helpers/database-foundation/fixtures.js";
+
+vi.mock("node:fs", async original => {
+  const fs = await original<typeof import("node:fs")>();
+  return { ...fs, renameSync: vi.fn(fs.renameSync), mkdtempSync: vi.fn(fs.mkdtempSync) };
+});
+vi.mock("node:fs/promises", async original => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  return { ...fs, rename: vi.fn(fs.rename), rmdir: vi.fn(fs.rmdir) };
+});
+
+afterEach(() => { vi.resetAllMocks(); });
+
+async function fixture() {
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "crm-claim-")), directory = join(root, "documents");
+  const admission = RuntimeAdmission.issue.syntheticRoots(root, join(root, "artifacts"));
+  const artifacts = createContentAddressedArtifactWriter({ admission });
+  await artifacts.ready;
+  const artifact = await artifacts.put(Buffer.from("archive"), { mediaType: "application/zip" });
+  const value = await fixtureArtifactCollection(artifacts, [{ relativePath: "archive.zip", artifact }]);
+  const base = update();
+  const row = { ...base, projectionId: "crm-run-archives", sinkId: `documents-file-${base.sourceRunId}`, payload: { ...base.payload, value } };
+  const sink = createNamedFileOutputSink({ artifacts, documentsDirectory: () => directory });
+  const lock = await sink.writerLockPath(row), stage = join(directory, `.relay-${row.outboxId}-0.tmp`);
+  const reclaim = () => reclaimCrmArchiveStages(directory, row);
+  const dead = () => {
+    writeFileSync(stage, "owned", { mode: 0o600 });
+    const { dev, ino } = lstatSync(stage, { bigint: true });
+    const bytes = `2147483647\n${row.createdAt}\n${row.outboxId}\n${String(dev)}:${String(ino)}\n`;
+    writeFileSync(lock, bytes, { mode: 0o600 });
+    return bytes;
+  };
+  return { root, directory, row, sink, lock, stage, reclaim, dead, close() { admission.release(); rmSync(root, { recursive: true }); } };
+}
+
+it.each(["lock", "stage"] as const)("restores a replacement CRM %s swapped at dead writer removal", async target => {
+  const f = await fixture();
+  try {
+    const record = f.dead(), path = f[target], moved = join(f.root, "moved");
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(renameSync).mockImplementation((source, claimed) => {
+      if (source === path) {
+        fs.renameSync(path, moved);
+        writeFileSync(path, "foreign", { mode: 0o600, flag: "wx" });
+      }
+      fs.renameSync(source, claimed);
+    });
+    assert.throws(f.reclaim, new RegExp(`${target}-owner-changed`, "u"));
+    assert.equal(readFileSync(path, "utf8"), "foreign");
+    assert.equal(readFileSync(moved, "utf8"), target === "lock" ? record : "owned");
+    if (target === "stage") assert.equal(readFileSync(f.lock, "utf8"), record);
+  } finally { f.close(); }
+});
+
+it.each(["lock", "stage"] as const)("preserves both occupants when a CRM %s gains a link and restoration conflicts", async target => {
+  const f = await fixture();
+  try {
+    f.dead();
+    const path = f[target], other = join(f.root, "other");
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let retained = "";
+    vi.mocked(renameSync).mockImplementation((source, claimed) => {
+      fs.renameSync(source, claimed);
+      if (source !== path) return;
+      retained = String(claimed);
+      linkSync(retained, other);
+      writeFileSync(path, "new occupant", { flag: "wx" });
+    });
+    assert.throws(f.reclaim, error => {
+      assert.ok(error instanceof AggregateError);
+      const failure = target === "stage" ? error.errors[0] : error;
+      assert.ok(failure instanceof AggregateError);
+      assert.match(String(failure.cause), /owner-changed/u);
+      assert.equal(failure.errors[1].code, "EEXIST");
+      return true;
+    });
+    assert.equal(readFileSync(path, "utf8"), "new occupant");
+    assert.deepEqual(readFileSync(retained), readFileSync(other));
+  } finally { f.close(); }
+});
+
+it("stops a delayed CRM reclaimer before it moves the next writer's lock or stage", async () => {
+  const f = await fixture();
+  try {
+    f.dead();
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    const live = `${String(process.pid)}\n${f.row.createdAt}\n${f.row.outboxId}\n`;
+    vi.mocked(mkdtempSync).mockImplementationOnce(prefix => {
+      f.reclaim();
+      writeFileSync(f.lock, live, { mode: 0o600, flag: "wx" });
+      writeFileSync(f.stage, "next writer", { flag: "wx" });
+      vi.mocked(renameSync).mockClear();
+      return fs.mkdtempSync(prefix);
+    });
+    assert.throws(f.reclaim, /lock-owner-changed/u);
+    assert.equal(vi.mocked(renameSync).mock.calls.length, 0);
+    assert.equal(readFileSync(f.lock, "utf8"), live);
+    assert.equal(readFileSync(f.stage, "utf8"), "next writer");
+  } finally { f.close(); }
+});
+
+it("blocks another CRM claimant while the public lock name is vacant", async () => {
+  const f = await fixture();
+  try {
+    f.dead();
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let blocked = false;
+    vi.mocked(renameSync).mockImplementation((source, claimed) => {
+      fs.renameSync(source, claimed);
+      if (source !== f.lock) return;
+      assert.equal(existsSync(f.lock), false);
+      assert.throws(f.reclaim, /lock-claim-busy/u);
+      blocked = true;
+    });
+    f.reclaim();
+    assert.equal(blocked, true);
+    assert.equal(await f.sink.writerLockPath(f.row), f.lock);
+  } finally { f.close(); }
+});
+
+it.each(["rename", "verification"] as const)("retains the named stage %s error when claim directory removal fails", async point => {
+  const f = await fixture();
+  try {
+    const primary = new Error("rename failed"), cleanup = new Error("directory removal failed");
+    const fs = await vi.importActual<typeof import("node:fs/promises")>("node:fs/promises");
+    vi.mocked(rename).mockImplementationOnce(async (source, target) => {
+      if (point === "rename") throw primary;
+      renameSync(f.stage, join(f.root, "original"));
+      writeFileSync(f.stage, "replacement", { flag: "wx" });
+      await fs.rename(source, target);
+    });
+    vi.mocked(rmdir).mockRejectedValueOnce(cleanup);
+    const row = { ...f.row, projectionId: "batch-archive" };
+    await assert.rejects(f.sink.project({ row, lockPath: await f.sink.writerLockPath(row), head: undefined, previousArtifact: undefined,
+      assertCurrent: async () => {}, prepare() {}, assertPrepared() {} }), error => {
+      assert.ok(error instanceof AggregateError);
+      if (point === "rename") assert.equal(error.cause, primary);
+      else assert.match(String(error.cause), /destination-collision/u);
+      assert.deepEqual(error.errors, [error.cause, cleanup]);
+      return true;
+    });
+    assert.equal(existsSync(join(f.directory, "archive.zip")), true);
+    if (point === "verification") assert.equal(readFileSync(f.stage, "utf8"), "replacement");
+  } finally { f.close(); }
+});
