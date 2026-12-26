@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, it } from "vitest";
-import { checkEarlierSaves, type EarlierSaveRepositories } from "../../../../src/backend/storage/sqlite/earlier-save.js";
+import { checkEarlierSaves, earlierSaveChecker, type EarlierSaveRepositories } from "../../../../src/backend/storage/sqlite/earlier-save.js";
 import { otherUnresolvedSave } from "../../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
 import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/record.js";
@@ -131,7 +131,7 @@ function parkSave(h: Stored, run: RunRecord, key: string) {
 }
 
 function countedReads({ database: { authority } }: Stored) {
-  const reads = { runs: 0, items: 0, deletedRuns: 0, deletedItems: 0, unresolved: 0 };
+  const reads = { runs: 0, items: 0, startedFrom: 0, deletedRuns: 0, deletedItems: 0, unresolved: 0 };
   const repositories: EarlierSaveRepositories = {
     runs: {
       get: runId => {
@@ -141,6 +141,10 @@ function countedReads({ database: { authority } }: Stored) {
       listByItem: item => {
         reads.items += 1;
         return authority.runs.listByItem(item);
+      },
+      listStartedFrom: workflow => {
+        reads.startedFrom += 1;
+        return authority.runs.listStartedFrom(workflow);
       },
     },
     deletedRuns: {
@@ -261,13 +265,13 @@ it("stops a new batch member with the same few reads for a source batch of 100 s
   const own = memberOf(nextBatch, queuedRun());
   const settled = countedReads(h);
   assert.equal(checkEarlierSaves(settled.repositories, own).state, "clear");
-  assert.deepEqual(settled.reads, { runs: 2, items: 0, deletedRuns: 0, deletedItems: 0, unresolved: 1 });
+  assert.deepEqual(settled.reads, { runs: 2, items: 0, startedFrom: 0, deletedRuns: 0, deletedItems: 0, unresolved: 1 });
   const id = storeMemberSave(h, members.at(-1), "original-member-save");
   const { reads, repositories } = countedReads(h);
   const check = checkEarlierSaves(repositories, own);
   assert.ok(check.state === "unresolved");
   assert.equal(check.save.writeIntentId, id);
-  assert.deepEqual(reads, { runs: 3, items: 4, deletedRuns: 0, deletedItems: 4, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 3, items: 4, startedFrom: 2, deletedRuns: 0, deletedItems: 4, unresolved: 1 });
 });
 
 it("reads each run and item once while it compares ten unresolved saves of one batch", async () => {
@@ -281,7 +285,33 @@ it("reads each run and item once while it compares ten unresolved saves of one b
   assert.equal(h.database.authority.writeIntents.listUnresolved().length, 10);
   const { reads, repositories } = countedReads(h);
   assert.equal(checkEarlierSaves(repositories, queuedRun()).state, "clear");
-  assert.deepEqual(reads, { runs: 11, items: 12, deletedRuns: 0, deletedItems: 12, unresolved: 1 });
+  assert.deepEqual(reads, { runs: 11, items: 12, startedFrom: 2, deletedRuns: 0, deletedItems: 12, unresolved: 1 });
+});
+
+it("reads each found workflow once while one checker walks a stored batch of many members", async () => {
+  const h = await harness();
+  const batch = storedBatch(h, queuedRun());
+  const members = Array.from({ length: 20 }, () => memberOf(batch, queuedRun()));
+  for (const member of members) assert.equal(h.database.authority.runs.enqueue(member).state, "inserted");
+  storeMemberSave(h, members[0], "member-save");
+  const { reads, repositories } = countedReads(h);
+  const earlier = earlierSaveChecker(repositories);
+  for (const member of [batch, ...members]) earlier(member);
+  assert.equal(reads.startedFrom, 2);
+});
+
+it("lets a save proceed when an unrelated run of the same workflow is damaged", async () => {
+  const h = await harness();
+  const unrelated = endedRun(h, queuedRun());
+  const raw = new DatabaseSync(h.authorityPath);
+  assert.equal(Number(raw.prepare("UPDATE runs SET envelope_json = ? WHERE id = ?").run("{}", unrelated.envelope.runId).changes), 1);
+  raw.close();
+  const other = claimRunning(h.database, h.clock, queuedRun());
+  parkSave(h, other.run, "unrelated-save");
+  const { run, claim } = claimRunning(h.database, h.clock, queuedRun());
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  await h.execute(contextFor(run, claim));
+  assert.equal(intentByKey(h.database)?.status, "committed");
 });
 
 it("stops the new batch member before staging", async () => {
