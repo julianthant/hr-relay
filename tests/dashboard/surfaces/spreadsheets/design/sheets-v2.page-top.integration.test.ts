@@ -256,6 +256,45 @@ it('counts the rows without a usable employee ID in the line under the import na
   assert.deepEqual(toasts(), []);
 });
 
+async function checkLockedImport(adding: boolean) {
+  assert.equal(draftName()?.readOnly, true);
+  await type(draftName(), 'Later name');
+  assert.equal(draftName()?.value, 'New hires');
+  assert.ok(host.querySelector('header p')?.textContent?.includes('HR'));
+  assert.ok(!host.querySelector('button[aria-label="Remove tag"]'));
+  assert.ok(host.querySelector('button[aria-label="Add a tag to New hires"]:disabled'));
+  const columns = host.querySelector('aside[aria-label="Columns"]');
+  assert.ok(columns);
+  assert.ok(!columns.querySelector('[data-mapping-field]'));
+  assert.match(columns.textContent ?? '', /Employee IDEmployee ID/u);
+  for (const label of ['Add to library', 'Discard']) assert.equal(button(label, host)?.matches(':disabled'), adding);
+}
+
+it.each(['delayed', 'lost'])('keeps the submitted name, tags and columns read-only for a %s Add reply', async reply => {
+  picked.workbook = UNUSABLE_DRAFT;
+  const { client } = sheetsStoryServer();
+  const release = Promise.withResolvers<void>();
+  const workbookImport: DashboardClient['workbookImport'] = async request => {
+    await release.promise;
+    if (reply === 'lost') throw new TypeError('Failed to fetch');
+    return client.workbookImport(request);
+  };
+  await renderLibrary({ ...client, workbookImport }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await pickFile();
+  await vi.waitFor(() => assert.ok(host.querySelector('[aria-label="Employee ID column, Employee ID"]')));
+  await click(host.querySelector('button[aria-label="Add a tag to New hires"]'));
+  await click([...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent === 'HR'));
+  await click(button('Add to library', host));
+  await checkLockedImport(true);
+  await act(async () => release.resolve());
+  if (reply === 'delayed') await vi.waitFor(() => assert.ok(!draftName()));
+  else {
+    await vi.waitFor(() => assert.equal(titleLine('alert'), 'Choose Add to library to check the save'));
+    await checkLockedImport(false);
+  }
+});
+
 it('shows an unconfirmed Add in place of the employee ID count, because the operator must act on it', async () => {
   picked.workbook = UNUSABLE_DRAFT;
   const { client } = sheetsStoryServer();
@@ -326,7 +365,7 @@ it('says in the line under the title what to do after a refused column save', as
   await click(field());
   await click(document.body.querySelector<HTMLElement>('[role="menuitemradio"]'));
   await vi.waitFor(() => assert.equal(titleLine('alert'), 'Columns not saved, go back to discard them'));
-  assert.deepEqual(toasts(), ['Changed elsewhere, reopen this spreadsheet']);
+  assert.deepEqual(toasts(), []);
 });
 
 it('says that a chosen file is over 20 MB without reading it', async () => {

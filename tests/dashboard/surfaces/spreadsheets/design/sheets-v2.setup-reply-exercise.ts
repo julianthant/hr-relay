@@ -5,7 +5,7 @@ import { DashboardClientError } from '../../../../../src/dashboard/client/errors
 import { encodeEditableWorkbook, WorkbookSaveRequestSchema } from '../../../../../src/models/dashboard/workbooks.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
-type SetupReply = { kind: 'lost'; committed: boolean } | { kind: 'not-admitted' };
+type SetupReply = { kind: 'lost'; committed: boolean } | { kind: 'not-admitted' | 'queued' };
 type SetupView = {
   host: HTMLElement;
   render: (client: DashboardClient) => PromiseLike<void>;
@@ -54,8 +54,9 @@ async function setupReplyFixture(reply: SetupReply) {
   });
   const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
     open.mockRejectedValueOnce(new Error('Readback unavailable'));
-    if (reply.kind === 'not-admitted') {
-      throw new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Save finished before admission.' });
+    if (reply.kind !== 'lost') {
+      if (reply.kind === 'queued') queued = args;
+      throw new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Storage failed.' });
     }
     if (reply.committed) await client.workbookSave(...args);
     else queued = args;
@@ -111,6 +112,7 @@ async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: Rep
 async function assertReconciledAndReopened(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture, { lost, committedLate }: { lost: boolean; committedLate: boolean }) {
   const { initial, open, save, proof } = fixture;
   assert.match(pageText(), lost ? /Column save confirmed/u : /Earlier column save not confirmed/u);
+  if (!lost) gone(document.querySelector('[data-slot="toast-title"]'), 'Unconfirmed setup toast');
   hidden(probe.reload(), 'Reload columns after reconciliation');
   assert.equal(save.mock.calls.length, 1);
   assert.deepEqual(proof.mock.calls, lost ? [] : [[initial.libraryId]]);
@@ -136,6 +138,13 @@ export async function exerciseSetupReply(view: SetupView, reply: SetupReply) {
   await leaveAndReopen(view, probe);
   assert.equal(fixture.open.mock.calls.length, 2);
   await view.click(probe.reload());
+  if (reply.kind === 'queued') {
+    probe.assertHeld();
+    assert.deepEqual(fixture.proof.mock.calls, [[fixture.initial.libraryId]]);
+    await leaveAndReopen(view, probe);
+    assert.equal((await fixture.readSaved()).version, fixture.initial.version);
+    return;
+  }
   const lost = reply.kind === 'lost';
   const committedLate = lost && !reply.committed;
   if (committedLate) await settleLateCommit(view, probe, fixture);
@@ -202,7 +211,8 @@ async function refuseDeletion(view: SetupView) {
   await view.click(menuItem('menuitem', 'Delete'));
   await view.click(view.button('Delete spreadsheet'));
   assert.match(pageText(), /Save or close the open draft first/u);
-  assert.match(pageText(), /Runs keep their results/u);
+  assert.doesNotMatch(pageText(), /Runs keep their results/u);
+  assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, 'Save or close the open draft first');
 }
 
 function assertSingleDroppedPost(posts: readonly Post[], initial: OpenedWorkbook) {

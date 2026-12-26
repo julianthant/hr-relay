@@ -5,17 +5,14 @@ import { WorkbookCloneRequestSchema, WorkbookLibraryActionSchema, WorkbookLibrar
 import { decodeEditableWorkbook, encodeEditableWorkbook, type EditableWorkbookWire, type WorkbookSummary, type WorkbookType } from "../../../../src/models/dashboard/workbooks.js";
 import { copyColumnMapping } from "../../../../src/rules/spreadsheets/column-mapping.js";
 import { cellText } from "../../../../src/rules/spreadsheets/cell-text.js";
-
 const BASE_URL = "http://relay.story.test";
 const SHAREPOINT_URL = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Shared%20Documents/Roster.xlsx";
 const at = (day: number) => IsoInstantSchema.parse(`2026-09-${String(day).padStart(2, "0")}T09:00:00.000Z`);
-
 export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";
 export type SheetsOpenRead = "answer" | "never" | "fail";
 export type SheetsAction = "applied" | "refused" | "lost";
 export type SheetsSave = "applied" | "refused";
-export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many";
-
+export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many" | "large" | "sync";
 export interface SheetsStoryServerOptions {
   readonly seed?: SheetsSeed;
   readonly catalog?: SheetsCatalogRead;
@@ -23,15 +20,14 @@ export interface SheetsStoryServerOptions {
   readonly action?: SheetsAction;
   readonly sync?: "fail";
   readonly save?: SheetsSave;
-  readonly add?: "refused" | "lost" | "duplicate";
+  readonly recovery?: "setup" | "newer" | "retained";
+  readonly add?: "running" | "refused" | "lost" | "duplicate";
   readonly beforeRequest?: (url: URL, init?: RequestInit) => void;
 }
-
 export interface SheetsStoryServer {
   readonly client: DashboardClient;
   readonly actions: readonly WorkbookLibraryAction[];
 }
-
 interface Seed {
   readonly id: string;
   readonly name: string;
@@ -46,17 +42,14 @@ interface Seed {
   readonly sync?: WorkbookLibrarySyncStatus;
   readonly workflow?: { readonly id: string; readonly label: string };
 }
-
 const EMPLOYEE_IDS = ["10000001", "10000002", "10000003", "10000004", "10000000"] as const;
 const HEADERS = ["Employee ID", "Name", "Notes"] as const;
 const FIELDS = ["eid", "fullName", null] as const;
 const TYPE: WorkbookType = { id: "local", name: "Local", keyFieldId: null, fields: [], defaultWorkbookId: null };
 const WORKFLOWS: readonly WorkflowWorkbookRequirementInput[] = [{ id: "person-lookup", label: "Person Lookup", requiredWorkbookFields: ["eid"],
   workbookReference: { id: "roster", keyFieldId: "eid", mode: "keys", writableFields: [] } }];
-
 const LONG_WORKSHEET = 11;
 const worksheetName = (sheet: number): string => sheet === LONG_WORKSHEET ? "Fall quarter onboarding, Graduate Division" : `Sheet${sheet + 1}`;
-
 function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
   const rows = seed.rows ?? 4;
   return { name: seed.name, libraryId: seed.id, themes: [], hasFormulas: seed.formulas === true,
@@ -66,9 +59,7 @@ function workbookOf(seed: Seed, version: number): EditableWorkbookWire {
     rows: [{ id: "header", cells: HEADERS.map(value => ({ value })) },
       ...Array.from({ length: rows }, (_, row) => ({ id: `row-${row}`, cells: [{ value: EMPLOYEE_IDS[(row + version) % EMPLOYEE_IDS.length] ?? "" }, { value: `Sample, Person ${row + 1}` }, { value: row % 2 === 0 ? "Active" : "" }] }))] })) };
 }
-
 interface Library { entry: WorkbookLibraryEntry; workbook: EditableWorkbookWire; createdAt: ReturnType<typeof at> }
-
 function libraryOf(seed: Seed, index: number): Library {
   const version = seed.contentRevision ?? 1;
   const createdAt = at(index + 1);
@@ -91,6 +82,16 @@ const SEEDS: Readonly<Record<SheetsSeed, readonly Seed[]>> = {
     { id: "output", name: "Person Lookup results.xlsx", workflow: { id: "person-lookup", label: "Person Lookup" }, rows: 6 },
   ],
   few: [{ id: "plain", name: "Onboarding list.xlsx" }],
+  large: [
+    { id: "plain", name: "Onboarding list.xlsx", rows: 1200 },
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `roster-${index}`, name: `Student services and graduate division onboarding for the spring quarter, department ${index + 1}.xlsx` })),
+  ],
+  sync: [
+    { id: "running", name: "New hires.xlsx", sharePoint: true, sync: { state: "running" } },
+    { id: "new", name: "New roster.xlsx", sharePoint: true, sync: { state: "idle" } },
+    { id: "failed", name: "Hiring tracker.xlsx", sharePoint: true, sync: FAILED_SYNC },
+    { id: "done", name: "Team.xlsx", sharePoint: true, sync: { state: "idle", lastResult: "ok", lastFinishedAt: at(20) } },
+  ],
   none: [],
   formulas: [{ id: "plain", name: "Onboarding list.xlsx", sheets: 3, formulas: true }],
   many: [{ id: "plain", name: "Onboarding list.xlsx", tags: ["HR", "Onboarding"], sheets: 20 }],
@@ -151,7 +152,8 @@ export function sheetsStoryServer(options: SheetsStoryServerOptions = {}): Sheet
     }
     return workbookResponse(state, pathname, method, body);
   };
-  return { client: createDashboardClient({ baseUrl: BASE_URL, fetchImpl }), actions };
+  const client = createDashboardClient({ baseUrl: BASE_URL, fetchImpl });
+  return { client: options.recovery ? recoveryClient(client, options.recovery) : client, actions };
 }
 
 function apply(libraries: Map<string, Library>, library: Library, change: WorkbookLibraryAction["change"], request: WorkbookLibraryAction): WorkbookLibraryState {
@@ -189,6 +191,7 @@ function catalogResponse(state: SheetsState, pathname: string) {
 
 function importWorkbook({ options, libraries, addLibrary, saved }: SheetsState, body: unknown) {
   const request = WorkbookLibraryImportRequestSchema.parse(body);
+  if (options.add === "running") return never();
   if (options.add === "lost") throw new TypeError("Failed to fetch");
   if (options.add === "duplicate") return refusal("WORKBOOK_NAME_EXISTS", "The name is in use.");
   if ('workbook' in request) {
@@ -266,4 +269,31 @@ function workbookContent(state: SheetsState, pathname: string, method: string, b
     return json(saved(library));
   }
   return json({ code: "NOT_SERVED" }, 404);
+}
+
+function recoveryClient(client: DashboardClient, mode: NonNullable<SheetsStoryServerOptions["recovery"]>): DashboardClient {
+  let changed = false;
+  let missing = 0;
+  return { ...client,
+    workbookOpen: async id => {
+      if (missing > 0) {
+        missing -= 1;
+        throw new TypeError("Readback unavailable");
+      }
+      const opened = await client.workbookOpen(id);
+      if (mode === "retained") return opened;
+      if (mode === "newer") return changed ? { ...opened, version: opened.version + 2 } : opened;
+      const sheets = opened.workbook.sheets.map(sheet => ({ ...sheet, columnBindings: undefined }));
+      return { ...opened, version: changed ? opened.version + 2 : opened.version, workbook: { ...opened.workbook, sheets } };
+    },
+    workbookSave: async (...args) => {
+      if (mode !== "setup") await new Promise<void>(resolve => window.addEventListener("later-edit", () => resolve(), { once: true }));
+      if (mode === "retained") {
+        await client.workbookSave(...args);
+        missing = 2;
+      }
+      changed = true;
+      throw new TypeError("Save reply lost");
+    },
+  };
 }

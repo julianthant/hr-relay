@@ -70,8 +70,8 @@ export function TagsFit({ sheet, after }: { sheet: Sheet; after?: ReactNode }) {
   </div>;
 }
 
-export function TagMenu({ name, tags, bank, onChange, text: buttonText }: {
-  text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void;
+export function TagMenu({ name, tags, bank, onChange, disabled, text: buttonText }: {
+  disabled?: boolean; text?: string; name: string; tags: readonly string[]; bank: readonly string[]; onChange: (tags: readonly string[]) => void;
 }) {
   const [query, setQuery] = useState('');
   const text = query.trim(), all = [...new Set([...bank, ...tags])].toSorted((a, b) => a.localeCompare(b));
@@ -80,7 +80,8 @@ export function TagMenu({ name, tags, bank, onChange, text: buttonText }: {
   const create = () => { const next = addTag(tags, text); if (next) { onChange(next); setQuery(''); } };
   const toggle = (tag: string) => (checked: boolean) => { const next = checked ? addTag(tags, tag) : tags.filter(item => item !== tag); if (next) onChange(next); };
   return <DropdownMenu onOpenChange={open => { if (!open) setQuery(''); }}>
-    <DropdownMenuTrigger render={buttonText ? <V2Button size="sm" className="-ml-2" look="plain" aria-label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />}>{buttonText}</V2Button>
+    <DropdownMenuTrigger disabled={disabled} render={buttonText
+      ? <V2Button size="sm" className="-ml-2" look="plain" aria-label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />}>{buttonText}</V2Button>
       : <IconButton variant="outline" size="xs" label={`Add a tag to ${name}`} icon={<Plus aria-hidden className={dsIcon.sm} />} onClick={event => event.stopPropagation()} />} />
     <DropdownMenuContent align="start" className="flex w-[232px] flex-col overflow-hidden" onClick={event => event.stopPropagation()}>
       <div className="mb-1 shrink-0" onKeyDown={event => { if (event.key === 'Enter') { event.preventDefault(); create(); } if (!['Escape', 'ArrowDown', 'ArrowUp'].includes(event.key)) event.stopPropagation(); }}>
@@ -105,7 +106,7 @@ const PIN: IconNode = [
 ];
 export const PinButton = ({ sheet, onClick }: { sheet: Sheet; onClick: () => void }) =>
   <IconButton label={`${sheet.pinned ? 'Unpin' : 'Pin'} ${sheet.name}`} aria-pressed={sheet.pinned} onClick={onClick}
-    icon={<Icon iconNode={PIN} aria-hidden className={dsIcon.lg} strokeWidth={1.5} fill={sheet.pinned ? 'currentColor' : 'none'} />} className={sheet.pinned ? 'text-[color:var(--ds-fg)]' : ''} />;
+    icon={<Icon iconNode={PIN} aria-hidden className={dsIcon.lg} strokeWidth={1.5} />} className="sv2-pin" />;
 
 export function SyncStatus({ sheet }: { sheet: Sheet }) {
   const sync = sheet.sync;
@@ -123,7 +124,8 @@ export function SyncStatus({ sheet }: { sheet: Sheet }) {
 export type MenuAction = 'pin' | 'sync' | 'link' | 'clone' | 'rename' | 'delete';
 export function SheetMenu({ sheet, onAction, label }: { sheet: Sheet; onAction: (action: MenuAction) => void; label: string }) {
   const item = (action: MenuAction, text: string) => <DropdownMenuItem onSelect={() => onAction(action)}>{text}</DropdownMenuItem>;
-  return <DropdownMenu><DropdownMenuTrigger render={<V2Icon label={`Actions for ${label}`}><MoreHorizontal aria-hidden className={dsIcon.lg} /></V2Icon>} /><DropdownMenuContent align="end" className={`min-w-[210px] ${MENU}`}>
+  return <DropdownMenu><DropdownMenuTrigger render={<V2Icon label={`Actions for ${label}`}><MoreHorizontal aria-hidden className={dsIcon.lg} /></V2Icon>} />
+    <DropdownMenuContent align="end" className={`w-max ${MENU}`}>
     {item('pin', sheet.pinned ? 'Unpin' : 'Pin')}
     {sheet.sharePoint && (sheet.sync?.state === 'running' ? <DropdownMenuItem disabled>Syncing…</DropdownMenuItem> : item('sync', sheet.sync?.lastResult === 'failed' ? 'Retry sync' : 'Sync now'))}
     {item('link', sheet.sharePoint ? 'Change SharePoint link…' : 'Link to SharePoint…')}

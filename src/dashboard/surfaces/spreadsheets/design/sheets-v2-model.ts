@@ -87,12 +87,6 @@ function clearMappingReload(
   setOffer(undefined);
 }
 
-function reportReload(result: Exclude<ReconcileSaveResult, DiscardOffer>, { added, failed }: SheetToasts, key: string) {
-  if (result.state === 'draft-retained') failed('Later column changes are still unsaved', { key });
-  else if (result.state === 'confirmed') added('Column save confirmed', { key });
-  else if (result.state === 'reloaded') added(`Opened library version ${result.version}`, { key });
-}
-
 export function useMappingReload(adapter: Adapter, openId: string | null, canEdit: () => boolean, toasts: SheetToasts) {
   const [standing, setStanding] = useState<{ id: string; result: 'unproven' | 'unsettled' }>();
   if (standing !== undefined && standing.id !== openId) setStanding(undefined);
@@ -117,7 +111,7 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
       if (result.state === 'reloaded') setStanding({ id: openId, result: 'unproven' });
       if (result.state === 'uncertain') setStanding({ id: openId, result: 'unsettled' });
       if (result.state === 'discard-available') setOffer({ result, confirming: false });
-      else reportReload(result, toasts, receipt);
+      if (result.state === 'confirmed') toasts.added('Column save confirmed', { key: receipt });
     });
   };
   const discard = active && {
@@ -137,7 +131,6 @@ export function useMappingReload(adapter: Adapter, openId: string | null, canEdi
         if (selected.current !== selection || !canEdit()) return;
         setOffer(undefined);
         if (openId) setStanding({ id: openId, result: discarded ? 'unproven' : 'unsettled' });
-        if (discarded) toasts.added('Opened saved columns', { key: receipt });
       });
     },
   };

@@ -249,14 +249,12 @@ async function editImportDraft(host: HTMLElement) {
   assert.equal(draftName()?.value, "April edits");
   return { sheets, draftName };
 }
-
 const SPREADSHEETS = `?day=${DAY}&settings=spreadsheets`;
 const clickElement = async (element: HTMLElement | null | undefined) => {
   assert.ok(element);
   await act(async () => element.click());
   await settle();
 };
-
 it("opens the requested workbook and returns to the active import draft", async () => {
   const mounted = await mount({ kind: "workbook", libraryId: BOOK }, SPREADSHEETS);
   const { sheets, draftName } = await editImportDraft(mounted.host);
@@ -268,9 +266,13 @@ it("opens the requested workbook and returns to the active import draft", async 
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
 });
 
-it("keeps the edited import draft when the assistant opens Analytics and the operator returns", async () => {
+it("keeps the edited import draft across Records and an assistant trip to Analytics", async () => {
   const mounted = await mount({ kind: "page", page: "analytics" }, SPREADSHEETS);
   const { sheets, draftName } = await editImportDraft(mounted.host);
+  await clickElement(mounted.host.querySelector<HTMLElement>('a[href="?settings=records"]'));
+  assert.ok(sheets() === null);
+  await clickElement(mounted.host.querySelector<HTMLElement>('a[href="?settings=spreadsheets"]'));
+  assert.equal(draftName()?.value, "April edits");
   await mounted.send("Open Analytics.");
   assert.ok(mounted.params().has("activity"));
   assert.ok(sheets() === null);
