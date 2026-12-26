@@ -2,13 +2,14 @@ import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { z } from "zod";
 import { verifyWindowsRuntime, windowsRuntimeDigest } from "../../../scripts/build/windows-integrity.js";
 import { patchWindowsDashboard } from "../../../scripts/build/windows-runtime.js";
 import { fileHash } from "../../../scripts/build/windows-modules.js";
 import { filesUnder } from "../../../src/backend/runtime/source-digest.js";
 import { composeSelectedProfileStorage } from "../../../src/backend/app/composition/profile-runtime.js";
+import * as runtimePaths from "../../../src/backend/app/config/runtime-paths.js";
 import { rebuildRuntimeIsolation } from "../../../src/backend/app/config/runtime-isolation.js";
 import { computeBuildId, PARENT_BUILD_ID_ENV } from "../../../src/backend/runtime/build-id.js";
 import { createWorkerLogReceiver } from "../../../src/backend/runtime/workers/worker-ipc-router.js";
@@ -59,14 +60,22 @@ it("reports the packaged worker step and code without its private diagnostics", 
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 
-async function allocateWorker(profile: Profile) {
+async function allocateWorker(profile: Profile, folder: string) {
+  const duoExtensionDir = join(folder, "..", "..", "..", "fast-duo");
+  const defaults = runtimePaths.defaultRuntimePaths;
+  using paths = vi.spyOn(runtimePaths, "defaultRuntimePaths");
+  paths.mockImplementation(pair => ({ ...defaults(pair), duoExtensionDir }));
   const storage = composeSelectedProfileStorage({
     machineAdmission: profile.machine, admission: profile.admission, clock: systemClock,
     credentials: boundProfileCredentials(profile.admission), hostFacts: { primaryDisplay: null },
   });
   try {
-    return storage.database.withAuthorityTransaction(repositories =>
-      admitFixtureSlot(repositories, "person-lookup", 1, systemClock.now().toISOString()));
+    return storage.database.withAuthorityTransaction(repositories => {
+      const active = repositories.runtimeConfig.get();
+      if (!active) throw new Error("synthetic worker config missing");
+      expect(repositories.configSnapshots.get(active.configSnapshotId)?.config.paths.duoExtensionDir).toBe(duoExtensionDir);
+      return admitFixtureSlot(repositories, "person-lookup", 1, systemClock.now().toISOString());
+    });
   } finally {
     await storage.account.close();
     storage.database.close();
@@ -74,7 +83,7 @@ async function allocateWorker(profile: Profile) {
 }
 
 async function runWorker(profile: Profile, folder: string, preload: string[], options: WindowsRun) {
-  const slot = await allocateWorker(profile);
+  const slot = await allocateWorker(profile, folder);
   const { activeProfileId, sessionGeneration } = profile.machine.readProfileRegistry();
   if (!activeProfileId) throw new Error("synthetic profile inactive");
   const args = [...preload, join(folder, "secure-env-bootstrap.js"), "cli", "worker", slot.workflow, "--pool-index", String(slot.poolIndex),
