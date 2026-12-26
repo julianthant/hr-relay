@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { createDashboardClient } from "../../../src/dashboard/client/index.js";
+import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
+import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
 import { buildGateParkSection } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
@@ -51,15 +54,26 @@ function changeSavedAddress(f: Fixture, fields: Partial<NonNullable<UcpathContac
   });
 }
 
-function parkedDecision(f: Fixture, runId: string) {
+function dashboard(f: Fixture) {
   const { database, clock } = f;
   const { stateRoot } = f.authority;
   const reader = testRunService(database, clock);
   const descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined };
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
-  const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
-  const section = buildGateParkSection(detail, runId, "parked-write");
+  const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors },
+    trust: { getFailure: id => database.authority.failures.get(id), countFailuresByFingerprint: () => 1,
+      ensureReceipt: () => { throw new Error("Unexpected receipt request"); } } });
+  return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async input => {
+    const path = new URL(String(input)).pathname.split("/");
+    const runId = path.at(-2);
+    assert.ok(runId);
+    return Response.json(path.at(-1) === "failure" ? buildReceiptFailureSection(detail, runId, "failure") : buildGateParkSection(detail, runId, "parked-write"));
+  } });
+}
+
+async function parkedDecision(f: Fixture, runId: string) {
+  const section = await dashboard(f).runSection(runId, "parked-write");
   assert.ok(section.section === "parked-write");
   assert.ok(section.payload.decision);
   return section.payload.decision;
@@ -68,7 +82,7 @@ function parkedDecision(f: Fixture, runId: string) {
 it("offers Saved for an unclear contact save and settles it from one complete matching read", async () => {
   const { f, runId, original } = await unclearSave("save-after", [{ step: "onbase-filing", facts: {} }]);
   const { writeIntents, writeAttempts, runResults } = f.database.authority;
-  const saved = parkedDecision(f, runId).options.find(({ id }) => id === "saved");
+  const saved = (await parkedDecision(f, runId)).options.find(({ id }) => id === "saved");
   assert.equal(saved?.label, "Saved in UCPath");
   assert.equal(saved.hint, "Relay checks for a match and records confirmation.");
   assert.deepEqual(f.children(), []);
@@ -142,4 +156,110 @@ it("still blocks a second save of the same contact after a Relay update", async 
   assert.deepEqual(writeIntents.get(original.writeIntentId), original);
   assert.equal(writeAttempts.listByIntent(original.writeIntentId).length, 1);
   assert.equal(f.persistence.submissions.length, 0);
+});
+
+it.each<{ change: (f: Fixture) => void; message: string }>([
+  { change: f => { changeSavedContact(f, () => ({ phone: "2025550123" })); },
+    message: "UCPath shows this contact with a different phone" },
+  { change: f => {
+    changeSavedAddress(f, { address1: "1 Example Street", address2: "Unit 9", city: "Example", state: "CA", postalCode: "90000", country: "Canada" });
+    changeSavedContact(f, () => ({ sameAddressAsEmployee: true, relationship: "Friend", phone: "2025550123", primary: false }));
+  }, message: "UCPath shows this contact with a different address choice, address line 1, address line 2, city, state, postal code, country, relationship, phone and primary contact" },
+  { change: f => { replaceRows(f, rows => rows.filter(row => !row.primary)); },
+    message: "UCPath does not show this contact, and the contact list changed since the save" },
+  { change: f => { replaceRows(f, rows => rows.filter(row => row.primary)); },
+    message: "UCPath shows this contact, but the other contacts changed since the save" },
+  { change: f => { replaceRows(f, rows => [...rows, ...rows.filter(row => row.primary)]); },
+    message: "UCPath shows this contact more than once" },
+])("explains a parked contact without exposing values when $message", async ({ change, message }) => {
+  const { f, runId, original } = await unclearSave("save-after");
+  change(f);
+  await answerSaved(f, runId);
+  expectStillParked(f, original, "inline-recovery-unknown");
+  const expected = `${message}. Check UCPath, then answer again.`;
+  assert.equal(parkedSaveOf(f.database, runId).intent.message, expected);
+  assert.equal((await parkedDecision(f, runId)).context, expected);
+});
+
+async function approveAgain(f: Fixture, options: SaveOptions, name = "EXAMPLE   Contact", eid = "10000001") {
+  const member = f.member(`${"b".repeat(64)}#emergency-contact#2`, 1);
+  const fields = member.record.fields;
+  const answers = fields.answers.map(answer => {
+    const value = answer.path === "contact.name" ? name : answer.path === "contact.cellPhone" ? "2025550123" : undefined;
+    return value === undefined ? answer : { state: "read", path: answer.path, raw: value, value, confidence: 1 };
+  });
+  const record = OcrReviewRecordSchema.parse({ ...member.record, assertedEid: eid, fields: { ...fields, answers } });
+  options.nextRecord = record;
+  f.persistence.replacePersisted({ ...f.persistence.snapshot(), displayedEid: eid });
+  const second = f.execution.start(compiled.descriptor, { ...member, record }, { dryRun: false });
+  await f.execution.execute(second, world.SIGNAL);
+  return second.envelope.runId;
+}
+
+async function expectRefusal(f: Fixture, runId: string, earlier: ReturnType<typeof parkedSaveOf>["intent"]) {
+  const { failures, writeIntents, writeAttempts } = f.database.authority;
+  const [failure] = failures.listByRun(runId);
+  assert.equal(failure?.code, "EARLIER_SAVE_UNRESOLVED");
+  assert.equal(failure.earlierWriteIntentId, earlier.writeIntentId);
+  assert.deepEqual(writeIntents.listByRun(runId), []);
+  assert.equal(writeAttempts.listByIntent(earlier.writeIntentId).length, 1);
+  assert.equal(f.persistence.submissions.length, 0);
+  const section = await dashboard(f).runSection(runId, "failure");
+  assert.ok(section.section === "failure" && section.payload.state === "available");
+  assert.equal(section.payload.value.decision?.earlierRun?.runId, earlier.runId);
+}
+
+it("links a corrected phone approval to the unclear save before another submit", async () => {
+  const { f, options, original } = await unclearSave("save-before");
+  await expectRefusal(f, await approveAgain(f, options), original);
+});
+
+it.each(["attempting", "parked"] as const)("refuses a different contact when the %s save has no plan", async priorWrite => {
+  const options: SaveOptions = { priorWrite };
+  const f = await world.memberFixture(options);
+  assert.ok(f.prior);
+  const next = await approveAgain(f, options, "Another Contact");
+  const [failure] = f.database.authority.failures.listByRun(next);
+  assert.equal(failure?.code, "EARLIER_SAVE_UNRESOLVED");
+  assert.equal(failure.earlierWriteIntentId, f.prior.writeIntentId);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(next), []);
+  assert.equal(f.persistence.submissions.length, 0);
+});
+
+function expectSingleSave(f: Fixture, runId: string, total: number) {
+  const { writeIntents, writeAttempts } = f.database.authority;
+  const [save] = writeIntents.listByRun(runId);
+  assert.equal(save?.status, "committed");
+  assert.equal(writeAttempts.listByIntent(save.writeIntentId).length, 1);
+  assert.equal(f.persistence.submissions.length, total);
+}
+
+it.each([
+  ["another employee", "Example Contact", "10000002"],
+  ["another name", "Another Contact", "10000001"],
+] as const)("admits a contact for %s while the earlier save stays parked", async (_case, name, eid) => {
+  const { f, options, runId, original } = await unclearSave("save-before");
+  expectSingleSave(f, await approveAgain(f, options, name, eid), 1);
+  assert.equal(parkedSaveOf(f.database, runId).intent.writeIntentId, original.writeIntentId);
+});
+
+it.each(["Saved", "resolve-write-absent"] as const)("releases the contact after %s settles the first save", async answer => {
+  const { f, options, runId, original } = await unclearSave(answer === "Saved" ? "save-after" : "save-before");
+  options.observedAt = () => f.clock.now().toISOString();
+  assert.equal(answerParkedSave({ database: f.database, clock: f.clock, kernel: f.execution.kernel }, runId, answer).state, "applied");
+  await f.execution.execute(f.run, world.SIGNAL);
+  assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "committed");
+  assert.equal(f.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, answer === "Saved" ? 1 : 2);
+  assert.equal(f.persistence.submissions.length, 1);
+  replaceRows(f, rows => rows.filter(row => !row.primary).map(row => ({ ...row, primary: true })));
+  expectSingleSave(f, await approveAgain(f, options), 2);
+});
+
+it("keeps the contact blocked after Mark as failed ends the earlier run", async () => {
+  const { f, options, runId, original } = await unclearSave("save-before");
+  assert.equal(answerParkedSave({ database: f.database, clock: f.clock, kernel: f.execution.kernel }, runId, "fail-read-back").state, "applied");
+  await f.execution.execute(f.run, world.SIGNAL);
+  assert.equal(f.database.authority.runs.get(runId)?.lifecycle.state, "terminal");
+  assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
+  await expectRefusal(f, await approveAgain(f, options), original);
 });
