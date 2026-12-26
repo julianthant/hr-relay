@@ -278,3 +278,78 @@ it("advances the setup story clock by the declared milliseconds", async () => {
   await story.play(page);
   assert.equal(await page.title(), "advanced");
 });
+
+async function openMenu(fault = "") {
+  await page.setContent(ring + '<button aria-expanded="true" aria-controls="choices" aria-haspopup="menu">Choose</button>'
+    + '<div role="menu" id="choices"><button role="menuitem" tabindex="-1">First</button>'
+    + '<button role="menuitem" tabindex="-1">Middle</button><button role="menuitem" tabindex="-1">Last</button></div>');
+  await page.evaluate(problem => {
+    const [trigger, first, middle, last] = document.querySelectorAll("button");
+    const menu = document.getElementById("choices")!;
+    const items = problem === "skip" ? [first, last] : [first, middle, last];
+    if (problem === "unnamed") middle.textContent = "";
+    if (problem === "ring") first.style.outline = "none";
+    if (problem === "behind") document.body.insertAdjacentHTML("beforeend", '<button tabindex="-1">Behind</button>');
+    if (problem === "presentation") menu.insertAdjacentHTML("beforeend", '<button role="presentation" tabindex="-1">Action</button>');
+    menu.onkeydown = event => {
+      const index = items.findIndex(item => item === document.activeElement);
+      if (event.key === "ArrowDown") items[(index + 1) % items.length].focus();
+      if (event.key === "ArrowUp") items[(index + items.length - 1) % items.length].focus();
+      if (event.key === "Home") first.focus();
+      if (event.key === "End") last.focus();
+      if (event.key === "Tab" || event.key === "Escape") {
+        menu.hidden = true;
+        trigger.ariaExpanded = "false";
+        if (problem !== "return") trigger.focus();
+      }
+    };
+    if (problem !== "lost") first.focus();
+  }, fault);
+}
+
+it("walks an open menu before Tab dismisses it and checks the trigger again on the page", async () => {
+  await openMenu();
+  assert.deepEqual(await focus(), []);
+  assert.equal(await page.getByRole("menu").count(), 0);
+});
+
+it.each([
+  ["skip", /"Middle" cannot be reached/u],
+  ["lost", /lost focus/u],
+  ["return", /Escape did not return focus/u],
+  ["unnamed", /has no name/u],
+  ["presentation", /"Action" cannot be reached/u],
+  ["behind", /"Behind" cannot be reached/u],
+  ["ring", /"First" shows no focus ring/u],
+] as const)("reports the open menu fault %s", async (fault, expected) => {
+  await openMenu(fault);
+  assert.match((await focus()).join(" "), expected);
+});
+
+it.each(["enter", "leave", "neither"] as const)("checks the submenu keys when %s is broken", async fault => {
+  await openMenu();
+  await page.evaluate(problem => {
+    const parent = document.querySelector<HTMLButtonElement>("button[role=menuitem]")!;
+    parent.setAttribute("aria-haspopup", "menu");
+    parent.setAttribute("aria-controls", "child");
+    document.body.insertAdjacentHTML("beforeend", '<div id="child" role="menu"><button role="menuitem" tabindex="-1">Child</button></div>');
+    const child = document.getElementById("child")!;
+    const item = child.querySelector("button")!;
+    item.focus();
+    parent.addEventListener("keydown", event => {
+      if (event.key === "ArrowRight" && problem !== "enter") {
+        child.hidden = false;
+        item.focus();
+      }
+    });
+    child.onkeydown = event => {
+      if (event.key === "Escape" || (event.key === "ArrowLeft" && problem !== "leave")) {
+        child.hidden = true;
+        parent.focus();
+      }
+    };
+  }, fault);
+  const found = await focus();
+  if (fault === "neither") assert.deepEqual(found, []);
+  else assert.match(found.join(" "), fault === "enter" ? /ArrowRight/u : /ArrowLeft/u);
+});
