@@ -157,6 +157,9 @@ function clientsFor(env: TaskEnvironment, details: Invocation, controller: Abort
       runSignal: controller.signal,
       adapters: provider.wiring.adapters,
       observe: event => {
+        if (event.capability === "ocr.extract" && event.state === "adapter-unavailable" && event.requestId === undefined) {
+          details.failureCauses.push({ code: "PROVIDER_UNAVAILABLE", ocrDispatch: "adapter-absent", summary: "No OCR adapter was connected before invocation." });
+        }
         taskLogger.debug("provider request", { ...(event.requestId === undefined ? {} : { requestId: event.requestId }),
           capability: event.capability, state: event.state, nodeId: String(node.id), taskId: contract.id });
         if (event.state !== "produced") deps.debugEvents?.emit({ category: "worker", phase: "failed", area: "provider",

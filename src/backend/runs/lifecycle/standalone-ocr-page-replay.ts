@@ -2,7 +2,7 @@ import { ExtractFormPage } from "../../../models/processing/ocr/extract-form-pag
 import type { RunRecordRefusal } from "../../../models/config/authority.js";
 import { completionFromAuthorization } from "../../../models/run/completion.js";
 import type { RunRecord } from "../../../models/run/record.js";
-import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
+import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, deriveTerminalFailureDigest, terminalEvidenceResult, type RunResultRecord } from "../../../models/run/result.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
@@ -157,8 +157,9 @@ function publishedReading(repositories: AuthorityRepositories, child: RunRecord,
 
 function disconnectedBeforeDispatch(failure: ReturnType<typeof currentUnwrittenFailure>) {
   return failure?.nodeId === "extract" && failure.taskId === ExtractFormPage.id && failure.code === "PROVIDER_UNAVAILABLE"
-    && failure.summary === `[${ExtractFormPage.id}] provider-unavailable: the ocr.extract provider is unavailable (adapter-unavailable): OCR provider not connected`
-    && failure.causeChain[0]?.summary === failure.summary;
+    && failure.causeChain.length === 2 && failure.causeChain[0]?.role === "primary"
+    && failure.causeChain[0].code === failure.code && failure.causeChain[1]?.role === "secondary"
+    && failure.causeChain[1].code === failure.code && failure.causeChain[1].ocrDispatch === "adapter-absent";
 }
 
 function assertNoPendingRead(repositories: AuthorityRepositories, child: RunRecord) {
@@ -167,7 +168,7 @@ function assertNoPendingRead(repositories: AuthorityRepositories, child: RunReco
     "execution" in fact && fact.attempt === attempt && fact.execution.startsWith(`${traceId}/extract#`));
   if (steps.length === 0 && (child.claimGeneration === 0 || child.lifecycle.state === "claimed" && child.claimGeneration === 1)) return;
   const start = steps[0]?.fact, end = steps[1]?.fact;
-  if (steps.length !== 2 || start?.kind !== "step-started" || end?.kind !== "step-finished"
+  if (child.claimGeneration !== 1 || steps.length !== 2 || start?.kind !== "step-started" || end?.kind !== "step-finished"
     || start.execution !== `${traceId}/extract#${child.claimGeneration}.1` || end.execution !== start.execution
     || end.outcome !== "failed" || end.notRunReason !== null
     || !disconnectedBeforeDispatch(currentUnwrittenFailure(repositories, child))) throw new UnprovedPageReading(child);
@@ -276,10 +277,11 @@ function unwrittenFailureRecord(repositories: AuthorityRepositories, envelope: R
   return failure;
 }
 
-function hasCurrentFailedResult(repositories: AuthorityRepositories, envelope: RunRecord["envelope"], completion: RunRecord["completion"]) {
+function hasCurrentFailedResult(repositories: AuthorityRepositories, { envelope, completion }: RunRecord, failure: NonNullable<ReturnType<typeof unwrittenFailureRecord>>) {
   const result = repositories.runResults.get(envelope.runId);
   const evidence = result === undefined ? undefined : terminalEvidenceResult(result);
-  return evidence?.kind === "failed-evidence" && same(completionFromAuthorization(evidence.authorization), completion)
+  return evidence?.kind === "failed-evidence" && evidence.failureDigest === deriveTerminalFailureDigest(failure)
+    && same(completionFromAuthorization(evidence.authorization), completion)
     && evidence.authorization.runId === envelope.runId && evidence.authorization.workflowId === envelope.workflow
     && evidence.authorization.attempt === envelope.attempt && evidence.authorization.descriptorVersion === envelope.descriptorVersion
     && evidence.authorization.contractFingerprint === envelope.contractFingerprint;
@@ -291,7 +293,7 @@ function currentUnwrittenFailure(repositories: AuthorityRepositories, run: RunRe
     || completion?.kind !== "failed" || completion.failureId !== lifecycle.failureId
     || Number(completion.claim.claimGeneration) !== Number(run.claimGeneration)) return;
   const failure = unwrittenFailureRecord(repositories, envelope, lifecycle.failureId);
-  if (failure === undefined || !hasCurrentFailedResult(repositories, envelope, completion)) return;
+  if (failure === undefined || !hasCurrentFailedResult(repositories, run, failure)) return;
   const { claim } = claimFacts(repositories, run, run.claimGeneration);
   if (claim.workerId === completion.claim.workerId && Date.parse(failure.occurredAt) >= Date.parse(claim.at)
     && Date.parse(failure.occurredAt) <= Date.parse(lifecycle.endedAt)) return failure;

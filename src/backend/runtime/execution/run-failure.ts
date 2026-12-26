@@ -57,7 +57,7 @@ export interface NodeFailureInput {
   readonly secondaryCauses?: readonly FailureEvidenceCause[];
 }
 
-export type FailureEvidenceCause = Readonly<{ code: ErrorCatalogCode; summary: string }>;
+export type FailureEvidenceCause = Readonly<{ code: ErrorCatalogCode; summary: string; ocrDispatch?: "adapter-absent" }>;
 
 const UNHANDLED_TASK_CODE = "unhandled";
 
@@ -133,7 +133,7 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
       summary,
       role: "primary",
       transient,
-    }, ...(input.secondaryCauses ?? []).map(cause => ({ code: cause.code, summary: sanitizeDebugText(cause.summary), role: "secondary", transient: false }))],
+    }, ...(input.secondaryCauses ?? []).map(cause => ({ ...cause, summary: sanitizeDebugText(cause.summary), role: "secondary", transient: false }))],
     remediation: [transient
       ? { kind: "retry-when-served", message: `Retry once the underlying condition clears: ${summary}` }
       : { kind: "operator-action", message: `Investigate and correct at the source: ${summary}` }],
