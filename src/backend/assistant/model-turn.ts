@@ -221,11 +221,20 @@ function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) 
   return readAction(tools, call, tool, parameters);
 }
 
+function sessionKey(tool: AssistantSessionTool, parameters: Record<string, unknown>, { context }: Tools) {
+  try { return tool.request(parameters, context); }
+  catch (error) {
+    if (toolRefusalCode(error) === "ASSISTANT_READ_STALE") return parameters;
+    throw error;
+  }
+}
+
 function readAction(tools: Tools, call: Call, tool: Exclude<ParsedCall["tool"], { kind: "change" }>, parameters: JsonValue) {
   const { facts, outcomes, selectWorkflow, startSession, propose, context, assertAuthority } = tools;
   const session = tool.kind === "session" ? z.looseObject({ workflow: z.string() }).parse(parameters) : undefined;
-  const key = canonicalJsonStringify({ name: tool.name, arguments: session === undefined ? parameters
-    : { ...session, workflow: workflowArgument(session.workflow, facts.facts) ?? session.workflow } });
+  const args = tool.kind === "session" && session !== undefined
+    ? sessionKey(tool, { ...session, workflow: workflowArgument(session.workflow, facts.facts) ?? session.workflow }, tools) : parameters;
+  const key = canonicalJsonStringify({ name: tool.name, arguments: args });
   function validate(value: unknown) {
     const output = canonicalJsonStringify(JsonValueSchema.parse(tool.output.parse(value)));
     assertAuthority();

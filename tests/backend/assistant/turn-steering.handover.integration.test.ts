@@ -463,10 +463,12 @@ it("refuses a call ID of the earlier message before anything runs", async () => 
     w.script.push(() => {
       chat.add("Only the first person");
       return repeated("read_fixture", { query: "lookup" });
-    }, repeated("start_session", START));
+    }, repeated("start_session", START), message("Unexpected start"));
     chat.add("Start Person Lookup");
     await chat.idle();
     assert.equal(w.counts().posts, 2);
+    assert.ok(w.bodies[1]?.input.some(item => "type" in item && item.type === "function_call" && item.call_id === callId));
+    assert.equal(chat.rows().at(-1)?.code, "ASSISTANT_INVALID");
     assert.deepEqual(modes, []);
   } finally {
     await chat.close();
@@ -534,6 +536,24 @@ it("asks before a start when Full access was turned off and on again during the 
     chat.add("Start Person Lookup", { approvalMode: "full-access" });
     await chat.idle();
     assert.deepEqual(modes, ["ask"]);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+it("recognizes a person reference for the same Employee ID after a message joins", async () => {
+  const w = await world(), chat = chatOf(w);
+  try {
+    const modes = countStarts(w);
+    w.script.push(call("read_fixture", { query: "lookup" }), () => {
+      chat.add("Only the first person");
+      return call("start_session", { ...START, entries: ["[[E1.g1]]"] });
+    }, call("start_session", { ...START, entries: ["[[P1.g1]]"] }), message("It was already started"));
+    chat.add(`Start Person Lookup for ${EXECUTOR_EID}`);
+    await chat.idle();
+    assert.equal(modes.length, 1);
+    assert.match(outputs(w, 3).at(-1) ?? "", /already-started/u);
   } finally {
     await chat.close();
     await w.close();

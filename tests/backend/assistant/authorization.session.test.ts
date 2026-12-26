@@ -172,3 +172,12 @@ it("keeps Full access for one answer through another settings save and ends it f
   assert.equal(s.submitted.length, 0);
   assert.equal(s.authorization.forTurn("full-access").fullAccessHeld(), true);
 });
+
+it("attributes a read-only start to Ask after Full access was withdrawn", async () => {
+  const s = sessionAuthorizationFixture({ fullAccess: true }), answer = s.authorization.forTurn("full-access");
+  s.setFullAccess(false);
+  await answer.start(turn(s.owner), { workflowId: "person-lookup", entries: ["10000001"] },
+    { approvalMode: "full-access", signal: new AbortController().signal, assertCurrent() {} });
+  assert.equal(s.claims.all()[0]?.claim.approvalMode, "ask");
+  assert.equal(s.submitted.length, 1);
+});
