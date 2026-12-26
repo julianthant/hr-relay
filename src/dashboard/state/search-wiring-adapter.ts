@@ -104,6 +104,18 @@ export function useLibrarySheets(client: DashboardClient, enabled: boolean, auth
 const NO_QUEUE: ReadonlyMap<string, QueueSurfaceWire> = new Map();
 export const SEARCH_PAUSE_MS = 150;
 
+function scheduleSearch(controller: AbortController, read: () => void) {
+  const search = () => {
+    if (document.visibilityState === "hidden") document.addEventListener("visibilitychange", search, { once: true, signal: controller.signal });
+    else read();
+  };
+  const timer = setTimeout(search, SEARCH_PAUSE_MS);
+  return () => {
+    clearTimeout(timer);
+    controller.abort();
+  };
+}
+
 export function useSearchWiring({ client, enabled, query, today, epoch, workflows, queue = NO_QUEUE }: { client: DashboardClient; enabled: boolean; query: string; today: string; epoch: object; workflows: readonly Pick<WorkflowBootstrapPrimitive, "id" | "label">[]; queue?: ReadonlyMap<string, QueueSurfaceWire> }): NavbarData {
   const request = useMemo(() => ({ client, enabled, query, epoch, workflows }), [client, enabled, query, epoch, workflows]);
   const active = useRef(request); active.current = request;
@@ -113,16 +125,16 @@ export function useSearchWiring({ client, enabled, query, today, epoch, workflow
   useEffect(() => {
     if (!enabled) return;
     const controller = new AbortController();
-    reading.current = controller; paging.current = false;
-    const timer = setTimeout(() => {
+    reading.current = controller;
+    paging.current = false;
+    return scheduleSearch(controller, () => {
       void readSearchSnapshot(client, workspaceSearchQuery(query, workflows), controller.signal).then(snapshot => {
         if (active.current !== request || controller.signal.aborted) return;
         setSettled({ request, snapshot });
       }, () => {
         if (active.current === request && !controller.signal.aborted) setSettled({ request });
       });
-    }, SEARCH_PAUSE_MS);
-    return () => { clearTimeout(timer); controller.abort(); };
+    });
   }, [client, enabled, query, today, workflows, request]);
   const openable = useMemo(() => new Set(workflows.map(flow => flow.id)), [workflows]);
   const more = useCallback(() => {

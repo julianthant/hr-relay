@@ -1,5 +1,5 @@
 import {
-  DAILY_RECORDS_EXPORT_EMPTY, DAILY_RECORDS_FUTURE,
+  DAILY_RECORDS_EXPORT_EMPTY, refusedRecordsDay,
   type DailyRecordsExportRequest, type DailyRecordsQuery, type DailyRecordsWire,
 } from "../../../../models/dashboard/daily-records.js";
 import { RunIdSchema, WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -7,7 +7,7 @@ import { DashboardClientError } from "../../../client/errors.js";
 import type { SelectionDownload, DashboardClient } from "../../../client/index.js";
 import { observeResource } from "../../../state/async-resource.js";
 
-type RecordsFailure = { kind: "future" } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
+type RecordsFailure = { kind: "future"; today: string } | { kind: "stale" } | { kind: "unreadable"; runId: string; workflow?: string } | { kind: "empty" } | { kind: "other" };
 export type Snapshot = { value?: DailyRecordsWire; loading: boolean; retrying?: boolean; failure?: RecordsFailure; exporting?: boolean; exportFailure?: RecordsFailure };
 type RecordsOwner = { client: DashboardClient; readOnly: string | undefined };
 type ExportChoice = Pick<DailyRecordsExportRequest, "scope" | "format">;
@@ -16,7 +16,8 @@ function recordsFailure(error: unknown): RecordsFailure {
   if (error instanceof DashboardClientError && error.kind === "http") {
     if (error.code === "SECTION_UNAVAILABLE") {
       if (error.message === DAILY_RECORDS_EXPORT_EMPTY) return { kind: "empty" };
-      if (error.message === DAILY_RECORDS_FUTURE) return { kind: "future" };
+      const today = refusedRecordsDay(error.message);
+      if (today) return { kind: "future", today };
     }
     if (error.code === "DASHBOARD_SNAPSHOT_OVERTAKEN") return { kind: "stale" };
     if (error.code === "DAILY_RECORDS_RUN_UNREADABLE") {
@@ -114,7 +115,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
   };
 }
 
-export function failureText({ kind }: Exclude<RecordsFailure, { kind: "unreadable" }>, exporting: boolean): { sentence: string; action?: string } {
+export function failureText({ kind }: { kind: Exclude<RecordsFailure["kind"], "unreadable"> }, exporting: boolean): { sentence: string; action?: string } {
   if (kind === "future") return { sentence: "Choose dates through today (Pacific)" };
   if (kind === "empty") return { sentence: "No records match this selection" };
   if (kind === "stale") return { sentence: "Records changed", action: "Refresh" };

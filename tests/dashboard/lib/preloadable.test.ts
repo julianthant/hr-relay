@@ -5,6 +5,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
 import { CodeLoading } from "../../../src/dashboard/lib/code-loading.js";
 import { preloadable } from "../../../src/dashboard/lib/preloadable.js";
+import { PanelBoundary } from "../../../src/dashboard/surfaces/shared/panel-boundary.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 let root: Root | undefined;
@@ -43,6 +44,40 @@ it("loads again after a failed load", async () => {
   await assert.rejects(page.preload(), /offline/);
   await page.preload();
   assert.equal(attempts, 2);
+});
+
+it.each([1, 2])("retries only on request after %i mounted import failures", async failures => {
+  const Page = () => createElement("b", null, "ready");
+  const loads = Array.from({ length: failures + 1 }, () => Promise.withResolvers<typeof Page>());
+  let attempts = 0;
+  const page = preloadable(() => loads[attempts++].promise);
+  const reported = vi.fn<(error: unknown) => void>();
+  vi.stubGlobal("reportError", reported);
+  try {
+    const host = await render(createElement(PanelBoundary, {
+      resetKey: "settings",
+      sentence: "Could not open Settings",
+      children: createElement(Suspense, { fallback: "loading" }, createElement(page.Component, {})),
+    }));
+    for (const [index, load] of loads.entries()) {
+      assert.equal(host.textContent, "loading");
+      assert.equal(attempts, index + 1);
+      if (index === failures) {
+        await act(async () => load.resolve(Page));
+        break;
+      }
+      const error = new Error("offline");
+      await act(async () => load.reject(error));
+      assert.equal(host.querySelector('[role="alert"]')?.textContent, "Could not open SettingsRetry");
+      assert.equal(attempts, index + 1);
+      assert.ok(reported.mock.calls.some(([failure]) => failure === error));
+      await act(async () => host.querySelector("button")?.click());
+    }
+    assert.equal(host.innerHTML, "<b>ready</b>");
+    assert.equal(attempts, failures + 1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });
 
 class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {

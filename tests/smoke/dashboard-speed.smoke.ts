@@ -21,6 +21,18 @@ test("the dashboard's scripts and styles stay inside their size budgets", () => 
   expect(assetBytes(".css"), "stylesheet bytes loaded by the dashboard").toBeLessThanOrEqual(STYLE_BUDGET_BYTES);
 });
 
+test("Queue skips the workbook entry stage and unrelated page downloads", async ({ dashboard, page }) => {
+  const scripts: string[] = [];
+  page.on("request", request => {
+    if (request.resourceType() === "script") scripts.push(new URL(request.url()).pathname);
+  });
+  const dialogs = page.waitForRequest(/\/assets\/run-launch-[\w-]+\.js$/u);
+  await dashboard.open();
+  await expect(dashboard.queue).toBeVisible();
+  await dialogs;
+  expect(scripts.filter(path => /\/(?:activity|daily-records|explorer|onboarding|reference-identity)-[\w-]{8}\.js$/u.test(path))).toEqual([]);
+});
+
 test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
   await dashboard.open();
   await expect(dashboard.queue).toBeVisible();

@@ -30,7 +30,7 @@ export function pageName(takeover: ActiveTakeover, route: AppRouteState, workflo
 export function useDialogPreload(revealed: boolean): void {
   useEffect(() => {
     if (!revealed) return;
-    for (const screen of [runLaunchHost, renameRunDialog, setupScreen]) screen.preload().catch((error: unknown) => { window.reportError(error); });
+    for (const screen of [runLaunchHost, renameRunDialog]) screen.preload().catch((error: unknown) => { window.reportError(error); });
   }, [revealed]);
 }
 
@@ -60,22 +60,15 @@ export function useSetupCode(wanted: boolean): SetupCode {
 
 export function usePreflightAttention(client: DashboardClient, toast: ShowToast): void {
   const shown = useRef(new Set<string>());
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      let wire: Awaited<ReturnType<typeof client.readPreflight>>;
-      try { wire = await client.readPreflight(); }
-      catch { return; }
-      if (!active || wire.state !== "present") return;
-      const attention = preflightAttentionToast(wire.report);
-      if (attention === undefined) return;
-      const key = `${wire.report.configFingerprint}:${wire.report.descriptorFingerprint ?? ""}:${wire.report.checkedAt}`;
-      if (shown.current.has(key)) return;
-      shown.current.add(key);
-      toast(attention);
-    })();
-    return () => { active = false; };
-  }, [client, toast]);
+  useEffect(() => observeResource(() => client.readPreflight(), wire => {
+    if (wire.state !== "present") return;
+    const attention = preflightAttentionToast(wire.report);
+    if (attention === undefined) return;
+    const key = `${wire.report.configFingerprint}:${wire.report.descriptorFingerprint ?? ""}:${wire.report.checkedAt}`;
+    if (shown.current.has(key)) return;
+    shown.current.add(key);
+    toast(attention);
+  }, () => undefined), [client, toast]);
 }
 
 export function useWindowSignals(page: string, priorityNotifications: number): void {

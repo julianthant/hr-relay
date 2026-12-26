@@ -1,3 +1,4 @@
+import { demoPersonName } from "../seeds/everyday-runs.js";
 import type { z } from "zod";
 import { runSpanPath, taskSpanPath } from "../../src/backend/logs/span-emitter.js";
 import { runQueuedSpanEvent } from "../../src/backend/runs/commands/run-queued-span.js";
@@ -59,8 +60,7 @@ function seedContext(slot: SeedSlot, { profileId, now, todayStart }: SeedOptions
   const settledAt = new Date(Math.min(now.getTime(), timeMs + durationMs)).toISOString();
   const runId = id("run");
   const traceId = deriveTraceId(workflow.code, runId, capturedInstantClock(enqueuedAt));
-  const title = `Synthetic ${workflow.label} ${live === undefined ? day : "today"} ${state}`;
-  return { workflow, state, live, id, hash, runId, traceId, title, enqueuedAt, settledAt, now, timeMs };
+  return { workflow, state, live, id, hash, runId, traceId, enqueuedAt, settledAt, now, timeMs };
 }
 
 function seedSteps(context: ReturnType<typeof seedContext>) {
@@ -78,7 +78,8 @@ function seedSteps(context: ReturnType<typeof seedContext>) {
     live?.workerId !== undefined ? Math.floor(steps.length / 2) : Number.parseInt(hash.slice(4, 8), 16) % steps.length);
   const step = steps[current];
   const stepsBeforeGate = timelineNodes.slice(0, Math.max(0, timelineNodes.findIndex(node => node.id === gate?.id))).filter(node => !spanless.has(node.id)).length;
-  return { ...context, gate, steps, writeNode, current, step, stepsBeforeGate };
+  const title = demoPersonName(state === "needs-review" && writeNode === undefined ? "interrupted" : state);
+  return { ...context, title, gate, steps, writeNode, current, step, stepsBeforeGate };
 }
 
 type SeedSteps = ReturnType<typeof seedSteps>;

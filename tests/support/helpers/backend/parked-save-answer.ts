@@ -29,13 +29,14 @@ export function answerParkedSave(
   });
 }
 
-export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> }, runId: string) {
+export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> },
+  runId: string, rootWorkflow?: string) {
   const run = database.authority.runs.get(runId);
   if (run?.lifecycle.state !== "queued") throw new Error("Expected an answered run in the queue");
   const active = database.authority.runtimeConfig.get();
   if (active === undefined) throw new Error("Expected an active runtime configuration");
   const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
-  const { workflow } = run.envelope;
+  const workflow = rootWorkflow ?? run.envelope.workflow;
   return lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(database, workflow, 1).workerId,
     runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
 }

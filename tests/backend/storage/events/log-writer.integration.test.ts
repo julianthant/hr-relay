@@ -556,3 +556,32 @@ it("keeps committed debug appends when a prune aborts before writer replay", asy
     try { await writer.close(); } finally { await dispose(); }
   }
 });
+
+it("reports repeated retention conflicts without restarting the writer or dropping an append", async () => {
+  const { writer, thread, exit, faults, createWorker } = stalledWriter();
+  try {
+    thread.emit("message", { kind: "ready" });
+    await writer.ready;
+    for (const through of [1, 2]) {
+      writer.publish({ kind: "prune", debugBefore: "2099-01-01" });
+      thread.emit("message", { kind: "prune-deferred" });
+      thread.emit("message", { kind: "committed", through, rows: [], notes: [] });
+      await writer.waitForPending();
+    }
+    assert.deepEqual(faults.map(error => error.message), ["log-prune-owner-changed", "log-prune-owner-changed"]);
+    const [record] = ssePair();
+    assert.ok(record);
+    const appended = writer.appendDebug(record);
+    thread.emit("message", { kind: "committed", through: 3, rows: [{ sequence: 3, eventId: record.eventId, result: "inserted" }], notes: [] });
+    assert.equal(await appended, "inserted");
+    writer.publish({ kind: "prune", debugBefore: "2099-01-01" });
+    thread.emit("message", { kind: "committed", through: 4, rows: [], notes: [] });
+    await writer.waitForPending();
+    assert.equal(createWorker.mock.calls.length, 1);
+    assert.equal(faults.length, 2);
+    const closing = writer.close();
+    thread.emit("message", { kind: "committed", through: 5, rows: [], notes: [] });
+    thread.postMessage("fixture-exit");
+    await closing;
+  } finally { await exit(); }
+});

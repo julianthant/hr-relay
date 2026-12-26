@@ -201,7 +201,7 @@ function stopBackend(child: ChildProcess): void {
 
 function stopTrial(): void {
   if (backend === undefined) app.exit(1);
-  else if (!stopping) stopBackend(backend);
+  else stopBackend(backend);
 }
 
 async function activeRuns(): Promise<number | string | undefined> {
@@ -234,7 +234,6 @@ if (updateStartup === "refused") {
   app.exit(1);
 } else if (updateStartup === "blocked") app.exit(0);
 else if (updateStartup !== "failed") {
-  if (trialBoot) process.once("SIGTERM", stopTrial);
   app.on("second-instance", () => {
     if (windows && (stopping || exiting)) {
       void dialog.showMessageBox({ type: "info", message: "Relay is closing. Open it again once it closes." });
@@ -250,6 +249,7 @@ else if (updateStartup !== "failed") {
   app.on("before-quit", event => { if (backend !== undefined || updater !== undefined) { event.preventDefault(); void quit(); } });
   app.on("window-all-closed", () => { void quit(); });
   const opening = app.whenReady().then(async () => {
+    if (trialBoot) process.on("SIGTERM", stopTrial);
     const shell = windowsBackend && await import("./windows-tray.ts");
     const frame = shell?.windowsFrame();
     window = openDashboardWindow({ frame, show: !trialBoot, origin: () => origin, onCredential: credential => {
