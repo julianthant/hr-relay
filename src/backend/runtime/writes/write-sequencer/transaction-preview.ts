@@ -370,7 +370,7 @@ export async function executeTransactionPreview(
   const verdict = await readPreviewProbe(services, state);
   if (verdict.state === "absent") return stagePreview(deps, services, input, previewAbsence(state, verdict));
   if (source === undefined || emptySweepAfterCorrection({
-    workflow: envelope.workflow, nodeId: node.id, taskId: state.commitContract.id, binding: source,
+    descriptor: context.descriptor, workflow: envelope.workflow, nodeId: node.id, taskId: state.commitContract.id, binding: source,
     hasDurable: durable !== undefined, input: context.run.input.parsed.value, commitInput: state.commitInput, proof: verdict.proof,
   }, deps.authority.authority)) return previewExistingEffect(deps, state, verdict);
   return stagePreview(deps, services, input, previewRepeatEffect(state, verdict, source));

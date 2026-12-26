@@ -238,6 +238,12 @@ parked-write recovery keep their existing checks.
 
 `executeTransaction` checks the source warning set against the current node, task, system, natural-business-key digest, and completion evidence. Missing or stale acknowledgment refuses. A newly discovered relevant completion requires acknowledgment rather than silently becoming prior-work reuse.
 
+Separations declares `emptySweepCorrection` for a corrected Employee ID after Job Summary failed
+with `EMPLOYEE_NOT_FOUND` before any write attempt. Both runs must be Separations dry runs.
+With no warning or durable intent, the preview can report an empty sweep only when the original
+set and the live probe agree on the corrected ID, zero rows and the exact set digest. This
+declaration has no effect on live write admission.
+
 Interrupted Rerun and same-run Resume may carry authenticated continuation. The planner validates retained transaction inputs and exact
 settlement proof before admission. For a continuation, the sequencer first reads that exact node through `readRunCheckpoint`, which authenticates
 the durable owner, issuance, retained sources and checkpoint digest. Only a returned predecessor checkpoint

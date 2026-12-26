@@ -8,6 +8,7 @@ import { FailureRecordSchema } from "../../../../src/models/trust/failure.js";
 import { UcpathTransactionRowSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { failureRecordOf, runRecordOf, uuidOf } from "../../../support/helpers/backend/dashboard-harness.js";
 import { COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_UCPATH_NAME, compositionPendingSet } from "../../../support/helpers/separations-composition-data.js";
+import { personLookupDescriptor, separationsDescriptor } from "../../../support/helpers/registered-workflows.js";
 
 const failure = FailureRecordSchema.parse({
   ...failureRecordOf({ seed: 1, workflow: "separations", code: "EMPLOYEE_NOT_FOUND" }),
@@ -27,7 +28,7 @@ const proof = {
 };
 const preview = {
   nodeId: "clear-pending", taskId: "ucpath/delete-pending-terminations", commitInput: target, proof, hasDurable: false,
-  workflow: "separations", input: { operatorEmployeeId: COMPOSITION_EID },
+  descriptor: separationsDescriptor, workflow: "separations", input: { operatorEmployeeId: COMPOSITION_EID },
   binding: SourceBoundRunSchema.parse({ source: { ...source, failureCorrection: correction },
     warnings: [], warningDigest: "a".repeat(64), confirmationCommandId: uuidOf(4) }),
 };
@@ -51,6 +52,7 @@ it.each([
 
 it.each([
   ["durable intent", { hasDurable: true }],
+  ["other descriptor", { descriptor: personLookupDescriptor }],
   ["other workflow", { workflow: "other" }],
   ["other transaction", { nodeId: "other" }],
   ["other task", { taskId: "ucpath/other" }],
@@ -64,7 +66,19 @@ it.each([
   assert.equal(emptySweepAfterCorrection({ ...preview, ...change }, authority), false);
 });
 
-it.each([{ nodeId: "other" }, { code: "DOCUMENT_NOT_FOUND" }, { runId: uuidOf(8) }, { writeState: "prepared" }])(
+it.each([
+  ["foreign retained workflow", separationsDescriptor, "separations", "person-lookup", true],
+  ["foreign workflow on both runs", personLookupDescriptor, "person-lookup", "person-lookup", true],
+  ["live source", separationsDescriptor, "separations", "separations", false],
+] as const)("requires repeat consent for a %s", (_, descriptor, workflow, retained, dryRun) => {
+  const run = runRecordOf({ seed: 1, workflow: retained, dryRun, lifecycle: prior.lifecycle });
+  const evidence = FailureRecordSchema.parse({ ...failure, workflowId: retained });
+  assert.equal(emptySweepAfterCorrection({ ...preview, descriptor, workflow }, {
+    runs: { get: () => run }, failures: { get: () => evidence },
+  }), false);
+});
+
+it.each([{ workflowId: "person-lookup" }, { taskId: "ucpath/other" }, { nodeId: "other" }, { code: "DOCUMENT_NOT_FOUND" }, { runId: uuidOf(8) }, { writeState: "prepared" }])(
   "rejects unrelated job lookup evidence %j", change => {
     const get = () => FailureRecordSchema.parse({ ...failure, ...change });
     assert.equal(emptySweepAfterCorrection(preview, { ...authority, failures: { get } }), false);

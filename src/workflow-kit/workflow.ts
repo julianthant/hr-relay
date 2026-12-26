@@ -18,8 +18,7 @@ import type { GraphNodeBase, RuntimeFlowNode } from "../models/workflow/graph.js
 import type { WorkflowSurfaces } from "../models/workflow/ingress.js";
 import type {
   DetailProjectionSpecRuntimeSchema, DetailCondition, OutcomeProjection, ResultTitleProjection, ResultSubtitleProjection, WorkflowOperatorField,
-  ArtifactSinkId,
-  EnqueuePolicy,
+  ArtifactSinkId, EnqueuePolicy,
   GateProjectionDefinition,
   IconName,
   InputSubject,
@@ -32,8 +31,7 @@ import type {
   WorkflowCategory,
   WorkflowCapabilities,
 } from "../models/workflow/presentation.js";
-import { deriveGraphCoveragePoints } from "./validation/scenario-coverage.js";
-import type { GraphCoveragePoint } from "./validation/scenario-coverage.js";
+import { deriveGraphCoveragePoints, type GraphCoveragePoint } from "./validation/scenario-coverage.js";
 import type { AnyNodeEntry, OutputsOf, WorkflowResultSpec } from "./flow.js";
 import { createTerminalResultAuthority, type WorkflowTerminalResultExecution } from "./workflow-terminal.js";
 import { createWorkflowDelegation } from "./workflow-delegation.js";
@@ -145,6 +143,7 @@ export interface WorkflowDescriptor<
   readonly capabilities?: WorkflowCapabilitiesSpec;
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
+  readonly emptySweepCorrection?: NonNullable<AnyWorkflowDescriptor["emptySweepCorrection"]>;
   readonly rows?: readonly StartRowDeclaration[];
   readonly startRows: readonly StartRowDeclaration[];
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];
@@ -197,6 +196,7 @@ export interface AnyWorkflowDescriptor {
   readonly capabilities?: WorkflowCapabilitiesSpec;
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
+  readonly emptySweepCorrection?: Readonly<{ sweepNode: string; lookupNode: string }>;
   readonly rows?: readonly StartRowDeclaration[];
   readonly startRows: readonly StartRowDeclaration[];
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];

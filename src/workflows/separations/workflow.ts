@@ -88,6 +88,7 @@ export const separationsWorkflow = defineWorkflow({
   icon: "ShieldCheck",
   category: "separation",
   canonicalInput: SeparationsCanonicalInput,
+  emptySweepCorrection: Object.freeze({ sweepNode: SWEEP_NODE, lookupNode: JOB_SUMMARY_NODE }),
   failureCorrections: [{
     nodeId: JOB_SUMMARY_NODE, code: "employee-not-found", inputField: "operatorEmployeeId",
     label: "Employee ID", actionLabel: "Enter EID", placeholder: "8 digits", pattern: EID_PATTERN.source, displaySafe: true
