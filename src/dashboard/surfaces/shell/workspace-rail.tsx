@@ -5,7 +5,7 @@ import { PanelLeft, Settings } from "lucide-react";
 import { dsText } from "../../ds/theme/tokens.js";
 import type { NavbarData, NavbarSearchResult } from "./search/navbar-view-model.js";
 import type { PaletteAction } from "./search/search-palette-model.js";
-import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
+import { shortcutHint, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import { RailSearch } from "./search/navbar-view.js";
 import { NotificationsPopover, type NotificationsShow } from "../notifications/notifications-popover.js";
 import { useNotificationAlert, useNotificationRailModel } from "../notifications/notification-rail-model.js";
@@ -39,7 +39,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   const [show, setShow] = useState<NotificationsShow>("all");
   const onAlert = useNotificationAlert();
   const notificationRail = useNotificationRailModel({ open, onAlert, setOpen, onOpenNotification, scope: notificationScope, served: inbox });
-  const start = useShortcutPreferences().bindings.start[0];
+  const start = shortcutHint(useShortcutPreferences(), "start");
   const [collapsed, setCollapsed] = useRailCollapsed();
   const mac = useContext(MacWindowContext);
   const bell = <NotificationsPopover state={notificationRail.state} notice={inbox.notice} openError={notificationRail.openError}
@@ -53,7 +53,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
         {!mac && <RailButton side="bottom" label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />}
         {!mac && bell}
-        <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
+        <RailSearch data={searchData} workflows={rail.workflows} startKey={start} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>
     <div className="workspace-rail-body">

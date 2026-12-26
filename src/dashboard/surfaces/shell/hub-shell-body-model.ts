@@ -1,3 +1,4 @@
+import { editing } from "../../lib/keyboard.js";
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useAssistantController } from "../assistant/assistant-controller-model.js";
 import { useDashboardClient } from "../../state/client-context-model.js";
@@ -23,9 +24,7 @@ type PanelRef = ReturnType<typeof useHubPanelPosition>["element"];
 
 function keepsNativeKey(event: KeyboardEvent): boolean {
   const target = event.target;
-  return target instanceof HTMLElement
-    && !event.metaKey && !event.ctrlKey && !event.altKey
-    && target.closest('input, textarea, select, button, [contenteditable]:not([contenteditable="false"])') !== null;
+  return !event.metaKey && !event.ctrlKey && !event.altKey && (editing(target) || target instanceof HTMLElement && !!target.closest("button"));
 }
 
 function toggleFromKeyboard(panel: HTMLElement | null): void {

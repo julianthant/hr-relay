@@ -1,3 +1,4 @@
+import { editing, undoKey } from "../../../lib/keyboard.js";
 import { FileText } from "lucide-react";
 import { useMemo, type KeyboardEvent } from "react";
 import type { DelegatedRecordRef } from "../../../../models/workflow/delegated-record.js";
@@ -70,9 +71,7 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
 }
 
 const editableTarget = (event: KeyboardEvent<HTMLElement>): boolean => event.target instanceof HTMLElement
-  && Boolean(event.target.closest('input, textarea, select, [contenteditable="true"]') || event.currentTarget.contains(event.target.closest('[role="dialog"]')));
-const isUndoKey = (event: KeyboardEvent<HTMLElement>): boolean => !(event.defaultPrevented || event.repeat || event.altKey || event.shiftKey)
-  && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "z";
+  && (editing(event.target) || event.currentTarget.contains(event.target.closest('[role="dialog"]')));
 
 function ReviewFooter({ cards, approval, disabled, actions, refocus, openProblem }: {
   cards: readonly RecordReviewCard[]; approval: RecordReviewProps["approval"]; disabled: boolean;
@@ -126,7 +125,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
   return <section aria-label="OCR records" onBlurCapture={event => {
     if (!focusStaysInReview(event.currentTarget, event.relatedTarget)) onCommit?.();
   }} onKeyDown={event => {
-    if (restore === undefined || !isUndoKey(event) || editableTarget(event)) return;
+    if (restore === undefined || !undoKey(event.nativeEvent) || editableTarget(event)) return;
     event.preventDefault();
     restore();
     focus.refocus();
