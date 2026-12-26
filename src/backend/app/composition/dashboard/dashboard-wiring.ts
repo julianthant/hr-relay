@@ -157,7 +157,7 @@ function dashboardShell(ctx: DashboardServices) {
 }
 
 async function launchDashboard(ctx: DashboardServices, shell: ReturnType<typeof composeShell>, timeline: Pick<Awaited<ReturnType<typeof composeDashboardTimeline>>,
-  "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer"> & { onResponseFinished(): void }, assemble: () => ReturnType<typeof dashboardApp>) {
+  "noteWriter" | "stopTimeline" | "diagnosticRetentionTimer"> & { onResponseFinished: () => void }, assemble: () => ReturnType<typeof dashboardApp>) {
   const { preflightAuthority, assertCurrent, input, profile, selected, requireProducerClosure, notificationObserver, loopDelayMonitor, shutdownRequested, readLanes, settingsProcesses, stopLogWriter, workers, composedAssistant, custody, bootImport } = ctx;
   const { hub } = shell;
   const { noteWriter, stopTimeline, diagnosticRetentionTimer } = timeline;
