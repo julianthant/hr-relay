@@ -105,7 +105,7 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...open(workflowResult(id), "disposition", "step"), ...contactProofLeaves(workflowResult(id), "proof."),
   ]),
   ...["emergency-contact-member-contact-plan", "emergency-contact-member-reference-check"].flatMap(id => contactPlannedOutputLeaves(workflowResult(id))),
-  ...["oath-upload", "oath-upload-inquiry"].flatMap(id => [
+  ...["oath-upload", "oath-upload-inquiry", "onbase-import", "onbase-import-members"].flatMap(id => [
     ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
     ...open(workflowInput(id), "reading.kind", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
   ]),
@@ -113,13 +113,14 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
     ...ocrArtifactLeaves(workflowInput(id), "document."), ...ocrRosterLeaves(workflowInput(id), "roster."),
     ...open(workflowInput(id), "reading.kind", "onbaseFiling", "extractWithOcr", "rosterChoice"), ...ocrPrivateLeaves(workflowInput(id), "fileName", "readingId", "reading.actorId", "reading.assertions"),
   ]),
-  ...[workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
+  ...[workflowResult("onbase-import"), workflowResult("onbase-import-members"), taskOutput("workflow:onbase-import/read-result"),
+    workflowResult("emergency-contact"), workflowResult("emergency-contact-members"), taskOutput("workflow:emergency-contact/read-result")].flatMap(scope => [
     ...approvedOcrReferenceLeaves(scope, "approval."), ...ocrPrivateLeaves(scope, "members"),
   ]),
   ...["emergency-contact", "emergency-contact-members"].flatMap(id => open(workflowResult(id), "state", "reason")),
   ...ocrPrivateLeaves(taskOutput("workflow:i9-check-start/read-people"), "people"),
   ...open(taskOutput("workflow:i9-check-start/read-reference-conflicts"), "needsChoice"),
-  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "oath-upload", "oath-upload-inquiry",
+  ...["i9-check-start", "i9-check-start-roster-reference", "i9-check-start-retention", "ocr", "ocr-source-pages", "oath-upload", "oath-upload-inquiry", "onbase-import", "onbase-import-members",
     "emergency-contact", "emergency-contact-read-document", "emergency-contact-members"].flatMap(id => [
     ...open(gateResult(id, "worksheet-row-choice"), "decision"), ...ocrPrivateLeaves(gateResult(id, "worksheet-row-choice"), "referenceDigest", "rows"),
   ]),

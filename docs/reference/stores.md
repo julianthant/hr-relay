@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_32 registered stores · 128 bound tasks · 0 pending contracts._
+_33 registered stores · 129 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
@@ -410,6 +410,14 @@ _No tasks registered._
 **Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 0 (0 read · 0 prepare · 0 commit)
 
 _No tasks registered._
+
+### `workflow:onbase-import`
+
+**Kind:** workflow mini-store · **Browser system:** none (sessionless) · **Driver declaration:** none · **Tasks:** 1 (1 read · 0 prepare · 0 commit)
+
+| Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
+|---|---|---|---|---|---|---|---|---|---|
+| `workflow:onbase-import/read-result` | Account for approved OnBase pages | read | read | — (sessionless) | — | `approval`, `members`, `approvedCount` | `approval`, `members` | 0 (re-read every run) | bound |
 
 ### `workflow:onboarding`
 

@@ -9,6 +9,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Person Lookup | Finds an employee by name or employee ID and reports whether they are active | UCPath, CRM | Running |
 | Search Smart HR Transactions | Reads one employee’s Smart HR transactions by exact T-number, status, action or start-date range | UCPath | In review |
 | Separations | Processes a separation request end to end: reads the request, checks timecards, files the termination, completes the request | Kuali, Kronos, UCPath | Running |
+| OnBase Import | Files approved Emergency Contact PDF pages without changing contacts | OnBase | Development only |
 | OnBase Document Lookup | Checks for Emergency Contact documents of that type by employee ID and reports whether retrieval proves an outcome | OnBase | In review |
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
@@ -69,6 +70,7 @@ Queue as rows under it. A child never starts on its own. A parent must declare t
 | Parent | Delegates to |
 | --- | --- |
 | Emergency Contact | `ocr`, then one `emergency-contact-member` per approved person |
+| `onbase-import` | `ocr` for review, then `onbase` for each approved page |
 | `emergency-contact-member` | `onbase`, which files the page |
 | I-9 Check | `ocr`, then one `i9-check` per approved person |
 | Oath Upload | `ocr`, then one `oath-signature` per approved signer |

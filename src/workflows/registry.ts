@@ -8,6 +8,7 @@ import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as i9Lookup } from "./i9-lookup/index.js";
 import { registration as ocr } from "./ocr/index.js";
 import { registration as ocrPage } from "./ocr-page/index.js";
+import { registration as onbaseImport } from "./onbase-import/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
 import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
@@ -31,6 +32,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   emergencyContact,
   oathSignature,
   oathUpload,
+  onbaseImport,
   onbaseLookup,
 ] as const);
 

@@ -226,7 +226,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
   assert.deepEqual([...new Set(pairs)].sort(), [
     "emergency-contact > emergency-contact-member", "emergency-contact > ocr", "emergency-contact-member > onbase",
     "i9-check > person-lookup", "i9-check-start > i9-check", "i9-check-start > ocr", "oath-upload > oath-signature", "oath-upload > ocr",
-    "ocr > i9-lookup", "ocr > ocr-page", "ocr > person-lookup", "onboarding > i9-lookup",
+    "ocr > i9-lookup", "ocr > ocr-page", "ocr > person-lookup", "onbase-import > ocr", "onbase-import > onbase", "onboarding > i9-lookup",
   ]);
   const titles = workflows.map(workflow => workflow.label);
   assert.deepEqual(titles.filter((title, index) => titles.indexOf(title) !== index), []);
@@ -250,6 +250,7 @@ it("lists main workflows in the picker and serves delegated workflows on the ste
       { id: "emergency-contact", title: "Emergency Contact", depth: 0 },
       { id: "oath-signature", title: "Oath Signature", depth: 0 },
       { id: "oath-upload", title: "Oath Upload", depth: 0 },
+      { id: "onbase-import", title: "OnBase Import", depth: 0 },
     ]);
   } finally {
     await world.dispose();

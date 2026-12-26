@@ -38,6 +38,7 @@ export const INTEGRATION_SCENARIO_FILES = [
   "tests/backend/systems/onbase/tasks/read-source-page.test.ts",
   "tests/backend/systems/onbase/driver/interpreter.test.ts",
   "tests/workflows/onbase/workflow.integration.test.ts",
+  "tests/workflows/onbase-import/workflow.integration.test.ts",
 ] as const;
 export const ExecutableScenarioSpecSchema = z.strictObject({
   scenarioId: ScenarioIdSchema,
@@ -96,6 +97,12 @@ export const DECLARED_SCENARIO_MANIFEST = deepFreeze(ExecutableScenarioSpecSchem
   { scenarioId: "work-study/already-filed", file: "tests/workflows/work-study/workflow.integration.test.ts" },
   { scenarioId: "work-study/unknown", file: "tests/workflows/work-study/workflow.integration.test.ts" },
   { scenarioId: "i9-check/person", file: "tests/workflows/i9-check/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/approved-pages", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/restart", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/dry-run", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/unknown", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/partial-failure", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
+  { scenarioId: "onbase-import/ambiguous-page", file: "tests/workflows/onbase-import/workflow.integration.test.ts" },
   { scenarioId: "onbase/one-page", file: "tests/backend/systems/onbase/tasks/read-source-page.test.ts" },
   { scenarioId: "onbase/invalid-pdf", file: "tests/backend/systems/onbase/tasks/read-source-page.test.ts" },
   { scenarioId: "onbase/prepare", file: "tests/backend/systems/onbase/driver/interpreter.test.ts" },

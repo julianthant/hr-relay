@@ -14,6 +14,8 @@ import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { createOnbaseDriver } from "../../../src/backend/systems/onbase/driver/interpreter.js";
+import { fakeOnbasePage } from "../helpers/browser/fake-onbase-page.js";
 import { contactJourneyDriver } from "../helpers/backend/contact-journey.js";
 import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
@@ -39,6 +41,20 @@ process.on("message", (raw: unknown) => {
   if (message.success && message.data.kind === "worker-stop") mark(`stop-${message.data.reason}`);
 });
 process.on("exit", code => { mark(`exit-${String(code)}`); });
+
+function filingSession() {
+  const path = join(barrier, "saved-page.pdf");
+  const saved = existsSync(path) ? [{ id: "900001", eid: "10800001", bytes: readFileSync(path) }] : [];
+  const browser = fakeOnbasePage({ saved });
+  const driver = createOnbaseDriver(() => undefined, browser.page, systemClock);
+  return { ...driver, async commitImport(...args: Parameters<typeof driver.commitImport>) {
+    const proof = await driver.commitImport(...args);
+    const page = browser.saved.at(-1);
+    if (!page) throw new Error("Missing synthetic import");
+    writeFileSync(path, page.bytes, { flag: "wx" });
+    return proof;
+  } };
+}
 
 const controller = new AbortController();
 const lock = await WorkerRuntimeLifetimeLock.receive(PositiveIntSchema.parse(Number(portRaw)), () => { controller.abort(new Error("fixture-parent-disconnected")); });
@@ -75,6 +91,7 @@ try {
     const sessions = args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
+      : args[0] === "onbase-import" ? sessionFactoryHarness({ onbase: filingSession, ucpath, crm: healthyCrmDriver })
       : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,

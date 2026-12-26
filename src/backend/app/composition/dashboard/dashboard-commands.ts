@@ -17,6 +17,8 @@ import { createRunWorkbookService } from "../../../runs/workbooks.js";
 import type { createWorkbookLibraryService } from "../../../workbooks/workbook-library-service.js";
 import { DESCRIPTORS, READABLE_WORKFLOW_MODULES } from "../../registries/workflow-registry.js";
 
+import { listedWorkflow } from "./shell-reads.js";
+import { runtimeProfile } from "../../config/runtime-isolation.js";
 import { composeExplorer } from "./explorer.js";
 import { composeFailureResolution } from "./failure-resolution.js";
 import { createCanaryStartAdmission } from "./canary-start.js";
@@ -34,10 +36,18 @@ type Deferred = {
 function applicationServices(ctx: Ready) {
   const { clock, setHash, workflowSources, repoRoot, database, readableDescriptors, input, reportSupervisorFault, startupCleanups, ocrAccount } = ctx;
   const explorerBoundary = composeExplorer({ clock, descriptorSetHash: setHash });
-  const assistantDescriptors = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
-  const factsSha256 = assistantWorkflowFacts(assistantDescriptors).sha256;
+  const configured = DESCRIPTORS.filter(descriptor => servesWorkflowRuns(workflowSources[descriptor.id]));
+  const assistantDescriptors = configured.filter(descriptor => listedWorkflow(descriptor.id, runtimeProfile));
+  const visible = assistantWorkflowFacts(assistantDescriptors);
+  const factsSha256 = visible.sha256;
   let pinnedFacts: AssistantWorkflowFacts | undefined;
-  const assistantFacts = () => pinnedFacts ??= loadAssistantWorkflowFacts(repoRoot, assistantDescriptors);
+  const assistantFacts = () => {
+    if (pinnedFacts === undefined) {
+      loadAssistantWorkflowFacts(repoRoot, configured);
+      pinnedFacts = visible;
+    }
+    return pinnedFacts;
+  };
   let resolveQuit: () => void = () => undefined;
   const shutdownRequested = new Promise<void>(resolve => { resolveQuit = resolve; });
   const applicationLifecycle = createApplicationLifecycle({ database, model: ctx.readLanes.model,
