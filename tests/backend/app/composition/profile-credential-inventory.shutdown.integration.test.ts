@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { createHash, randomUUID } from "node:crypto";
 import fs, { linkSync, lstatSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
+import { DatabaseSync } from "node:sqlite";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery } from "../../../../src/backend/storage/source-closure.js";
 import { PassThrough } from "node:stream";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileSessionPorts } from "../../../../src/backend/profiles/profile-session.js";
@@ -14,7 +16,7 @@ import { it, vi } from "vitest";
 import { dashboardStopCauses } from "../../../../src/backend/app/bootstrap/process-crash.js";
 import { composeProfileClosureInventory } from "../../../../src/backend/app/composition/profile-credential-inventory.js";
 import { composeSelectedProfileStorage } from "../../../../src/backend/app/composition/profile-runtime.js";
-import { createContentAddressedArtifactWriter, decodeStoredArtifact } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { closeArtifactWrites, createContentAddressedArtifactWriter, decodeStoredArtifact } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { failure, foundationFixture, terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
@@ -364,7 +366,25 @@ it("stops without maintenance or waiting for another admission's unpublished str
   }
 });
 
-async function settleScreenshotLogout(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
+it("refuses logout while an owned stream survives cancellation", async () => {
+  const { f, context } = await shutdownFixture();
+  const stream = new PassThrough();
+  const writer = createContentAddressedArtifactWriter({ admission: f.admission });
+  const put = writer.put(stream, { mediaType: "text/plain" });
+  try {
+    const refused = assert.rejects(closeArtifactWrites(f.admission, "logout"), /diagnostic-stage-writers-active/u);
+    await Promise.race([refused, new Promise<never>((_, reject) => setImmediate(() => reject(new Error("logout still waiting"))))]);
+    await assert.rejects(writer.put(Buffer.from("late"), { mediaType: "text/plain" }), /artifact-writer-closed/u);
+  } finally {
+    stream.end("fixture");
+    await put;
+    await context.account.close();
+    context.database.close();
+    await f.close();
+  }
+});
+
+async function settleScreenshotLogout(pair: Awaited<ReturnType<typeof abandonedScreenshot>>, browserClosure = profileBrowserClosure) {
   const { machine } = pair.f;
   await pair.stop();
   let database: AuthorityDatabase | undefined;
@@ -383,9 +403,10 @@ async function settleScreenshotLogout(pair: Awaited<ReturnType<typeof abandonedS
     assert.ok(result.state === "cancelling" && result.operationId !== undefined && database !== undefined);
     const path = join(machine.stateRoot, "machine", "operations", `${result.operationId}.json`);
     const operation = LogoutOperationSchema.parse(JSON.parse(readFileSync(path, "utf8")));
-    const stopped = await database.logout.settlePendingLogout(machine, operation, { browserClosure: profileBrowserClosure, recover: reconcileStoppedLogout });
+    const stopped = await database.logout.settlePendingLogout(machine, operation, { browserClosure, recover: reconcileStoppedLogout });
     return {
       admission: stopped.admission,
+      complete: () => stopped.complete(),
       dispose() {
         stopped.dispose();
         session.close();
@@ -424,6 +445,87 @@ it.each(["shutdown", "logout"])("keeps both screenshot names when an older profi
     }
     stopped?.dispose();
     await pair.close();
+  }
+});
+
+function checkpointScreenshotSource(pair: Awaited<ReturnType<typeof abandonedScreenshot>>) {
+  const { path } = pair.f;
+  const checkpoint = new DatabaseSync(path);
+  try {
+    assert.equal(checkpoint.prepare("PRAGMA wal_checkpoint(TRUNCATE)").get()?.busy, 0);
+  } finally {
+    checkpoint.close();
+  }
+  const before = readFileSync(path);
+  const page = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: pair.ref });
+  pair.context.database.authority.ocrExtractions.insert(donePage(page).output);
+  assert.deepEqual(readFileSync(path), before);
+  return before;
+}
+
+it("keeps both screenshot names when the startup upgrade probe withdraws the only WAL reference", async () => {
+  const pair = await abandonedScreenshot();
+  const { path, machine, admission } = pair.f;
+  try {
+    const profileId = admission.profileBinding.profileId;
+    const before = checkpointScreenshotSource(pair);
+    const wal = readFileSync(path + "-wal");
+    assert.ok(wal.length > 32);
+    await pair.stop();
+    writeFileSync(path, before);
+    writeFileSync(path + "-wal", wal, { mode: 0o600 });
+    const probeClosed = vi.fn(async () => {
+      fs.renameSync(path + "-wal", join(pair.f.workspace, "withdrawn-wal"));
+      if (fs.existsSync(path + "-shm")) fs.renameSync(path + "-shm", join(pair.f.workspace, "withdrawn-shm"));
+      assert.deepEqual(readFileSync(path), before);
+    });
+    const restore = machine.machine.acquireOfflineMaintenance();
+    try {
+      await assert.rejects(machine.upgrade.forStartupProfileUpgrade({
+        browserClosure: { ...profileBrowserClosure, probeClosed }, profileId, restore, clock: systemClock, hostFacts: { primaryDisplay: null },
+      }), /profile-stopped-upgrade-source-changed/u);
+      assert.equal(probeClosed.mock.calls.length, 1);
+      assert.equal(lstatSync(pair.stage).nlink, 2);
+      assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
+    } finally {
+      restore.release();
+    }
+  } finally {
+    await pair.close();
+  }
+});
+
+it("keeps both screenshot names when the logout completion probe rolls back the settled image in place", async () => {
+  const pair = await abandonedScreenshot();
+  const { path } = pair.f;
+  const recovery = createBrowserSourceRecovery();
+  let stopped: Awaited<ReturnType<typeof settleScreenshotLogout>> | undefined;
+  try {
+    const before = checkpointScreenshotSource(pair);
+    const probeClosed = vi.fn(async () => {});
+    stopped = await settleScreenshotLogout(pair, { ...profileBrowserClosure, probeClosed });
+    const settled = readFileSync(path);
+    const inode = lstatSync(path).ino;
+    probeClosed.mockImplementationOnce(async () => {
+      writeFileSync(path, before);
+      assert.equal(lstatSync(path).ino, inode);
+    });
+    await assert.rejects(stopped.complete(), (error: unknown) => {
+      assert.ok(error instanceof AuthoritySourceClosureUnprovedError);
+      recovery.retain(error);
+      assert.ok(error.cause instanceof Error);
+      assert.equal(error.cause.message, "profile-logout-completion-source-changed");
+      return true;
+    });
+    assert.deepEqual(readFileSync(path), before);
+    assert.equal(lstatSync(pair.stage).nlink, 2);
+    assert.equal(lstatSync(pair.final).ino, lstatSync(pair.stage).ino);
+    writeFileSync(path, settled);
+  } finally {
+    await recovery.prove(async () => {
+      stopped?.dispose();
+      await pair.close();
+    });
   }
 });
 
