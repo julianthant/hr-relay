@@ -9,7 +9,8 @@ import { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { SavedWorkbookWireSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { PredecessorWorkbookSnapshotSchema } from "../../../../src/models/dashboard/workbook-library.js";
-import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION, WORKBOOK_PAYLOAD_TABLE, WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
+import { migrateWorkbookPayloads, WORKBOOK_LIBRARY_SYNC_STATUS_MIGRATION, WORKBOOK_PAYLOAD_MIGRATION,
+  WORKBOOK_NO_VERSIONS_MIGRATION, WORKBOOK_RUN_VERSIONS_MIGRATION } from "../../../../src/backend/storage/sqlite/workbook-migrations.js";
 
 const PAYLOAD_TABLES = [["workbook_library", SavedWorkbookWireSchema], ["workbook_creations", SavedWorkbookWireSchema],
   ["workbook_library_history", SavedWorkbookWireSchema], ["workbook_library_snapshots", PredecessorWorkbookSnapshotSchema]] as const;
@@ -37,7 +38,7 @@ export function embedWorkbookPayloads(database: DatabaseSync): void {
 }
 
 function moveWorkbookPayloads(database: DatabaseSync): void {
-  for (const statement of WORKBOOK_PAYLOAD_TABLE.statements) database.exec(statement);
+  for (const statement of WORKBOOK_PAYLOAD_MIGRATION.table.statements) database.exec(statement);
   withoutRetainedGuards(database, () => migrateWorkbookPayloads(database));
 }
 const hasSyncStatusColumn = (database: DatabaseSync) => database.prepare("SELECT 1 FROM pragma_table_info('workbook_library_state') WHERE name='sync_json'").get() !== undefined;
@@ -189,6 +190,8 @@ export function dropRunSearchFts(database: DatabaseSync): void {
 }
 
 export function inventoryRowOrder(table: string): string {
+  if (table === "workbook_payloads") return "digest";
+  if (table === "workbook_run_versions") return "id";
   if (table === "run_search_fts_idx") return "segid,term";
   if (table === "run_search_fts_config") return "k";
   return "rowid";
