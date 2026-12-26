@@ -7,7 +7,7 @@ import { loadNative } from "../windows-native-path.js";
 import { windowsCommandState } from "./process-closure.js";
 
 type Native = ReturnType<typeof loadNative>;
-type Reason = "busy" | "changed" | "command" | "unproved" | "unreadable";
+type Reason = "busy" | "changed" | "command" | "unproved";
 
 class CustodyError extends Error {
   constructor(reason: Reason) {
@@ -124,7 +124,7 @@ function pinEntries(native: Native, entries: Map<string, string>, pins: Disposab
   }
 }
 
-function census(root: string, scope: "profile" | "root") {
+function census(root: string) {
   const native = loadNative();
   const hasUsers = restartManager(native);
   const checks = rootChecks(native);
@@ -136,7 +136,7 @@ function census(root: string, scope: "profile" | "root") {
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      const commands = windowsCommandState(root, scope);
+      const commands = windowsCommandState(root);
       if (commands !== "clear") throw new CustodyError(commands);
       const available = !busy && !hasUsers(files);
       if (clear && available) {
@@ -162,15 +162,11 @@ function guarded<T>(admission: RuntimeAdmission, observe: () => T): T {
 }
 
 export function windowsClosureCensus(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, roots: readonly string[]) {
-  return rootObservers(admission, operation, roots, "profile");
-}
-
-function rootObservers(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, roots: readonly string[], scope: "profile" | "root") {
   const observers = guarded(admission, () => {
     admission.machine.assertOfflineMaintenance(operation);
     const context = admission.readInstallationContext();
     requireProof(context && roots.length && roots.every(root => root.startsWith(context.workspace + "\\")));
-    return roots.map(root => census(root, scope));
+    return roots.map(root => census(root));
   });
   return (pins?: DisposableStack) => guarded(admission, () => {
     admission.machine.assertOfflineMaintenance(operation);
@@ -200,7 +196,7 @@ export function withWindowsRootCustody(admission: RuntimeAdmission, root: string
   resources.defer(() => {
     if (!retained) guarded(admission, () => operation.release());
   });
-  const check = rootObservers(admission, operation, [root], "root");
+  const check = windowsClosureCensus(admission, operation, [root]);
   try {
     check();
     checkedStep(step, check);

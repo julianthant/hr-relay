@@ -569,9 +569,8 @@ uses them. Both platforms take snapshots. Neither detects every open and close b
 
 `proveWindowsProfileClosed` in `storage/maintenance/profile-inventory.ts` checks a registered
 person under the caller’s offline operation and installation lease. It uses the root check below
-for the person’s state and any registered browser directory outside it. For this proof, a command
-that remains unreadable above PID 4 blocks closure in every session, including protected processes.
-The root check alone uses the narrower owner and session rules in the table.
+for the person’s state and any registered browser directory outside it. Both checks use the same
+command and file rules in the table.
 
 The profile check requires closed launch records with no pending native action. It holds metadata
 handles for the observed NTFS identities through a fresh browser probe. It then releases the handles
@@ -584,7 +583,7 @@ against new visitors or authorize a later write.
 | --- | --- | --- |
 | Relay ownership | The installation lease and root maintenance operation stay held. | An exclusive admission owns the operation through a synchronous step, its extra checks and the final check, including on failure. |
 | Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
-| Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch or a still-hidden command from a known same-user process in the current session refuses. Other sessions and protected owners can expose only a name. Sharing checks still apply. |
+| Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | For a missing command above PID 4, Relay queries the process with limited rights and checks its ID and creation time before and after the read. An identity mismatch refuses. For a still-hidden command in the current session, Relay requires a different owner SID or proof that the process exited. File and folder checks apply across accounts and sessions. |
 | Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Restart Manager cannot check directories. The access rights below define which holders must block the step. |
 | Mapped files | A mapped name reported by `lsof` refuses. | The native tests require refusal with only a read-only view of a database or its shared memory file left. A successful sharing probe alone cannot prove that the view is gone. |
 | Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |

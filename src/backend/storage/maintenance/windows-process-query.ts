@@ -100,7 +100,7 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
   if ($null -eq $p.ProcessId -or $null -eq $p.SessionId) { exit 18 }
   if ($p.ProcessId -eq $PID) { $seen = $true }
   $command = $p.CommandLine
-  if (!$command -and $p.ProcessId -gt 4) {
+  if ([string]::IsNullOrWhiteSpace($command) -and $p.ProcessId -gt 4) {
     $stage = 36
     if (!("CommandReader" -as [type])) { Initialize-CommandReader }
     $created = if ($p.CreationDate) { $p.CreationDate.ToFileTimeUtc() } else { 0 }
@@ -110,14 +110,13 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     if ($failure -match "^(ProcessIdentity|GetProcessId|GetProcessTimes|GetExitCodeProcess):") { exit 38 }
     if ([CommandReader]::Exited) { continue }
   }
-  if ($requireProfileCommands -and $p.ProcessId -gt 4 -and [string]::IsNullOrWhiteSpace($command)) { exit 39 }
-  if (!$command -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
+  if ([string]::IsNullOrWhiteSpace($command) -and $p.ProcessId -gt 4 -and $p.SessionId -eq $session) {
     $refusal = 0
     try {
       $owner = Invoke-CimMethod -InputObject $p -MethodName GetOwnerSid
-      if ($owner.ReturnValue -notin 0,2,3) { $refusal = 21 }
-      elseif ($owner.ReturnValue -eq 0 -and !$owner.Sid) { $refusal = 22 }
-      elseif ($owner.ReturnValue -eq 0 -and $owner.Sid -eq $user) { $refusal = 23 }
+      if ($owner.ReturnValue -ne 0) { $refusal = 21 }
+      elseif ([string]::IsNullOrWhiteSpace($owner.Sid)) { $refusal = 22 }
+      elseif ($owner.Sid -eq $user) { $refusal = 23 }
     } catch {
       $refusal = 20
     }

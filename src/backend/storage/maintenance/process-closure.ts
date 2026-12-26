@@ -7,14 +7,12 @@ const censusSupported = () => process.platform === "darwin";
 export const profileProcessQuery = { spawnSync, supported: censusSupported };
 const refuse = (): never => { throw new Error("profile-process-closure-unproved"); };
 
-export function windowsCommandState(root: string, scope: "profile" | "root"): "command" | "clear" | "unproved" | "unreadable" {
-  const script = scope === "profile" ? `$requireProfileCommands = $true\n${processScript}` : processScript;
+export function windowsCommandState(root: string): "command" | "clear" | "unproved" {
   const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
-    ["-NoProfile", "-NonInteractive", "-Command", script], {
+    ["-NoProfile", "-NonInteractive", "-Command", processScript], {
       input: Buffer.from(root).toString("base64"), encoding: "utf8", timeout: 10_000, windowsHide: true,
     });
   if (result.error !== undefined || result.signal !== null || result.stderr !== "") return "unproved";
-  if (result.status === 39 && result.stdout === "") return "unreadable";
   if (result.status === 27 && result.stdout === "") return "command";
   return result.status === 0 && result.stdout === "clear" ? "clear" : "unproved";
 }
