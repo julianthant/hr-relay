@@ -6,6 +6,7 @@ const HEADER = (field: string) => `[id*="${field}"]:not([id^="win0div"]):not(inp
 type FakePayPathOutcome = "record" | "already-dated" | "alert" | "no-results" | "grid" | "nothing";
 
 type PayPathOptions = Readonly<{
+  afterTab?: Record<string, string>;
   outcome?: FakePayPathOutcome; alertText?: string; name?: string; nameCount?: number; headerEmplId?: string; ambiguousPositionNumber?: boolean;
   missing?: string; revert?: string; postbackClears?: string; alertAfterFill?: string; saveButtons?: number; saveDisabled?: boolean; alertAfterSave?: string; saveStays?: boolean;
 }>;
@@ -39,6 +40,7 @@ function payPathState(options: PayPathOptions) {
     settle() {
       actions.push("settle");
       if (pressed !== undefined && pressed === options.postbackClears) values[pressed] = "";
+      if (pressed === "effective-date") Object.assign(values, options.afterTab);
       pressed = undefined;
     },
     fill(key: string, value: string) {
@@ -55,7 +57,7 @@ function payPathState(options: PayPathOptions) {
     shown(key: string) {
       if (key === "busy" || key === options.missing) return false;
       if (recordField(key) || key in values) {
-        return searched && recordVisible(key, outcome);
+        return searched && (recordVisible(key, outcome) || outcome === "alert" && options.alertAfterFill !== undefined && options.outcome === undefined);
       }
       if (key === "alert-ok" || key === "alert-text") return searched && outcome === "alert";
       if (key === "no-results") return searched && outcome === "no-results";

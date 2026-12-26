@@ -20,6 +20,11 @@ it("requires one active row for the reviewed employee, name and position", async
   const row = result.results[0];
   const target = { ...job, effectiveDate: job.requestedDate, comments: "Award", positionPool: "F", positionChangeReason: "JRL" } as const;
   expect(activeAssignment([row], target)?.emplRecord).toBe("0");
+  const other = { ...row, emplRecord: "1", positionNumber: "40000002" };
+  for (const termination of [{ terminationDate: "08/02/2026" }, { terminationDate: "loading" }, { terminationReason: "Resigned" }]) {
+    expect(activeAssignment([{ ...row, ...termination }, other], target)).toBeUndefined();
+    expect(activeAssignment([row, { ...other, ...termination }], target)?.emplRecord).toBe("0");
+  }
   for (const rows of [[row, row], [{ ...row, hrStatus: "Inactive" }], [{ ...row, positionNumber: "40000002" }],
     [{ ...row, name: "Another Person" }], [{ ...row, emplRecord: "" }], [{ ...row, employeeStatus: "unknown" as const }]]) {
     expect(activeAssignment(rows, target)).toBeUndefined();
@@ -29,8 +34,8 @@ it("requires one active row for the reviewed employee, name and position", async
 it("refuses Out-only, wrong subject, incomplete range, stale month and impossible dates", async () => {
   const read = await drivers["new-kronos"]().readSeparationTimecard({ employeeId: job.emplId, ...window });
   expect(verifiedClockIn(job, read)).toBe(job.requestedDate);
-  for (const inPunchDates of [[], ["07/31/2026"], ["08/04/2026"], ["08/02/2026"], ["08/32/2026"]]) {
-    expect(verifiedClockIn(job, { ...read, grid: { ...read.grid, inPunchDates, punchDates: [...read.grid.punchDates, ...inPunchDates] } })).toBeUndefined();
+  for (const inPunchDates of [undefined, [], ["07/31/2026"], ["08/04/2026"], ["08/02/2026"], ["08/32/2026"]]) {
+    expect(verifiedClockIn(job, { ...read, grid: { ...read.grid, inPunchDates, punchDates: [...read.grid.punchDates, ...(inPunchDates ?? [])] } })).toBeUndefined();
   }
   expect(verifiedClockIn(job, { ...read, grid: { ...read.grid, daysCovered: 2 } })).toBeUndefined();
   expect(verifiedClockIn(job, { ...read, range: { ...read.range, observedStart: "07/01/2026" } })).toBeUndefined();

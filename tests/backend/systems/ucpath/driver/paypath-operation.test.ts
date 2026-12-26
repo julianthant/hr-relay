@@ -119,6 +119,20 @@ describe("UCPath PayPath work-study staging on a fake page", () => {
     assert.equal(h.actions.some(action => action.startsWith("fill:effective-date")), false);
   });
 
+  it.each([
+    ["empl-id-display", "10000002", "subject-mismatch"],
+    ["name", "Quill, Avery", "subject-mismatch"],
+    ["empl-record", "1", "paypath-position-mismatch"],
+    ["position-number", "40054321", "paypath-position-mismatch"],
+  ] as const)("refuses a changed %s after Tab before accepting a date or looking up history", async (field, value, code) => {
+    for (const alertAfterFill of [undefined, "Effective date precedes the most recent hire date of 08/04/2026.", "Effective date precedes the position's first effective date."]) {
+      const h = world({ afterTab: { [field]: value }, alertAfterFill });
+      await assert.rejects(h.driver.checkWorkStudyDate(target), { code });
+      assert.equal(h.gotos.length, 1);
+      assert.deepEqual(h.actions, [...OPEN, ...filled("effective-date", target.effectiveDate)]);
+    }
+  });
+
   it("captures the date rejection from the effective date postback without staging or submitting", async () => {
     const alert = "Effective date precedes the most recent hire date of 08/04/2026.";
     const h = world({ alertAfterFill: alert });

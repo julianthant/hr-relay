@@ -153,6 +153,22 @@ it("protects signer identities, dates and captured OCR fields", () => {
   assert.deepEqual(classification("task-output:ucpath/read-oath-profile", "profile.dates"), ["sensitive-hr", "drop"]);
   assert.deepEqual(classification("write-proof:ucpath/save-oath-signature", "profile.dateCount"), diagnostic);
 });
+it("drops the Work-Study hire date and its copies in plans, staged comments and transaction evidence", () => {
+  const dropped = ["sensitive-hr", "drop"];
+  for (const field of ["effectiveDate", "jobDataComments", "initiatorComments"]) {
+    assert.deepEqual(classification("task-output:ucpath/stage-paypath-work-study", "staged.values." + field), dropped);
+  }
+  for (const id of ["work-study", "work-study-transaction"]) {
+    for (const path of ["plan.effectiveDate", "plan.comments", "receipt.effectiveDate"]) {
+      assert.deepEqual(classification("workflow-result:" + id, path), dropped);
+    }
+  }
+  for (const verb of ["match", "verify"]) {
+    assert.deepEqual(classification("task-output:ucpath/" + verb + "-paypath-work-study", "proof.effectiveDate"), dropped);
+  }
+  assert.deepEqual(classification("write-proof:ucpath/submit-paypath-work-study", "effectiveDate"), dropped);
+});
+
 it("drops PeopleSoft alert text for work-study read, stage and commit", () => {
   for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) {
     assert.deepEqual(classification("task-output:ucpath/" + id, "alertText"), ["direct-identifier", "drop"]);

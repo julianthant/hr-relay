@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
+import { readRunLogs } from "../../../../../src/dashboard/state/run-log-adapter.js";
 import { REFERENCE_CHECK_ID } from "../../../../../src/models/processing/workbooks/reference-fields.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
@@ -55,6 +56,12 @@ it("shows both Work-Study dates again after reopening, cancels and previews a fr
   await relay.show(next);
   await relay.press(dateCard, /^Use verified hire date$/u);
   await relay.ends(next, "done");
+  const row = await relay.queueRow(next);
+  const { logs } = await readRunLogs(relay.client, { row, workflowLabel: "Work-Study" }, new AbortController().signal);
+  assert.ok(logs.rows?.some(entry => entry.kind === "observed"));
+  const receipt = await relay.client.runSection(next, "receipt");
+  assert.ok(receipt.section === "receipt" && receipt.payload.state === "available");
+  assert.doesNotMatch(JSON.stringify([logs, receipt.payload]), /08\/03\/2026|Updated pool id/u);
   assert.deepEqual(relay.stored.gateAnswers(next).map(row => row.gateId), ["review-work-study-date"]);
   assert.equal(relay.stored.writeIntents(), 0);
   assert.deepEqual(relay.stored.writeAttempts(), []);
