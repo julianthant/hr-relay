@@ -2,7 +2,7 @@ import { operatorFailureSentence } from "../../../models/failures/error-catalog.
 import type { ReactNode } from "react";
 import { Check, KeyRound } from "lucide-react";
 import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
-import { duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoNextStep, duoRecovery, duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { methodFailed } from "./onboarding-profile-state.js";
 import { BusyButton, CancelInterruptedSetup } from "./onboarding-steps.js";
@@ -181,11 +181,12 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
       <h1 tabIndex={-1} ref={port.firstSetup ? focusSetupHeading : undefined}>
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>
+      <p>{added && port.reenrol ? "Check the new key in Duo" : duoNextStep[statusReadFailed ? "unavailable" : methodState(setup, draft, "key")]}</p>
     </header>
       <ul className="method-list">{methods.map(([method, label]) => <MethodRow key={method} method={method} label={label} setup={setup} draft={draft}
         selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
-      {failedMethod && <Notice failed>Remove unfamiliar devices in Duo before retrying</Notice>}
+      {failedMethod && <Notice failed>{duoRecovery}</Notice>}
       <SetupNotices statusReadFailed={statusReadFailed} status={status} browserNotice={browserNotice} canReopen={canReopen} reopenFailure={reopen.reopenFailure} actionFailure={setup.failure} />
     </main>
     <SetupFooter port={port} added={added} setup={setup} close={close} />

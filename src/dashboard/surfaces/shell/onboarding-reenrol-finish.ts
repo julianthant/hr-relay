@@ -52,8 +52,8 @@ function finishRefusal(scope: ReenrolScope, operation: "duo-switch" | "duo-cance
 function finishFailure(scope: ReenrolScope, failure: { error: unknown; feedback: string | undefined; uncertain: boolean; complete: boolean; automatic: boolean }) {
   if (scope.cancelOnly || failure.uncertain && firstSetup(scope)) {
     scope.status = "held";
-    const subject = scope.cancelOnly ? "Cancellation" : "Duo setup";
-    return { ...settled(scope, `${subject} uncertain, reload to check Account`), held: true };
+    const message = scope.cancelOnly ? "Could not confirm the cancellation" : "Duo setup uncertain, reload to check Account";
+    return { ...settled(scope, message), held: true };
   }
   const message = failure.feedback ?? reenrolFailure(failure.error);
   if (scope.pending !== undefined || failure.complete) return settled(scope, message);

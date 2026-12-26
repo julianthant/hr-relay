@@ -160,7 +160,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
     assert.match(host.textContent ?? "", /Security keyNot confirmed/);
     assert.doesNotMatch(host.textContent ?? "", /outcome unknown|Needs review|may already have been added/);
-    assert.match(host.textContent ?? "", /Remove unfamiliar devices in Duo before retrying/);
+    assert.match(host.textContent ?? "", /Remove unknown Duo devices, then re-add this one/);
     assert.doesNotMatch(host.textContent ?? "", /Security key is next|Start with a security key|then add a security key|Security key not added/);
     for (const state of ["pending", "unavailable"] as const) {
       const currentPort = { ...port, unavailable: false, onboarding: { ...onboarding, methods: { ...onboarding.methods, key: { ...onboarding.methods.key, state } } } };
@@ -168,6 +168,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
       assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
       assert.match(host.textContent ?? "", state === "pending" ? /Security keyPending/ : /Security keyUnavailable/);
       assert.doesNotMatch(host.textContent ?? "", /Start with a security key|Next, add a security key/);
+      if (state === "unavailable") assert.equal(host.querySelector(".form-error")?.textContent, "Remove unknown Duo devices, then re-add this one");
     }
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
@@ -187,6 +188,9 @@ it("both served setup pages keep method outcomes visible without offering anothe
       await act(async () => root.render(createElement(OnboardingSetup, { page, port })));
       const row = host.querySelector(".method-list li"); assert.ok(row);
       assert.equal(row.querySelector(".method-status")?.textContent, label);
+      const steps = { idle: "In Duo, open Other options, then Manage devices", pending: "Add the matching device in Duo",
+        complete: "Go back to Relay to finish", unknown: "Check Manage devices in Duo", unavailable: "Check your security key in Duo" };
+      assert.equal(host.querySelector(".heading p")?.textContent, steps[state]);
       assert.doesNotMatch(host.textContent ?? "", /Not added|Needs review|outcome unknown/);
       assert.match(host.querySelector(".sr-only")?.textContent ?? "", /Security key: /);
       if (state === "unknown" || state === "unavailable") {
@@ -195,7 +199,7 @@ it("both served setup pages keep method outcomes visible without offering anothe
         assert.ok(capture); assert.equal(capture.disabled, true);
         await act(async () => capture.click());
         assert.equal(calls.length, 0);
-        assert.match(host.textContent ?? "", /Remove unfamiliar devices in Duo before retrying/);
+        assert.match(host.textContent ?? "", /Remove unknown Duo devices, then re-add this one/);
       }
     }
   }

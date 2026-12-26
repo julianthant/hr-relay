@@ -50,7 +50,7 @@ it("switches through the served port when the security key is proven and shows a
 });
 
 it("shows what the automatic switch is waiting for and keeps cancellation available", async () => {
-  const feedback = "Relay will switch after 1 run, 2 artifacts";
+  const feedback = "Switches after 1 run and 2 files";
   const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch: { waiting: true, switching: false, feedback } });
   try {
     assert.equal(f.host.querySelector(".setup-footer [role=status]")?.textContent, feedback);

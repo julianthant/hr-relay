@@ -1,11 +1,11 @@
 import type { ComponentProps, ReactNode, RefObject } from "react";
-import { Check, CircleDashed, CircleHelp, KeyRound, LoaderCircle, PanelTop, PanelTopClose, TriangleAlert, X, type LucideIcon } from "lucide-react";
+import { Check, CircleDashed, CircleHelp, KeyRound, LoaderCircle, PanelTop, PanelTopClose, RotateCw, TriangleAlert, X, type LucideIcon } from "lucide-react";
 import { operatorFailureSentence } from "../../../models/failures/error-catalog.js";
-import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
+import { Button, Dialog, DialogContent, DialogFooter, IconButton } from "../../ds/ui.js";
 import { AppLockup } from "./app-lockup.js";
-import { duoMethodLabels, duoSummary, type ServedOnboardingPort } from "./onboarding-model.js";
+import { duoMethodLabels, duoRecovery, duoSummary, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useCloseReenrol } from "./onboarding-setup-model.js";
-import { sameDraft } from "./onboarding-profile-state.js";
+import { methodFailed, sameDraft } from "./onboarding-profile-state.js";
 import type { PageScope } from "./onboarding-actions.js";
 import type { Cancellation, DuoWindow } from "./onboarding-page-model.js";
 
@@ -27,7 +27,8 @@ export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort })
     </header></main>
     <footer className="setup-footer">
       {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure">
-        <span tabIndex={-1} ref={notice => notice?.focus()}>{feedback}</span></p>}
+        <span tabIndex={-1} ref={notice => notice?.focus()}>{feedback}</span>
+        {port.reenrolSwitch?.held && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden />} onClick={() => window.location.reload()} />}</p>}
       <div className="action-row">
         <BusyButton disabled={cancelling || port.reenrolSwitch?.held} busy={cancelling}
           onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
@@ -113,7 +114,7 @@ export function DuoStep(props: DuoStepProps) {
     <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>
     {error && (submission.completionUnknown || setupWindow?.state !== "failed" && !port.unavailable) &&
       <FormError recovery={submission.completionUnknown ? cancellation.recovery : undefined}>{error}</FormError>}
-    {draft?.methods.key.state === "unknown" && <FormError>Remove unfamiliar devices in Duo before retrying</FormError>}
+    {methodFailed(draft?.methods.key.state) && <FormError>{duoRecovery}</FormError>}
     {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} />}
     <footer className="actions">
       <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}

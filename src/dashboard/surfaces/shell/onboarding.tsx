@@ -1,5 +1,5 @@
 import "./onboarding.css";
-import type { OnboardingStep, ServedOnboardingPort } from "./onboarding-model.js";
+import { duoNextStep, type OnboardingStep, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useCancellation, useDuoWindow, useOnboardingFocus, useSignInMessages, useSubmission } from "./onboarding-page-model.js";
 import { sessionActions } from "./onboarding-actions.js";
 import { OnboardingSetup } from "./onboarding-setup.js";
@@ -30,7 +30,9 @@ export function Onboarding({ step, onDashboard, port, problem, signInProblem }: 
   const { cancel, finish } = sessionActions(page, cancellation);
   const StepView = step === "duo" ? DuoStep : ReadyStep;
   return <OnboardingFrame><div className="auth-layout">
-    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, keyAdded)}</h1></header>
+    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, keyAdded)}</h1>
+      {step === "duo" && <p>{keyAdded ? "Finish setup in Relay" : duoNextStep[draft.methods.key.state]}</p>}
+    </header>
       <StepView duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={() => void finish()} />
     </div></div>
     <CancelSignupDialog cancellation={cancellation} heading={focus.heading} onConfirm={() => void cancel()} />

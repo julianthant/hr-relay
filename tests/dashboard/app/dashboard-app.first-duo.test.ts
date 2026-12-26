@@ -162,7 +162,7 @@ it.each([
     await click("Set up Duo");
     await click(control);
     const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
-    assert.equal(alert?.textContent, `${subject} uncertain, reload to check Account`);
+    assert.equal(alert?.textContent, subject === "Cancellation" ? "Could not confirm the cancellation" : "Duo setup uncertain, reload to check Account");
     if (action === "cancel") assert.equal(document.activeElement === alert?.firstElementChild, true);
     assert.equal(button("Cancel setup").disabled, true);
     assert.equal(button(control).disabled, true);
@@ -375,7 +375,8 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       assert.equal(app.signInFrames(), 0);
       if (outcome !== "interrupted") {
         const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
-        assert.match(alert?.textContent ?? "", /^Cancellation uncertain, reload to check Account$/u);
+        assert.match(alert?.textContent ?? "", /^Could not confirm the cancellation$/u);
+        assert.equal(button("Reload").disabled, false);
         assert.equal(document.activeElement === alert?.firstElementChild, true);
         assert.equal(button("Cancel setup").disabled, true);
         await click("Cancel setup");

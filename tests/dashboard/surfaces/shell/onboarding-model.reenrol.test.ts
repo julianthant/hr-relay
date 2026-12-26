@@ -105,7 +105,7 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
     } else {
       await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run and 2 files/u);
     }
     current = draft;
     await tick();
@@ -148,7 +148,7 @@ it("keeps a waiting switch available with its last counts through every later wa
       assert.equal(f.reenrol().port?.unavailable, false, `${reply.code} read`);
       if (read.status === 409) await tick();
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, reply.code);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u, reply.code);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run and 2 files/u, reply.code);
     }
     await tick();
     assert.equal(f.reenrol().port, undefined);
@@ -172,7 +172,7 @@ it.each([...PROFILE_PENDING_WAITS["duo-cancel"]])("keeps a cancelled setup pendi
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code }); });
     for (const step of ["after the cancel click", "after a countless wait"]) {
       assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true, step);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /cancel setup.*1 run, 2 artifacts/u, step);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Cancels setup after 1 run and 2 files/u, step);
       await tick();
     }
     assert.equal(f.reenrol().port, undefined);
@@ -196,7 +196,7 @@ it("ends a waiting switch when a read says the draft is gone, and switches nothi
     await tick();
     assert.equal(f.reenrol().port?.unavailable, true);
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Switches after/u);
     gone = false;
     await tick(); await tick();
     assert.equal(commits, 1);
@@ -215,11 +215,11 @@ it("shows the newer counts of a waiting status read on the pending switch withou
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.complete(), { code: busy.code }); });
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run, 2 artifacts/u);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /1 run and 2 files/u);
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will switch.*3 runs/u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /artifact/u);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Switches after 3 runs/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /artifact|file/u);
     assert.equal(f.reenrol().port?.unavailable, false);
     assert.equal(commits, 1);
   } finally { await f.close(); vi.useRealTimers(); }
@@ -262,13 +262,13 @@ it("shows the terminal refusal of a retried cancellation after its busy wait and
   function assertCancellationRefused() {
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, false);
     assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Duo setup not cancelled\. /u);
-    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel|1 run/u);
+    assert.doesNotMatch(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Cancels setup|1 run/u);
   }
   try {
     await act(() => f.reenrol().begin());
     await act(async () => { await assert.rejects(f.reenrol().port!.cancel(), { code: busy.code }); });
     assert.equal(f.reenrol().port?.reenrolSwitch?.waiting, true);
-    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /will cancel setup.*1 run, 2 artifacts/u);
+    assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /Cancels setup after 1 run and 2 files/u);
     await tick();
     assertCancellationRefused();
     await tick(); await tick();

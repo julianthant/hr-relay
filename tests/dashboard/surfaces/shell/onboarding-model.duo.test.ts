@@ -320,7 +320,7 @@ for (const code of ["PROFILE_LOGOUT_BLOCKED", "PROFILE_ALREADY_SET_UP", "BROWSER
 });
 
 it("maps each Duo method state to its approved label, note and track without inventing completion", () => {
-  assert.deepEqual(duoMethodLabels, { idle: "Not started", pending: "Pending", complete: "Completed", unknown: "Not confirmed", unavailable: "Unavailable" });
+  assert.deepEqual(duoMethodLabels, { idle: "Not started", pending: "Pending", complete: "Done", unknown: "Not confirmed", unavailable: "Unavailable" });
   {
     for (const state of ["idle", "pending", "complete", "unknown", "unavailable"] as const) {
       const { note, track } = duoMethodPresentation(state);

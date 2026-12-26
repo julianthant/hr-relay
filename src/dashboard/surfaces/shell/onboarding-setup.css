@@ -17,7 +17,8 @@
 .hub-duo-setup .method-status[data-state=unknown], .hub-duo-setup .method-status[data-state=unavailable] { color:var(--ds-status-failed-fg); }
 .hub-duo-setup .method-status .icon { width:16px; height:16px; }
 .hub-duo-setup .method-actions, .hub-duo-setup .action-row { display:flex; justify-content:flex-end; align-items:center; gap:var(--ds-space-base); }
-.hub-duo-setup .setup-notice { color:var(--ui-primary); }
+.hub-duo-setup .setup-notice { display:flex; align-items:center; justify-content:space-between; color:var(--ui-primary); }
+:is(.hub-duo-setup,.hub-onboarding) .heading p { margin-top:var(--ds-space-base); color:var(--ui-secondary); }
 .hub-duo-setup .setup-notice[data-tone=failure] { border:1px solid var(--ui-stroke); border-radius:8px; padding:8px 12px; }
 .hub-duo-setup .setup-footer { position:sticky; bottom:0; z-index:5; display:flex; flex-direction:column; gap:var(--ds-space-cozy); width:calc(var(--form-width) - 2*var(--ds-space-page)); max-width:calc(100% - 2*var(--ds-space-page)); box-sizing:border-box; margin:0 auto; padding:var(--ds-space-loose) 0; background:var(--ui-canvas); border-top:1px solid var(--ui-stroke); }
 .hub-duo-setup .skip-link { position:absolute; top:-80px; left:var(--ds-space-section); padding:var(--ds-space-base) var(--ds-space-loose); z-index:90; }

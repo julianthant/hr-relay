@@ -90,7 +90,7 @@ const METHOD = {
   pending: scene("Waiting for Duo to add the security key", { step: "duo", draft: duoDraft("pending") }, "Waiting for Duo to add Security key"),
   complete: scene("Security key added", { step: "duo", draft: duoDraft("complete") }),
   unknown: scene("Security key attempt not confirmed", { step: "duo", draft: duoDraft("unknown") },
-    "Remove unfamiliar devices in Duo before retrying"),
+    "Remove unknown Duo devices, then re-add this one"),
 } satisfies Record<MethodState, Story>;
 
 const withBrowser = (browser: ProfileOnboardingBrowser) => ({ step: "duo", draft: duoDraft("idle", browser) }) as const satisfies SignInScene;
@@ -120,8 +120,8 @@ const ACTION = {
 
 type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
   | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling"
-  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified";
-const busySwitch = "Relay will switch after 1 run, 2 artifacts";
+  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified" | "key-unavailable" | "read-failed";
+const busySwitch = "Switches after 1 run and 2 files";
 const uncertainSwitch = operatorFailureSentence("PROFILE_DUO_REENROL_UNCERTAIN");
 const SETUP = {
   "not-started": scene("Setup window, nothing started", { setup: "fast", draft: duoDraft("idle") }),
@@ -140,8 +140,10 @@ const SETUP = {
   "first-key-interrupted": scene("Interrupted first Duo setup", { setup: "fast", cancelOnly: true }, "Interrupted Duo setup"),
   "first-key-cancelling": scene("Cancelling interrupted first Duo setup", { setup: "fast", cancelOnly: true, press: ["Cancel setup"] }, "Cancelling…"),
   "first-key-cancellation-unverified": scene("First Duo cancellation could not be verified", { setup: "fast", cancelOnly: true,
-    reenrolSwitch: { waiting: false, switching: false, held: true, feedback: "Cancellation uncertain, reload to check Account" } },
-  "Cancellation uncertain, reload to check Account"),
+    reenrolSwitch: { waiting: false, switching: false, held: true, feedback: "Could not confirm the cancellation" } },
+  "Could not confirm the cancellation"),
+  "key-unavailable": scene("Security key unavailable in the setup window", { setup: "fast", draft: duoDraft("unavailable") }, "Check your security key in Duo"),
+  "read-failed": scene("Could not read setup status", { setup: "fast", draft: duoDraft("idle"), unavailable: true }, "Could not read the setup status"),
 } satisfies Record<SetupWindow, Story>;
 
 export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
