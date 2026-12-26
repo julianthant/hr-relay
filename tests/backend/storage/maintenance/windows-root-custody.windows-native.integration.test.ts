@@ -196,7 +196,18 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     calls.mockImplementationOnce((command, args, options) => {
       const script = args?.at(-1);
       assert.ok(args && script);
-      const changed = script.replace("foreach ($p in (Get-CimInstance", String.raw`
+      const hooked = script.replace("public static class CommandReader {", "$&\n    public static System.Diagnostics.Process Child;")
+        .replace("long before, after;", `
+            if (Child != null && Child.Id == id) {
+                Child.StandardInput.WriteLine("exit 0");
+                Child.StandardInput.Close();
+                if (!Child.WaitForExit(3000)) throw new TimeoutException();
+                Child.Dispose();
+                Child = null;
+            }
+            long before, after;`);
+      const changed = hooked.replace("foreach ($p in (Get-CimInstance", String.raw`
+Initialize-CommandReader
 $start = New-Object Diagnostics.ProcessStartInfo
 $start.FileName = "C:\Windows\SysWOW64\cmd.exe"
 $start.Arguments = "/d /q"
@@ -211,11 +222,11 @@ $listed = [pscustomobject]@{
   CreationDate = $child.StartTime.AddMilliseconds(${identity === "same" ? 0 : 1})
   CommandLine = $null
 }
-$child.StandardInput.WriteLine("exit 0")
-$child.StandardInput.Close()
-if (!$child.WaitForExit(3000)) { exit 40 }
+$line = [CommandReader]::Read($child.Id, $child.StartTime.ToFileTimeUtc())
+if (!$line -or !$line.Contains("/d /q") -or [CommandReader]::Failure) { exit 40 }
+[CommandReader]::Child = $child
 foreach ($p in @($listed) + (Get-CimInstance`);
-      assert.notEqual(changed, script);
+      assert.notEqual(changed, hooked);
       const result = query(command, [...args.slice(0, -1), changed], options);
       assert.equal(result.status, identity === "same" ? 0 : 38);
       return result;
