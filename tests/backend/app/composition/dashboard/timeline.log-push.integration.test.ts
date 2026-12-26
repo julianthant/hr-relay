@@ -32,7 +32,20 @@ import { trustWorld } from "../../../../support/helpers/backend/trust-authority-
 import { personLookupDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { failureStatus } from "../../../../../src/backend/transports/http/routes/failure-status.js";
 
-it.each(["queued", "terminal"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
+function interrupt({ database, workerId, world }: Awaited<ReturnType<typeof trustWorld>>) {
+  const now = world.clock.now().toISOString();
+  const claimed = database.authority.runs.claimNext({ workflow: personLookupDescriptor.id, workerId, now });
+  assert.ok(claimed.state === "claimed");
+  const ended = database.authority.runs.transition({
+    runId: claimed.run.envelope.runId, expectedVersion: claimed.run.version, now,
+    claim: { workerId, claimGeneration: claimed.run.claimGeneration },
+    lifecycle: { state: "terminal", outcome: "interrupted", endedAt: now },
+  });
+  assert.ok(ended.state === "applied");
+  return ended.run;
+}
+
+it.each(["queued", "cancelled", "interrupted"] as const)("delivers a committed worker note for a %s dry run within 500 ms and resumes to the same rows as a fresh Logs read", async state => {
   const fixture = await trustWorld();
   const { database, profile, world: { clock } } = fixture;
   const faults: Error[] = [];
@@ -47,8 +60,12 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
     const timeline = createTimelineEmitter({ repository: database.authority.timelineEvents, clock });
     timeline.emit(
       runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
-    const run = state === "terminal" ? fixture.cancel(queued, 825) : queued;
-    assert.equal(run.lifecycle.state, state);
+    let run = queued;
+    if (state === "cancelled") run = fixture.cancel(queued, 825);
+    if (state === "interrupted") run = interrupt(fixture);
+    assert.equal(run.envelope.runId, queued.envelope.runId);
+    assert.equal(run.lifecycle.state === "terminal" ? run.lifecycle.outcome : run.lifecycle.state, state);
+    const fullReads = state === "cancelled" ? 1 : 0;
     assert.equal(run.envelope.dryRun, true);
     const { runId, traceId, attempt, workflow } = run.envelope;
     const day = searchPartitionDay(clock.now());
@@ -193,10 +210,12 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       assert.ok(receivedMs !== undefined && receivedMs <= 500, `live note latency: ${String(receivedMs)} ms`);
       assert.equal(panelReads, 1, "the commit reaches Logs without another panel query");
 
+      const deliveredPanel = rows.runPanel(runId);
       const beforePoll = projection.logPosition();
       await poll();
       assert.ok(projection.logPosition() > beforePoll);
-      assert.equal(panelReads, 1, "folding the delivered note does not reopen the run panel");
+      assert.equal(panelReads, 1 + fullReads, "only the receipt-capable panel needs a full read on poll");
+      if (state === "cancelled") await vi.waitFor(() => assert.ok(rows.runPanel(runId) !== deliveredPanel), { timeout: 5_000 });
       assert.equal(resumeCursors.length, 1);
       const live = await client.runSection(runId, "logs");
       assert.equal(live.section, "logs");
@@ -213,9 +232,9 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
       await vi.waitFor(() => assert.equal(panelLogs().notes.length, 2), { timeout: 5_000 });
       assert.equal(resumeCursors.length, 2);
       assert.ok(resumeCursors[1], "the client reconnects with its previous cursor");
-      assert.equal(panelReads, 2, "one full panel repairs the missed note on resume");
+      assert.equal(panelReads, 2 + fullReads, "one full panel repairs the missed note on resume");
       await poll();
-      assert.equal(panelReads, 2, "the resumed panel already covers the poll");
+      assert.equal(panelReads, 2 + 2 * fullReads, "receipt availability requires another full read after resume");
       const fresh = await client.runSection(runId, "logs");
       assert.equal(fresh.section, "logs");
       assert.deepEqual(panelLogs().rows, fresh.payload.rows);
@@ -236,7 +255,14 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
         assert.equal(panelReads, before + 1);
         return opened;
       };
-      if (state === "terminal") {
+      if (state === "interrupted") {
+        const before = panelReads;
+        const previousPosition = projection.logPosition();
+        emit("Before pruning");
+        await vi.waitFor(() => assert.equal(panelLogs().notes.at(-1)?.message, "Before pruning"));
+        await poll();
+        assert.ok(projection.logPosition() > previousPosition);
+        assert.equal(panelReads, before, "the ended run still qualifies for confirmation before pruning");
         logs.publish({ kind: "prune", timelineBefore: "2099-01-01" });
         await logs.waitForPending();
         const after = await fullPoll("After pruning");

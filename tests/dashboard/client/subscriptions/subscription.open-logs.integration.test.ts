@@ -15,7 +15,7 @@ import { DAY, hello, snapshotEnvelope } from "./subscription.harness.js";
 
 const mount = mountRunWiring();
 
-it("shows a repeated note once without another request and makes one fresh request for a missing note", async () => {
+it.each(["alone", "with a later note"])("shows a repeated note once and recovers a missing note when confirmation arrives %s", async delivery => {
   const requests: (string | null)[] = [];
   const reconnect: (() => void)[] = [];
   const streams: ReadableStreamDefaultController<Uint8Array>[] = [];
@@ -65,7 +65,15 @@ it("shows a repeated note once without another request and makes one fresh reque
     const feed = document.querySelector("[aria-label='Run logs']");
     assert.ok(feed);
     feed.scrollTop = 120;
-    await send({ ...confirmation, cursor: "pc:7", after: "pc:6", logsThrough: { runId: RUN, position: 3 } });
+    const later = { ...note, notes: longPage(1, 3).notes };
+    const position = delivery === "alone" ? 3 : 4;
+    const gap = { ...confirmation, cursor: "pc:7", after: "pc:6", logsThrough: { runId: RUN, position } };
+    if (delivery === "alone") await send(gap);
+    else await send(later, gap);
+    assert.deepEqual(shown, ["loading", "loading", "undefined"]);
+    assert.ok(document.querySelector("[aria-label='Run logs']") === feed);
+    assert.equal(feed.scrollTop, 120);
+    assert.doesNotMatch(spokenText(document.body), /Entry 0/u);
     assert.equal(reconnect.length, 1);
     await act(async () => reconnect[0]());
     assert.deepEqual(requests, [null, null]);
@@ -74,16 +82,16 @@ it("shows a repeated note once without another request and makes one fresh reque
     assert.ok(document.querySelector("[aria-label='Run logs']") === feed);
     assert.equal(feed.scrollTop, 120);
     assert.match(spokenText(document.body), /Authoritative note 1/u);
-    await send(snapshot("pc:8", 3));
+    await send(snapshot("pc:8", position));
     assert.deepEqual(shown, ["loaded", "loaded", "function"]);
     assert.match(spokenText(document.body), /Entry 2/u);
     assert.doesNotMatch(spokenText(document.body), /Authoritative note 1/u);
-    await send({ type: "change", topic: "dashboard-day", cursor: "pc:9", after: "pc:8", position: 2, rows: snapshot("pc:9", 4).rows });
-    assert.match(spokenText(document.body), /Entry 3/u);
-    await send({ ...confirmation, cursor: "pc:10", after: "pc:9", logsThrough: { runId: RUN, position: 5 } });
+    await send({ type: "change", topic: "dashboard-day", cursor: "pc:9", after: "pc:8", position: 2, rows: snapshot("pc:9", 5).rows });
+    assert.match(spokenText(document.body), /Entry 4/u);
+    await send({ ...confirmation, cursor: "pc:10", after: "pc:9", logsThrough: { runId: RUN, position: 6 } });
     await act(async () => reconnect[1]());
     await send(hello("pc:11", 8));
-    assert.doesNotMatch(spokenText(document.body), /Entry 3/u);
+    assert.doesNotMatch(spokenText(document.body), /Entry 4/u);
   } finally {
     await act(async () => root.unmount());
     await act(async () => { for (const stream of streams) stream.close(); });
