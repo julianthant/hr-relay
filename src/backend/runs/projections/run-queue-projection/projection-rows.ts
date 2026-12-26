@@ -26,7 +26,7 @@ import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
+  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -304,6 +304,12 @@ function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, war
   }
 }
 
+function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
+  if (row.status !== "cancelled") return {};
+  const needsAnswer = row.descriptor !== undefined && row.unresolvedWrite && deps.authority.needsSaveAnswer?.(run);
+  return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
@@ -319,7 +325,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
-    ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
+    ...cancellationFields(input, row),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),

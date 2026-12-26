@@ -1,3 +1,4 @@
+import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
 import { queueEarlierSave } from "../../../runs/queries/run-detail/failure-retry.js";
@@ -31,9 +32,10 @@ function assistantRunLookup(database: AuthorityDatabase) {
 }
 
 function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
-  "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  "needsSaveAnswer" | "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
   const { database, descriptors } = input;
   return {
+    needsSaveAnswer: run => cancelledSave(database.authority, run) !== undefined,
     unreadableEnding: run => hasUnreadableEnding(database.authority, run),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),

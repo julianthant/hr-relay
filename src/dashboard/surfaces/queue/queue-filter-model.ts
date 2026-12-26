@@ -54,7 +54,7 @@ export function statusFilterValue(active: readonly StatusBucket[], label: (statu
   return active.length === 1 ? label(active[0]) : `${String(active.length)} selected`;
 }
 
-type Card = { status: QueueSurfaceWire['status']; filters: Set<StatusBucket> };
+type Card = { waiting: boolean; status: QueueSurfaceWire['status']; filters: Set<StatusBucket> };
 
 function cardStatus(row: QueueSurfaceWire | QueueBatch, members: ReturnType<typeof partition>['membersOf']): QueueSurfaceWire['status'] {
   const need = 'kind' in row ? undefined : memberNeed(row, members.get(row.runId) ?? [], members);
@@ -66,16 +66,18 @@ function cardStatus(row: QueueSurfaceWire | QueueBatch, members: ReturnType<type
   return row.pauseControl?.state === 'paused' && (row.status === 'running' || row.status === 'cancelling') ? 'queued' : row.status;
 }
 
-function cardFilters(status: Card['status'], rows: readonly QueueSurfaceWire[]): Set<StatusBucket> {
+function cardFilters(status: Card['status'], rows: readonly QueueSurfaceWire[]): Card {
   const filters = new Set<StatusBucket>(['all', status]);
+  let waiting = status === 'blocked' || status === 'awaiting-approval';
   for (const row of rows) {
+    if (row.needsSaveAnswer) waiting = true;
     if (!isQueueTopLevel(row) && !isQueueMember(row)) continue;
     filters.add(row.status);
     for (const state of openPersonStatuses(row)) filters.add(state);
     if (row.surfaceKind === 'operation' && row.memberRollup.failed > 0) filters.add('failed');
   }
-  if (NEEDS_YOU_STATUSES.some(state => filters.has(state))) filters.add('needsYou');
-  return filters;
+  if (waiting || NEEDS_YOU_STATUSES.some(state => filters.has(state))) filters.add('needsYou');
+  return { status, filters, waiting };
 }
 
 export function queueCards(rows: readonly QueueSurfaceWire[]) {
@@ -91,7 +93,7 @@ export function queueCards(rows: readonly QueueSurfaceWire[]) {
       for (const child of children.get(row.runId) ?? []) family.push(child);
     }
     const status = cardStatus(card, membersOf);
-    const match = { status, filters: cardFilters(status, family) };
+    const match = cardFilters(status, family);
     for (const row of family) byRun.set(row.runId, match);
     const id = source.workflowUnavailable ? UNAVAILABLE_WORKFLOW_ID : source.workflowId;
     if (status === 'running') running.set(id, (running.get(id) ?? 0) + 1);
@@ -105,7 +107,7 @@ export function filterQueueSurfaces(rows: readonly QueueSurfaceWire[], active: r
     for (const status of filters) counts.set(status, (counts.get(status) ?? 0) + count);
     return !active.length || active.some(status => filters.has(status));
   }
-  const failedStarts = starts?.length && matches(cardFilters('failed', []), starts.length) ? starts : undefined;
+  const failedStarts = starts?.length && matches(cardFilters('failed', []).filters, starts.length) ? starts : undefined;
   const shown = new Map<Card, boolean>();
   let hidden = 0;
   const surfaces = rows.filter(row => {
@@ -114,7 +116,7 @@ export function filterQueueSurfaces(rows: readonly QueueSurfaceWire[], active: r
     const known = shown.get(card);
     if (known !== undefined) return known;
     const visible = matches(card.filters, 1);
-    if (!visible && (card.status === 'blocked' || card.status === 'awaiting-approval')) hidden++;
+    if (!visible && card.waiting) hidden++;
     shown.set(card, visible);
     return visible;
   });

@@ -54,8 +54,8 @@ function rowSelected({ surface, batch, itemGroup, state }: QueueRowProps, solo: 
 
 const REASONED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "doneWarnings"]);
 
-function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
-  if (batch !== undefined || view.line === "") return false;
+function reasonedGroup({ surface, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
+  if (view.line === "") return false;
   const { status } = view.badge;
   if (outcome !== undefined && outcome.tone !== "success" && ["done", "partial"].includes(surface.status)) return true;
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
@@ -81,6 +81,10 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
+  if (batch !== undefined) {
+    const save = [...batch.members, ...batch.history].find(member => member.needsSaveAnswer);
+    return { line: save?.cardLine ?? "", rollup: rollupLine(counts) };
+  }
   const keeps = surface.cardLine !== undefined || view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
