@@ -8,6 +8,7 @@ import { RunCheckpointRecordSchema } from "../../../../models/workflow/checkpoin
 import { GateResultRecordSchema } from "../../../../models/workflow/gates.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { DelegationManifestSchema } from "../../../../rules/workflow/dependencies.js";
+import { authorityIntegrityError } from "../authority-errors.js";
 import { sqliteChanges } from "../authority-connection.js";
 import type { ImmutableInsertResult } from "../authority-repositories.js";
 import { assertConfirmationPublication, assertRefreshedReceiptSettlement, authenticateStoredResolutionAudit, authenticateStoredWriteResolution } from "../authority-run-evidence.js";
@@ -61,11 +62,20 @@ function parseNativeRow<Schema extends z.ZodType>(
   return parseNativeRecord(context.database, row, { table, schema });
 }
 
+function readCheckpointRow(row: unknown) {
+  try {
+    return nativeOrdinaryRecordFromRow("run_checkpoints", row);
+  } catch (error) {
+    if (error instanceof z.ZodError || error instanceof SyntaxError) throw authorityIntegrityError("run-checkpoint-payload-invalid");
+    throw error;
+  }
+}
+
 function parseNativeRecord<Schema extends z.ZodType>(
   database: DatabaseSync, row: unknown, input: { table: NativeOrdinaryTable; schema: Schema; recordKey?: string },
 ): z.output<Schema> {
   const { table, schema, recordKey } = input;
-  const record = nativeOrdinaryRecordFromRow(table, row);
+  const record = table === "run_checkpoints" ? readCheckpointRow(row) : nativeOrdinaryRecordFromRow(table, row);
   if (table === "run_receipts") assertRefreshedReceiptSettlement(database, RunEvidenceReceiptSchema.parse(record), row);
   if (table === "write_intents") {
     authenticateStoredWriteResolution(database, record);

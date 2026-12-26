@@ -12,6 +12,7 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
 | Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
+| One open write per person | `src/backend/runtime/writes/write-sequencer/open-subject-write.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
@@ -509,10 +510,29 @@ Relay refuses to delete a run with `RUN_DELETE_SAVE_UNRESOLVED` while the same c
 a run below it, to an unresolved save. The deletion and the check share one transaction. Before a save
 starts, a linking run can be deleted. Its record then carries the link.
 
-The check compares runs and items, not people or documents:
+If reading earlier saves fails during admission, preview or the fence check, Relay stops with
+`EARLIER_HIRE_UNREADABLE` for a hire or `EARLIER_SAVE_UNREADABLE` for another write. It keeps a
+validated intent ID when available and discards the decoder message and cause. A damaged parked
+or attempting save can therefore stop a different item before Relay compares the two.
+The first checkpoint read uses the same refusal, including for a source-bound start or a continuation.
+If damaged continuation evidence also prevents Relay from checking which saves settled, the failure
+shows an unknown write state. Once Relay proves the checkpoint belongs to the run or verifies it
+against the continuation, the run keeps the exact validation error for the stored transaction outcome.
+If the store detects a malformed write intent or attempt while committing the queue entry, it
+rolls back the entry and reports a fixed integrity error without the damaged text or its cause.
+In that case there is no new run to show in Logs.
 
-- An ordinary Start with another item for the same person is not stopped if no stored run links the
-  two items, for example a hire or termination started again with another effective date.
+For all writes, a foreign attempt takes priority over a parked save, including on sibling and retired
+keys. Run Detail checks the linked set again. It links the run when readable and withholds Retry while
+a save may still be in progress. For a terminal or absent owner it directs the operator to finish the
+record in the target system. A live parked save still offers the answer path. Missing records, broken
+links and unreadable owners block Retry. A deleted owner has no link. A settled non-hire keeps the
+usual Retry checks. For an uncertain save whose run was deleted, ask support to check the save.
+
+The linked-run check compares runs and items:
+
+- An ordinary Start with another item for the same person passes this check if no stored run links the
+  two items. Hires also have a separate check for the same person.
 - Two items are not linked when their only connection is the batch of another run of a found item.
 - Two items stay unlinked when every run of a connecting third item has been deleted, because the
   successor read uses the live workflow runs.
@@ -554,8 +574,72 @@ attempt under this policy. A recheck with exact attribution can still confirm th
 A transaction node can declare `onAbsence: "stay-parked"` when its contract allows absence recovery but
 the step must not write twice. Not saved then reads the target and the write stays parked on every
 build. A `retryable` intent stored earlier cannot start another attempt for that step. Relay offers no
-Not saved choice for it. The concurrent UCPath hire declares it, because
+Not saved choice for it. Both UCPath hire steps declare it, because
 a transaction list without the hire does not prove that the first Submit failed.
+
+`ucpath/create-hire` has a `oneOpenWrite` policy for hires of the same person. The same write key is never
+submitted again, also after an acknowledged repeat warning. Another hire save of the person refuses Submit:
+
+- While it is attempting, parked or retryable, including after Mark as failed, the refusal is `EARLIER_SAVE_UNRESOLVED`.
+- Once it is committed or observed present, the refusal is `EARLIER_SAVE_NOT_REVIEWED`, unless the operator
+  reviewed its transaction ID in the current review or in approved evidence retained for recovery.
+  A saved hire without a readable transaction ID cannot get review credit.
+
+Both identify the earlier save and link its run when available. Preview and normal admission check other
+hires even when the same key has a saved result. Another run's attempt and a retryable hire on the same
+key also identify the blocking save. A parked recheck skips normal admission.
+The check inside the fence transaction decides between competing runs.
+
+The same person means the same Employee ID, SSN or email, or the same birth date with the same first and
+last name. While the earlier hire is unresolved, an equal birth date alone is enough. After a saved hire, an equal
+birth date with an equal first or last name is enough. These values come from the
+earlier run's `write-plan` checkpoint and, for a saved hire, its proof. When no matching plan has valid comparison
+fields, an equal email in the write key or an equal subject name digest also blocks Submit, even with a saved proof.
+A save with no usable comparison blocks Submit. The plan query selects only the earlier run's
+`write-plan` rows for that attempt. Listing recorded UCPath saves also verifies their publications,
+including committed attempts and transaction checkpoints, before filtering by task or person.
+Damage there can stop an unrelated hire. Relay records `EARLIER_HIRE_UNREADABLE` with fixed text
+and the intent ID when known and valid. The failure carries no exception details. Support must repair
+the history before the operator starts this hire again.
+
+The review includes transactions with a different date or position that share a candidate Employee ID, email
+or birth date. The dashboard sends the choice, optional candidate and version. The server adds the transaction
+IDs from the stored review. At settlement the gate requires those IDs once each in display order. An empty
+review grants no credit. Missing or unreadable evidence blocks approval. Recovery can reuse an approved
+answer with its retained evidence. It does not repeat the settlement check or grant credit for later findings.
+
+When the exact target is missing, another matching transaction outside the review prevents an absent result
+and a new Submit. The write plan and probe report `TRANSACTION_NOT_REVIEWED`. On a parked hire, this
+keeps the hire parked. The probe can still confirm an exact target alongside another transaction.
+
+These cases remain open:
+
+- Relay can miss an outside hire that the UCPath search omits or that someone enters between the last scan and Submit.
+- An unresolved hire reads as another person when birth date and email were both corrected and no SSN or
+  Employee ID is shared. Without its checkpoint, a different email and a different form of the name are enough.
+- A saved hire reads as another person when email was corrected, no SSN or Employee ID is shared, and either the
+  birth date or both the first and last name changed too.
+- Deleting the earlier run removes its SSN and stored name. The key email, attempt's name digest and saved proof
+  still count. If the email and name digest differ and the proof does not match, a shared SSN alone cannot block
+  Submit. A hire found in UCPath has no SSN or attempt digest to compare.
+
+Queue withholds Retry for a failure naming an earlier hire. Other rows look up only the named save
+and its owner. Open the run for the full comparison.
+
+Run Detail checks linked saves and matching hires again, even after the named save settles. It counts
+each intent ID once. A possible Submit takes priority. A nonterminal owner of an attempting save means
+wait, even if no worker is known to be active. A terminal or absent owner rules out a pending Submit.
+If the owner cannot be checked, ask support. A deleted run has no link, but its saved hire still counts.
+
+Several saves can match different parts of the same input. Without the failed run's plan, any recorded
+hire may match. In either case Relay withholds Retry and asks the operator to check every possible save
+in UCPath first. Resolve each unclear result and confirm that the intended hire is distinct and missing.
+Unreadable history requires support to repair it.
+
+Only a complete comparison with one possible save gives advice about that pair. Check both people in
+UCPath and answer the earlier unclear save if they match. After Mark as failed, Relay cannot submit
+that hire again. If the search omits a saved hire, check the earlier transaction directly in UCPath.
+File by hand only for a different, unsaved hire with no earlier save still open.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction

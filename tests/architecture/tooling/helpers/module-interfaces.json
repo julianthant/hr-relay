@@ -2037,6 +2037,18 @@
     {
       "folder": "src/backend/runtime/writes",
       "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
+      "private": ["src/backend/runtime/writes/write-sequencer/open-subject-write.ts"],
+      "privateImporters": [
+        "src/backend/runtime/writes/write-sequencer.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-admission.ts",
+        "src/backend/runtime/writes/write-sequencer/transaction-preview.ts",
+        "src/backend/runtime/writes/write-sequencer/write-fence.ts"
+      ],
+      "frozenImports": []
+    },
+    {
+      "folder": "src/backend/runtime/writes",
+      "interfaces": ["src/backend/runtime/writes/write-sequencer.ts"],
       "private": ["src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts"],
       "privateImporters": ["src/backend/runtime/writes/write-sequencer.ts"],
       "frozenImports": []

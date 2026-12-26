@@ -7,7 +7,7 @@ const HIRE_STEPS = ["hire-review", "i9-creation", "ucpath-hire", "master-results
 type HireStep = typeof HIRE_STEPS[number];
 
 const NODE_IDS: Record<HireStep, readonly string[]> = {
-  "hire-review": ["hire-findings", "hire-review"],
+  "hire-review": ["hire-findings", "other-hires", "hire-review"],
   "i9-creation": ["write-plan", "i9-route", "i9-profile-plan", "i9-profile-save", "i9-remote-create"],
   "ucpath-hire": ["hire-create", "hire-receipt", "concurrent-hire-create", "concurrent-hire-receipt"],
   "master-results": ["master-results", "concurrent-master-results"],
@@ -21,7 +21,7 @@ const MANUALS: Record<HireStep, unknown> = {
       { key: "emplId", label: "Reviewed employee ID", kind: "eid", optional: true, withheld: true, requiredWhen: { field: "decision", equals: "Existing person" } },
     ] },
     produces: {},
-    skips: ["hire-findings", "hire-review"],
+    skips: ["hire-findings", "other-hires", "hire-review"],
     skipsGatesAndTransactions: true,
   },
   "i9-creation": {
@@ -69,7 +69,7 @@ describe("onboarding hire steps", () => {
   it("pins the four hire steps' node ids, entry order and manual fields in the compiled workflow", () => {
     assertHireSteps(registration.definition.steps);
     assert.deepEqual(registration.definition.nodePurposes?.map(({ nodeId }) => nodeId).filter(nodeId => hireNodeIds.has(nodeId)), [
-      "hire-findings", "hire-review", "write-plan", "i9-route", "i9-profile-plan", "i9-profile-save", "i9-remote-create",
+      "hire-findings", "other-hires", "hire-review", "write-plan", "i9-route", "i9-profile-plan", "i9-profile-save", "i9-remote-create",
       "hire-create", "hire-receipt", "concurrent-hire-create", "concurrent-hire-receipt", "concurrent-master-results", "master-results",
     ]);
   });

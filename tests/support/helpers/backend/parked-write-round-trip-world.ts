@@ -11,7 +11,7 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
-import { testRunContinuation, testRunLifecycle, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
+import { testRunContinuation, testRunLifecycle, testWorkerLifetime, testWorkerPorts } from "../../fixtures/run-lifecycle-fixtures.js";
 import assert from "node:assert/strict";
 import { createBoundProfileFixture, boundProfileCredentials } from "../admission-fixture.js";
 import { createCommandKernel, type CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -50,6 +50,7 @@ interface RoundTrip {
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
+  readonly logs: ReturnType<typeof recordingLogger>["entries"];
   readonly spans: RecordingEmitter["events"];
 }
 
@@ -188,7 +189,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
   const sessions = writeFixtureSessions(world);
   const scheduler = new ManualScheduler(clock);
   const ids = sequentialIdFactory("c");
-  const log = recordingLogger().log;
+  const { log, entries: logs } = recordingLogger();
   const recorded = recordingEmitter(), emitter = recorded.emitter;
 
   const kernel = createCommandKernel({
@@ -213,7 +214,7 @@ function prepareWorker({ database, clock, profile, active }: Awaited<ReturnType<
     }),
     workerRuntime: { pool: unusedWorkerPool() },
   });
-  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, recorded, emitter, kernel };
+  return { database, clock, profile, active, world, stores, sessions, scheduler, ids, log, logs, recorded, emitter, kernel };
 }
 
 function workerResume({ database, clock, profile, stores, sessions, scheduler, ids, log, emitter }: ReturnType<typeof prepareWorker>,
@@ -223,7 +224,7 @@ function workerResume({ database, clock, profile, stores, sessions, scheduler, i
       ...(flushDiagnostics === undefined ? {} : { flushDiagnostics }),
       ...testWorkerPorts(database, clock, { path: profile.path, descriptor: executionDescriptor, poolIndex: 1 }),
       workflowId: WorkflowIdSchema.parse(executionDescriptor.id),
-      workerId: WorkerIdSchema.parse(`${executionDescriptor.id}-worker-1`),
+      workerId: WorkerIdSchema.parse(testWorkerLifetime(database, executionDescriptor.id, 1).workerId),
       descriptor: executionDescriptor,
       stores,
       authority: database,
@@ -291,7 +292,7 @@ export function createParkedWriteRoundTripTestWorld(queuedRun = writeFixtureQueu
       const successor = await reopenFromBackup(database, clock);
       return { database: successor, resume: workerResume({ ...prepared, database: successor }, executionDescriptor) };
     };
-    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, spans: recorded.events };
+    return { profile, database, clock, world, kernel, scheduler, enqueue, park, resume, restart, restoreBackup, logs: prepared.logs, spans: recorded.events };
   }
 
   return { roots, openDatabases, cleanup, roundTrip, parkedIntent, ...resolutionCommands(openDatabases) };
