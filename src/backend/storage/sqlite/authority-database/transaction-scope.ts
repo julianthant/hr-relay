@@ -3,7 +3,7 @@ import type { AuthorityTableName } from "../../../../models/config/authority.js"
 import type { Clock } from "../../../../rules/time/clock.js";
 import { clearOperationProofSlots, outermostOperationProof, revalidateOperationProof, withOperationProof, type OperationProof } from "../../configuration/credential-safe-file.js";
 import type { LogMutation } from "../../events/log-mutations.js";
-import { commitWithStoreWitness } from "../../admission/stopped-store-witness.js";
+import { beginStoreWitness, commitWithStoreWitness } from "../../admission/stopped-store-witness.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import { changeLogHighWater, readAuthorityChanges } from "../authority-change-admission.js";
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
@@ -141,6 +141,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
   const priorSearch = search.publication();
   const insideDataVersion = readIntPragma(database, "data_version");
   const cursor = mode === "authority" ? changeLogHighWater(database) : 0;
+  const capture = mode === "authority" ? beginStoreWitness({ ...connection.store(), database }, cursor, insideDataVersion) : undefined;
   connection.guardLogoutPreimage();
   const result = withNativeRecordReadScope(work);
   if (state.dirty) {
@@ -158,8 +159,7 @@ function commitWrite<Result>(connection: TransactionConnection, input: WriteAtte
     const high = changeLogHighWater(database);
     const contiguous = changes.length > 0 && changes.length === high - cursor
       && changes.every((row, index) => row.seq === cursor + index + 1);
-    const delta = contiguous ? { cursor, high, dataVersion: insideDataVersion, tables: new Set(changes.map(row => row.table)) } : undefined;
-    commitWithStoreWitness({ ...connection.store(), database, delta }, () => database.exec("COMMIT"));
+    commitWithStoreWitness({ ...connection.store(), database, capture, high: contiguous ? high : undefined }, () => database.exec("COMMIT"));
   } else database.exec("COMMIT");
   if (searchValidation === "none" && !connection.hasChangeReader()) readState.validatedExternalDataVersion = readState.snapshotExternalDataVersion;
   settleChangeLog?.();

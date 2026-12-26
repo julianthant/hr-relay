@@ -1058,11 +1058,17 @@ The worker writes on its own connection. Other dashboard writes can acquire the 
 The observer waits for witness settlement and worker closure before advancing its sample.
 A lost reply leaves the outcome unknown. The observer does not retry the transaction.
 
-A live writer reuses SHA-256 prefixes and up to 8 MiB of encoded restore rows per connection.
-Reuse requires the authenticated prior publication and digest, the same SQLite data and schema
-versions, and a contiguous change log from the committed cursor. Changed tables are sorted again.
-Oversized tables use the private SQLite index. The writer installs the new cache only after
-witness settlement. Offline proof still reads the full source.
+The version 2 witness binds a SHA-256 tree of canonical rows keyed by table and primary key.
+The writer reads all fenced tables on the first save and after another connection commits.
+Connection-local triggers record old and new keys, including replacements and cascades.
+The writer reads each changed key once and updates its path through the tree. A change-log gap
+or uncertain trigger coverage requires a full read. Reuse requires the authenticated publication,
+digest, schema, data version and change cursor. The new tree becomes reusable after settlement.
+
+Under stopped custody Relay verifies a version 1 witness against the original sorted rows
+before publishing version 2 and marking enrollment with the new format. Replaying the old
+witness and pin against that marker fails. Readable restore journals retain their sorted-row
+digest. A lost-source restore checks the backup using the authenticated witness version.
 
 On macOS the writer checks the device IDs of the control and machine directories and the
 database and WAL files. It requires WAL mode with full synchronization and a WAL on the database

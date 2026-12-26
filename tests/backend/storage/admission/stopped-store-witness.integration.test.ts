@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
-import { assertConversionStoreWitness, assertReadableStore, bindConversionStoreWitness, commitWithStoreWitness, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
+import { assertConversionStoreWitness, assertReadableStore, beginStoreWitness, bindConversionStoreWitness, commitWithStoreWitness, inspectStoppedStore, requireStoreWitness, StoreWitnessRefused, storeOwner } from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import * as privatePath from "../../../../src/backend/storage/private-path.js";
 import { readMetaRow } from "../../../../src/backend/storage/sqlite/authority-connection.js";
 import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
@@ -228,24 +228,29 @@ it("reads the summary again after a second writer changed a table the first writ
     const store = storeOwner(admission, admission.profileBinding.profileId);
     using first = new DatabaseSync(path);
     using second = new DatabaseSync(path);
-    const save = (database: DatabaseSync, tables: readonly string[], sql: string) => {
+    const save = (database: DatabaseSync, sql: string) => {
       database.exec("BEGIN IMMEDIATE");
       const dataVersion = Number(database.prepare("PRAGMA data_version").get()?.data_version);
       const cursor = changeLogHighWater(database);
+      const capture = beginStoreWitness({ admission, database, path }, cursor, dataVersion);
       database.exec(`${sql};
         UPDATE database_states SET authority_generation=authority_generation+1,search_state='invalid',search_generation=NULL WHERE id=1`);
-      const delta = { cursor, high: changeLogHighWater(database), dataVersion, tables: new Set(tables) };
-      commitWithStoreWitness({ admission, database, path, delta }, () => { database.exec("COMMIT"); });
+      commitWithStoreWitness({ admission, database, path, capture, high: changeLogHighWater(database) }, () => { database.exec("COMMIT"); });
       const proof = readFenceTree(database);
       assert.equal(requireStoreWitness(store, path).fences, proof.digest);
       return proof.digest;
     };
     const generated = (id: string) => `INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
       VALUES('${id}','generated','${id}',1,'{}','2026-11-02T12:00:00.000Z')`;
-    const empty = save(first, ["runs"], "SELECT 1");
-    const changed = save(second, ["artifacts"], generated("second-writer"));
+    const empty = save(first, "SELECT 1");
+    const changed = save(second, generated("second-writer"));
     assert.notEqual(changed, empty);
-    assert.equal(save(first, ["runs"], "SELECT 1"), changed);
+    assert.equal(save(first, "SELECT 1"), changed);
+    second.exec(generated("unwitnessed"));
+    const prior = requireStoreWitness(store, path);
+    assert.throws(() => save(first, "SELECT 1"), witnessRefusal("replay"));
+    first.exec("ROLLBACK");
+    assert.deepEqual(requireStoreWitness(store, path), prior);
   } finally { await fixture.close(); }
 });
 

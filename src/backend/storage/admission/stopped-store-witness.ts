@@ -10,28 +10,12 @@ import { hasUnprovedSourceClosure } from "../source-closure.js";
 import { readIntPragma, readMetaRow, readTextPragma } from "../sqlite/authority-connection.js";
 import { authoritySourceDatabaseIdentity } from "../sqlite/database-identity.js";
 import { withReadonlyAuthoritySnapshot } from "../sqlite/readonly-authority-snapshot.js";
-import { advanceRestoreFenceDigest, captureRestoreWriteFenceProof } from "../sqlite/restore-write-fences.js";
+import { prepareFenceCommit, witnessDigest } from "../sqlite/restore-fence-digest.js";
 import type { RuntimeAdmission } from "./admission.js";
 import { hasAutomaticRestoreCustody } from "./profile-restore-custody.js";
 import { lstatMaybe } from "./process-root.js";
-const digest = z.string().regex(/^[0-9a-f]{64}$/u);
-const StoreWitnessSchema = z.strictObject({
-  version: z.literal(1), installationId: z.uuid(), profileId: z.uuid(), sourceDatabaseIdentity: digest,
-  schemaVersion: z.number().int().positive(), generation: z.number().int().nonnegative(),
-  epoch: z.uuid(), publication: z.uuid(), fences: digest,
-});
-export const LostStoreSchema = z.strictObject({
-  witness: StoreWitnessSchema,
-  file: z.strictObject({ sha256: z.string().regex(/^[0-9a-f]{64}$/u), byteSize: z.number().int().nonnegative() }).nullable(),
-});
-type StoreWitness = z.infer<typeof StoreWitnessSchema>;
-const UpgradeSource = z.strictObject({ schemaVersion: StoreWitnessSchema.shape.schemaVersion, generation: StoreWitnessSchema.shape.generation, fingerprint: digest });
-type UpgradeSource = z.infer<typeof UpgradeSource>;
-const Pin = z.strictObject({
-  current: StoreWitnessSchema.nullable(), pending: StoreWitnessSchema.optional(), replaced: StoreWitnessSchema.optional(),
-  upgrade: UpgradeSource.optional(),
-});
-type Head = z.infer<typeof Pin>;
+import { digest, Pin, StoreWitnessSchema, type Head, type StoreWitness, type UpgradeSource } from "./store-witness-schema.js";
+export { LostStoreSchema } from "./store-witness-schema.js";
 type Store = Readonly<{ control: string; stateRoot: string; binding: ProfileDatabaseBinding; assertRestoreHeld?(): void }>;
 type Source = Parameters<typeof readMetaRow>[0];
 export class StoreWitnessRefused extends Error {
@@ -101,7 +85,7 @@ function initialEnrollmentStanding(store: Store, paths: Files, pin: Head | undef
   if (pin?.current !== null || !pin.pending || pin.replaced || pin.upgrade || (image && !same(image, pin.pending))) return "unrecognized";
   try {
     assertOwner(store, pin.pending);
-    assertEnrollment(paths, pin.pending.profileId, "allow-missing");
+    assertEnrollment(paths, pin.pending, "allow-missing");
     return "interrupted";
   } catch (error) {
     if (!(error instanceof StoreWitnessRefused)) throw error;
@@ -117,7 +101,7 @@ function current(store: Store, paths: Files, allowInitial = false): StoreWitness
       ? new StoreWitnessRefused(`${reason}-initial-enrollment-interrupted`, original) : original;
   }
   assertOwner(store, image);
-  assertEnrollment(paths, image.profileId);
+  assertEnrollment(paths, image);
   return image;
 }
 export function assertConversionStoreWitness(store: Store, capturedKey: Buffer, allowInitial = false) {
@@ -127,7 +111,7 @@ export function assertConversionStoreWitness(store: Store, capturedKey: Buffer, 
 }
 export function bindConversionStoreWitness(store: Store, capturedKey: Buffer, prior: StoreWitness | null, assertSource: () => void) {
   const observed = withReadonlyAuthoritySnapshot(join(store.stateRoot, "profiles", store.binding.profileId, "state.db"),
-    database => imageOf(store, database, prior?.epoch ?? randomUUID()));
+    database => imageOf(store, database, prior?.epoch ?? randomUUID(), { version: prior?.version }));
   assertSource();
   if (!same(assertConversionStoreWitness(store, capturedKey, prior === null), prior)) throw new StoreWitnessRefused("replay");
   if (prior) {
@@ -150,17 +134,13 @@ export function requireStoreWitness(store: Store, livePath?: string, readMeta = 
     return image;
   });
 }
-function fenceDigest(database: Source) {
-  using proof = captureRestoreWriteFenceProof(readSource => readSource(database));
-  return proof.digest;
-}
-function imageOf(store: Store, database: Source, epoch: string, fences?: string): StoreWitness {
+function imageOf(store: Store, database: Source, epoch: string, { version = 2, fences }: { version?: 1 | 2 | undefined; fences?: string | undefined } = {}): StoreWitness {
   const meta = readMetaRow(database);
   if (meta.installation_id !== store.binding.installationId || meta.profile_id !== store.binding.profileId) throw new StoreWitnessRefused("binding");
-  return StoreWitnessSchema.parse({ version: 1, ...store.binding,
+  return StoreWitnessSchema.parse({ version, ...store.binding,
     sourceDatabaseIdentity: authoritySourceDatabaseIdentity({ kind: "profile", binding: store.binding }),
     epoch, publication: randomUUID(), schemaVersion: meta.schema_version, generation: meta.authority_generation,
-    fences: fences ?? fenceDigest(database) });
+    fences: fences ?? witnessDigest(database, version) });
 }
 function assertUnenrolled(paths: Files) {
   if (readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 }) || read(paths, "witness", StoreWitnessSchema)) throw new StoreWitnessRefused("pin-missing");
@@ -169,14 +149,20 @@ export function assertReadableStore(store: Store, source?: { database: Source; f
   const paths = files(store);
   if (!read(paths, "pin", Pin)) return assertUnenrolled(paths);
   const prior = current(store, paths);
-  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, source.fences))) throw new StoreWitnessRefused("generation");
+  if (source && !matches(prior, imageOf(store, source.database, prior.epoch, { version: prior.version, fences: prior.version === 1 ? source.fences : undefined }))) throw new StoreWitnessRefused("generation");
 }
-function assertEnrollment(paths: Files, profileId: string, mode: "require" | "create" | "allow-missing" = "require") {
-  const identity = Buffer.from(profileId);
+function assertEnrollment(paths: Files, image: StoreWitness, mode: "require" | "create" | "allow-missing" | "upgrade" = "require") {
+  const identity = Buffer.from(image.version === 1 ? image.profileId : "2:" + image.profileId);
   try {
-    const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: identity.length });
+    const marker = readPrivateFile(paths.enrolled, { label: "lock", maxBytes: 64 });
     if (marker?.bytes.equals(identity)) return;
-    if (marker || mode === "require") throw new StoreWitnessRefused("enrollment");
+    if (mode === "upgrade" && marker?.bytes.equals(Buffer.from(image.profileId))) {
+      const stage = join(dirname(paths.enrolled), `.stopped-store.${randomUUID()}.tmp`);
+      writePrivateStage(stage, identity);
+      replacePrivateFile(stage, paths.enrolled);
+      return fsyncPath(dirname(paths.enrolled));
+    }
+    if (marker || mode === "require" || mode === "upgrade") throw new StoreWitnessRefused("enrollment");
     if (mode === "allow-missing") return;
     writePrivateStage(paths.enrolled, identity);
     fsyncPath(dirname(paths.enrolled));
@@ -186,7 +172,8 @@ function assertEnrollment(paths: Files, profileId: string, mode: "require" | "cr
   }
 }
 function settle(paths: Files, image: StoreWitness, prior?: StoreWitness | null, sync?: "full" | "barrier") {
-  assertEnrollment(paths, image.profileId, prior === null ? "create" : "require");
+  const upgrading = prior?.version === 1 && image.version === 2;
+  assertEnrollment(paths, image, prior === null ? "create" : upgrading ? "upgrade" : "require");
   publish(paths, "witness", image, sync);
   publish(paths, "pin", prior && prior.epoch !== image.epoch ? { current: image, replaced: prior } : { current: image }, sync && "full");
 }
@@ -202,12 +189,28 @@ function reconcile(store: Store, paths: Files, observed: StoreWitness, pin: Head
 export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "restore", operationId?: string) {
   const paths = files(store), path = join(store.stateRoot, "profiles", store.binding.profileId, "state.db");
   const pin = read(paths, "pin", Pin);
-  const observed = withReadonlyAuthoritySnapshot(path, db => imageOf(store, db, operationId ?? pin?.current?.epoch ?? randomUUID()));
-  if (pin?.pending) return reconcile(store, paths, observed, pin);
+  const observed = withReadonlyAuthoritySnapshot(path, db => {
+    const epoch = operationId ?? pin?.current?.epoch ?? randomUUID();
+    const version = pin?.pending?.version ?? pin?.current?.version ?? 2;
+    const image = imageOf(store, db, epoch, { version });
+    if (pin?.current?.version === 1 && !pin.pending && mode !== "restore") {
+      if (!matches(pin.current, image)) throw new StoreWitnessRefused("generation");
+      return imageOf(store, db, epoch);
+    }
+    return image;
+  });
+  if (pin?.pending) {
+    reconcile(store, paths, observed, pin);
+    if (observed.version === 1 && mode !== "restore") inspectStoppedStore(store, mode, operationId);
+    return;
+  }
   if (pin) {
     const prior = current(store, paths);
-    if ((mode !== "restore" || prior.epoch === operationId) && !matches(prior, observed)) throw new StoreWitnessRefused("generation");
-    if (mode === "enroll" || prior.epoch === operationId) return;
+    if (!same(prior, pin.current)) throw new StoreWitnessRefused("replay");
+    if (prior.version === observed.version && (mode !== "restore" || prior.epoch === operationId)) {
+      if (!matches(prior, observed)) throw new StoreWitnessRefused("generation");
+      if (mode !== "stop") return;
+    }
   } else {
     if (mode === "stop") throw new StoreWitnessRefused("pin-missing");
     assertUnenrolled(paths);
@@ -226,7 +229,7 @@ function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
   if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
   if (pin.current) {
     assertOwner(store, pin.current);
-    assertEnrollment(paths, pin.current.profileId);
+    assertEnrollment(paths, pin.current);
     if (!same(read(paths, "witness", StoreWitnessSchema) ?? null, pin.current)) throw new StoreWitnessRefused("transition");
   } else assertUnenrolled(paths);
   return pin.current;
@@ -236,25 +239,18 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const store = storeOwner(machine, profileId);
   if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
-  upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration,
-    fingerprint: inspection.authorityContentFingerprint });
+  const prior = upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint });
+  if (prior?.version === 1) inspectStoppedStore(store, "enroll");
 }
-type Delta = Readonly<{ cursor: number; high: number; dataVersion: number; tables: ReadonlySet<string> }>;
-type Commit = Readonly<{ admission: RuntimeAdmission; database: Source; path: string; upgrade?: UpgradeSource; delta?: Delta | undefined }>;
-const committed = new WeakMap<Source, Readonly<{
-  publication: string; high: number; dataVersion: number; schema: number; proof: ReturnType<typeof advanceRestoreFenceDigest>;
-}>>();
-const unrelated = new Set(["worker_slots", "worker_pools", "auth_leases", "notifications", "notification_states"]);
-function commitDigest({ database, delta, upgrade }: Commit, prior: StoreWitness | null) {
-  if (!prior || !delta || upgrade) return undefined;
-  const cache = committed.get(database);
-  const schema = readIntPragma(database, "schema_version");
-  const reusable = cache && cache.publication === prior.publication && cache.proof.digest === prior.fences
-    && cache.high === delta.cursor && cache.dataVersion === delta.dataVersion && cache.schema === schema;
-  const previous = reusable ? cache.proof : undefined;
-  const unchanged = [...delta.tables].every(name => unrelated.has(name));
-  const proof = unchanged ? previous : advanceRestoreFenceDigest(database, delta.tables, previous);
-  return { digest: proof?.digest ?? prior.fences, cache: proof && { proof, schema, high: delta.high, dataVersion: delta.dataVersion } };
+type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
+type Commit = Writer & Readonly<{ upgrade?: UpgradeSource; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
+function enrolledWriter({ admission, path }: Writer) {
+  return path === join(admission.stateRoot, "state.db") && !admission.checks.isProfileInitialization()
+    && admission.readInstallationContext() !== undefined;
+}
+export function beginStoreWitness(input: Writer, cursor: number, dataVersion: number) {
+  if (enrolledWriter(input)) return prepareFenceCommit(input.database, cursor, dataVersion);
+  return undefined;
 }
 function witnessVolumes(input: Commit, paths: Files) {
   if (process.platform !== "darwin") return { wal: undefined, machineSync: undefined };
@@ -268,14 +264,18 @@ function witnessVolumes(input: Commit, paths: Files) {
   return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
 }
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
-  const { admission, database, path, upgrade } = input;
-  if (path !== join(admission.stateRoot, "state.db") || admission.checks.isProfileInitialization()
-    || admission.readInstallationContext() === undefined) return commit();
+  const { admission, database, upgrade } = input;
+  if (!enrolledWriter(input)) return commit();
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   withPrivateFileLock(store.control, paths.lock, held => {
     const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
-    const fences = commitDigest(input, prior);
-    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), fences?.digest);
+    const { capture } = input;
+    if (prior?.version === 1) throw new StoreWitnessRefused("schema");
+    if (capture && (prior?.fences !== capture.digest || (capture.publication && capture.publication !== prior.publication))) {
+      throw new StoreWitnessRefused("replay");
+    }
+    const fences = capture?.finish(input.high);
+    const next = imageOf(store, database, prior?.epoch ?? randomUUID(), { fences: fences?.digest });
     const before = upgrade ?? { generation: next.generation - 1, schemaVersion: next.schemaVersion };
     if (prior && (prior.generation !== before.generation || prior.schemaVersion !== before.schemaVersion)) throw new StoreWitnessRefused("generation");
     const volumes = witnessVolumes(input, paths);
@@ -285,14 +285,13 @@ export function commitWithStoreWitness(input: Commit, commit: () => void) {
     if (volumes.wal) fsyncPath(volumes.wal, "full");
     held.assertHeld();
     settle(paths, next, prior, volumes.machineSync);
-    if (fences?.cache) committed.set(database, { ...fences.cache, publication: next.publication });
-    else committed.delete(database);
+    fences?.settled(next.publication);
   }, "witness");
 }
 export function assertReplayWitness(store: Store, expected: StoreWitness, operationId: string, settling: boolean) {
   const paths = files(store), pin = read(paths, "pin", Pin);
   assertOwner(store, expected);
-  assertEnrollment(paths, expected.profileId);
+  assertEnrollment(paths, expected);
   if (settling && pin?.pending?.epoch === operationId && same(pin.current, expected)) return;
   const image = current(store, paths);
   if (!same(image, expected) && !(settling && image.epoch === operationId && image.fences === expected.fences && same(pin?.replaced ?? null, expected)))

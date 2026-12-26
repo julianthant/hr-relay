@@ -439,3 +439,43 @@ it("follows a change in every table that decides what the digest protects", () =
       intent.writeIntentId, intent.status, intent.generation, intent.runId, JSON.stringify(intent));
   });
 });
+
+it.each(["timeline_events", "run_evidence"])("tracks each protected table with %s as the evidence source", evidence => {
+  using db = authority("run_id");
+  holdLease(db);
+  retainWrites(db);
+  retainEvidence(db);
+  db.exec(`INSERT INTO artifacts VALUES ('receipt','generated','{}');
+    INSERT INTO runs VALUES ('run','queued','{"lifecycle":{"state":"queued"}}')`);
+  if (evidence === "run_evidence") db.exec("ALTER TABLE timeline_events RENAME TO run_evidence");
+  const { tables } = readFenceTree(db);
+  assert.equal(tables.length, 21);
+  for (const { name } of tables) {
+    if (!db.prepare(`SELECT 1 FROM ${name}`).get()) db.exec(`INSERT INTO ${name} VALUES ('key','{}')`);
+    db.exec(`CREATE TEMP TABLE original_${name} AS SELECT * FROM ${name}`);
+  }
+  let prior = readFenceTree(db);
+  const save = (sql: string) => {
+    const finish = trackFenceRows(db, prior);
+    db.exec(sql);
+    const next = finish();
+    assert.equal(next.digest, readFenceTree(db).digest, sql);
+    assert.notEqual(next.digest, prior.digest, sql);
+    prior = next;
+  };
+  for (const { name, key } of tables) {
+    const move = new Map([
+      ["write_intents", `id='${UUID_5}', payload_json=json_set(payload_json,'$.writeIntentId','${UUID_5}')`],
+      ["write_attempts", `id='${UUID_5}', payload_json=json_set(payload_json,'$.writeAttemptId','${UUID_5}')`],
+      ["exclusive_session_leases", `id='${"b".repeat(64)}'`],
+      [evidence, "cursor=cursor+100"],
+    ]).get(name) ?? `${key}=${key}||'-moved'`;
+    save(`UPDATE ${name} SET ${move}`);
+    save(`DELETE FROM ${name}`);
+    save(`INSERT INTO ${name} SELECT * FROM original_${name}`);
+    const field = name === "runs" ? "lifecycle_json" : "payload_json";
+    const edit = name === "exclusive_session_leases" ? "generation=generation+1" : `${field}=${field}||' '`;
+    save(`UPDATE ${name} SET ${edit}`);
+    save(`INSERT OR REPLACE INTO ${name} SELECT * FROM original_${name}`);
+  }
+});
