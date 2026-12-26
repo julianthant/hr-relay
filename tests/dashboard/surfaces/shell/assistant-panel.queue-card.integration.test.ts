@@ -42,7 +42,8 @@ function memoryDraft(initial: ComposerDraft) {
 async function mountQueue(historyNotice?: string) {
   const editQueued = vi.fn(async (_messageId: string, _message: string) => {});
   const removeQueued = vi.fn(async (_messageId: string) => {});
-  const enqueue = vi.fn(async (_message: string) => {});
+  const steerQueued = vi.fn(async (_messageId: string) => {});
+  const enqueue = vi.fn(async (_message: string, _approvalMode: string) => {});
   const preferences = createPersonPreferences('preview', { ...NEUTRAL_PERSON_PREFERENCES, assistantFullAccess: true });
   const allowFullAccess = (enabled: boolean) => act(async () => { await preferences.change({ 'preferences.assistantFullAccess': { set: enabled } }); });
   const draft = memoryDraft({ text: 'Not sent yet', files: [] });
@@ -51,7 +52,7 @@ async function mountQueue(historyNotice?: string) {
     return createElement(AssistantPanel, { conversationPort, draft, history: { notice: historyNotice, modelPreference: { slug: 'gpt-6.1-sol', effort: 'medium' } }, served: {
       ...served, canCompose: true, onAction() {},
       state: { ...served.state, messages: [{ id: 'active', role: 'operator', text: 'What changed today?' }], turnQueue: { revision: 1, activeId: 'active', items } },
-      queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, stopTurn: async () => {} },
+      queue: { displayedRevision: () => 1, unresolved: () => undefined, enqueue, editQueued, removeQueued, steerQueued, stopTurn: async () => {} },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
@@ -82,7 +83,7 @@ async function mountQueue(historyNotice?: string) {
     await act(async () => choice.click());
     assert.ok(host.querySelector('button[aria-label="Full access"]'));
   };
-  return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, enqueue, box: () => host.querySelector('textarea') };
+  return { host, show, press, type, rows, pickFullAccess, allowFullAccess, editQueued, removeQueued, steerQueued, enqueue, box: () => host.querySelector('textarea') };
 }
 
 it('lists queued messages in sending order between the notice and the composer, without files', async () => {
@@ -184,6 +185,24 @@ it('closes an unchanged edit when the original is sent', async () => {
   await panel.press('Edit');
   await panel.show([SECOND]);
   assert.equal(panel.box()?.value, 'Not sent yet');
+});
+
+it('steers the selected message without replacing the draft', async () => {
+  const panel = await mountQueue();
+  await panel.press('Steer', 1);
+  assert.deepEqual(panel.steerQueued.mock.calls, [[SECOND.messageId]]);
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  assert.ok(document.activeElement === panel.box());
+});
+
+it('asks before every action for a changed message whose original left under Full access', async () => {
+  const panel = await mountQueue();
+  await panel.pickFullAccess();
+  await panel.press('Edit');
+  await panel.type('Read the next row.');
+  await panel.show([SECOND]);
+  await panel.press('Send message');
+  assert.equal(panel.enqueue.mock.calls[0]?.[1], 'ask');
 });
 
 it('removes one message and returns to the composer', async () => {

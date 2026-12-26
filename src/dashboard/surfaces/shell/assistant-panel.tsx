@@ -79,12 +79,16 @@ function automaticTitle(title: string | undefined, messages: Messages): string |
 const sampleNote = ({ readOnlyReason, accountAvailable, accountNotice }: Served, loading: boolean) =>
   !loading && readOnlyReason === READ_ONLY_REASONS.sample && !accountAvailable && <span className="sr-only">{accountNotice}</span>;
 
-function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
-  return (approvalMode?: AssistantApprovalMode) => queue && <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)} onRemove={({ messageId }) => {
-    void model.changeQueue(() => queue.removeQueued(messageId)).then(removed => {
-      if (removed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
+function queueCard({ queue, state }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
+  if (!queue) return () => null;
+  const change = (work: () => Promise<void>) => {
+    void model.changeQueue(work).then(changed => {
+      if (changed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
     });
-  }} />;
+  };
+  return (approvalMode?: AssistantApprovalMode) => <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)}
+    steering={state.turnQueue?.steerId} onSteer={({ messageId }) => change(() => queue.steerQueued(messageId))}
+    onRemove={({ messageId }) => change(() => queue.removeQueued(messageId))} />;
 }
 
 const waitingReply = ({ stoppingId }: Model, { state: { turnQueue } }: Served) => <AssistantReply>

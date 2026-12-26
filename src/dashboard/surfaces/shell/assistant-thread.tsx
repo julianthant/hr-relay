@@ -62,8 +62,9 @@ function QueueAction({ label, icon: Icon, message, disabled, onClick }: { label:
 
 type QueuedItem = AssistantTurnQueue["items"][number];
 
-export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
-  items: readonly QueuedItem[]; disabled: boolean; onEdit: (item: QueuedItem) => void; onSteer?: (item: QueuedItem) => void; onRemove: (item: QueuedItem) => void;
+export function QueueCard({ items, disabled, onEdit, onSteer, onRemove, steering }: {
+  items: readonly QueuedItem[]; disabled: boolean; steering?: string | undefined;
+  onEdit: (item: QueuedItem) => void; onSteer?: (item: QueuedItem) => void; onRemove: (item: QueuedItem) => void;
 }) {
   const id = useId();
   if (items.length === 0) return null;
@@ -72,7 +73,7 @@ export function QueueCard({ items, disabled, onEdit, onSteer, onRemove }: {
     return <li key={item.messageId}>
       <Tooltip content={<span className="line-clamp-12">{item.message}</span>} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
       <QueueAction {...row} label="Edit" icon={Pencil} onClick={() => onEdit(item)} />
-      {onSteer && <QueueAction {...row} label="Steer" icon={CornerDownRight} onClick={() => onSteer(item)} />}
+      {onSteer && <QueueAction {...row} label="Steer" disabled={disabled || steering === item.messageId} icon={CornerDownRight} onClick={() => onSteer(item)} />}
       <QueueAction {...row} label="Remove" icon={Trash2} onClick={() => onRemove(item)} />
     </li>;
   })}</ul>;

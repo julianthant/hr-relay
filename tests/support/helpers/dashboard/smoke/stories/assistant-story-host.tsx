@@ -35,7 +35,7 @@ export interface AssistantHostProps {
   readonly modelPreference?: AssistantModelPreferenceView["preference"];
   readonly modelChoices?: boolean;
   readonly fullAccess?: boolean;
-  readonly queue?: "waiting" | "queued";
+  readonly queue?: "waiting" | "queued" | "many" | "steering";
 }
 
 function Panel({ props }: { props: AssistantHostProps }) {
@@ -43,13 +43,17 @@ function Panel({ props }: { props: AssistantHostProps }) {
   const { toast } = useToasts();
   const served = useAssistantController(client, client, { shellMounted: false, chatId: "story-chat", toast });
   const [turnQueue, setTurnQueue] = useState<AssistantTurnQueue>({ revision: 1, activeId: ACTIVE,
-    items: props.queue === "queued" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
+    ...(props.queue === "steering" && { steerId: QUEUED }),
+    items: props.queue === "many" ? Array.from({ length: 5 }, (_, index) => ({ messageId: crypto.randomUUID(), attachments: [],
+      message: `Check worksheet ${String(index + 1)} for the open requests in the summer hiring spreadsheet before starting the next lookup.` }))
+      : props.queue === "queued" || props.queue === "steering" ? [{ messageId: QUEUED, message: "Show me the open requests.", attachments: [] }] : [] });
   const queue: NonNullable<typeof served.queue> = {
     displayedRevision: () => turnQueue.revision,
     unresolved: () => undefined,
     async enqueue(message) { setTurnQueue(current => ({ ...current, items: [...current.items, { messageId: crypto.randomUUID(), message, attachments: [] }] })); },
     async editQueued(messageId, message) { setTurnQueue(current => ({ ...current, items: current.items.map(item => item.messageId === messageId ? { ...item, message } : item) })); },
     async removeQueued(messageId) { setTurnQueue(current => ({ ...current, items: current.items.filter(item => item.messageId !== messageId) })); },
+    async steerQueued(steerId) { setTurnQueue(current => ({ ...current, steerId })); },
     async stopTurn() { setTurnQueue(current => ({ ...current, activeId: null })); },
   };
   const preference = props.modelPreference;

@@ -11,9 +11,7 @@ type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
 type Change = (operation: AssistantTurnOperation) => Promise<void>;
 type Revisions = Readonly<{ conversation?: number; queue?: number }>;
 
-export class AssistantTurnDeliveryUnknown extends Error {
-  constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
-}
+export class AssistantTurnDeliveryUnknown extends Error { constructor() { super(ASSISTANT_UNKNOWN_NOTICE); } }
 
 export class AssistantFilesRecalled extends Error {}
 
@@ -195,6 +193,7 @@ export function createTurnQueue(ctx: ControllerContext) {
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
     editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
     removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => forget(tracking, messageId)),
+    steerQueued: (messageId: string) => change({ ...target(messageId), operation: 'steer' }),
     stopTurn: (messageId: string) => change({ ...target(messageId), operation: 'stop' }),
   };
 }
