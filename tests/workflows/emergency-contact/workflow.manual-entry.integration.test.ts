@@ -83,7 +83,7 @@ it("links a manually entered Queue record to its review without an OCR page run"
   const record = repositories.ocrReviews.latest(runId)?.records[0];
   assert.ok(record);
   const members = f.database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories, reader: f.canonical.lifecycle },
-    f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId), id => DESCRIPTORS.find(entry => entry.id === id)));
+    f.parentRun, repositories.runs.listChildren(f.parentRun.envelope.runId), f.resolve));
   const ref = { runId, recordId: record.recordId };
   assert.equal(members?.members.length, 1);
   assert.deepEqual(members.runIds, []);
