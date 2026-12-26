@@ -127,13 +127,12 @@ it('finds a row far outside the visible part and copies its whole selection', as
 it('selects and extends cells with arrows without starting a pointer drag', async () => {
   await show(100);
   const box = viewport();
-  box.focus();
-  const press = (key: string, shiftKey = false) => act(async () => {
+  const press = (key: string, shiftKey = false, target = document.activeElement) => act(async () => {
     const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true });
-    document.activeElement?.dispatchEvent(event);
+    target?.dispatchEvent(event);
     assert.equal(event.defaultPrevented, true);
   });
-  await press('ArrowDown');
+  await press('ArrowDown', false, box);
   assert.equal(cellAt(0, 0).hasAttribute('title'), false);
   assert.equal(cellAt(0, 0).getAttribute('data-selected'), 'true');
   assert.ok(document.activeElement === cellAt(0, 0));
@@ -142,7 +141,10 @@ it('selects and extends cells with arrows without starting a pointer drag', asyn
   box.scrollLeft = 3200;
   await scrollTo(1960);
   assert.ok(host.querySelector('[data-selected]') === null);
-  box.focus();
+  assert.ok(document.activeElement === box);
+  assert.equal(box.tabIndex, 0);
+  assert.equal(box.scrollTop, 1960);
+  assert.equal(box.scrollLeft, 3200);
   await press('ArrowDown', true);
   assert.ok(document.activeElement === cellAt(1, 1));
   assert.equal(box.scrollLeft, 0);

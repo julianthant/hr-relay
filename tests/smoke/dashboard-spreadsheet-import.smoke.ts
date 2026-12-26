@@ -258,3 +258,29 @@ for (const { wide, moveToSearch } of [
   await expect(selected).toBeInViewport();
   await expect(grid.locator('td[data-selected]')).toHaveCount(1);
 });
+
+test("keeps worksheet keyboard focus and the range anchor after wheel scrolling", async ({ dashboard, page }) => {
+  const field = await openMappingWorkbook(page, dashboard, "Wheel selection", true);
+  const grid = page.getByRole("region", { name: "Worksheet cells" });
+  await page.getByRole("searchbox", { name: "Search this sheet" }).click();
+  await page.keyboard.press("Tab");
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  await expect(grid.locator('[data-cell="1:0"]')).toBeFocused();
+  await grid.hover();
+  await page.mouse.wheel(0, 1000);
+  await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await expect(grid).toBeFocused();
+  await expect(grid).toHaveAttribute("tabindex", "0");
+  await page.keyboard.press("Shift+ArrowRight");
+  await expect(grid.locator('[data-cell="1:1"]')).toBeFocused();
+  await expect(grid.locator("[aria-live]")).toHaveText("A1 to B2 selected");
+  await page.mouse.wheel(0, 1000);
+  await expect(grid.locator("[data-selected]")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(grid.locator("[aria-live]")).toBeEmpty();
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toHaveCount(0);
+  await page.keyboard.press("Tab");
+  await expect(field).toBeFocused();
+});

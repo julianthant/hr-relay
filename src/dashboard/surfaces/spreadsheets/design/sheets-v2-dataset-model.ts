@@ -7,14 +7,12 @@ import { spreadsheetHeaderRow } from '../../../../rules/spreadsheets/column-mapp
 import { setSpreadsheetColumnField } from '../spreadsheet-column-import-model.js';
 import type { SpreadsheetDraft } from '../../../state/spreadsheet-draft.js';
 import type { Field } from './sheets-v2-model.js';
-
 export type Mapping = Readonly<Record<string, string | null>>;
 export interface Cell { readonly text: string; readonly fill?: string; readonly align?: 'right' }
 type PreviewAuthority = Pick<SpreadsheetDraft, 'opened' | 'intent'>;
 type WorksheetLayout = Readonly<{ sheet: EditableSheet; authority?: PreviewAuthority }>;
 type SheetCells = Pick<SheetRow, 'cells'>;
 export interface Dataset { readonly headers: readonly string[]; readonly rows: readonly SheetCells[]; readonly layout?: WorksheetLayout }
-
 export function mappingHeadersOf(sheet: EditableSheet): readonly string[] {
   const cells = sheet.rows[spreadsheetHeaderRow(sheet) - 1].cells;
   const used = new Set<string>(), lastSuffix = new Map<string, number>();
@@ -30,7 +28,6 @@ export function mappingHeadersOf(sheet: EditableSheet): readonly string[] {
     return label;
   });
 }
-
 export const datasetOf = (sheet: EditableSheet): Dataset => ({ headers: mappingHeadersOf(sheet), rows: sheet.rows.slice(spreadsheetHeaderRow(sheet)) });
 export function cellAt({ cells }: SheetCells, column: number): Cell {
   const cell = cells[column];
@@ -63,26 +60,21 @@ export function samplesOf(dataset: Dataset, column: number): string {
   return samples.join(', ');
 }
 export const matchedCount = (fields: readonly Field[], mapping: Mapping): number => fields.filter(field => mapping[field.key]).length;
-
 export const PREVIEW_ROW_HEIGHT = 28;
 export const PREVIEW_GUTTER_WIDTH = 60;
-
 const windowStep = (offset: number, size: number) => Math.floor(offset / size) * size;
 export function previewWindow(length: number, offset: number, viewport: number, size: number) {
   const start = Math.min(length, Math.max(0, Math.floor(offset / size) - 2));
   const end = Math.min(length, start + Math.ceil(viewport / size) + 5);
   return { start, end, before: start * size, after: (length - end) * size };
 }
-
 type Range = { r0: number; c0: number; r1: number; c1: number };
 type DisplayLayout = { dataset: Dataset; matches?: readonly number[] };
 type Selection = { range: Range; layout: DisplayLayout; dragging: boolean };
-
 function confirmsLayoutSave(intent: PreviewAuthority['intent'], current: PreviewAuthority['opened']): boolean {
   return !!current && !!intent && intent.libraryId === current.libraryId && intent.expectedVersion + 1 === current.version
     && spreadsheetSaveMatches({ ...intent.draft, libraryId: current.libraryId }, { state: 'confirmed', version: current.version, readback: current.workbook });
 }
-
 function sameWorkbookIdentity(before: PreviewAuthority['opened'], after: PreviewAuthority['opened']): boolean {
   return before?.libraryId === after?.libraryId && before?.createdAt === after?.createdAt;
 }
@@ -186,10 +178,18 @@ export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount
       if (head) box.scrollLeft = head.offsetLeft - (box.clientWidth - head.offsetWidth) / 2;
     }
   };
+  const rowsAt = (y: number) => previewWindow(rowCount, y, 640, PREVIEW_ROW_HEIGHT);
+  const columnsAt = (x: number) => previewWindow(columnCount, x, windowed ? viewportWidth : columnCount * columnWidth, columnWidth);
   return { wrap, heads, toColumn,
-    rows: windowed ? previewWindow(rowCount, top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
-    columns: previewWindow(columnCount, windowed ? left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
+    rows: windowed ? rowsAt(top) : { start: 0, end: rowCount, before: 0, after: 0 },
+    columns: columnsAt(windowed ? left : 0),
     onScroll: ({ currentTarget }: Pick<UIEvent<HTMLElement>, "currentTarget">) => {
+      const active = currentTarget.ownerDocument.activeElement;
+      if (active instanceof HTMLTableCellElement && active.dataset.cell && currentTarget.contains(active)) {
+        const [r, c] = active.dataset.cell.split(':').map(Number);
+        const rows = rowsAt(currentTarget.scrollTop), columns = columnsAt(currentTarget.scrollLeft);
+        if (r < rows.start || r >= rows.end || c < columns.start || c >= columns.end) currentTarget.focus({ preventScroll: true });
+      }
       setTop(windowStep(currentTarget.scrollTop, PREVIEW_ROW_HEIGHT));
       setLeft(windowStep(currentTarget.scrollLeft, columnWidth));
     },
