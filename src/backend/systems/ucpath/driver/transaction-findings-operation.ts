@@ -42,7 +42,7 @@ import {
 import type { UcpathTransactionFindings, UcpathTransactionFinding } from "../../../../models/ui/ucpath-transaction-findings.js";
 import {
   DRIVER_ANCHOR, NO_RESULTS_MARKER, SCAN_BOUND_MS, NOT_INDETERMINATE_SETTLEMENT,
-  FindingReadRefusal, failureReason, searchFindings,
+  FindingReadRefusal, failureReason, requireEmployeeQuery, searchFindings,
 } from "./transaction-search.js";
 
 const TRANSACTION_ID = /^T\d{6,}$/u;
@@ -168,7 +168,7 @@ const findingSet = (rows: readonly FindingBinding[]): string => JSON.stringify(
 );
 const normalizedName = (name: string): string => name.trim().replace(/\s+/gu, " ").toLocaleLowerCase("en-US");
 
-async function returnToFindingList(assertCurrent: () => void, page: Page): Promise<void> {
+async function returnToFindingList(assertCurrent: () => void, page: Page, emplId: Eid): Promise<void> {
   const back = resolveUcpathFindingElement(page, UCPATH_SS_SMART_HR_RETURN_TO_LIST);
   await visibleText(assertCurrent, back);
   assertCurrent();
@@ -177,6 +177,8 @@ async function returnToFindingList(assertCurrent: () => void, page: Page): Promi
   recordBrowserAction("clicked", UCPATH_SS_SMART_HR_RETURN_TO_LIST);
   await waitForUcpathFindingState(assertCurrent, page, UCPATH_SS_SMART_HR_FINDINGS_LIST_READY);
   await page.locator(DRIVER_ANCHOR.searchResultRow).first().waitFor({ state: "visible", timeout: SCAN_BOUND_MS });
+  assertCurrent();
+  await requireEmployeeQuery(page, emplId);
   assertCurrent();
 }
 
@@ -256,13 +258,13 @@ type JobRead = { effectiveDate: string; records: UcpathTerminationEmploymentReco
 async function leaveFindingDetail(
   assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, job?: JobRead,
 ) {
-  if (!job) return returnToFindingList(assertCurrent, page);
-  await assertSingleSubject(assertCurrent, page, row.startDate === job.effectiveDate);
+  if (!job) return returnToFindingList(assertCurrent, page, row.emplId);
+  await assertSingleSubject(assertCurrent, page);
   if (!isClassifiedTransaction(row, job.effectiveDate)) throw new Error("Review the UCPath transaction date and action.");
-  if (row.startDate !== job.effectiveDate || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page);
+  if (row.startDate !== job.effectiveDate || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page, row.emplId);
   job.records.push(await readTerminationJob(assertCurrent, page, row));
   const refreshed = await searchFindings(assertCurrent, page, row.emplId);
-  if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page);
+  if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page, row.emplId);
   else if (refreshed.state !== "rows") throw new Error("Review the UCPath transaction list.");
 }
 
@@ -283,7 +285,7 @@ export async function readTransactionFindingsOnPage(
         observedAt, source: "ss-smart-hr-list-and-detail",
       });
     }
-    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page);
+    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page, input.emplId);
     const initial = await readFindingList(assertCurrent, page, input.emplId);
     const originalSet = findingSet(initial.bindings);
     const rows: UcpathTransactionFinding[] = [];
@@ -337,7 +339,7 @@ export async function readExactTransactionOnPage(
     if (search.state === "unreadable") return search;
     if (search.state === "empty") return { state: "transaction-not-found" };
     pageFailureReason = "the SS Smart HR result list could not be read";
-    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page);
+    if (search.state === "single-detail") await returnToFindingList(assertCurrent, page, emplId);
     const { reported, bindings } = await readFindingList(assertCurrent, page, emplId);
     const match = bindings.find(row => row.transactionId === transactionNumber);
     if (match === undefined) {

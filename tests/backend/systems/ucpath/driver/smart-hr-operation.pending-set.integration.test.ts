@@ -76,22 +76,30 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
       <td><button id="PTS_CFG_CL_RSLT_PTS_DRILLIN$40$$0" onclick="show('detail')">Details</button></td>
     </tr></table>`;
   const search = `
+    <input id="UC_SS_TBH_DVW_UC_TRANSACT_ID">
+    <input id="UC_SS_TBH_DVW_ACTION" value="HIR">
+    <input id="UC_SS_TBH_DVW_APPR_STATUS" value="${detail === "filtered empty" ? "Approved" : ""}">
+    <input id="UC_SS_TBH_DVW_BUSINESS_UNIT">
+    <input id="UC_SS_TBH_DVW_NAME">
+    <label><input type="checkbox">Case Sensitive</label>
+    <button onclick="document.getElementById('UC_SS_TBH_DVW_ACTION').value = '${detail === "filtered rows" ? "HIR" : ""}'">Clear</button>
     <input id="UC_SS_TBH_DVW_EMPLID">
     <select id="UC_SS_TBH_DVW_EMPLID$op"><option value="2">Equals</option></select>
-    <button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN" onclick="show('result')">Search</button>
-    <template id="result">${result}</template>
+    <button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN" onclick="window.searches = 1; show('result')">Search</button>
+    <button onclick="window.submits = 1">Save and Submit</button>
+    <template id="result">${detail === "filtered empty" ? "No matching values were found" : result}</template>
     <template id="detail">
       <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${row.transactionId}</span>
       <span id="UC_SS_TRANSACT_APPR_STATUS">${row.approvalStatus}</span>
       <span id="UC_SS_TRANSACT_DTTM_CREATED">06/10/26 9:12:34.123456AM</span>
       <span id="NAME$span$0"><button id="NAME$0" onclick="advance('${detail === "chooser" ? "chooser" : "job"}')">${row.displayedName}</button></span>
       <span id="UC_SS_TBH_VW_ACTION$0">${detail === "hire first" ? "HIR" : row.action}</span>
-      ${["hire first", "old first", "termination first"].includes(detail) ? `
+      ${["hire first", "old first", "undated second", "termination first"].includes(detail) ? `
         <a id="NAME$1">${row.displayedName}</a>
         <span id="UC_SS_TBH_VW_ACTION$1">${detail === "hire first" ? "TER" : "HIR"}</span>
-        <span id="UC_SS_TBH_VW_START_DT$1">${row.startDate}</span>` : ""}
-      <span id="UC_SS_TBH_VW_START_DT$0">${detail === "old first" ? "01/01/2025" : row.startDate}</span>
-      <button id="#ICList" onclick="show('result')">Return to list</button>
+        ${detail === "undated second" ? "" : `<span id="UC_SS_TBH_VW_START_DT$1">${row.startDate}</span>`}` : ""}
+      <span id="UC_SS_TBH_VW_START_DT$0">${["undated second", "old first"].includes(detail) ? "01/01/2025" : row.startDate}</span>
+      <button id="#ICList" onclick="show('result'); if ('${detail}' === 'return filter') document.getElementById('UC_SS_TBH_DVW_ACTION').value = 'HIR'">Return to list</button>
     </template>
     <template id="chooser">
       <select aria-label="Employment Record Number"><option>0</option></select>
@@ -142,14 +150,28 @@ function expiringCapability(budgetMs: number) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => expires - performance.now());
 }
 
-it.each(["exact", "chooser", "blocked", "malformed", "old first", "hire first", "termination first", "missing", "foreign", "ambiguous", "position", "comments", "different receipt"])(
+it.each(["filtered empty", "filtered rows", "return filter"])("refuses %s without submitting", async detail => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await routeSweepFixture(page, false, detail);
+    const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID }, OBSERVED_AT);
+    assert.equal(scan.state, "unreadable");
+    assert.equal(await page.evaluate(() => Reflect.has(window, "submits")), false);
+    assert.equal(await page.evaluate(() => Reflect.has(window, "searches")), detail === "return filter");
+  } finally {
+    await browser.close();
+  }
+});
+
+it.each(["exact", "chooser", "blocked", "malformed", "old first", "undated second", "hire first", "termination first", "missing", "foreign", "ambiguous", "position", "comments", "different receipt"])(
   "binds the employee drill-in to the exact receipt with %s detail", async detail => {
     const browser = await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage();
       await routeSweepFixture(page, false, detail);
       const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID, effectiveDate: transactionRow().startDate }, OBSERVED_AT);
-      if (["blocked", "malformed", "old first", "hire first", "termination first", "missing", "ambiguous", "different receipt"].includes(detail)) {
+      if (["blocked", "malformed", "old first", "undated second", "hire first", "termination first", "missing", "ambiguous", "different receipt"].includes(detail)) {
         assert.equal(scan.state, "unreadable");
       } else {
         assert.ok(scan.state === "read");

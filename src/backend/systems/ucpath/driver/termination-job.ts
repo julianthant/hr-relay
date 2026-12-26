@@ -65,8 +65,8 @@ function jobHeader(body: string) {
   };
 }
 
-export async function assertSingleSubject(assertCurrent: () => void, page: Page, onRequestedDate: boolean) {
-  const selectors = onRequestedDate ? [detail.employees, detail.names, detail.actions, detail.dates] : [detail.dates];
+export async function assertSingleSubject(assertCurrent: () => void, page: Page) {
+  const selectors = [detail.employees, detail.names, detail.actions, detail.dates];
   for (const selector of selectors) {
     assertCurrent();
     if (await page.locator(selector).count() !== 1) throw new Error("Review the UCPath transaction subjects.");

@@ -150,6 +150,11 @@ describe("retained UCPath findings", () => {
       const changed = fixture(); changed.ack.evidence = SchemaBoundCanonicalValueSchema.parse(evidence); changed.seal(); refuses(() => read(changed));
     }
   });
+  it("keeps unfamiliar same-date abbreviations ambiguous", () => {
+    const detail = projectUcpathFindings(scanOf([{ ...row, action: "TRMN" }]), target);
+    assert.ok(detail.state === "found");
+    assert.equal(detail.matches[0]?.match, "ambiguous");
+  });
   it("preserves capped findings and distinguishes action/date mismatches", () => {
     const capped = projectUcpathFindings(scanOf(Array.from({ length: 300 }, (_, index) => ({ ...row, transactionId: `T${100000 + index}` }))), target);
     assert.ok(capped.state === "found"); assert.equal(capped.findings.completeness.state, "incomplete"); assert.equal(capped.authoritative, false);

@@ -47,11 +47,7 @@ function findingsState(options: FindingsOptions) {
   const { transactionId = "T009000001", receiptCount = 1, rereadTransactionId = transactionId,
     coPresent = "none", preExisting = "none", resultRowTexts = [transactionId], bodyText = resultRowTexts.join(" "),
     resultRowVisibilities = resultRowTexts.map(() => true) } = options;
-  const noResultsCount = options.noResultsCount ?? 1;
-  const noResultsVisible = options.noResultsVisible ?? true;
-  const keyedReceiptPresent = options.keyedReceiptPresent ?? true;
-  const keyedReceiptVisible = options.keyedReceiptVisible ?? true;
-  const autoReceiptVisible = options.autoReceiptVisible ?? true;
+  const { noResultsCount = 1, noResultsVisible = true, keyedReceiptPresent = true, keyedReceiptVisible = true, autoReceiptVisible = true } = options;
   const defaultDetailFacts = {
     approvalStatus: "Pending",
     startDate: "06/11/2026",
@@ -133,6 +129,8 @@ function resultLocator(state: FindingsState) {
   const locator = (selector: string) => {
     const value = {
       first: () => value,
+      inputValue: async () => selector.endsWith("EMPLID") ? EID : selector.includes("$op") ? "2" : "",
+      locator: () => ({ innerText: async () => "Equals" }),
       fill: async () => undefined,
       selectOption: async () => [],
       click: async () => clickResult(state, selector),
@@ -225,6 +223,8 @@ export function singleResultAutoDrillPage(options: FindingsOptions = {}): Page {
     },
     locator,
     getByRole: (_role: string, recipe: { name: string }) => {
+      if (recipe.name === "Clear") return { click: async () => undefined };
+      if (recipe.name === "Case Sensitive") return { isChecked: async () => false };
       assert.equal(recipe.name, "View All");
       return { ...locator("fixture-view-all"), click: async () => {
         if (options.delayedExpansion === true) options.events?.push("expansion-pending");

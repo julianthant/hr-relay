@@ -11,6 +11,7 @@ ucpathTerminationVerdict,
 import {
 ucpathPendingTransactionSetDigest
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
+import { isUcpathTerminationAction } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type {
 UcpathTerminationEmploymentRecordObservation,
 UcpathTransactionRow,
@@ -78,6 +79,7 @@ describe("ucpath termination verdicts", () => {
   });
 
   it.each(["(blank)", "TER - unknown", "Terminates later", "   "])("holds an unknown action %j alone and beside stale pending work", action => {
+    assert.equal(isUcpathTerminationAction(action), false);
     const unknown = row({ action });
     const stale = row({ transactionId: "T009001234", startDate: "01/02/2025" });
     assert.equal(ucpathTerminationVerdict(TARGET, scan([unknown])).state, "unknown");
