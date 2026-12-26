@@ -171,7 +171,7 @@ it("reads a stored intake batch in Queue, Logs, Records, Analytics and Rerun wit
   assert.equal(cold.authority.runs.get(runId), undefined);
   assert.ok(cold.authority.deletedRuns.get(runId));
   assert.deepEqual(cold.authority.runs.listByWorkflow(run.envelope.workflow), [survivor]);
-  assert.deepEqual(cold.authority.runSessions.get(RUN_SESSION.sessionId), { ...RUN_SESSION, origin });
+  assert.deepEqual(cold.authority.runSessions.get(RUN_SESSION.sessionId), { ...RUN_SESSION, origin, groupInQueue: false, version: 1 });
   assert.deepEqual(cold.authority.intakeSessions.get(UUID_4), submitted);
   assert.deepEqual(cold.authority.intakeManifests.get(UUID_5), manifest);
   assert.deepEqual(await readArtifactBytes(() => artifacts.open(artifact)), bytes);
