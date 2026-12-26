@@ -1407,32 +1407,25 @@ export function tableClassification(name: TableName): TableSpec["classification"
 
 type RecoveryReader = {
   prepare(sql: string): {
-    all(commandId: string): readonly Record<string, unknown>[];
+    all(...values: (string | number)[]): readonly Record<string, unknown>[];
     get(...values: (string | number)[]): Record<string, unknown> | undefined;
   };
 };
 
 export const crashRecoveryReads = {
   auditPayloadsWithOutcome(connection: RecoveryReader, commandId: string) {
-    return connection.prepare(`SELECT a.payload_json, c.outcome_json FROM command_audits a JOIN commands c ON c.id=a.command_id
-    WHERE a.command_id=? AND a.id=json_extract(a.payload_json,'$.auditId') AND a.created_at=json_extract(a.payload_json,'$.completedAt')
-    LIMIT 2`).all(commandId);
+    return connection.prepare(`SELECT a.id, a.created_at, a.code, a.payload_json, c.outcome_json
+    FROM command_audits a JOIN commands c ON c.id=a.command_id WHERE a.command_id=? LIMIT 2`).all(commandId);
   },
-  latestCrash(connection: RecoveryReader, runId: string, version: number) {
-    return connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
-    AND json_extract(request_json,'$.operation')='recover-crash'
-    AND json_extract(outcome_json,'$.result.kind')='run' AND json_type(outcome_json,'$.result.terminal') IS NULL
-    AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-    ORDER BY json_extract(outcome_json,'$.result.appliedVersion') DESC LIMIT 1`).get(runId, version);
-  },
-  renameCounts(connection: RecoveryReader, runId: string, firstVersion: number, version: number) {
-    return connection.prepare(`SELECT count(*) AS total,
-    count(DISTINCT CASE WHEN json_extract(request_json,'$.operation')='transition'
-    AND json_type(request_json,'$.request.displayName') IS NOT NULL AND json_extract(outcome_json,'$.result.runId')=?
-    AND json_extract(request_json,'$.request.expectedVersion')=json_extract(outcome_json,'$.result.appliedVersion')-1
-    THEN json_extract(outcome_json,'$.result.appliedVersion') END) AS versions
-    FROM commands WHERE family='run-lifecycle' AND target_id=? AND json_extract(outcome_json,'$.result.appliedVersion') BETWEEN ? AND ?`)
-      .get(runId, runId, firstVersion, version);
+  crashThroughCurrent(connection: RecoveryReader, runId: string, version: number) {
+    return connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle'
+    AND (target_id=? OR json_extract(outcome_json,'$.result.runId')=?)
+    AND json_extract(outcome_json,'$.result.appliedVersion') BETWEEN (
+      SELECT max(json_extract(outcome_json,'$.result.appliedVersion')) FROM commands
+      WHERE family='run-lifecycle' AND target_id=? AND json_extract(request_json,'$.operation')='recover-crash'
+      AND json_extract(outcome_json,'$.result.kind')='run' AND json_type(outcome_json,'$.result.terminal') IS NULL
+      AND json_extract(outcome_json,'$.result.appliedVersion')<=?
+    ) AND ? ORDER BY json_extract(outcome_json,'$.result.appliedVersion')`).all(runId, runId, runId, version, version);
   },
   hasAttemptingPark(database: RecoveryReader) {
     return database.prepare(`SELECT 1 FROM write_intents AS intent JOIN runs ON runs.id=intent.run_id

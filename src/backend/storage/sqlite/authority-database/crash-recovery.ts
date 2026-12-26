@@ -18,7 +18,7 @@ import { crashRecoveryReads } from "../migrations.js";
 import { commandFromRow } from "../command-record-row.js";
 import { RunContinuationRefusedError } from "../run-continuation.js";
 import { WriteFenceRecordsSchema } from "../write-commit-contracts.js";
-import { CanonicalWorkerTransitionRequestSchema } from "../run-store-contracts.js";
+import { CanonicalTransitionRequestSchema, CanonicalWorkerTransitionRequestSchema } from "../run-store-contracts.js";
 import type { AuthorityRepositories, AuthorityTerminalizationHooks } from "../authority-repositories.js";
 
 type RecoveryRepository = {
@@ -140,11 +140,12 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
   const row = rows[0];
   if (rows.length !== 1 || typeof row?.payload_json !== "string" || row.payload_json !== row.outcome_json) return undefined;
   const audit = RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(row.payload_json));
+  if (row.id !== audit.auditId || row.created_at !== audit.completedAt || row.code !== null || audit.request.commandId !== commandId) return undefined;
   return audit.result.kind === "run" && audit.result.terminal === undefined ? audit.result : undefined;
 }
 
 function crashRequest(connection: CrashRecoveryConnection, run: RunRecord) {
-  const row = crashRecoveryReads.latestCrash(connection, run.envelope.runId, run.version);
+  const [row, ...renames] = crashRecoveryReads.crashThroughCurrent(connection, run.envelope.runId, run.version);
   if (row === undefined) return undefined;
   const command = commandFromRow(row);
   if (!("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "recover-crash") return undefined;
@@ -154,14 +155,17 @@ function crashRequest(connection: CrashRecoveryConnection, run: RunRecord) {
     || run.lifecycle.state !== "parked-write" || request.now !== run.lifecycle.parkedAt) return undefined;
   const result = appliedAudit(connection, command.commandId);
   if (result?.runId !== request.runId || result.appliedVersion !== applied) return undefined;
-  if (applied === run.version) return request;
-  return presentationOnly(connection, request, run.version) ? request : undefined;
+  if (renames.length !== run.version - applied) return undefined;
+  return renames.every((rename, index) => provedRename(connection, rename, request.runId, applied + index)) ? request : undefined;
 }
 
-function presentationOnly(connection: CrashRecoveryConnection, request: RecoveryRequest, version: number) {
-  const applied = request.expectedVersion + 1;
-  const later = crashRecoveryReads.renameCounts(connection, request.runId, applied + 1, version);
-  return later?.versions === version - applied && later.total === later.versions;
+function provedRename(connection: CrashRecoveryConnection, row: unknown, runId: string, expectedVersion: number) {
+  const command = commandFromRow(row);
+  if (!("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "transition") return false;
+  const request = CanonicalTransitionRequestSchema.parse(command.request);
+  if (!("displayName" in request) || request.runId !== runId || request.expectedVersion !== expectedVersion) return false;
+  const result = appliedAudit(connection, command.commandId);
+  return result?.runId === runId && result.appliedVersion === expectedVersion + 1;
 }
 
 function runningOwner(connection: CrashRecoveryConnection, repositories: AuthorityRepositories, request: RecoveryRequest) {
