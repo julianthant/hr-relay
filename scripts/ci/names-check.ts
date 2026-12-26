@@ -47,13 +47,10 @@ function gitLines(args: readonly string[]): string[] {
 }
 
 function originBranchNames(): string[] {
-  const names: string[] = [];
-  for (const ref of gitLines(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"])) {
-    if (!ref.startsWith("origin/")) continue;
-    const name = ref.slice("origin/".length);
-    if (name !== "" && name !== "HEAD") names.push(name);
-  }
-  return names;
+  return gitLines(["for-each-ref", "--format=%(refname:short)", "refs/remotes/origin"])
+    .filter(ref => ref.startsWith("origin/"))
+    .map(ref => ref.slice("origin/".length))
+    .filter(name => name !== "" && name !== "HEAD");
 }
 
 function localBranchNames(): string[] {

@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -6,6 +7,7 @@ import { resolveCheckoutProfile } from "../../../scripts/dev/checkout-profile.js
 import { allocate, runNode } from "../../../scripts/dev/seeded.js";
 import { dashboardProcesses, haltDashboard, headlessChildEnvironment, launch } from "../../../scripts/profiles/headless-copy-signin.js";
 import { runProfileCopy } from "../../../scripts/profiles/profile-copy.js";
+import { LAUNCHER_STOP_MS } from "../../../src/backend/app/bootstrap/stop-limit.js";
 import { PENDING_IMPL_BINDINGS_PATH, readPendingImplBindings } from "../../../src/backend/app/registries/workflow-registry.js";
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { acquireRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
@@ -19,6 +21,23 @@ afterEach(() => {
 });
 
 function workspace() {
+  const home = mkdtempSync(join(tmpdir(), "relay-copy-home-"));
+  roots.push(home);
+  for (const key of Object.keys(process.env)) {
+    if (/^(?:npm_config_|git_config_|git_dir$|git_work_tree$)/iu.test(key)) vi.stubEnv(key, undefined);
+  }
+  vi.stubEnv("HOME", home);
+  vi.stubEnv("USERPROFILE", home);
+  vi.stubEnv("GIT_CONFIG_GLOBAL", join(home, ".gitconfig"));
+  vi.stubEnv("GIT_CONFIG_NOSYSTEM", "1");
+  vi.stubEnv("GIT_ALLOW_PROTOCOL", "file");
+  vi.stubEnv("NPM_CONFIG_USERCONFIG", join(home, ".npmrc"));
+  vi.stubEnv("NPM_CONFIG_GLOBALCONFIG", join(home, "global.npmrc"));
+  vi.stubEnv("NPM_CONFIG_CACHE", join(home, "npm-cache"));
+  vi.stubEnv("NPM_CONFIG_LOGS_DIR", join(home, "npm-logs"));
+  vi.stubEnv("NPM_CONFIG_OFFLINE", "true");
+  vi.stubEnv("NPM_CONFIG_AUDIT", "false");
+  vi.stubEnv("NPM_CONFIG_UPDATE_NOTIFIER", "false");
   const repository = initGitCheckout("development");
   roots.push(repository);
   const local = join(repository, "Données & 東京");
@@ -95,6 +114,34 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
     expect(existsSync(store + ".seeded-running")).toBe(false);
   });
 
+  it("limits a headless backend that ignores disconnect to one stop deadline", async () => {
+    const { local } = workspace();
+    const processes = dashboardProcesses(local, { branch: undefined, ports: runtimeProfiles.development, workspace: local });
+    mkdirSync(join(local, ".tracker", "control"), { recursive: true });
+    mkdirSync(join(local, ".tracker", "data"));
+    writeFileSync(join(local, ".tracker", "control", "installation.json"), "{}");
+    const backend = launch(processes, ["-e", `
+      process.on("disconnect", () => {});
+      setInterval(() => {}, 1000);
+      require("node:fs").writeFileSync("ready", "yes");
+    `], true);
+    try {
+      await vi.waitFor(() => expect(existsSync(join(local, "ready"))).toBe(true), { timeout: 10000 });
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const stopping = haltDashboard(processes);
+      expect(haltDashboard(processes)).toBe(stopping);
+      vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+      vi.useRealTimers();
+      expect(await stopping).toBe(false);
+      expect(await backend.closed).toBe(false);
+      expect(existsSync(join(local, ".tracker", "data", "stop-incomplete"))).toBe(true);
+    } finally {
+      vi.useRealTimers();
+      if (backend.child.exitCode === null && backend.child.signalCode === null) backend.child.kill("SIGKILL");
+      await backend.closed;
+    }
+  });
+
   it("drains the headless backend and stops only the seeded preparation tree", async () => {
     const { local } = workspace();
     const processes = dashboardProcesses(local, { branch: undefined, ports: runtimeProfiles.development, workspace: join(local, "Relay-development") });
@@ -122,7 +169,7 @@ describe.skipIf(process.platform !== "win32")("Windows development copies", () =
       expect(backend.child.connected).toBe(true);
     } finally {
       controller.abort();
-      haltDashboard(processes);
+      expect(await haltDashboard(processes)).toBe(true);
       await Promise.all([preparation, backend.closed]);
     }
     expect(await backend.closed).toBe(true);
