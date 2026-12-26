@@ -99,7 +99,7 @@ describe("node failure write state", () => {
     const taskId = TaskIdSchema.parse(task);
     const failure = buildNodeFailureRecord({
       run: QUEUED_RUN, failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId,
-      error: new TaskError(taskId, code, ERROR_CATALOG[code].text), occurredAt: "2026-08-29T08:00:00.000Z", writes: "unknown",
+      error: new TaskError(taskId, code, "Synthetic save evidence is unreadable"), occurredAt: "2026-08-29T08:00:00.000Z", writes: "unknown",
     });
     const shown = projectFailureForOperator(failure, true);
     assert.equal(shown.code, code);
