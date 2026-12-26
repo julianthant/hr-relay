@@ -9,7 +9,7 @@ function actionOf(cells: string[], row: string[]) {
   const [identity, action, ...rest] = cells;
   if (rest.length !== 3 && !(rest.length === 4 && rest[3] === "")) return;
   if (identity !== JSON.stringify(row)) return;
-  return action;
+  if (action === "Hire" || action === "Rehire") return action;
 }
 
 export function latestHire(history: FrozenGrid, job: FrozenGrid, record: string) {
@@ -30,6 +30,34 @@ export function latestHire(history: FrozenGrid, job: FrozenGrid, record: string)
   return latest;
 }
 
+async function readHistoryGrid(page: Page) {
+  return page.evaluate(({ left, right }) => {
+    const targets = new Map<string, Element | null>();
+    for (const element of document.querySelectorAll("[id]")) {
+      targets.set(element.id, targets.has(element.id) ? null : element);
+    }
+    const frozen = targets.get(left);
+    const actions = targets.get(right);
+    if (!(frozen instanceof HTMLTableElement) || !(actions instanceof HTMLTableElement)) return;
+    const headers = Array.from(document.querySelectorAll("th, [role=columnheader]"))
+      .filter(cell => cell.textContent?.trim() === "Action");
+    const [header] = headers;
+    if (headers.length !== 1 || !(header instanceof HTMLTableCellElement) || !header.id) return;
+    if (targets.get(header.id) !== header || header.cellIndex !== 0 || header.colSpan !== 1) return;
+    const rows = Array.from(frozen.rows);
+    const keys = rows.map(row => Array.from(row.cells, cell => cell.innerText.trim()));
+    const linked = Array.from(actions.rows, (row, index) => {
+      const label = row.getAttribute("aria-labelledby");
+      if (!label || !rows[index] || targets.get(label) !== rows[index]) return [];
+      const marked = Array.from(row.cells).filter(cell => cell.headers.split(/\s+/u).includes(header.id));
+      if (marked.length !== 1 || marked[0].cellIndex !== header.cellIndex) return [];
+      if (marked[0].headers !== header.id || marked[0].colSpan !== 1 || marked[0].rowSpan !== 1) return [];
+      return [JSON.stringify(keys[index]), ...Array.from(row.cells, cell => cell.innerText.trim())];
+    });
+    return { left: keys, right: linked };
+  }, { left: ui.frozenLeftTableId, right: ui.frozenRightTableId });
+}
+
 export async function readHireHistory(assertCurrent: () => void, page: Page, target: UcpathPayPathWorkStudyTarget) {
   const port = createPlaywrightWorkforceJobSummaryPage(assertCurrent, page);
   const hit = await port.search(target.emplId);
@@ -48,20 +76,9 @@ export async function readHireHistory(assertCurrent: () => void, page: Page, tar
   assertCurrent();
   await ui.actionHeader(page).waitFor({ state: "visible", timeout: 10_000 });
   assertCurrent();
-  const grid = await page.evaluate(({ left, right }) => {
-    const rows = (id: string) => Array.from(document.getElementById(id)?.querySelectorAll("tr") ?? []);
-    const cells = (row: HTMLTableRowElement) => Array.from(row.cells, cell => cell.innerText.trim());
-    const frozen = rows(left);
-    const actions = rows(right).map(row => {
-      const label = row.getAttribute("aria-labelledby");
-      if (!label) return [];
-      const matches = frozen.filter(candidate => candidate.id === label);
-      if (matches.length !== 1) return [];
-      return [JSON.stringify(cells(matches[0])), ...cells(row)];
-    });
-    return { left: frozen.map(cells), right: actions };
-  }, { left: ui.frozenLeftTableId, right: ui.frozenRightTableId });
+  const grid = await readHistoryGrid(page);
   assertCurrent();
+  if (!grid) return;
   const range = (await ui.historyRange(page).innerText({ timeout: 5_000 })).trim();
   assertCurrent();
   const total = String(grid.left.length);
