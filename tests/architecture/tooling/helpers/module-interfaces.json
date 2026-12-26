@@ -866,6 +866,7 @@
         "src/backend/runs/projections/run-queue-projection/projection-publications.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
         "src/backend/runs/projections/run-queue-projection/projection-row-reads.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-row-startup.ts",
         "src/backend/runs/projections/run-queue-projection/projection-rows.ts",
         "src/backend/runs/projections/run-queue-projection/projection-worker-authority.ts",
         "src/backend/runs/projections/run-queue-projection/projection-worker-cards.ts"
@@ -877,7 +878,8 @@
       "interfaces": ["src/backend/runs/projections/run-queue-projection.ts"],
       "private": [
         "src/backend/runs/projections/run-queue-projection/projection-row-evidence.ts",
-        "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts"
+        "src/backend/runs/projections/run-queue-projection/projection-row-pipeline.ts",
+        "src/backend/runs/projections/run-queue-projection/projection-row-startup.ts"
       ],
       "privateImporters": ["src/backend/runs/projections/run-queue-projection/projection-rows.ts"],
       "frozenImports": []

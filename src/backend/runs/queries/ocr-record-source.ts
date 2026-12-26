@@ -1,5 +1,4 @@
-import { timelineCheckpointReference } from "../../../models/events/timeline.js";
-import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
+import { hasPublishedCheckpoint } from "../lifecycle/ocr-review-checkpoints.js";
 import { delegationChildInputFingerprint } from "../../../models/workflow/delegation.js";
 import { valueFreeProtectedData } from "../../../models/write-safety/protected-input.js";
 import { OcrResultSchema } from "../../../models/workflows/ocr/result.js";
@@ -21,7 +20,7 @@ import { readDelegationInvocationEvidence, readDelegationScopeEvidence } from ".
 import { readOcrReviewCheckpointSeed } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError, OcrReviewUnsupportedFormatError } from "../../processing/ocr/review-authority.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
-import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
+import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 
 export type AuthenticatedGroup = ReturnType<AuthorityRepositories["dependencies"]["authenticateGroup"]>;
 const compactReviewHash = deriveSchemaHash(ReadOcrReviewSeed.output, "output");
@@ -82,16 +81,7 @@ function lookupReviewSeed(repositories: AuthorityRepositories, owner: RunRecord,
 }
 
 export function assertPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
-  const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
-    checkpointLookupKey(checkpoint)), owner.envelope.runId);
-  const wrongCheckpoint = () => checkpoint.runId !== owner.envelope.runId || checkpoint.workflowId !== owner.envelope.workflow
-    || checkpoint.itemId !== owner.envelope.itemId || checkpoint.nodeId !== nodeId || checkpoint.attempt !== owner.envelope.attempt
-    || checkpoint.descriptorVersion !== owner.envelope.descriptorVersion || checkpoint.contractFingerprint !== owner.envelope.contractFingerprint;
-  if (wrongCheckpoint() || publication?.payload.kind !== "checkpoint-recorded" || publication.workflow !== checkpoint.workflowId
-    || publication.scope.kind !== "run" || publication.scope.runId !== owner.envelope.runId || publication.occurredAt !== checkpoint.writtenAt
-    || publication.payload.runId !== owner.envelope.runId || publication.payload.workflow !== checkpoint.workflowId
-    || publication.payload.attempt !== checkpoint.attempt || publication.payload.claimGeneration !== checkpoint.claimGeneration
-    || canonicalJsonStringify(publication.payload.checkpoint) !== canonicalJsonStringify(timelineCheckpointReference(checkpoint))) throw new OcrReviewRefusedError();
+  if (!hasPublishedCheckpoint(repositories, owner, nodeId, checkpoint)) throw new OcrReviewRefusedError();
 }
 
 function artifactRosterAssociations(repositories: AuthorityRepositories, owner: RunRecord, group: AuthenticatedGroup,

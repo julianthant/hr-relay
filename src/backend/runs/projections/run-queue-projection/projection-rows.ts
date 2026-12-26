@@ -1,18 +1,16 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import { DAMAGED_ENDING, QUEUE_NOT_STARTING_NO_WORKER,
+import { DAMAGED_ENDING,
   QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
-import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
-import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import { PositiveIntSchema } from "../../../../rules/identity/ids.js";
 import { interruptTransition, pendingInterruptOf } from "../../../../rules/runs/run-interrupt.js";
 import { panelKindOf } from "../../../../rules/runs/run-status.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
-import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
@@ -20,6 +18,7 @@ import {
   projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
+import { notStarting } from "./projection-row-startup.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
@@ -80,46 +79,6 @@ function liveMessage({ run }: QueueRowInput, { status, failure }: PreparedRow): 
     return { state: "absent", reason: `run settled failed against failure ${failureId}, which authority does not hold` };
   }
   return { state: "present", value: projectFailureForOperator(failure, retainedRunProtectedBindings(run).length > 0).summary };
-}
-
-function missingLiveWorker(
-  authority: Pick<RowAuthority, "workerStartupPending">, workflowId: string,
-  active: readonly WorkerSlotRecord[], viewOf: (workerId: string) => WorkerMemberView | undefined,
-): QueueSurfaceWire["notStarting"] {
-  if (authority.workerStartupPending?.(workflowId) === true) return undefined;
-  for (const slot of active) {
-    const exit = viewOf(slot.workerId)?.exit;
-    if (exit?.outcome === "setup-refused" && exit.settlement === "settled") {
-      return { code: exit.failureCode, summary: operatorFailureSentence(exit.failureCode) };
-    }
-  }
-  const exited = active.some(slot => viewOf(slot.workerId)?.state === "exited");
-  return exited ? QUEUE_NOT_STARTING_NO_WORKER : undefined;
-}
-
-function notStarting(input: QueueRowInput, status: RowStatus): QueueSurfaceWire["notStarting"] {
-  if (status !== "queued") return undefined;
-  const { run, deps: { authority } } = input;
-  const workflowId = run.envelope.workflow;
-  const slots = authority.listWorkerSlots?.();
-  const views = authority.workerMembers?.();
-  if (slots === undefined || views === undefined) return undefined;
-  const active = slots.filter(slot => slot.workflow === workflowId && slot.retiredAt === null);
-  const viewOf = (workerId: string) => views.find(view => view.member.workerId === workerId);
-  const live = active.filter(slot => {
-    const view = viewOf(slot.workerId);
-    return view !== undefined && view.state !== "exited";
-  });
-  if (live.length === 0) return missingLiveWorker(authority, workflowId, active, viewOf);
-  const ordered = [...live].sort((left, right) => left.workerId < right.workerId ? -1 : left.workerId > right.workerId ? 1 : 0);
-  const refusals = ordered.flatMap(slot => {
-    const refusal = viewOf(slot.workerId)?.activity?.refusal;
-    return refusal === undefined ? [] : [refusal];
-  });
-  if (refusals.length !== ordered.length) return undefined;
-  const refusal = refusals[0];
-  if (refusal === undefined) return undefined;
-  return { code: refusal.code, summary: refusal.summary ?? operatorFailureSentence(refusal.code) };
 }
 
 function session({ run, deps }: QueueRowInput, operation: boolean): QueueSurfaceWire["session"] {
@@ -212,7 +171,7 @@ function prepareRow(input: QueueRowInput) {
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
-    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(input, status) };
+    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
 
 type PreparedRow = ReturnType<typeof prepareRow>;

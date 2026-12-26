@@ -76,6 +76,16 @@ export function checkpointOrigin(checkpoint: RunCheckpointRecord) {
   return { kind: "checkpoint", key: checkpointRecordKey(checkpoint), digest: sha256Hex(canonicalJsonStringify(checkpoint)), checkpoint: timelineCheckpointReference(checkpoint) };
 }
 
+export function hasPublishedCheckpoint(repositories: AuthorityRepositories, owner: RunRecord, nodeId: string, checkpoint: RunCheckpointRecord) {
+  const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded",
+    checkpointLookupKey(checkpoint)), owner.envelope.runId);
+  if (publication === undefined) return false;
+  if (checkpoint.runId !== owner.envelope.runId || checkpoint.workflowId !== owner.envelope.workflow
+    || checkpoint.itemId !== owner.envelope.itemId || checkpoint.nodeId !== nodeId || checkpoint.attempt !== owner.envelope.attempt) throw new OcrReviewRefusedError();
+  verifyPublication(owner, checkpoint, publication, undefined);
+  return true;
+}
+
 export function publishedCheckpoint(repositories: AuthorityRepositories, run: RunRecord, origin: CheckpointOrigin) {
   const { key, checkpoint: reference } = origin;
   const checkpoint = repositories.runCheckpoints.listByAttempt(run.envelope.workflow,

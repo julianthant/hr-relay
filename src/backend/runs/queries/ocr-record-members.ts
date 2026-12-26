@@ -13,11 +13,10 @@ import { childTerminalSettlement } from "../../storage/sqlite/delegation-retry-l
 import { authenticateOcrOperator, ocrReviewDescriptor, readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { RunRecordService } from "../lifecycle/run-record-service.js";
-import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
-import { checkpointLookupKey } from "../../../models/workflow/checkpoint.js";
+import { hasPublishedCheckpoint } from "../lifecycle/ocr-review-checkpoints.js";
 import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { assertPublishedCheckpoint, retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
+import { retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, readingMember, pageFailureMembers, recordRows } from "./ocr-record-rows.js";
 import { approvedParentMembers, displayHostMembers } from "./ocr-approved-members.js";
 import { dailyOcrFacts, type DailyOcrFacts } from "./ocr-record-facts.js";
@@ -143,10 +142,7 @@ function presentedFacts(includeFacts: boolean | undefined, args: Parameters<type
 function publishedLookups(repositories: AuthorityRepositories, owner: RunRecord, source: RecordSource): ReadonlySet<string> {
   return new Set(source.lookups.flatMap(({ checkpoint, requests }) => {
     const producer = checkpoint.runId === owner.envelope.runId ? owner : repositories.runs.get(checkpoint.runId);
-    if (producer === undefined) return [];
-    const publication = repositories.timelineEvents.get(deriveStableUuid("timeline-checkpoint-recorded", checkpointLookupKey(checkpoint)), checkpoint.runId);
-    if (publication === undefined) return [];
-    assertPublishedCheckpoint(repositories, producer, "build-review", checkpoint);
+    if (producer === undefined || !hasPublishedCheckpoint(repositories, producer, "build-review", checkpoint)) return [];
     return requests.map(({ lookup }) => lookup.outcome.runId);
   }));
 }

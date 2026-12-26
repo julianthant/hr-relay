@@ -521,7 +521,7 @@
     "src/workflow-kit/flow.ts": 14,
     "src/workflow-kit/task.ts": 6,
     "src/workflow-kit/workflow-definition.ts": 7,
-    "src/workflow-kit/workflow.ts": 6,
+    "src/workflow-kit/workflow.ts": 5,
     "tests/architecture/dashboard/fixtures/refresh-boundary-clean.tsx": 3,
     "tests/architecture/runtime/helpers/operational-isolation-audit.ts": 2,
     "tests/architecture/storage/helpers/query-plan-audit.ts": 3,
