@@ -16,6 +16,10 @@ import { createCanaryEvidenceRedactor, hasProtectedWorkbookReference } from "../
 
 type ResolveDescriptor = (workflow: string) => AnyWorkflowDescriptor | undefined;
 
+function hidesRunSubject(owner: AnyWorkflowDescriptor | undefined) {
+  return owner?.presentation?.hideSubject || owner?.surfaces.uploadRun !== undefined;
+}
+
 export function privateRunTitle(run: RunRecord, resolve: ResolveDescriptor, getRun: (id: string) => RunRecord | undefined,
   privacyDescriptor?: ResolveDescriptor) {
   const descriptor = resolve(run.envelope.workflow);
@@ -26,7 +30,7 @@ export function privateRunTitle(run: RunRecord, resolve: ResolveDescriptor, getR
     if (seen.has(runId)) throw new Error("cyclic-run-parent");
     seen.add(runId);
     const owner = (current === run ? descriptor : resolve(workflow)) ?? privacyDescriptor?.(workflow);
-    if (owner?.presentation?.hideSubject || owner?.surfaces.uploadRun !== undefined) {
+    if (hidesRunSubject(owner)) {
       const label = descriptor?.label ?? "Run";
       return run.runNumber === undefined ? label : `${label} ${run.runNumber}`;
     }
