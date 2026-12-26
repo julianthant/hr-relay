@@ -95,7 +95,6 @@ export function DisplaySection() {
             <ProgressBar label="Retries used" value={80} tone="warning" showValue />
             <ProgressBar label="Failed writes" value={22} tone="danger" showValue />
             <ProgressBar label="Waiting on UCPath" />
-            {/* Anchor caveats to the card base so taller neighbors cannot displace them. */}
             <PanelBase>
               <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>
                 The last bar is indeterminate — never fake a denominator you do not have.

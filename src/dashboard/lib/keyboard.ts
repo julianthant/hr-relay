@@ -1,9 +1,9 @@
 export const windowsKeyboard = () => navigator.platform.startsWith("Win");
 
-type Modifiers = Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey">;
+type Modifiers = Pick<KeyboardEvent, "ctrlKey" | "metaKey" | "altKey"> & { getModifierState?: (key: "AltGraph") => boolean };
 
 export function nativeModifier(event: Modifiers): boolean {
-  return windowsKeyboard() && (event.metaKey || event.ctrlKey && event.altKey);
+  return windowsKeyboard() && (event.metaKey || event.ctrlKey && event.altKey || event.getModifierState?.("AltGraph") === true);
 }
 
 export function primaryKey(event: Modifiers): boolean {

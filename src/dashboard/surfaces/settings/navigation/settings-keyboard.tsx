@@ -6,18 +6,19 @@ import { Button, EmptyState, FailureNotice, Dialog, DialogBody, DialogContent, D
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import { usePersonPreferences } from "../../../lib/person-preferences.js";
 import type { SettingsSaveListener } from "../editor/settings-attempt-model.js";
-import { DEFAULT_SHORTCUT_PREFERENCES, SEND_SHORTCUT_OPTIONS, SEND_SHORTCUT_TERMS, SHORTCUT_ACTIONS,
+import { activeKeys, DEFAULT_SHORTCUT_PREFERENCES, SEND_SHORTCUT_OPTIONS, SEND_SHORTCUT_TERMS, SHORTCUT_ACTIONS,
   useSaveShortcutPreferences, shortcutChord, ShortcutRefusedError, type ShortcutAction, type ShortcutPreferences } from './keyboard-preferences-model.js';
 
 const sameChords = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((chord, position) => chord === right[position]);
 
 function ShortcutField({ name, chord, disabled, autoFocus, onChange }: { disabled: boolean; name: string; chord: string; autoFocus: boolean; onChange: (chord: string) => void }) {
+  const active = activeKeys(usePersonPreferences().value.shortcuts);
   const field = useRef<HTMLInputElement>(null);
   return <div className="flex items-center gap-3">
     <Input ref={field} disabled={disabled} name="shortcutKeys" autoComplete="off" autoFocus={autoFocus} readOnly aria-label={name}
       value={chord ? shortcutLabel(chord) : ''} placeholder="Press shortcut…" onKeyDown={event => {
         if (disabled || event.key === 'Escape' || event.key === 'Tab') return;
-        const pressed = shortcutChord(event.nativeEvent);
+        const pressed = shortcutChord(event.nativeEvent, active);
         if (!pressed) return;
         event.preventDefault();
         if (!event.repeat) onChange(pressed);
@@ -71,7 +72,12 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const readOnly = person.readOnlyReason !== undefined;
   const saving = person.state === 'saving';
   const sendShown = SEND_SHORTCUT_TERMS.includes(query.toLowerCase());
-  const actions = SHORTCUT_ACTIONS.filter(action => `${action.title} ${preferences.bindings[action.id].map(platformChord).join(' ')}`.toLowerCase().includes(query.toLowerCase()));
+  const active = activeKeys(preferences);
+  const enabled = (key: string) => active.get(platformChord(key)) === key;
+  const actions = SHORTCUT_ACTIONS.filter(action => {
+    const keys = preferences.bindings[action.id].map(key => enabled(key) ? platformChord(key) : 'Inactive');
+    return `${action.title} ${keys.join(' ')}`.toLowerCase().includes(query.toLowerCase());
+  });
   const close = () => setEditing(null);
   const commit = async (value: ShortcutPreferences, action?: ShortcutAction, refuse: (message: string) => void = setResetError) => {
     refuse('');
@@ -104,7 +110,9 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
           {chords.length === 0 && <span className="text-ui-muted">Unassigned</span>}
           {chords.length > 0 && !sameChords(chords, defaults) && <IconButton size="sm" disabled={readOnly} label={`Reset ${action.title} shortcut`}
             icon={<Undo2 className={dsIcon.sm} />} onClick={() => bind(action.id, defaults)} />}
-          {chords.map(chord => <Kbd key={chord}>{shortcutLabel(chord)}</Kbd>)}
+          {chords.map(chord => enabled(chord)
+            ? <Kbd key={chord} className="shrink-0">{shortcutLabel(chord)}</Kbd>
+            : <span key={chord} className="text-ui-muted">Inactive</span>)}
           <IconButton size="sm" disabled={readOnly} label={`Edit ${action.title} shortcut`} icon={<Pencil className={dsIcon.sm} />} onClick={event => {
             pencil.current = event.currentTarget;
             setEditing({ ...action });

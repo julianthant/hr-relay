@@ -306,16 +306,77 @@ it.each(shortcutPlatforms)('shows and edits the saved binding on $platform', asy
     await click(byLabel(host, 'Edit Open assistant shortcut'));
     const field = keyFields()[0];
     if (platform === 'Win32') {
-      for (const init of [{ key: 'w' }, { key: 't' }, { key: 'n' }, { key: '@', altKey: true }, { key: 'F4', ctrlKey: false, altKey: true }, { key: 'F11', ctrlKey: false }]) {
+      expect((await press(field, { key: 'r', modifierAltGraph: true })).defaultPrevented).toBe(false);
+      expect(field.value).toBe(label);
+      for (const init of [{ key: 'PageUp' }, { key: 'PageDown' }, { key: 'w' }, { key: 't' }, { key: 'n' },
+        { key: '@', altKey: true }, { key: 'F4', ctrlKey: false, altKey: true }, { key: 'F11', ctrlKey: false }]) {
         expect((await press(field, { ctrlKey: true, ...init })).defaultPrevented).toBe(false);
         expect(field.value).toBe(label);
       }
     }
+    await press(field, { key: '/', shiftKey: true, ...modifier });
+    expect(field.value).toBe(platform === 'Win32' ? 'Ctrl+/' : '⌘⇧/');
     await press(field, { key: 'b', ...modifier });
     expect(field.value).toBe(custom);
     await click(dialogButton('Save'));
     expect(port.snapshot().value.shortcuts.bindings.assistant).toEqual([platform === 'Win32' ? 'Ctrl+b' : 'Meta+b']);
     expect(host.textContent).toContain(custom);
+  } finally {
+    done();
+    system.mockRestore();
+  }
+});
+
+it('keeps two Windows collisions and a reserved binding while saving an unrelated edit', async () => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const port = createPersonPreferences('preview');
+  await port.change({
+    'preferences.shortcuts.bindings.start': { set: ['Ctrl+/'] },
+    'preferences.shortcuts.bindings.search': { set: ['Meta+w', 'Meta+b'] },
+    'preferences.shortcuts.bindings.attention': { set: ['Ctrl+b'] },
+  });
+  const before = port.snapshot().value.shortcuts.bindings;
+  const { host, done } = await mountKeyboard([], port);
+  try {
+    expect(host.textContent?.match(/Inactive/g)).toHaveLength(3);
+    expect(host.textContent).not.toContain('Ctrl+W');
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings).toEqual({ ...before, next: ['x', 'ArrowDown'] });
+    await click(byLabel(host, 'Edit Start run shortcut'));
+    await press(keyFields()[0], { key: 'v', ctrlKey: true });
+    await click(dialogButton('Save'));
+    expect(host.textContent?.match(/Inactive/g)).toHaveLength(2);
+  } finally {
+    done();
+    system.mockRestore();
+  }
+});
+
+it('refuses a translated conflict before saving and when a queued save sees newer shortcuts', async () => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const port = createPersonPreferences('preview');
+  const current = port.snapshot().value;
+  const latest = { ...current.shortcuts, bindings: { ...current.shortcuts.bindings, attention: ['Meta+b'] } };
+  let attempts = 0;
+  const { host, done } = await mountKeyboard([], { ...port, change: async (_patch, validate) => {
+    attempts++;
+    validate?.({ ...current, shortcuts: latest });
+    return true;
+  } });
+  try {
+    await click(byLabel(host, 'Edit Start run shortcut'));
+    await press(keyFields()[0], { key: '/', ctrlKey: true, shiftKey: true });
+    expect(keyFields()[0].value).toBe('Ctrl+/');
+    await click(dialogButton('Save'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
+    expect(attempts).toBe(0);
+    await press(keyFields()[0], { key: 'b', ctrlKey: true });
+    await click(dialogButton('Save'));
+    expect(attempts).toBe(1);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
+    expect(keyFields()[0].value).toBe('Ctrl+B');
   } finally {
     done();
     system.mockRestore();

@@ -264,12 +264,15 @@ it.each(shortcutPlatforms)("jumps to log edges with the primary modifier on $pla
   const system = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
   try {
     await mount(feed(longLog(400)));
-    const press = async (key: string, altKey = false) => {
-      const event = new KeyboardEvent("keydown", { key, ...modifier, altKey, bubbles: true, cancelable: true });
+    const press = async (key: string, altKey = false, modifierAltGraph = false) => {
+      const event = new KeyboardEvent("keydown", { key, ...modifier, altKey, modifierAltGraph, bubbles: true, cancelable: true });
       await act(async () => { region().dispatchEvent(event); });
       return event.defaultPrevented;
     };
-    if (platform === "Win32") assert.equal(await press("ArrowDown", true), false);
+    if (platform === "Win32") {
+      assert.equal(await press("ArrowDown", true), false);
+      assert.equal(await press("ArrowDown", false, true), false);
+    }
     assert.equal(await press("ArrowDown"), true);
     assert.equal(region().scrollTop, region().scrollHeight - VIEW);
     assert.equal(await press("ArrowUp"), true);
