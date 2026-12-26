@@ -15,6 +15,8 @@ import { computeBuildId, PARENT_BUILD_ID_ENV } from "../../../src/backend/runtim
 import { createWorkerLogReceiver } from "../../../src/backend/runtime/workers/worker-ipc-router.js";
 import { WorkerChildMessageSchema, WorkerLogMessageSchema } from "../../../src/backend/runtime/workers/worker-messages.js";
 import { RuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
+import { readPendingShutdownBackup } from "../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
+import { backupRefusalMessage } from "../../../src/backend/storage/maintenance/windows-backup-custody.js";
 import { startLogWriter } from "../../../src/backend/storage/events/log-writer.js";
 import { HOST_PRIMARY_DISPLAY_ENV } from "../../../src/models/config/host-display.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
@@ -41,6 +43,9 @@ it.each([
 });
 
 it("reports the packaged worker step and code without its private diagnostics", () => {
+  const warning = "[dashboard] Backup not made. Windows could not confirm that the files were closed.";
+  expect(backupWarning("private text\r\n" + warning + "\r\n")).toBe(warning);
+  expect(backupWarning(warning + " private text")).toBeUndefined();
   const stderr = [
     "private text",
     "worker-step:openWorker:124:8",
@@ -57,6 +62,14 @@ it("reports the packaged worker step and code without its private diagnostics", 
     .toBe("before-ready WORKER_EXIT_FAILED ERR_MODULE_NOT_FOUND Error");
   expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
 });
+
+function backupWarning(stderr: string) {
+  const lines = new Set(stderr.split(/\r?\n/u));
+  return ["windows-root-unproved", "windows-root-busy", "windows-root-changed", "authority-readonly-source-journal-unsettled",
+    "windows-backup-stage-changed", "windows-backup-pending", "windows-backup-published", "unclassified"]
+    .map(reason => "[dashboard] " + backupRefusalMessage(new Error(reason)))
+    .find(message => lines.has(message));
+}
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
 
@@ -141,8 +154,12 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   let backupDirectory: string;
   const env: NodeJS.ProcessEnv = { ...options.env, [HOST_PRIMARY_DISPLAY_ENV]: "none" };
   try {
-    const profile = await createBoundProfileFixture({ workspace, lifetime: lock, sharedMachine: true });
+    const profile = await createBoundProfileFixture({ workspace, lifetime: lock, sharedMachine: true, windowsSeed: true });
     try {
+      const registry = profile.machine.readProfileRegistry();
+      expect(registry.profiles.find(row => row.profileId === registry.activeProfileId)).toMatchObject({
+        lifecycle: "ready", credentialState: "saved", duoState: "ready",
+      });
       backupDirectory = join(profile.stateRoot, "backups", "authority");
       expect(existsSync(backupDirectory)).toBe(false);
       env.RELAY_TEST_KEYCHAIN = JSON.stringify(FakeKeyringEntry.snapshot());
@@ -155,7 +172,9 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
     await lock.close();
   }
   const messages: unknown[] = [];
-  await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env }, child => {
+  let stderr = "";
+  await runWindowsIpc([...preload, join(folder, "relay-backend.js")], { ...options, env: { ...env, WINDIR: env.SystemRoot } }, child => {
+    child.stderr?.on("data", (chunk: string) => { stderr += chunk; });
     child.on("message", (message: unknown) => {
       messages.push(message);
       if (messages.length === 1 && typeof message === "object" && message !== null && "type" in message
@@ -163,6 +182,9 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
     });
   });
   expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
+  expect(backupWarning(stderr)).toBeUndefined();
+  expect(readPendingShutdownBackup(workspace)?.size, "Packaged shutdown left a pending backup").toBeUndefined();
+  expect(existsSync(backupDirectory), "Packaged dashboard skipped the profile backup").toBe(true);
   expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);
   const reacquired = await RuntimeLifetimeLock.acquire(rebuildRuntimeIsolation.lockPort);
   await reacquired.close();
