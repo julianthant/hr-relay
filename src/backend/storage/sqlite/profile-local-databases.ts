@@ -716,7 +716,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
         const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
         const pruning = mutations.some(mutation => mutation.kind === "prune");
         const writeBatch = (sidecar: Sidecar, write: () => void) =>
-          writeLogBatch(state, apply => inTransaction(sidecar.db, "BEGIN IMMEDIATE", apply), write, mutations);
+          writeLogBatch(mutations, () => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write));
         const outcome = (append: () => LogAppendResult): LogAppendResult => {
           try { return append(); }
           catch (error) {

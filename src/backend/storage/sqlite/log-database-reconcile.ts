@@ -109,71 +109,74 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-export function writeLogBatch(state: DatabaseSync, transaction: (apply: () => void) => void, write: () => void, mutations: readonly LogMutation[]) {
-  if (state.isTransaction) return transaction(write);
-  const changed = new Error("log-prune-owner-changed");
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      transaction(() => {
-        const version = readIntPragma(state, "data_version");
-        write();
-        if (readIntPragma(state, "data_version") !== version) throw changed;
-      });
-      return;
-    } catch (error) {
-      if (error !== changed || mutations.some(mutation => mutation.kind !== "prune")) throw error;
-    }
+class PruneOwnerChanged extends Error {}
+
+export function writeLogBatch(mutations: readonly LogMutation[], commit: () => void) {
+  try { commit(); }
+  catch (error) {
+    if (!(error instanceof PruneOwnerChanged) || mutations.some(mutation => mutation.kind !== "prune")) throw error;
+    commit();
   }
 }
 
-const refreshTerminalRuns = (state: DatabaseSync, db: DatabaseSync) => {
+function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => void) {
+  const version = readIntPragma(state, "data_version");
+  const terminal = state.prepare(`SELECT id FROM main.runs WHERE state='terminal'
+    AND json_extract(lifecycle_json,'$.lifecycle.state')='terminal'`);
   db.exec("CREATE TEMP TABLE IF NOT EXISTS terminal_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.terminal_runs");
   const insert = db.prepare("INSERT INTO temp.terminal_runs(id) VALUES(?)");
-  for (const raw of state.prepare("SELECT id FROM main.runs WHERE state='terminal'").iterate()) insert.run(TerminalRunSchema.parse(raw).id);
-};
+  for (const raw of terminal.iterate()) insert.run(TerminalRunSchema.parse(raw).id);
+  remove();
+  if (version === readIntPragma(state, "data_version")) return;
+  const confirm = db.prepare("DELETE FROM temp.terminal_runs WHERE id=?");
+  for (const raw of terminal.iterate()) confirm.run(TerminalRunSchema.parse(raw).id);
+  if (db.prepare("SELECT id FROM temp.terminal_runs LIMIT 1").get()) throw new PruneOwnerChanged("log-prune-owner-changed");
+}
 export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
-  refreshTerminalRuns(state, timelineLog.db);
-  const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-  timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
-    WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
-    BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
-  try {
-    timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
-      SELECT cursor, CASE WHEN kind = 'span.ended'
-        THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
-        ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
-        END AS peer_expires
-      FROM (
-        SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
-          retention_class = 'ordinary' AND retention_date < ?1 AS expires
-        FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
+  pruneTerminalRuns(state, timelineLog.db, () => {
+    const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
+    timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
+      WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
+      BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
+    try {
+      timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
+        SELECT cursor, CASE WHEN kind = 'span.ended'
+          THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
+          ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
+          END AS peer_expires
+        FROM (
+          SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
+            retention_class = 'ordinary' AND retention_date < ?1 AS expires
+          FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
+        )
+        WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
+          CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
+          json_extract(payload_json,'$.payload.event.pid'),
+          json_extract(payload_json,'$.payload.event.attempt'),
+          json_extract(payload_json,'$.payload.event.traceId'),
+          json_extract(payload_json,'$.payload.event.spanPath'),
+          json_extract(payload_json,'$.payload.event.workerId'),
+          json_extract(payload_json,'$.payload.event.claimGeneration')
+          ORDER BY cursor)
       )
-      WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
-        CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
-        json_extract(payload_json,'$.payload.event.pid'),
-        json_extract(payload_json,'$.payload.event.attempt'),
-        json_extract(payload_json,'$.payload.event.traceId'),
-        json_extract(payload_json,'$.payload.event.spanPath'),
-        json_extract(payload_json,'$.payload.event.workerId'),
-        json_extract(payload_json,'$.payload.event.claimGeneration')
-        ORDER BY cursor)
-    )
-    DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
-      AND kind <> 'gate.resolved'
-      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))
-      AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
-  } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
+      DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
+        AND kind <> 'gate.resolved'
+        AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))
+        AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
+    } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
+  });
 };
 export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
-  refreshTerminalRuns(state, dashboardLog.db);
-  dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
-      SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
-      FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
-        AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
-      WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
-        json_extract(payload_json,'$.payload.event.correlationId'))
-    )
-    DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
-      AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-      AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))`).run(before);
+  pruneTerminalRuns(state, dashboardLog.db, () => {
+    dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
+        SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
+        FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
+          AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
+        WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
+          json_extract(payload_json,'$.payload.event.correlationId'))
+      )
+      DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
+        AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
+        AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))`).run(before);
+  });
 };
