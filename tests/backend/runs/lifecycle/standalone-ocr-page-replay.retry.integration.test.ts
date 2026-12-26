@@ -352,7 +352,7 @@ it("refuses a later direct replacement claim with missing extract history", asyn
   assert.equal(f.ocrCalls(), 1);
 });
 
-it.each(["before claim cursor", "before claim time", "after termination", "reversed"] as const)(
+it.each(["before claim cursor", "before claim time", "before failure", "after termination", "reversed"] as const)(
   "refuses disconnected extract evidence %s for both document and page Retry", async damage => {
     const f = await fixture();
     const source = await settleSource(f, "failed");
@@ -367,6 +367,9 @@ it.each(["before claim cursor", "before claim time", "after termination", "rever
     const damaged = rows.map(row => {
       const { fact } = row;
       if (damage === "before claim cursor" && fact.kind === "claimed") return { ...row, cursor: PositiveIntSchema.parse(last.cursor + 1) };
+      if (damage === "before failure" && fact.kind === "claimed") {
+        return { ...row, fact: { ...fact, at: IsoInstantSchema.parse("1999-01-01T00:00:00.000Z") } };
+      }
       if (!("execution" in fact) || !fact.execution.includes("/extract#")) return row;
       if (damage === "before claim cursor") return row;
       const late = damage === "after termination" || damage === "reversed" && fact.kind === "step-started";
