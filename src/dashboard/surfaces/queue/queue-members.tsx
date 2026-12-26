@@ -97,7 +97,7 @@ function RecordMemberLine({ line, runs, actionsOf, factColumn, groupWaits, workf
   const selected = state.selectedMember !== undefined && queueMemberKey(state.selectedMember) === line.key;
   const run = memberRun(line, runs);
   return <MemberLine line={line} view={queueMemberPresentation(line, undefined, workflowLabel, run)} run={run} factColumn={factColumn} groupWaits={groupWaits}
-    selected={selected} links={NO_LINKS} actionsOf={actionsOf} handlers={handlers}
+    selected={selected} links={NO_LINKS} actionsOf={recordOf(line)?.filing?.state === "damaged" ? NO_ACTIONS : actionsOf} handlers={handlers}
     onSelect={handlers.onOpenMember === undefined ? undefined : () => handlers.onOpenMember?.(memberTarget(line.member))} />;
 }
 

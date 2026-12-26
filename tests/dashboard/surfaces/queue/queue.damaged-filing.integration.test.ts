@@ -1,0 +1,79 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { DatabaseSync } from "node:sqlite";
+import { act, createElement } from "react";
+import { afterAll, afterEach, beforeAll, it } from "vitest";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { createDashboardClient } from "../../../../src/dashboard/client/index.js";
+import { QueuePanel } from "../../../../src/dashboard/surfaces/queue/queue.js";
+import { queueItemKey } from "../../../../src/dashboard/surfaces/queue/queue-items-model.js";
+import { searchPartitionDay } from "../../../../src/models/dashboard/search-calendar.js";
+import { FingerprintSchema } from "../../../../src/rules/identity/ids.js";
+import { createEmergencyContactRetryWorld } from "../../../support/helpers/backend/emergency-contact-retry-world.js";
+import { answerParkedSave } from "../../../support/helpers/backend/parked-save-answer.js";
+import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { createDashboardAppMount } from "../../../support/helpers/dashboard/dashboard-app-mount.js";
+import { buttonsIn } from "../../../support/helpers/dashboard/run-journey-world.js";
+import { emergencyContactModule } from "../../../support/helpers/registered-workflows.js";
+
+const screen = createDashboardAppMount();
+const world = createEmergencyContactRetryWorld();
+beforeAll(() => world.prepareStartProfile());
+afterEach(screen.dispose);
+afterEach(world.cleanup);
+afterAll(world.releaseTemplates);
+
+async function showFiling(f: Awaited<ReturnType<typeof world.startWithSteps>>, runId: string) {
+  const { database, clock, resolve } = f;
+  const projection = createOperatorProjection({ database, reader: f.canonical.lifecycle, stateRoot: f.admission.stateRoot, clock,
+    appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors: { resolve } });
+  projection.rebuildFromTimeline();
+  const day = searchPartitionDay(new Date(f.parentRun.envelope.enqueuedAt));
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async () => Response.json(projection.buildDashboardDayWire(day)) });
+  const { queueSurfaces } = await client.dashboardDay(day);
+  const parent = queueSurfaces.find(row => row.runId === f.parentRun.envelope.runId);
+  assert.ok(parent?.surfaceKind === "operation");
+  const member = parent.recordMembers?.members.find(row => row.kind === "record" && row.filing?.current.runId === runId);
+  assert.ok(member?.kind === "record");
+  let selected: string | undefined;
+  await screen.mountSurface(client, createElement(QueuePanel, {
+    surfaces: queueSurfaces, panel: { panelLabel: "Emergency Contact" }, workflowLabelOf: () => "Emergency Contact",
+    state: { nowIso: clock.now().toISOString(), openWells: new Set([queueItemKey(parent)]) },
+    actionsOf: row => row.actions, handlers: { onSelect: () => undefined, onOpenMember: row => { selected = row.target.runId; } },
+  }));
+  const row = document.querySelector<HTMLElement>(`[data-queue-record-id="${member.record.recordId}"]`);
+  assert.ok(row);
+  return { row, word: row.querySelector("[data-queue-member-word]")?.textContent, selected: () => selected, child: projection.queueSurface(runId) };
+}
+
+it("shows a damaged Mark as failed filing under Needs you instead of Waiting without offering Cancel or Retry", async () => {
+  const f = await world.startWithSteps({ selectedStepKeys: emergencyContactModule.descriptor.timeline.map(step => step.key) });
+  f.filing.next.page.lostClick = true;
+  await f.canonical.execute(f.parentRun, new AbortController().signal);
+  const { database, clock } = f;
+  const parked = database.authority.runs.listByWorkflow("onbase").find(run => run.lifecycle.state === "parked-write");
+  assert.ok(parked?.lifecycle.state === "parked-write");
+  const { runId } = parked.envelope;
+  const { writeIntentId } = parked.lifecycle;
+  assert.equal(answerParkedSave({ database, clock, kernel: f.canonical.kernel }, runId, "fail-read-back").state, "applied");
+  assert.equal((await showFiling(f, runId)).word, "Waiting");
+  await screen.dispose();
+  {
+    using raw = new DatabaseSync(f.path);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [writeIntentId]);
+  }
+  const { row, word, selected, child } = await showFiling(f, runId);
+  assert.ok(child);
+  assert.equal(child.cardLine, "Mark as failed record is damaged");
+  assert.equal(word, child.cardLine);
+  assert.equal(document.querySelector('[data-queue-band="attention"]')?.textContent, "Needs you1");
+  assert.equal(buttonsIn(row).some(button => /Cancel|Retry/u.test(button.getAttribute("aria-label") ?? button.textContent)), false);
+  assert.equal(child.actions.some(action => /Cancel|Retry/u.test(action.label)), false);
+  await act(async () => { row.click(); });
+  assert.equal(selected(), runId);
+  assert.equal(f.current(runId).lifecycle.state, "queued");
+  assert.equal(database.authority.writeIntents.get(writeIntentId)?.status, "parked");
+  assert.equal(database.authority.writeAttempts.listByIntent(writeIntentId).length, 1);
+  assert.equal(f.filing.imports(), 1);
+});

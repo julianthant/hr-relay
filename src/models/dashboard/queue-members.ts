@@ -19,7 +19,7 @@ export const FilingAttemptLinkSchema = LinkedRunWireSchema.extend({
   section: z.literal("logs"), label: z.literal("OnBase Emergency Contact"), attempt: PositiveIntSchema, version: RowRevisionSchema,
 });
 const MemberFilingSchema = z.strictObject({
-  state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "cancelled", "filed", "filed-after-stop", "previewed"]),
+  state: z.enum(["queued", "filing", "retry-queued", "retrying", "failed", "review", "verification", "damaged", "cancelled", "filed", "filed-after-stop", "previewed"]),
   saveLabel: z.enum(["Saved", "Already present", "Save previewed"]).optional(),
   current: FilingAttemptLinkSchema,
 });

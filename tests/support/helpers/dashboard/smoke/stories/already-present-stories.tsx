@@ -34,6 +34,7 @@ const FILING_PEOPLE = {
   failed: { title: "Sample, Emerson", ...SAVED },
   review: { title: "Demo, Finley", ...SAVING },
   verification: { title: "Example, Gray", ...SAVED },
+  damaged: { title: "Sample, Robin", ...SAVED },
   cancelled: { title: "Sample, Harper", ...SAVED },
   filed: { title: "Demo, Indigo", ...SAVED },
   "filed-after-stop": { title: "Example, Jordan", ...SAVED },
