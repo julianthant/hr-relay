@@ -34,8 +34,9 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
 
 function DateMenu({ today, day, onDay, held }: QueueHeaderDays) {
   return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date
-      <span className="queue-options-value">{day === today && !held ? "Today" : <><span aria-hidden className="queue-options-dot" />{dayLabel(day)}</>}</span>
+    <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">
+      {day === today && !held ? "Today" : <><span aria-hidden className="queue-options-dot" />{dayLabel(day)}</>}
+    </span>
     </DropdownMenuSubTrigger>
     <QueueCalendarContent>
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
