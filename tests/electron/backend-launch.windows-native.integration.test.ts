@@ -81,7 +81,11 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
       LOCALAPPDATA: local, PATH: "", SENTINEL_SECRET: "invented", RELAY_RUNTIME_PROFILE: "staging",
       RELAY_DISPOSABLE_PROFILE_WORKSPACE: join(resources, "wrong"),
     });
-    const child = start();
+    await build({
+      entryPoints: ["src/backend/app/host/windows-worker-job.ts"], platform: "node", format: "cjs",
+      outfile: join(root, "dist", "backend", "a".repeat(64), "windows-worker-job.js"),
+    });
+    const { child } = start();
     const closed = once(child, "close", { signal: AbortSignal.timeout(12_000) });
     const deadline = setTimeout(() => child.kill(), 10_000);
     const signal = AbortSignal.timeout(10_000);
@@ -177,20 +181,23 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
     }
   });
 
-  it("explains a second launch during shutdown and kills only the direct child at the deadline", async () => {
-    const app = Object.assign(new EventEmitter(), { isPackaged: true, setName: vi.fn(), whenReady: () => Promise.resolve() });
+  it("explains a second launch during shutdown and reports an unproved job closure at the deadline", async () => {
+    const { local } = installation();
+    const app = Object.assign(new EventEmitter(), { isPackaged: true, getPath: () => local, setName: vi.fn(), whenReady: () => Promise.resolve() });
     const child = Object.assign(new EventEmitter(), {
       pid: 12345, stdout: new PassThrough(), stderr: new PassThrough(), connected: true, send: vi.fn(), kill: vi.fn(),
     });
     const log = new PassThrough();
+    const kill = vi.fn(() => false);
     const showMessageBox = vi.fn();
     const group = vi.spyOn(process, "kill").mockReturnValue(true);
-    const window = Object.assign(new EventEmitter(), { loadURL: vi.fn(), isDestroyed: () => false, show: vi.fn() });
+    const window = Object.assign(new EventEmitter(), { loadURL: vi.fn((_url: string) => Promise.resolve()), isDestroyed: () => false, show: vi.fn() });
     vi.doMock("electron", () => ({ app, dialog: { showMessageBox } }));
     vi.doMock("../../electron/dashboard-window.js", () => ({
       openDashboardWindow: () => window, noticePage: vi.fn(), confirmQuit: () => true,
     }));
-    vi.doMock("../../electron/backend-launch.js", () => ({ prepareWindowsHost: () => ({ start: () => child, log, path: "backend.log" }) }));
+    const start = () => ({ child, kill, reconcileExit: vi.fn() });
+    vi.doMock("../../electron/backend-launch.js", () => ({ prepareWindowsHost: () => ({ start, log, iconPath: join(local, "missing.svg"), path: "backend.log" }) }));
     await import("../../electron/main.js");
     await vi.waitFor(() => { expect(child.listenerCount("exit")).toBe(1); });
     vi.useFakeTimers();
@@ -202,6 +209,7 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
       app.emit("second-instance");
       expect(showMessageBox).toHaveBeenCalledWith({ type: "info", message: "Relay is closing. Open it again once it closes." });
       await vi.advanceTimersByTimeAsync(1);
+      expect(kill).toHaveBeenCalledOnce();
       expect(child.kill).toHaveBeenCalledExactlyOnceWith();
       child.emit("exit", null, "SIGTERM");
       expect(group).not.toHaveBeenCalled();

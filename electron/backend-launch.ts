@@ -1,6 +1,8 @@
 import { spawn } from "node:child_process";
 import { createWriteStream, mkdirSync, openSync, realpathSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createWindowsJob, spawnInWindowsJob } from "../src/backend/runtime/windows-job.ts";
 import type { App } from "electron";
 import { existingWindowsLocalFolder } from "../src/backend/app/config/windows-local-data.ts";
 import { currentGeneration } from "../scripts/build/output-lock.ts";
@@ -35,9 +37,12 @@ export function prepareWindowsBackend(resources: string, parent?: NodeJS.Process
   const root = realpathSync(folder);
   const generation = currentGeneration(join(root, "dist", "backend"));
   const entry = generation && join(generation, "relay-backend.js");
-  if (!entry || !statSync(entry, { throwIfNoEntry: false })?.isFile()) throw new Error("The installed app is missing its backend.");
+  if (!generation || !entry || !statSync(entry, { throwIfNoEntry: false })?.isFile()) throw new Error("The installed app is missing its backend.");
   const { env, data } = windowsBackendEnvironment(parent);
-  const start = () => spawn(node, [entry], { cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc"] });
+  const gate = pathToFileURL(join(generation, "windows-worker-job.js"));
+  const start = () => spawnInWindowsJob(createWindowsJob(), () => spawn(node, [`--import=${gate.href}`, entry], {
+    cwd: root, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe", "ipc", "pipe"],
+  }), "worker");
   return { data, start };
 }
 
@@ -51,5 +56,5 @@ export function prepareWindowsHost(app: App) {
   if (!app.requestSingleInstanceLock()) return "blocked";
   const path = join(data, "backend.log");
   const log = createWriteStream(path, { fd: openSync(path, "w", 0o600) });
-  return { start, log, path };
+  return { start, log, path, iconPath: join(process.resourcesPath, "relay", "src", "dashboard", "surfaces", "shell", "baton-app-icon.svg") };
 }
