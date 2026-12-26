@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
 import { expect, it } from "vitest";
+import { z } from "zod";
 import { verifyWindowsRuntime, windowsRuntimeDigest } from "../../../scripts/build/windows-integrity.js";
 import { patchWindowsDashboard } from "../../../scripts/build/windows-runtime.js";
 import { fileHash } from "../../../scripts/build/windows-modules.js";
@@ -83,9 +84,12 @@ async function runWorker(profile: Profile, folder: string, preload: string, opti
       await profile.lifetime.share(child);
     });
     expect(ready).toBe(true);
-    expect(stdout).toContain('"stopped":"stop-directive"');
-    expect(stdout).toContain('"closure":"proved"');
-    expect(stdout).toContain('"outcomes":[]');
+    const report = z.strictObject({
+      workerId: z.string(), workflowId: z.string(), stopped: z.string(), closure: z.string(), outcomes: z.tuple([]),
+    }).parse(JSON.parse(stdout));
+    expect(report).toEqual({
+      workerId: slot.workerId, workflowId: slot.workflow, stopped: "stop-directive", closure: "proved", outcomes: [],
+    });
   } finally {
     await logs.close();
   }
@@ -133,6 +137,18 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
   await reacquired.close();
 }
 
+async function expectRefusal(child: Promise<unknown>, reason: RegExp) {
+  try {
+    await child;
+  } catch (error) {
+    if (!(error instanceof Error && "code" in error && "stderr" in error)) throw error;
+    const failure = z.strictObject({ code: z.literal(1), stderr: z.string() }).parse({ code: error.code, stderr: error.stderr });
+    expect(failure.stderr).toMatch(reason);
+    return;
+  }
+  throw new Error("Expected the Windows runtime to refuse startup");
+}
+
 function reportSize(folder: string, label: string) {
   const files: string[] = [];
   filesUnder(folder, files);
@@ -145,6 +161,7 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
   const deadline = AbortSignal.timeout(230_000);
   const custody = { uncertain: false };
   try {
+    expect(fixture.root).toBe(realpathSync.native(fixture.root));
     const resources = join(fixture.root, "Relay 東京");
     await captureWindowsTree(["--import", "tsx", "tests/electron/bundle/windows-runtime-prepare.ts", resources], {
       executable: process.execPath, cwd: process.cwd(), env: process.env, timeoutMs: 230_000, deadline, custody,
@@ -172,9 +189,8 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     const inventoryOnly = join(cwd, "extra.txt");
     writeFileSync(inventoryOnly, "extra", { flag: "wx" });
     try {
-      await expect(captureWindowsTree(["--no-global-search-paths", shell], options)).rejects.toMatchObject({
-        code: 1, stderr: expect.stringMatching(/WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-inventory-mismatch/u),
-      });
+      await expectRefusal(captureWindowsTree(["--no-global-search-paths", shell], options),
+        /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-inventory-mismatch/u);
     } finally {
       unlinkSync(inventoryOnly);
     }
@@ -183,9 +199,7 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     changed.writeUInt8(bytes.readUInt8() ^ 1);
     try {
       writeFileSync(backend, changed);
-      await expect(run("unchanged-pointer.sqlite")).rejects.toMatchObject({
-        code: 1, stderr: expect.stringMatching(/WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-generation-changed/u),
-      });
+      await expectRefusal(run("unchanged-pointer.sqlite"), /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-generation-changed/u);
       expect(existsSync(join(fixture.root, "unchanged-pointer.sqlite"))).toBe(false);
     } finally {
       writeFileSync(backend, bytes);
@@ -196,7 +210,7 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     const receipt = readFileSync(metadata);
     const extra = policy + ".extra";
     const refused = async () => {
-      await expect(run("untouched.sqlite")).rejects.toMatchObject({ stderr: expect.stringContaining("WINDOWS_PRIVATE_PATH_REFUSED") });
+      await expectRefusal(run("untouched.sqlite"), /WINDOWS_PRIVATE_PATH_REFUSED/u);
       expect(existsSync(join(fixture.root, "untouched.sqlite"))).toBe(false);
     };
     const binding = join(cwd, "node_modules", "@napi-rs", "keyring-win32-x64-msvc");
@@ -217,9 +231,8 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     writeFileSync(join(ancestor, "index.js"), `require("node:fs").writeFileSync(${JSON.stringify(marker)}, "loaded")`);
     renameSync(pako, pako + ".missing");
     try {
-      await expect(captureWindowsTree(["--no-global-search-paths", entry, "nested"], options)).rejects.toMatchObject({
-        code: 1, stderr: expect.stringMatching(/WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-module-mismatch/u),
-      });
+      await expectRefusal(captureWindowsTree(["--no-global-search-paths", entry, "nested"], options),
+        /WINDOWS_PRIVATE_PATH_REFUSED[\s\S]*runtime-module-mismatch/u);
       expect(existsSync(marker)).toBe(false);
     } finally {
       renameSync(pako + ".missing", pako);

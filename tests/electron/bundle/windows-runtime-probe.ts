@@ -6,6 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { z } from "zod";
 import { assertLiveProfileDatabaseBinding } from "../../../src/backend/storage/sqlite/profile-local-databases.js";
 import { createReadonlyAuthoritySnapshot } from "../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
 import { AUTHORITY_APPLICATION_ID, CURRENT_AUTHORITY_SCHEMA_VERSION } from "../../../src/backend/storage/sqlite/migrations.js";
@@ -28,7 +29,8 @@ const worker = new Worker(backendEntry(new URL("../../../src/backend/storage/sql
   execArgv: workerExecArgv(), workerData: { protocol: "relay.backup-inspection.v1" },
 });
 try {
-  const [reply] = await once(worker, "message", { signal: AbortSignal.timeout(20_000) });
+  const reply = z.strictObject({ kind: z.literal("failed"), name: z.string(), message: z.string() })
+    .parse((await once(worker, "message", { signal: AbortSignal.timeout(20_000) }))[0]);
   assert.deepEqual(reply, { kind: "failed", name: "Error", message: "backup-inspection-request-invalid" });
 } finally {
   await worker.terminate();

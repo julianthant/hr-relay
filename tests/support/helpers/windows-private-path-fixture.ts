@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 
 export function setWindowsFixtureAcl(path: string, broad = false): void {
-  const parts = relative(realpathSync(tmpdir()), path).split(sep);
+  const parts = relative(realpathSync.native(tmpdir()), path).split(sep);
   if (isAbsolute(parts.join(sep)) || !/^relay-native-private-[A-Za-z0-9]+$/u.test(parts[0] ?? "") || parts.includes("..")) {
     throw new Error("native-fixture-path-refused");
   }
@@ -38,7 +38,7 @@ if ($after.GetOwner([System.Security.Principal.SecurityIdentifier]).Value -ne $s
 }
 
 export function createWindowsPrivateFixture() {
-  const root = mkdtempSync(join(tmpdir(), "relay-native-private-"));
+  const root = mkdtempSync(join(realpathSync.native(tmpdir()), "relay-native-private-"));
   setWindowsFixtureAcl(root);
   return { root, close: () => rmSync(root, { recursive: true }) };
 }
