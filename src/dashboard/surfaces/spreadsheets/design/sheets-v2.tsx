@@ -18,7 +18,7 @@ import '../spreadsheet-library.css';
 type Discard = ReturnType<typeof useMappingReload>['discard'];
 
 function ColumnNotice({ sentence, action }: { sentence: string; action?: { label: string; onClick: () => void } }) {
-  return <span data-column-save role="alert" className="flex min-h-6 items-center gap-2">
+  return <span data-column-save role="alert" className="inline-flex min-h-6 max-w-full items-center gap-2 rounded-[var(--ds-row-radius)] border border-ui-stroke px-2">
     <TriangleAlert aria-hidden className={`${dsIcon.md} shrink-0 text-ui-muted`} />
     <span className="truncate">{sentence}</span>
     {action && <Button size="sm" variant="link" onClick={action.onClick}>{action.label}</Button>}
@@ -110,7 +110,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     menu, tags, bank, readOnly,
     logs: sheet => { if (sheet.run) onOpenRun?.(sheet.run.id, sheet.run.day); },
   };
-  const open = sheets.find(sheet => sheet.id === openId);
+  const open = openId === null ? undefined : sheets.find(sheet => sheet.id === openId);
   const onBack = () => {
     focus.leave();
     recovery.leave();
@@ -140,7 +140,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}><SheetLibrary unconfirmed={unconfirmed} status={status} filter={filter} actions={rows} /></div>}
     <ConfirmDialog open={discardOnBack.open} onOpenChange={open => { if (!open) discardOnBack.close(); }} title="Discard unsaved column edits?"
-      description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm}
+      confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm}
       onCloseAutoFocus={event => {
         event.preventDefault();
         if (document.activeElement === document.body) focus.hold();

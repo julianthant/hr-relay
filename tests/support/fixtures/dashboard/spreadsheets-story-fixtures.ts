@@ -14,7 +14,7 @@ export type SheetsCatalogRead = "answer" | "never" | "fail" | "fail-once";
 export type SheetsOpenRead = "answer" | "never" | "fail";
 export type SheetsAction = "applied" | "refused" | "lost";
 export type SheetsSave = "applied" | "refused";
-export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many";
+export type SheetsSeed = "mixed" | "few" | "none" | "no-match" | "formulas" | "many" | "large" | "sync";
 
 export interface SheetsStoryServerOptions {
   readonly seed?: SheetsSeed;
@@ -91,6 +91,16 @@ const SEEDS: Readonly<Record<SheetsSeed, readonly Seed[]>> = {
     { id: "output", name: "Person Lookup results.xlsx", workflow: { id: "person-lookup", label: "Person Lookup" }, rows: 6 },
   ],
   few: [{ id: "plain", name: "Onboarding list.xlsx" }],
+  large: [
+    { id: "plain", name: "Onboarding list.xlsx", rows: 1200 },
+    ...Array.from({ length: 10 }, (_, index) => ({ id: `roster-${index}`, name: `Student services and graduate division onboarding for the spring quarter, department ${index + 1}.xlsx` })),
+  ],
+  sync: [
+    { id: "running", name: "New hires.xlsx", sharePoint: true, sync: { state: "running" } },
+    { id: "new", name: "New roster.xlsx", sharePoint: true, sync: { state: "idle" } },
+    { id: "failed", name: "Hiring tracker.xlsx", sharePoint: true, sync: FAILED_SYNC },
+    { id: "done", name: "Team.xlsx", sharePoint: true, sync: { state: "idle", lastResult: "ok", lastFinishedAt: at(20) } },
+  ],
   none: [],
   formulas: [{ id: "plain", name: "Onboarding list.xlsx", sheets: 3, formulas: true }],
   many: [{ id: "plain", name: "Onboarding list.xlsx", tags: ["HR", "Onboarding"], sheets: 20 }],

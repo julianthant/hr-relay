@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 import { ChevronDown, Link2, Plus, TriangleAlert, Upload } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger,
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger,
   Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
@@ -23,8 +23,8 @@ export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; o
     <DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
       iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>Import</V2Button>} />
     <DropdownMenuContent align="end" className="w-max">
-      <DropdownMenuItem onSelect={onBrowse}><Upload aria-hidden /><DropdownMenuItemCopy title="From this computer" description=".xlsx or .csv" /></DropdownMenuItem>
-      <DropdownMenuItem onSelect={onSharePoint}><Link2 aria-hidden /><DropdownMenuItemCopy title="SharePoint link" description="Sync manually" /></DropdownMenuItem>
+      <DropdownMenuItem onSelect={onBrowse}><Upload aria-hidden />From this computer</DropdownMenuItem>
+      <DropdownMenuItem onSelect={onSharePoint}><Link2 aria-hidden />SharePoint link</DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
 }
@@ -68,7 +68,6 @@ export function DraftDetail({ draft, bank, fields, adding, onChange, onDiscard, 
       onCopy={worksheet => edit(copyColumnMapping(document, worksheet))} />
       : <SheetDetailGridSkeleton name={draft.name} />}
     <ConfirmDialog open={asking} onOpenChange={setAsking} title="Discard this import?"
-      description="Your changes will be lost"
       confirmLabel="Discard import" destructive onConfirm={onDiscard}
       onCloseAutoFocus={event => {
         event.preventDefault();

@@ -83,8 +83,8 @@ export function useLibraryActions(adapter: Adapter, sheets: readonly Sheet[], { 
     else if (action === 'pin') void change(id, { kind: sheet.pinned ? 'unpin' : 'pin' });
     else setDialog({ kind: action, id });
   };
-  const target = sheets.find(sheet => sheet.id === dialog?.id);
-  const unconfirmed = sheets.filter(sheet => unclearIds.has(sheet.id) && pending.includes(sheet.id));
+  const target = dialog && sheets.find(sheet => sheet.id === dialog.id);
+  const unconfirmed = unclearIds.size ? sheets.filter(sheet => unclearIds.has(sheet.id) && pending.includes(sheet.id)) : [];
   return { menu, unconfirmed, recheck: (id: string) => void recheck(id), tags: (id: string, tags: readonly string[]) => void setTags(id, tags),
     dialog: !readOnly && dialog && target && { kind: dialog.kind, sheet: target, actions: dialogActions(target, { adapter, toasts, canChange, setOpenId, submit }),
       onClose: () => setDialog(current => current === dialog ? undefined : current) } };

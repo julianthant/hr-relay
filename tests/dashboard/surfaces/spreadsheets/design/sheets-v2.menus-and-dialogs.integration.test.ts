@@ -138,7 +138,7 @@ it('offers From this computer and SharePoint link from the Import menu, with no 
   await render();
   await click(byText('button', 'Import'));
   assert.ok(!document.body.querySelector('[role="dialog"]'));
-  assert.deepEqual(items(), ['From this computer.xlsx or .csv', 'SharePoint linkSync manually']);
+  assert.deepEqual(items(), ['From this computer', 'SharePoint link']);
 });
 
 it('sends a SharePoint import with the link and name', async () => {
@@ -165,7 +165,7 @@ it.each([
 
 async function openSharePointImport() {
   await click(byText('button', 'Import'));
-  await click(byText('[role="menuitem"]', 'SharePoint linkSync manually'));
+  await click(byText('[role="menuitem"]', 'SharePoint link'));
 }
 
 async function preservesNewSharePointImport(outcome: 'confirmed' | 'refused' | 'rejected') {
@@ -274,7 +274,7 @@ it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while 
   assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
-  await click(byText('[role="menuitem"]', 'SharePoint linkSync manually'));
+  await click(byText('[role="menuitem"]', 'SharePoint link'));
   await type(document.body.querySelector('input[aria-label="Workbook link"]'), LINK);
   await type(document.body.querySelector('input[aria-label="Name"]'), 'Roster 2');
   await click(byText('button', 'Add'));
@@ -431,6 +431,7 @@ it('reopens setup at the same revision after a definitive non-admission response
   await exerciseSetupReply(setupReplyView(), { kind: 'not-admitted' });
 });
 
+it('keeps setup locked after a storage failure while work is still queued', () => exerciseSetupReply(setupReplyView(), { kind: 'queued' }));
 it('keeps a dropped mapping POST pending across library navigation and unchanged Reload', async () => {
   await exerciseDroppedSave(setupReplyView());
 });
@@ -559,7 +560,7 @@ it('shows only the failure after a failed post-write refresh, keeps an open rena
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await click(byText('button', 'Import'));
-    await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
+    await click(byText('[role="menuitem"]', 'From this computer'));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
   assert.equal(search()?.value, 'Department');

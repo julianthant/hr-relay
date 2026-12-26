@@ -326,7 +326,7 @@ it('says in the line under the title what to do after a refused column save', as
   await click(field());
   await click(document.body.querySelector<HTMLElement>('[role="menuitemradio"]'));
   await vi.waitFor(() => assert.equal(titleLine('alert'), 'Columns not saved, go back to discard them'));
-  assert.deepEqual(toasts(), ['Changed elsewhere, reopen this spreadsheet']);
+  assert.deepEqual(toasts(), []);
 });
 
 it('says that a chosen file is over 20 MB without reading it', async () => {

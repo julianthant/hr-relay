@@ -5,7 +5,7 @@ import { DashboardClientError } from '../../../../../src/dashboard/client/errors
 import { encodeEditableWorkbook, WorkbookSaveRequestSchema } from '../../../../../src/models/dashboard/workbooks.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
-type SetupReply = { kind: 'lost'; committed: boolean } | { kind: 'not-admitted' };
+type SetupReply = { kind: 'lost'; committed: boolean } | { kind: 'not-admitted' | 'queued' };
 type SetupView = {
   host: HTMLElement;
   render: (client: DashboardClient) => PromiseLike<void>;
@@ -54,8 +54,9 @@ async function setupReplyFixture(reply: SetupReply) {
   });
   const save = vi.spyOn(served, 'workbookSave').mockImplementationOnce(async (...args) => {
     open.mockRejectedValueOnce(new Error('Readback unavailable'));
-    if (reply.kind === 'not-admitted') {
-      throw new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Save finished before admission.' });
+    if (reply.kind !== 'lost') {
+      if (reply.kind === 'queued') queued = args;
+      throw new DashboardClientError({ kind: 'http', status: 500, code: 'WORKBOOK_STORAGE_FAILED', message: 'Storage failed.' });
     }
     if (reply.committed) await client.workbookSave(...args);
     else queued = args;
@@ -136,6 +137,13 @@ export async function exerciseSetupReply(view: SetupView, reply: SetupReply) {
   await leaveAndReopen(view, probe);
   assert.equal(fixture.open.mock.calls.length, 2);
   await view.click(probe.reload());
+  if (reply.kind === 'queued') {
+    probe.assertHeld();
+    assert.deepEqual(fixture.proof.mock.calls, [[fixture.initial.libraryId]]);
+    await leaveAndReopen(view, probe);
+    assert.equal((await fixture.readSaved()).version, fixture.initial.version);
+    return;
+  }
   const lost = reply.kind === 'lost';
   const committedLate = lost && !reply.committed;
   if (committedLate) await settleLateCommit(view, probe, fixture);

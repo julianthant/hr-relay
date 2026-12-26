@@ -11,10 +11,11 @@ export function useSheetFilter(sheets: readonly Sheet[], openId: string | null, 
   const [lastOpenId, setLastOpenId] = useState(openId);
   const activeFilter = useMemo(() => filter.filter(tag => sheets.some(sheet => tagsOf(sheet).includes(tag))), [filter, sheets]);
   if (catalogSettled && activeFilter.length !== filter.length) setFilter(activeFilter);
-  const visible = useMemo(() => newestFirst(sheets).filter(sheet => (!activeFilter.length || activeFilter.some(tag => tagsOf(sheet).includes(tag)))
-    && sheet.name.toLowerCase().includes(query.trim().toLowerCase())), [sheets, activeFilter, query]);
-  const pinned = visible.filter(sheet => tableOf(sheet) === 'Pinned');
-  const created = visible.filter(sheet => tableOf(sheet) === 'Spreadsheets');
+  const sorted = useMemo(() => newestFirst(sheets), [sheets]);
+  const groups = useMemo(() => ({ workflows: workflowTags(sheets), tags: operatorTags(sheets) }), [sheets]);
+  const term = query.trim().toLowerCase();
+  const { Pinned: pinned = [], Spreadsheets: created = [] } = useMemo(() => Object.groupBy(sorted.filter(sheet =>
+    sheet.name.toLowerCase().includes(term) && (!activeFilter.length || activeFilter.some(tag => tagsOf(sheet).includes(tag)))), tableOf), [sorted, activeFilter, term]);
   if (lastOpenId !== openId) {
     setLastOpenId(openId);
     if (created.findIndex(sheet => sheet.id === lastOpenId) >= CREATED_ROWS) setExpanded(true);
@@ -26,5 +27,5 @@ export function useSheetFilter(sheets: readonly Sheet[], openId: string | null, 
   ].filter(table => table.items.length);
   return { tables,
     search: searchProps(query, setQuery),
-    tagFilter: { value: activeFilter, onChange: setFilter, groups: { workflows: workflowTags(sheets), tags: operatorTags(sheets) } } };
+    tagFilter: { value: activeFilter, onChange: setFilter, groups } };
 }

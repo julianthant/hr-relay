@@ -6,12 +6,12 @@ import { SheetsV2 } from "../../../../../../src/dashboard/surfaces/spreadsheets/
 import type { SheetsStoryServer } from "../../../../fixtures/dashboard/spreadsheets-story-fixtures.js";
 import { StoryFrame } from "./story-frame.js";
 
-export function SpreadsheetsHost({ server, records = false, sample = false, narrow = false, theme, clock }: {
-  server: SheetsStoryServer; records?: boolean; sample?: boolean; narrow?: boolean; theme?: "light" | "dark"; clock?: ServedClock;
+export function SpreadsheetsHost({ server, records = false, sample = false, unavailable = false, narrow = false, theme, clock }: {
+  server: SheetsStoryServer; records?: boolean; sample?: boolean; unavailable?: boolean; narrow?: boolean; theme?: "light" | "dark"; clock?: ServedClock;
 }) {
   const width = narrow ? { maxWidth: 600 } : undefined;
   return <StoryFrame theme={theme}><DashboardClientProvider client={server.client}><main className="min-h-0 flex-1 overflow-y-auto px-8 py-[var(--ds-space-page)]" style={width}>
-    <DashboardAccessContext.Provider value={sample ? "sample" : "installed"}>
+    <DashboardAccessContext.Provider value={unavailable ? "unavailable" : sample ? "sample" : "installed"}>
       <ServedClockContext.Provider value={clock}>{records ? <DailyRecords onOpenRun={() => undefined} /> : <SheetsV2 />}</ServedClockContext.Provider>
     </DashboardAccessContext.Provider>
   </main></DashboardClientProvider></StoryFrame>;

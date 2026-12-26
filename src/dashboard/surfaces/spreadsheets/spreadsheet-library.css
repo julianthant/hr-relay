@@ -26,6 +26,8 @@ html[data-motion=off] .hub-sheets-library button { translate:none!important; }
 .ds-table-scroll.records-frame:not([tabindex]) .ds-table-held::after { content: none; }
 .records-frame tbody button { scroll-margin-top: 47px; }
 
+.sv2-pin[aria-pressed=true] { color:var(--ds-fg); }
+.sv2-pin[aria-pressed=true] svg { fill:currentColor; }
 .sv2-row button[aria-pressed=false] { opacity:0; }
 .sv2-row:is(:hover, :focus-within) { --ds-recess-bg:var(--ui-selected); }
 .sv2-row:is(:hover, :focus-within) button[aria-pressed=false] { opacity:1; }

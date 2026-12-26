@@ -163,11 +163,10 @@ export function useOpenSheetActions(adapter: Adapter, openId: string | null, { s
     if (patch !== null && mappingUnavailable(adapter.snapshot())) return;
     resetBack();
     void editMapping(adapter, openId, { worksheet, patch, canEdit }).then(({ result, latest }) => {
-      if (result && result.state !== 'confirmed' && latest && adapter.draft(openId)?.phase !== 'unconfirmed') {
-        const held = adapter.draft(openId);
-        const failure = held?.phase === 'edited' && held.refused ? 'Columns not saved, reopen this spreadsheet' : 'Could not save the columns, try again';
-        failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure }));
-      }
+      if (!result || result.state === 'confirmed' || !latest) return;
+      const held = adapter.draft(openId);
+      if (held?.phase === 'unconfirmed' || (held?.phase === 'edited' && held.refused)) return;
+      failed(refusalSentence(result.reason, { conflict: CHANGED_ELSEWHERE, failure: 'Could not save the columns, try again' }));
     });
   };
   const onCopy = (worksheet: string) => {

@@ -235,6 +235,23 @@ const RECORDS = {
 
 const lastRow = (page: Page) => page.locator("li[data-sheet]").last();
 const interactions = {
+  unavailable: scene("Library without an available connection", {
+    story: { render: () => <SpreadsheetsHost server={sheetsStoryServer()} unavailable /> },
+  }),
+  single: scene("One workbook", { server: { seed: "few" } }),
+  folded: scene("Long names and more workbooks", { server: { seed: "large" } }),
+  expanded: scene("All workbooks", { server: { seed: "large" }, play: then(loaded, click("Show 3 more")) }),
+  large: scene("A large worksheet", { server: { seed: "large" }, play: then(loaded, click("Show 3 more"), openRow(SHEET)), story: { ready: '[aria-label="Preview"]' } }),
+  syncing: scene("Sync states and disabled Sync", { server: { seed: "sync" }, play: then(loaded, openMenu("Actions for New hires.xlsx")), story: { ready: "role=menu" } }),
+  "sharepoint-empty": scene("Add disabled until a link and name are entered", {
+    play: then(loaded, click("Import"), click(/SharePoint link/, "menuitem")), story: { ready: "role=dialog" },
+  }),
+  "mapping-pending": scene("A mapping save with no reply", {
+    server: { beforeRequest: url => {
+      if (url.pathname.endsWith("/save")) throw new TypeError("Save reply lost");
+    } },
+    play: then(loaded, openRow(TAGLESS), pickColumn), story: { ready: 'text="Reload columns"' },
+  }),
   "last-focus": scene("Keyboard focus on the last workbook", { play: then(loaded, async page => {
     await page.keyboard.press("Tab");
     await lastRow(page).focus();
