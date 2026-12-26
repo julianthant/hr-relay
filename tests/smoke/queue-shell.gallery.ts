@@ -206,6 +206,12 @@ test("a narrowed spread cannot hide a React click on a submenu", async ({ page, 
 async function plantListFault(page: Page, fault: string) {
   const field = page.getByRole("combobox");
   if (fault === "entry") await field.evaluate(input => input.removeAttribute("aria-activedescendant"));
+  if (fault === "stale") {
+    const before = await field.getAttribute("aria-activedescendant");
+    if (!before) throw new Error("Missing initial selection");
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    await field.evaluate((input, id) => input.setAttribute("aria-activedescendant", id), before);
+  }
   if (fault === "selected") await page.getByRole("option", { selected: true }).evaluate(row => row.setAttribute("aria-selected", "false"));
   if (fault === "controls") await field.evaluate(input => input.addEventListener("keydown", () => input.setAttribute("aria-controls", "missing"), { once: true }));
   if (fault === "scroll") await page.addStyleTag({ content: ".search-palette-list { overflow: clip !important }" });
@@ -231,6 +237,7 @@ for (const [fault, expected] of [
   ["selected", /active descendant is not an available option/u],
   ["controls", /Search requires one field and one results list/u],
   ["entry", /active descendant is not an available option/u],
+  ["stale", /active descendant is not an available option/u],
   ["scroll", /outside the visible list/u],
   ["up", /ArrowUp.*shows no active state/u],
   ["pair", /Search requires one field and one results list/u],

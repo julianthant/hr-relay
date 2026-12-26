@@ -18,9 +18,10 @@ export function checkInlineList({ look }: { look: (element: Element) => string[]
   const active = document.getElementById(field.getAttribute("aria-activedescendant") ?? "");
   const options = [...list.querySelectorAll('[role="option"]:not([aria-disabled="true"], :disabled)')]
     .filter(item => item.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !item.closest('[aria-hidden="true"], [inert]'));
-  const selected = list.querySelectorAll('[role="option"][aria-selected="true"]');
-  const valid = () => options.length === 0 ? !selected.length && !field.hasAttribute("aria-activedescendant")
-    : active !== null && options.includes(active) && selected.length === 1 && selected[0] === active;
+  const selected = list.querySelectorAll('[role="option"]:is([aria-selected="true"], [data-selected="true"])');
+  const valid = () => selected.length === 0 ? !field.hasAttribute("aria-activedescendant")
+    : active !== null && options.includes(active) && selected.length === 1 && selected[0] === active
+      && active.matches('[aria-selected="true"][data-selected="true"]');
   const inView = () => {
     if (!active) return false;
     const row = active.getBoundingClientRect();
