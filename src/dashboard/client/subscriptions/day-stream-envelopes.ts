@@ -1,5 +1,6 @@
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { DashboardStreamEnvelope } from "../../../models/dashboard/subscription.js";
+import { coversLogs } from "./run-panel-notes.js";
 import { applyMonthCountResult, snapshotMonthCounts } from "./month-counts.js";
 import { applyDashboardDayPatch } from "../queries/day-state.js";
 import { DashboardClientError, protocolError } from "../errors.js";
@@ -149,7 +150,7 @@ function applyChange(session: DaySession, envelope: EnvelopeOf<"change">): void 
   const { cursor, after } = cursors;
   const held = session.baseline.held;
   if (held !== undefined && cursor <= held.cursorNumber) return;
-  if (held === undefined || after > held.cursorNumber) {
+  if (held === undefined || after > held.cursorNumber || !coversLogs(session, envelope.logsThrough)) {
     restart(session);
     return;
   }

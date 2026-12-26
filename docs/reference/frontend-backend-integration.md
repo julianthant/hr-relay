@@ -661,7 +661,11 @@ and reject a separate `logs.notes` array. Each note travels in its row. The brow
 note list from those rows when it builds the Logs snapshot. Paged sections retain their note
 list and `run-notes` still carries committed notes. The row rides every envelope that carries the run's queue row,
 the handoff, and a rows-only `change` when the projection folds records that still need a full panel
-refresh. Rows are never retained or replayed. The hub reads each run's panel one read at a
+refresh. Each connection tracks the last log position its panel and consecutive committed notes
+cover. When the log poll reaches a position already delivered and the outbox is empty, the hub sends
+the open run ID and position in `change.logsThrough`. The browser checks the notes it applied
+and opens a fresh stream without a cursor if its panel cannot prove that position. A gap at the hub
+still triggers a full panel read. Rows are never retained or replayed. The hub reads each run's panel one read at a
 time in envelope order, and each connection's outbox hands envelopes out in cursor order once its
 own rows are in, so one connection's slow read holds no other connection. A read is cut off after
 5 s and sent as a retryable refusal; a timed-out or failed read, or one refused with

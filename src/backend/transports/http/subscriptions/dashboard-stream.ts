@@ -36,8 +36,8 @@ interface DashboardStreamProjection extends SnapshotProjection {
   health(): { readonly state: "live" | "degraded" };
   cursor(): ChangeEnvelope["cursor"];
   descriptorSetHash(): string;
+  logPosition?(): number;
 }
-
 export interface DashboardStreamHubDeps extends StreamSyncRowSources {
   readonly projection: DashboardStreamProjection;
   readonly notificationPublications?: {

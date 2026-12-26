@@ -82,6 +82,7 @@ export class StreamOutbox {
   readonly #deps: StreamOutboxDeps;
   #phase: SubscriberQueue = { state: "open", outbox: [] };
   readonly #delivery: StreamDelivery;
+  logsPosition: number | undefined;
   framed?: PromiseWithResolvers<void>;
 
   constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps) {
@@ -131,7 +132,7 @@ export class StreamOutbox {
     const entries = this.entries;
     if (entries === undefined) return;
     this.release(entries);
-    if (envelope.reason === "generation-changed") this.#delivery.hasRunPanel = false;
+    this.logsPosition = undefined;
     this.#delivery.held.clear();
     this.replace([]);
     this.push({ kind: "ready", envelope });
@@ -183,7 +184,7 @@ export class StreamOutbox {
         this.release([entry]);
         return;
       case "open": {
-        const waitAt = this.#delivery.hasRunPanel && entry.kind === "ready" && entry.envelope.type === "run-notes"
+        const waitAt = this.logsPosition !== undefined && entry.kind === "ready" && entry.envelope.type === "run-notes"
           ? phase.outbox.findIndex(queued => !entryReady(queued)) : -1;
         const outbox = waitAt === -1 ? [...phase.outbox, entry]
           : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
@@ -207,6 +208,7 @@ export class StreamOutbox {
   #overflow(phase: Extract<SubscriberQueue, { state: "open" }>, outbox: readonly OutboxEntry[]): void {
     this.monthCountRead.abort();
     this.release(outbox);
+    this.logsPosition = undefined;
     this.#delivery.reset();
     this.#delivery.held.clear();
     if (phase.waiter === undefined) {
