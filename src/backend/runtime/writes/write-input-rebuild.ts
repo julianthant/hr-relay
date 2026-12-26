@@ -84,8 +84,8 @@ type RebuildRepositories = Omit<WriteBindingRepositories, "timelineEvents"> & Pa
   readonly dependencies?: Pick<AuthorityRepositories["dependencies"], "evidence" | "cancellationOutcome">;
 };
 
-function separationFiling(intent: WriteIntentRecord) {
-  return intent.workflowId === "separations" && intent.taskId === "ucpath/create-termination";
+function requiresOriginalJob(intent: WriteIntentRecord) {
+  return intent.taskId === "ucpath/create-termination";
 }
 
 function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRecord, intent: WriteIntentRecord, originalAttempt: boolean): OriginalAttempt | undefined {
@@ -95,7 +95,7 @@ function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRe
     }
     return intent;
   }
-  return intent.status === "parked" && (originalAttempt || separationFiling(intent)) ? intent : undefined;
+  return intent.status === "parked" && (originalAttempt || requiresOriginalJob(intent)) ? intent : undefined;
 }
 
 export function rebuildCommitInput(
@@ -284,7 +284,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
   const latest = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
     : readRunCheckpoint(repositories, run.envelope, id, true);
   const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && Number(latest.claimGeneration) === Number(run.claimGeneration);
-  if (attempt && (separationFiling(attempt) || attempt.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain))) {
+  if (attempt && (requiresOriginalJob(attempt) || attempt.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain))) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }
@@ -292,7 +292,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
 }
 
 function canSkipTask(context: RebuildContext, id: string, conditionSource: boolean) {
-  return separationFiling(context.intent) && id === "filing-job" ? skippedBeforeFence(context, id) : conditionSource || context.attempt?.status === "parked";
+  return requiresOriginalJob(context.intent) ? skippedBeforeFence(context, id) : conditionSource || context.attempt?.status === "parked";
 }
 
 function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode, { kind: "task" }>, id: string, conditionSource: boolean): JsonValue | undefined {
@@ -303,10 +303,11 @@ function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
   }
   requireAttemptCheckpoint(context, checkpoint);
-  if (separationFiling(context.intent) && id === "employment") {
-    const typed = context.run.envelope.stepOmissions?.some(entry => entry.workflow === undefined && entry.step === "identity-check") === true;
-    if (checkpoint.assertion?.step !== (typed ? "identity-check" : undefined)) throw new WriteCommitInputRebuildError("missing-evidence", "employment-assertion");
-    if (typed) context.asserted.add(id);
+  if (requiresOriginalJob(context.intent)) {
+    const producer = descriptor.stepOmissions.find(spec => Object.hasOwn(spec.produces, id)
+      && context.run.envelope.stepOmissions?.some(entry => entry.workflow === undefined && entry.step === spec.step));
+    if (checkpoint.assertion?.step !== producer?.step) throw new WriteCommitInputRebuildError("missing-evidence", `task-assertion:${id}`);
+    if (producer) context.asserted.add(id);
   }
   if (!conditionSource && context.attempt === undefined) return JsonValueSchema.parse(checkpoint.output.value);
   const loaded = loadCheckpoint(checkpoint, {
