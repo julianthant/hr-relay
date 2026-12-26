@@ -303,6 +303,37 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     assert.equal(step.mock.calls.length, 1);
   });
 
+  it("blocks a view held by Relay after both handles close without changing the file", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run } = await setup(resources);
+    const { kernel } = windowsPath.loadNative();
+    const open = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, void *, uint32, uint32, void *)");
+    const close = kernel.func("int __stdcall CloseHandle(void *)");
+    const create = kernel.func("void * __stdcall CreateFileMappingW(void *, void *, uint32, uint32, uint32, str16)");
+    const map = kernel.func("void * __stdcall MapViewOfFile(void *, uint32, uint32, uint32, size_t)");
+    const unmap = kernel.func("int __stdcall UnmapViewOfFile(void *)");
+    const original = readFileSync(file);
+    const handle: unknown = open(file, 0x80000000, 7, null, 3, 0, null);
+    const section: unknown = create(handle, null, 2, 0, 0, null);
+    assert.equal(close(handle), 1);
+    assert.ok(section);
+    const view: unknown = map(section, 4, 0, 0, 0);
+    assert.equal(close(section), 1);
+    assert.ok(view);
+    const before = statSync(file, { bigint: true });
+    const step = vi.fn(() => undefined);
+    try {
+      assert.throws(() => run(step), { message: "windows-root-busy" });
+      assert.equal(step.mock.calls.length, 0);
+      assert.deepEqual(statSync(file, { bigint: true }), before);
+      assert.deepEqual(readFileSync(file), original);
+    } finally {
+      assert.equal(unmap(view), 1);
+    }
+    run(step);
+    assert.equal(step.mock.calls.length, 1);
+  });
+
   it("allows a folder handle with only FILE_READ_ATTRIBUTES", async () => {
     await using resources = new AsyncDisposableStack();
     const { nested, run } = await setup(resources);

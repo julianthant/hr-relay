@@ -46,6 +46,11 @@ it("reports the packaged worker step and code without its private diagnostics", 
     JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: [{ name: "Error", code: "INTERNAL_FAILURE" }] }),
   ].join("\n");
   expect(ipcFailure(stderr, "before-ready")).toBe("before-ready openWorker:124:8 WORKER_EXIT_FAILED INTERNAL_FAILURE");
+  const missing = JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: [{ name: "Error", code: "ERR_MODULE_NOT_FOUND" }] });
+  expect(ipcFailure("worker-step:runCli:22:6\nworker-package:@napi-rs/keyring\n" + missing, "before-ready"))
+    .toBe("before-ready runCli:22:6 WORKER_EXIT_FAILED ERR_MODULE_NOT_FOUND Error @napi-rs/keyring");
+  expect(ipcFailure("worker-package:C:\\private\\file\n" + missing, "before-ready"))
+    .toBe("before-ready WORKER_EXIT_FAILED ERR_MODULE_NOT_FOUND Error");
   expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
 });
 
