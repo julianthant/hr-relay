@@ -14,7 +14,6 @@ import {
 } from "../../../../models/ui/new-kronos-timecard.js";
 import type { NewKronosSearchCandidate, NewKronosSearchRead } from "../../../../models/ui/new-kronos-timecard.js";
 import type { ElementId } from "../../../../rules/identity/ids.js";
-import { directIdentifierDisplay } from "../../../../rules/redaction/redaction.js";
 import { NEW_KRONOS_PORTAL_FRAME_SELECTOR } from "./ui-registry.js";
 import type { PanelRoot, PanelContext, KronosVisit } from "./driver-controls.js";
 import { CONTROL_TIMEOUT_MS, NewKronosDriverError, resolveRecipe, exactlyOne, pollUntil } from "./driver-controls.js";
@@ -91,7 +90,7 @@ const candidatesFrom = (slats: readonly SlatRenderFact[]): NewKronosSearchCandid
   if (identity === null) {
     throw new NewKronosDriverError(
       `an Employee Search result row does not carry the "Name <name> ID <eid>" identity `
-      + `WFD renders — observed ${JSON.stringify(slat.label)}; refusing to read a row whose subject is unknown`,
+      + `WFD renders — refusing to read a row whose subject is unknown`,
     );
   }
   return { displayName: identity.displayName, employeeId: identity.employeeId };
@@ -105,7 +104,7 @@ export const selectEmployeeInPanel = async (visit: KronosVisit,
   const read = await searchEmployee(visit, { employeeId, searchTimeoutMs: PANEL_SEARCH_TIMEOUT_MS });
   if (read.state !== "resolved") {
     throw new NewKronosDriverError(
-      `could not select EID ${directIdentifierDisplay(employeeId)} in the Employee Search panel before opening the timecard: `
+      `could not select the requested employee in the Employee Search panel: `
       + `the search answered ${read.state} — this is a navigation failure, not an empty timecard`,
     );
   }
@@ -148,7 +147,7 @@ async function submitQuery(visit: KronosVisit, input: SearchInput) {
   assertCurrent();
   await queryField.fill(input.employeeId, { timeout: CONTROL_TIMEOUT_MS });
   assertCurrent();
-  recordBrowserAction("typed", NEW_KRONOS_SEARCH_QUERY_FIELD, input.employeeId);
+  recordBrowserAction("typed", NEW_KRONOS_SEARCH_QUERY_FIELD);
   assertCurrent();
   const submit = await exactlyOne(assertCurrent, clock, root, NEW_KRONOS_SEARCH_SUBMIT_BUTTON);
   assertCurrent();
@@ -201,7 +200,7 @@ async function pollSearch(visit: KronosVisit, input: SearchInput) {
   return { outcome, hydratingAtLastPoll: render.pending };
 }
 
-async function selectCandidate(visit: KronosVisit, input: SearchInput, resultRoot: PanelRoot, index: number) {
+async function selectCandidate(visit: KronosVisit, resultRoot: PanelRoot, index: number) {
   const { assertCurrent, clock } = visit;
   const checkbox = resolveRecipe(resultRoot, NEW_KRONOS_SEARCH_RESULT_SLAT)
     .nth(index)
@@ -226,7 +225,7 @@ async function selectCandidate(visit: KronosVisit, input: SearchInput, resultRoo
   });
   if (enabled.value === null) {
     throw new NewKronosDriverError(
-      `Employee Search selected ${directIdentifierDisplay(input.employeeId)} but the Go To control never became enabled within `
+      `Employee Search selected the requested employee but the Go To control never became enabled within `
       + `${String(SELECTION_TIMEOUT_MS)}ms — no slat is registered, so the timecard cannot be opened`,
     );
   }
@@ -234,14 +233,14 @@ async function selectCandidate(visit: KronosVisit, input: SearchInput, resultRoo
   const afterSelect = await readCounters(visit, resultRoot);
   if (afterSelect.selected === null) {
     throw new NewKronosDriverError(
-      `the Employee Search panel rendered no "Selected [N]" counter after checking ${directIdentifierDisplay(input.employeeId)} — `
+      `the Employee Search panel rendered no "Selected [N]" counter after checking the requested employee — `
       + "the selection cannot be proved, and Go To being enabled alone is not the count",
     );
   }
   const selectedCount = afterSelect.selected;
   if (selectedCount < 1) {
     throw new NewKronosDriverError(
-      `Employee Search reports Selected [${String(selectedCount)}] after checking ${directIdentifierDisplay(input.employeeId)} — `
+      `Employee Search reports Selected [${String(selectedCount)}] after checking the requested employee — `
       + "the selection did not register",
     );
   }
@@ -282,7 +281,7 @@ async function resolveCandidates(visit: KronosVisit, input: SearchInput, context
       observedAt: nowIso(),
     });
   }
-  const selectedCount = await selectCandidate(visit, input, resultRoot, candidates.indexOf(matched));
+  const selectedCount = await selectCandidate(visit, resultRoot, candidates.indexOf(matched));
   assertCurrent();
   return NewKronosSearchReadSchema.parse({
     state: "resolved",
@@ -306,7 +305,7 @@ export async function searchEmployee(visit: KronosVisit, input: SearchInput): Pr
     throw new NewKronosDriverError(
       `the Employee Search rendered ${String(stuck.length)} result row(s) but ${String(incomplete.length)} of them `
       + `never completed the identity render (the ${NEW_KRONOS_SLAT_TABULAR_DATA_SELECTOR} card and its interpolated `
-      + `text) within ${String(outcome.waitedMs)}ms — last observed ${JSON.stringify(incomplete.map((slat) => slat.label))}; `
+      + `text) within ${String(outcome.waitedMs)}ms — last observed ${JSON.stringify(incomplete.map(slat => slat.label ? "incomplete" : ""))}; `
       + "refusing to read rows whose subjects are unknown",
     );
   }

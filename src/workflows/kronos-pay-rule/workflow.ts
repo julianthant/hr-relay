@@ -21,14 +21,13 @@ export const kronosPayRuleWorkflow = defineWorkflow({
   role: defineWorkflowRole({ kind: "composition" }),
   scenarios: ["kronos-pay-rule/election", "kronos-pay-rule/transaction", "kronos-pay-rule/already-set", "kronos-pay-rule/uncertain"],
   identity: { matchKey: input => input.emplId },
-  presentation: { title: input => input.emplId, subtitle: () => "July 2026 overtime election" },
+  presentation: { hideSubject: true, title: input => input.emplId, subtitle: () => "July 2026 overtime election" },
   outcomeProjection: { fieldPath: "state", cases: [
     { value: "updated", label: "Pay rule updated", tone: "success" },
     { value: "already-set", label: "Rule already confirmed", tone: "success" },
     { value: "skipped", label: "No change", tone: "warning" },
   ] },
   details: [
-    { key: "employee", label: "Employee", source: { kind: "result", fieldPath: "plan.name" }, display: "text" },
     { key: "decision", label: "Election decision", source: { kind: "result", fieldPath: "plan.reason" }, display: "text" },
     { key: "rule", label: "Roster rule", source: { kind: "result", fieldPath: "plan.currentPayRule" }, display: "text" },
   ],

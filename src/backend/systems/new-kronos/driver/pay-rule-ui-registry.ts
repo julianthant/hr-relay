@@ -7,6 +7,9 @@ const modal = ".modal-window-pe, .pe-modal-container";
 export const peopleSelectors = deepFreeze({
   person: ".empName",
   grid: "#payRuleGrid",
+  add: ".iconBtn[title='Add Row']",
+  start: 'input[aria-label="Assignment Start Date"]',
+  end: 'input[aria-label="Assignment End Date"]',
   save: '[id="com.kronos.wfc.ngui.peopleeditor.save"] button[aria-label="Save"]',
 });
 
@@ -22,7 +25,7 @@ export const payRuleUi = deepFreeze({
   timekeeper: (root: Frame) => root.locator('.panel-heading[data-target="#TimekeeperPanelPlugin"]'),
   grid: (root: Frame) => root.locator(peopleSelectors.grid),
   column: (root: Frame) => root.locator("#payRuleGrid .renderer-grid-header").filter({ hasText: /^Pay Rule$/u }),
-  add: (root: Frame, index: number) => root.locator(`#row${index}payRuleGrid .iconBtn[title='Add Row']`),
+  add: (root: Frame, index: number) => root.locator(`#row${index}payRuleGrid ${peopleSelectors.add}`),
   editorCells: (root: Frame, index: number) => root.locator(`#row${index}payRuleGrid [role='gridcell']`),
   lookup: (root: Frame) => root.locator("[id^='innerListBoxdropdownlisteditorpayRuleGrid'] .pe-search-button"),
   search: (root: Frame) => root.locator(modal).getByRole("textbox"),

@@ -203,10 +203,11 @@ creation refuse before any click. Both proof schemas reject reserved preview val
 profile dialog leaves the save uncertain and held for review.
 
 Kronos Pay Rules reserves one employee and effective date across elections. People must show the
-same employee and complete dated history before staging. The latest earlier rule must match the
-roster. Conflicting dates, duplicate rows and later assignments stop the change. The driver checks
-the employee, grid and Save button throughout the click. Both readbacks require the original rows
-and one new assignment. A fresh run can reuse a receipt only after observing the elected row in
+same employee, an assignment covering July 1 and complete dated history before staging. A blank
+last row counts as an insertion row only when it offers Add Row on a settled grid. The latest earlier
+rule must match the roster. Conflicting dates, duplicate rows and later assignments stop the change.
+The driver checks the employee, assignment, settled grid and Save button throughout the click.
+Both readbacks require the original rows and one new assignment. A fresh run can reuse a receipt only after observing the elected row in
 both the history read and the probe.
 
 An unclear Save stays parked. A missing row cannot authorize a repeat. A positive check alone

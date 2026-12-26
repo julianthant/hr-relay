@@ -18,10 +18,9 @@ export async function peopleClick(visit: KronosVisit, control: Locator, id: stri
 async function openEmployee(visit: KronosVisit, target: PayRuleTarget) {
   const { page, clock, assertCurrent } = visit;
   assertCurrent();
-  if (!isAuthenticatedNewKronosUrl(page.url()) && !ui.peopleFrames(page).includes(page.mainFrame())) {
+  if (!isAuthenticatedNewKronosUrl(page.url())) {
     throw new NewKronosDriverError("Expected the authenticated Kronos application");
   }
-  if (!isAuthenticatedNewKronosUrl(ui.home(page))) throw new NewKronosDriverError("Expected the Kronos People origin");
   await page.goto(ui.home(page), { waitUntil: "domcontentloaded", timeout: 30_000 });
   assertCurrent();
   if (!isAuthenticatedNewKronosUrl(page.url())) throw new NewKronosDriverError("Kronos returned to sign-in");
@@ -44,7 +43,7 @@ async function openEmployee(visit: KronosVisit, target: PayRuleTarget) {
 
 export function peopleFrame(visit: KronosVisit) {
   visit.assertCurrent();
-  if (!isAuthenticatedNewKronosUrl(ui.home(visit.page))) throw new NewKronosDriverError("Expected the Kronos People origin");
+  if (!isAuthenticatedNewKronosUrl(visit.page.url())) throw new NewKronosDriverError("Expected the Kronos People origin");
   const frames = ui.peopleFrames(visit.page);
   if (frames.length !== 1 || !frames[0]) throw new NewKronosDriverError("Expected one People editor");
   return frames[0];
@@ -76,11 +75,11 @@ export async function openPayRules(visit: KronosVisit, target: PayRuleTarget) {
   visit.assertCurrent();
   await ui.column(root).waitFor({ state: "visible", timeout: CONTROL_TIMEOUT_MS });
   visit.assertCurrent();
+  const grid = await readPeopleGrid(visit, root);
   if (await ui.save(root).getAttribute("disabled", { timeout: CONTROL_TIMEOUT_MS }) === null) {
     throw new NewKronosDriverError("People has pending edits before the pay rule read");
   }
-  const rows = await readPeopleGrid(visit, root);
   const emplId = await peopleEmployee(visit, root);
   await assertPerson(visit, root, target);
-  return { root, read: PayRuleReadSchema.parse({ rows, emplId, observedAt: visit.nowIso() }) };
+  return { root, read: PayRuleReadSchema.parse({ ...grid, emplId, observedAt: visit.nowIso() }) };
 }

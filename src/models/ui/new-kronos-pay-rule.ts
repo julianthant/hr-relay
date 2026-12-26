@@ -21,6 +21,7 @@ export type ReviewedPayRule = z.output<typeof ReviewedPayRuleSchema>;
 
 export const PayRuleReadSchema = z.strictObject({
   emplId: EidSchema, observedAt: IsoInstantSchema,
+  assignment: z.strictObject({ start: z.iso.date(), end: z.iso.date() }),
   rows: z.array(z.strictObject({ code: z.string().trim().min(1), effectiveDate: z.iso.date() })).min(1),
 });
 export type PayRuleRead = z.output<typeof PayRuleReadSchema>;

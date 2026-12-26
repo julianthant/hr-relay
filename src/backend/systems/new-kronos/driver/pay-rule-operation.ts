@@ -5,13 +5,13 @@ import type { MutationCapability } from "../../../../models/ui/driver.js";
 import {
   PayRuleTargetSchema, ReviewedPayRuleSchema, type ReviewedPayRule, PEOPLE_DISPLAYED_EID, type PayRuleDriverSchema, type PayRuleTarget,
 } from "../../../../models/ui/new-kronos-pay-rule.js";
-import { payRuleVerdict } from "../../../../rules/kronos/pay-rule-verdict.js";
+import { coversPayRuleDate, payRuleVerdict } from "../../../../rules/kronos/pay-rule-verdict.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { assertMintedMutationCapability } from "../../../../workflow-kit/mutation-capability.js";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
 import { clickWithMutationCapability } from "../../browser-shared/mutation-click.js";
 import { CONTROL_TIMEOUT_MS, NewKronosDriverError, pollUntil, type KronosVisit } from "./driver-controls.js";
-import { gridDate, observePeopleSave, peopleEmployee, readGridRows, readPeopleGrid } from "./pay-rule-grid.js";
+import { gridDate, observePeopleSave, parsePeopleGrid, peopleEmployee, readGridRows, readPeopleGrid } from "./pay-rule-grid.js";
 import { payRuleUi as ui } from "./pay-rule-ui-registry.js";
 import { assertPerson, openPayRules, peopleClick, peopleFrame } from "./people-visit.js";
 
@@ -126,8 +126,9 @@ function matchesStagedRows(staged: StagedRule, rows: ReturnType<typeof readGridR
   return canonicalJsonStringify(sorted(rows)) === canonicalJsonStringify(sorted(expected));
 }
 
-async function stagedValues(visit: KronosVisit, staged: StagedRule, rows: ReturnType<typeof readGridRows>) {
+async function stagedValues(visit: KronosVisit, staged: StagedRule, { rows, assignment }: ReturnType<typeof parsePeopleGrid>) {
   const { root, values: target } = staged;
+  if (!coversPayRuleDate(assignment, target.effectiveDate)) throw new NewKronosDriverError("The People assignment no longer covers the effective date");
   if (!matchesStagedRows(staged, rows)) {
     throw new NewKronosDriverError("The current and proposed pay rules disagree with the staged election");
   }
@@ -168,8 +169,8 @@ async function clickSave(visit: KronosVisit, staged: StagedRule, capability: Mut
   try {
     visit.assertCurrent();
     observation = await observePeopleSave(staged.root, button, staged.values.emplId);
-    const rows = readGridRows(await observation.evaluate(state => state.grid));
-    await stagedValues(visit, staged, rows);
+    const grid = parsePeopleGrid(await observation.evaluate(state => state.observation));
+    await stagedValues(visit, staged, grid);
     visit.assertCurrent();
     await observation.evaluate(guard => guard.arm());
     visit.assertCurrent();

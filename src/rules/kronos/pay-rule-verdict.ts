@@ -12,11 +12,16 @@ export function payRuleHistoryDigest(target: PayRuleTarget, rows: PayRuleRead["r
   return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify({ emplId, effectiveDate, currentPayRule, newPayRule, history })));
 }
 
+export function coversPayRuleDate(assignment: PayRuleRead["assignment"], date: string) {
+  return assignment.start <= date && date <= assignment.end;
+}
+
 export function payRuleVerdict(target: ReviewedPayRule, read: PayRuleRead): PayRuleVerdict {
   const { emplId, observedAt, rows } = read;
   const { effectiveDate, currentPayRule, newPayRule } = target;
   const unknown = (reason: string) => PayRuleVerdictSchema.parse({ state: "unknown", reason, observedAt });
   if (emplId !== target.emplId) return unknown("The People editor shows a different employee");
+  if (!coversPayRuleDate(read.assignment, effectiveDate)) return unknown("The People assignment does not cover the effective date");
   const queryDigest = sha256Hex(["new-kronos:pay-rule:v1", emplId, effectiveDate, currentPayRule, newPayRule].join("\0"));
   const evidence = (index: number) => `observation:${redactedEvidenceId("new-kronos-pay-rule", [queryDigest, observedAt, String(index)])}`;
   const dated = rows.filter(row => row.effectiveDate === effectiveDate);

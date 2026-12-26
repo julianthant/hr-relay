@@ -30,6 +30,15 @@ const planned = taskOutput("workflow:kronos-pay-rule/read-election");
 const staged = taskOutput("new-kronos/stage-pay-rule");
 const election = workflowResult("kronos-pay-rule-election");
 
+const workflows = ["kronos-pay-rule", "kronos-pay-rule-election", "kronos-pay-rule-update"];
+
+export function privateElectionField(workflow: string, task: string, path: string) {
+  if (!workflows.includes(workflow)) return false;
+  if (task === "workflow:kronos-pay-rule/read-election" && path === "reason") return false;
+  if (task === "workflow:kronos-pay-rule/read-no-change" && path === "plan.reason") return false;
+  return path !== "state";
+}
+
 export const payRuleRows: readonly unknown[] = deepFreeze([
   ...plan(planned, ""), ...proposed(planned, "target."),
   ...open(skipped, "state"), ...plan(skipped, "plan."),
@@ -45,7 +54,7 @@ export const payRuleRows: readonly unknown[] = deepFreeze([
       ...identifierDigest(scope, "queryDigest", "evidence.idempotencyKeyDigest", "evidence.queryDigest", "evidence.evidenceRef"),
       ...population(scope, "evidence"), ...receipt(scope, "proof.")];
   }),
-  ...["kronos-pay-rule", "kronos-pay-rule-election", "kronos-pay-rule-update"].flatMap(id => person(workflowInput(id), "emplId")),
+  ...workflows.flatMap(id => person(workflowInput(id), "emplId")),
   ...plan(election, ""), ...proposed(election, "target."),
   ...["kronos-pay-rule", "kronos-pay-rule-update"].flatMap(id => {
     const scope = workflowResult(id);

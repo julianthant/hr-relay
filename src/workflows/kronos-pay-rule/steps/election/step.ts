@@ -14,7 +14,6 @@ const group = Object.freeze({
   ...defineWorkflowStep({ key: "election", label: "Check the election roster" }), system: "local",
   description: "Find one matching employee and calculate whether the July 2026 election changes their pay rule.",
   operatorFields: [
-    observed("Employee", "name", "Example, Alex"), observed("Current rule", "currentPayRule", "SX-8-CT-30"),
     observed("Decision", "reason", "Employee elected cash"),
   ],
   review: {
@@ -24,8 +23,6 @@ const group = Object.freeze({
         { id: "eligibility", kind: "check", text: "Check the existing rule, union, updated status and election before opening People.", nodeIds: ["election-plan"] },
       ],
       fields: [
-        source("employee", "Employee", "Name on the matching row."),
-        source("current-rule", "Current rule", "Pay rule recorded for this employee in UKG."),
         source("decision", "Decision", "Reason to skip or change the rule."),
       ],
     }],

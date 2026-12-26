@@ -1,8 +1,8 @@
 import { z } from "zod";
 import type { ElementHandle, Frame } from "playwright";
 import { EidSchema } from "../../../../rules/identity/ids.js";
-import { PayRuleReadSchema } from "../../../../models/ui/new-kronos-pay-rule.js";
-import { CONTROL_TIMEOUT_MS, NewKronosDriverError, type KronosVisit } from "./driver-controls.js";
+import { PAY_RULE_EFFECTIVE_DATE, PayRuleReadSchema } from "../../../../models/ui/new-kronos-pay-rule.js";
+import { CONTROL_TIMEOUT_MS, NewKronosDriverError, pollUntil, type KronosVisit } from "./driver-controls.js";
 import { peopleSelectors, payRuleUi as ui } from "./pay-rule-ui-registry.js";
 
 const employeeIdPattern = /(?<!\d)\d{8}(?!\d)/gu;
@@ -22,9 +22,10 @@ export async function peopleEmployee(visit: KronosVisit, root: Frame) {
 }
 
 const gridSchema = z.strictObject({
+  settled: z.literal(true),
   count: z.string().regex(/^[1-9]\d*$/u),
   headings: z.tuple([z.string(), z.string(), z.literal("Pay Rule"), z.literal("Effective Date")]),
-  rows: z.array(z.strictObject({ id: z.string(), cells: z.tuple([z.string(), z.string(), z.string(), z.string()]) })).min(1),
+  rows: z.array(z.strictObject({ id: z.string(), insertion: z.boolean().optional(), cells: z.tuple([z.string(), z.string(), z.string(), z.string()]) })).min(1),
 });
 
 export function gridDate(value: string) {
@@ -36,28 +37,44 @@ export function gridDate(value: string) {
 export function readGridRows(value: unknown) {
   const { rows, count } = gridSchema.parse(value);
   if (Number(count) !== rows.length) throw new NewKronosDriverError("Incomplete People pay rule grid");
-  const result = rows.flatMap(({ id, cells }, index) => {
+  const result = rows.flatMap(({ id, cells, insertion }, index) => {
     if (id !== `row${String(index)}payRuleGrid`) throw new NewKronosDriverError("Unproved pay rule row order");
     const code = cells[2].trim(), date = cells[3].trim();
-    if (!code && !date && index === rows.length - 1) return [];
+    if (!code && !date && insertion && index === rows.length - 1) return [];
     if (!code) throw new NewKronosDriverError("Missing pay rule code");
     return [{ code, effectiveDate: gridDate(date) }];
   });
+  if (result.length === rows.length && !result.some(row => row.effectiveDate === PAY_RULE_EFFECTIVE_DATE)) {
+    throw new NewKronosDriverError("The People grid has no confirmed insertion row");
+  }
   return PayRuleReadSchema.shape.rows.parse(result);
 }
 
-function observePeopleGrid(table: Element, watch: boolean) {
+function observePeopleGrid(table: Element, { watch, selectors }: { watch: boolean; selectors: typeof peopleSelectors }) {
+  function assignmentDate(selector: string) {
+    const inputs = table.ownerDocument.querySelectorAll<HTMLInputElement>(selector);
+    const input = inputs[0];
+    return inputs.length === 1 && input?.checkVisibility({ visibilityProperty: true }) ? input.value.trim() : null;
+  }
+  function insertion(row: Element) {
+    const controls = row.querySelectorAll(selectors.add);
+    const add = controls[0];
+    return controls.length === 1 && !!add && add.checkVisibility({ visibilityProperty: true })
+      && !add.matches(":disabled") && !add.closest('[aria-disabled="true"]');
+  }
   function snapshot() {
     const texts = (scope: Element, selector: string) => Array.from(scope.querySelectorAll(selector), cell => cell.textContent?.trim() ?? "");
-    return { count: table.getAttribute("aria-rowcount"), headings: texts(table, "[role='columnheader']"),
+    const settled = table.getAttribute("aria-busy") === "false" && !table.closest('[aria-busy="true"]') && !table.querySelector('[aria-busy="true"]');
+    const assignment = { start: assignmentDate(selectors.start), end: assignmentDate(selectors.end) };
+    return { assignment, grid: { settled, count: table.getAttribute("aria-rowcount"), headings: texts(table, "[role='columnheader']"),
       rows: Array.from(table.querySelectorAll("[id^='row'][id$='payRuleGrid']"), row => ({
-        id: row.id, cells: texts(row, "[role='gridcell']"),
-      })) };
+        id: row.id, insertion: insertion(row), cells: texts(row, "[role='gridcell']"),
+      })) } };
   }
-  const grid = snapshot();
-  if (!watch) return { grid };
-  const approved = JSON.stringify(grid);
-  return { grid, table, unchanged: () => JSON.stringify(snapshot()) === approved };
+  const observation = snapshot();
+  if (!watch) return { observation };
+  const approved = JSON.stringify(observation);
+  return { observation, table, unchanged: () => JSON.stringify(snapshot()) === approved };
 }
 
 type PeopleSave = { button: Element; emplId: string; selectors: typeof peopleSelectors; idPattern: RegExp };
@@ -104,7 +121,7 @@ function guardPeopleSave(state: ReturnType<typeof observePeopleGrid>, save: Peop
     doc.defaultView.addEventListener(event, checkGesture, { capture: true, signal: controller.signal });
   }
   return {
-    grid: state.grid,
+    observation: state.observation,
     arm() {
       if (phase !== "pending") throw new Error("People Save gesture was already refused");
       phase = "armed";
@@ -113,15 +130,24 @@ function guardPeopleSave(state: ReturnType<typeof observePeopleGrid>, save: Peop
   };
 }
 
+export function parsePeopleGrid({ grid, assignment }: ReturnType<typeof observePeopleGrid>["observation"]) {
+  if (!assignment.start || !assignment.end) throw new NewKronosDriverError("Missing People assignment dates");
+  return { rows: readGridRows(grid), assignment: { start: gridDate(assignment.start), end: gridDate(assignment.end) } };
+}
+
 export async function readPeopleGrid(visit: KronosVisit, root: Frame) {
-  visit.assertCurrent();
-  const { grid } = await ui.grid(root).evaluate(observePeopleGrid, false, { timeout: CONTROL_TIMEOUT_MS });
-  visit.assertCurrent();
-  return readGridRows(grid);
+  const ready = await pollUntil(visit.clock, CONTROL_TIMEOUT_MS, async () => {
+    visit.assertCurrent();
+    const { observation } = await ui.grid(root).evaluate(observePeopleGrid, { watch: false, selectors: peopleSelectors }, { timeout: CONTROL_TIMEOUT_MS });
+    visit.assertCurrent();
+    return observation.grid.settled ? observation : null;
+  });
+  if (!ready.value) throw new NewKronosDriverError("The People pay rule grid did not finish loading");
+  return parsePeopleGrid(ready.value);
 }
 
 export async function observePeopleSave(root: Frame, button: ElementHandle<HTMLElement | SVGElement>, emplId: string) {
-  const observation = await ui.grid(root).evaluateHandle(observePeopleGrid, true, { timeout: CONTROL_TIMEOUT_MS });
+  const observation = await ui.grid(root).evaluateHandle(observePeopleGrid, { watch: true, selectors: peopleSelectors }, { timeout: CONTROL_TIMEOUT_MS });
   try {
     return await observation.evaluateHandle(guardPeopleSave, { button, emplId, selectors: peopleSelectors, idPattern: employeeIdPattern });
   } finally {

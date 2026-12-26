@@ -22,7 +22,7 @@ import { separationsRows } from "./evidence-classification/separations.js";
 import { evidenceScopeKey, taskOutput } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
-import { payRuleRows } from "./evidence-classification/kronos-pay-rule.js";
+import { payRuleRows, privateElectionField } from "./evidence-classification/kronos-pay-rule.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
 export {
@@ -113,4 +113,9 @@ export function redactObservedEvidenceLeaf(
   leaf: EvidenceLeaf,
 ): z.infer<typeof RedactedFieldSchema> {
   return maskObservedOcrSsn(redactEvidenceLeaf(scope, leaf));
+}
+
+export function protectWorkflowObservation(workflow: string, task: string, field: z.infer<typeof RedactedFieldSchema>) {
+  if (!privateElectionField(workflow, task, field.key)) return field;
+  return { key: field.key, ...redactValue("direct-identifier", "drop", null) };
 }
