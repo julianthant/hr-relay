@@ -107,6 +107,18 @@ describe("worker controls", () => {
     assert.match(host.textContent ?? "", /Busy elsewhere/u); assert.equal(host.querySelectorAll('button[aria-label="Resume"]').length, 0);
   });
 
+  it.each([
+    ["That was refused. Review the current state.", "Review the current state"],
+    ["A newer change conflicts with this. Refresh and review.", "Refresh and review"],
+    ["Could not cancel: the run already finished or changed", "Run changed, check it again"],
+  ])("keeps the whole refusal accessible for %s", async (message, short) => {
+    const host = await mount(paused({ send: async request => ({ id: request.id, state: "refused", message }),
+      check: async request => ({ id: request.id, state: "uncertain", message: "Unknown" }) }));
+    await act(async () => firstPause(host)?.click());
+    assert.equal(host.querySelector('[role="alert"]')?.textContent, short);
+    assert.equal(host.querySelector('[data-worker-operation]')?.getAttribute("aria-label"), message);
+  });
+
   it("drops a pending control when the scope changes during its read-back", async () => {
     vi.useFakeTimers();
     const initial = sessionsSample("active"); assert(initial.state === "ready");

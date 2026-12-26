@@ -61,7 +61,9 @@ function rowDetail(items: readonly NotificationItem[]): string {
   const [first] = items, workflow = mixedWorkflows(items) ? "" : first.workflow;
   const who = people(items), place = who !== "" && workflow !== "" ? `${who} in ${workflow}` : who || workflow;
   const subject = [place, occurrences(items)].filter(Boolean).join(", ");
-  return [subject, first.event === undefined && !first.gone ? first.detail : "", first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
+  return [subject,
+    first.event === undefined && !first.gone ? first.detail : "",
+    first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
 }
 
 function noticeRows(items: readonly NotificationItem[]): readonly NoticeRowView[] {

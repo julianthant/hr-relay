@@ -1,9 +1,7 @@
 import { createDashboardClient, type DashboardClient } from "../../../../src/dashboard/client/index.js";
 import type { WorkflowCatalogEntry } from "../../../../src/dashboard/surfaces/workflows/workflow-catalog-model.js";
-import type { WorkflowCountWire } from "../../../../src/dashboard/surfaces/shell/shell-model.js";
 import type { NavbarData } from "../../../../src/dashboard/surfaces/shell/search/navbar-view-model.js";
 import type { PaletteSheet, PaletteWorkflow } from "../../../../src/dashboard/surfaces/shell/search/search-palette-model.js";
-import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 import { buildWorkspaceSearchData } from "./search-sample.js";
 import { QUEUE_STORY_DAY, queueStoryRow } from "./queue-row-story-surfaces.js";
 
@@ -17,11 +15,8 @@ export const SHELL_STORY_WORKFLOWS: readonly WorkflowCatalogEntry[] = Object.fre
   entry("work-study", "Work-Study", "Work-Study", "ClipboardCheck"),
 ]);
 
-const counts = (workflowId: string, running: number): WorkflowCountWire =>
-  ({ workflowId: WorkflowIdSchema.parse(workflowId), count: running + 1, statusCounts: running > 0 ? [{ status: "running", count: running }, { status: "done", count: 1 }] : [{ status: "done", count: 1 }] });
-
-export const SHELL_STORY_COUNTS_IDLE: readonly WorkflowCountWire[] = Object.freeze(SHELL_STORY_WORKFLOWS.map(({ id }) => counts(id, 0)));
-export const SHELL_STORY_COUNTS_RUNNING: readonly WorkflowCountWire[] = Object.freeze(SHELL_STORY_WORKFLOWS.map(({ id }, index) => counts(id, [3, 0, 12, 1][index] ?? 0)));
+export const SHELL_STORY_COUNTS_IDLE: ReadonlyMap<string, number> = new Map();
+export const SHELL_STORY_COUNTS_RUNNING: ReadonlyMap<string, number> = new Map([["person-lookup", 3], ["onboarding", 12], ["work-study", 1]]);
 
 export const SEARCH_STORY_WORKFLOWS: readonly PaletteWorkflow[] = Object.freeze(SHELL_STORY_WORKFLOWS.map(({ id, label, icon }) => ({ id, label, icon })));
 const SHEETS: readonly PaletteSheet[] = Object.freeze([{ id: "sheet-1", name: "Spring roster", detail: "Updated today" }, { id: "sheet-2", name: "Separations tracker", detail: "Updated yesterday" }]);
