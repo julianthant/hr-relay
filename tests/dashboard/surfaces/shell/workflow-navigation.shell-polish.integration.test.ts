@@ -8,6 +8,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
 import { workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
+import { WorkflowRail } from "../../../../src/dashboard/surfaces/shell/workflow-rail.js";
+import { SHELL_STORY_WORKFLOWS, SHELL_STORY_COUNTS_RUNNING } from "../../../support/fixtures/dashboard/shell-story-fixtures.js";
 import { WorkflowNavigation } from "../../../../src/dashboard/surfaces/shell/workflow-navigation.js";
 import { SessionsView } from "../../../../src/dashboard/surfaces/sessions/sessions-view.js";
 import type { SessionWorker } from "../../../../src/dashboard/surfaces/sessions/sessions-view-model.js";
@@ -26,6 +28,24 @@ const entries = [
   { id: "onbase", label: "OnBase", categoryId: "operations", role: standalone, icon: "Upload" as const },
   { id: "ocr", label: "OCR", categoryId: "operations", role: standalone, icon: "FileScan" as const },
 ];
+
+it("keeps unlisted workflows in input order after the declared workflow order", () => {
+  const ids = ["extra-z", "onbase-lookup", "extra-a", "person-lookup", "ucpath-transaction-lookup"];
+  const groups = workflowNavigationGroups(ids.map(id => ({ ...entries[0], id, label: id })));
+  assert.deepEqual(groups.flatMap(group => group.entries.map(node => node.entry.id)),
+    ["person-lookup", "ucpath-transaction-lookup", "onbase-lookup", "extra-z", "extra-a"]);
+});
+
+it("announces running counts only in the workflow description", async () => {
+  const rail = createElement(WorkflowRail, {
+    workflows: SHELL_STORY_WORKFLOWS, counts: SHELL_STORY_COUNTS_RUNNING, active: "person-lookup", onSelect: () => undefined,
+  });
+  const host = await mount(createElement(TooltipProvider, null, rail));
+  const row = host.querySelector('button[aria-label="Person Lookup"]');
+  assert.equal(row?.getAttribute("aria-description"), "3 running");
+  assert.equal(row?.textContent, "Person Lookup");
+  assert.equal(host.querySelector('button[aria-label="Separations"]')?.getAttribute("aria-description"), null);
+});
 
 it("names the lookup category Lookup, not Search", () => {
   const labels = workflowNavigationGroups(entries).map(group => group.label);
