@@ -5,6 +5,7 @@ import type { AssistantFileStage } from "../../../../../../src/dashboard/surface
 import type { ChatListView } from "../../../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { ASSISTANT_FAILURES } from "../../../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_STORY_CHATS, ASSISTANT_STORY_PROMPT, type AssistantReplyScript } from "../../../../fixtures/dashboard/assistant-story-fixtures.js";
+import { inertDashboardClient } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import type { ComposerMenu } from "../../../../../../src/dashboard/surfaces/shell/composer-model.js";
@@ -54,9 +55,16 @@ const TURN = {
 
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
+  many: scene("Long queued messages", { ...approvalProps, modelChoices: true, queue: "many" }, { ready: ".hub-queue li:nth-child(5)" }),
+  steering: scene("A message waiting for the current tool", { ...approvalProps, modelChoices: true, queue: "steering" }, { ready: 'button[aria-label="Steer"]:disabled' }),
+  conflict: scene("A waiting message changed in another window", { ...approvalProps, queue: "conflict" }, {
+    play: then(press("Edit"), async page => { await page.locator("textarea").fill("Show the latest requests."); }, press("Remove")),
+    ready: ".hub-composer-wrap .hub-chat-notice",
+  }),
+  editing: scene("Editing a queued message", { ...approvalProps, modelChoices: true, queue: "queued" }, { play: press("Edit"), ready: 'button[aria-label="Save message"]' }),
   waiting: scene("An editable composer while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
   queued: scene("A follow-up queued while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "queued" }, { ready: '[data-assistant-queued]' }),
-} satisfies Record<NonNullable<AssistantHostProps["queue"]>, Story>;
+} satisfies Record<NonNullable<AssistantHostProps["queue"]> | "editing", Story>;
 
 const reply = (script: AssistantReplyScript): AssistantHostProps => ({ client: { reply: script } });
 const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "undo-edit", message: string): Story =>
@@ -98,13 +106,43 @@ const ATTACHMENT = {
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   ({ title, render: () => <ChatListHost chats={chats} />, slowFetch: { region: "#hub-shell-assistant" }, play: then(press("History"), ...more), ready });
+const editChat = (action: "Rename" | "Delete") => async (page: Page) => {
+  const row = page.locator(".hub-chat-row").first();
+  await row.hover();
+  await row.getByRole("button", { name: new RegExp(`^${action} chat `, "u") }).click();
+};
 const CHATS = {
+  rename: chatList("Rename a chat", ASSISTANT_STORY_CHATS, '[aria-label="Chat title"]', editChat("Rename")),
+  blank: chatList("A blank chat title", ASSISTANT_STORY_CHATS, '[role="dialog"] button[type="submit"]:disabled', editChat("Rename"), async page => {
+    await page.getByLabel("Chat title").fill("");
+  }),
+  delete: chatList("Delete a chat", ASSISTANT_STORY_CHATS, 'text="Delete chat?"', editChat("Delete")),
+  failed: { title: "Saved chats unavailable", render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS}
+    client={{ ...inertDashboardClient(), assistantModelPreference: async () => { throw new Error("Unavailable"); } }} />,
+    play: press("History"), ready: 'text="Could not load chats"' },
   listed: chatList("Saved chats in each group", ASSISTANT_STORY_CHATS, ".hub-chat-row"),
   empty: chatList("No saved chats", [], 'text="No chats yet"'),
   "no-match": chatList("A search that matches no chat", ASSISTANT_STORY_CHATS, 'text="No matching chats"', async page => { await page.getByLabel("Search chats").fill("zzzz"); }),
   "read-only": { title: "Saved chats in a sample", render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS} readOnly />, slowFetch: { region: "#hub-shell-assistant" },
     play: then(press("History"), async page => { await page.locator(".hub-chat-open").first().focus(); }), ready: ".hub-chat-row .hub-icon:disabled" },
-} satisfies Record<ChatListView | "read-only", Story>;
+} satisfies Record<ChatListView | "read-only" | "rename" | "blank" | "delete" | "failed", Story>;
+
+const activity = (title: string, ready: string, read: NonNullable<ReturnType<typeof inertDashboardClient>["assistantActivity"]>, search = false): Story => ({
+  title, ready, slowFetch: { region: "#hub-shell-assistant" },
+  render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS} client={{ ...inertDashboardClient(), assistantActivity: read }} />,
+  play: then(press("History"), async page => {
+    await page.getByText("Activity", { exact: true }).click();
+    if (search) await page.getByLabel("Search activity").fill("zzz");
+  }),
+});
+const activityList = async () => ({ day: "2026-11-16", rows: [{ id: "00000000-0000-4000-8000-000000000001", label: "Renamed a spreadsheet", at: "2026-11-16T14:00:00.000Z" }] });
+const ACTIVITY = {
+  loading: activity("Reading activity", '[aria-label="Loading activity"]', () => new Promise(() => undefined)),
+  failed: activity("Activity unavailable", 'text="Could not load activity"', async () => { throw new Error("Unavailable"); }),
+  empty: activity("No activity", 'text="No activity today"', async () => ({ day: "2026-11-16", rows: [] })),
+  listed: activity("One activity", 'text="Renamed a spreadsheet"', activityList),
+  "no-match": activity("No matching activity", 'text="No matching activity"', activityList, true),
+};
 
 const MENU = {
   model: scene("Served model choices in the composer", { account: CONNECTED, modelPreference: { slug: "gpt-6.1-sol", effort: "medium" }, modelChoices: true },
@@ -155,5 +193,6 @@ const KNOWN_BREAKS = {
 } as const;
 
 export const ASSISTANT_STORIES = withKnownBreaks(
-  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, queue: QUEUE, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY, chats: CHATS, menu: MENU, approval: APPROVAL }),
+  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, queue: QUEUE, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY,
+    chats: CHATS, activity: ACTIVITY, menu: MENU, approval: APPROVAL }),
   "assistant", AUDIT_FIXES, KNOWN_BREAKS);
