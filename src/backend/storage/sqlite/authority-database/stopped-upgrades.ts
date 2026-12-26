@@ -1,3 +1,7 @@
+import type { AuthoritySession } from "./session.js";
+import { assertSettledLogoutSource } from "./pending-logout-custody.js";
+import { fileStatus } from "../../file-identity.js";
+import { privatePathRejects } from "../../private-path.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
@@ -121,12 +125,28 @@ export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: Of
   return reclaimProfileDiagnostics(admission, operation);
 }
 
-export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
+export function reclaimShutdownDiagnostics(
+  session: Pick<AuthoritySession, "admission" | "database" | "path" | "openedFileIdentity" | "assertOpen">,
+  owner: RuntimeAdmission, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation,
+) {
+  const { database, path, openedFileIdentity } = session;
+  admission.checks.assertExclusive();
+  session.assertOpen();
+  const file = fileStatus(path);
+  if (session.admission !== owner || path !== join(admission.stateRoot, "state.db") || database.isTransaction || openedFileIdentity === undefined
+    || !file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(path, file, "owner")
+    || file.dev !== openedFileIdentity.device || file.ino !== openedFileIdentity.inode) throw new Error("profile-shutdown-source-changed");
+  return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
+}
+
+export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation: OfflineMaintenanceOperation, logout?: LogoutOperation) {
   const path = join(admission.stateRoot, "state.db");
   admission.checks.assertExclusive();
   return withAuthorityDatabaseReadOnly(admission, path, database => {
+    if (logout !== undefined) assertSettledLogoutSource(path, logout);
     const version = admission.upgrade.profileMaintenanceSchemaVersion();
     const inspection = version === CURRENT_AUTHORITY_SCHEMA_VERSION ? inspectNormalAuthority(database) : inspectNativeAuthority(database, version);
+    if (logout !== undefined && inspection.authorityContentFingerprint !== logout.settlement?.after) throw new Error("profile-logout-completion-source-changed");
     const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
     return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);

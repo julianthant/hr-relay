@@ -3,6 +3,7 @@ import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
 import { requireFixedLayoutProfileClaim, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
+import type { AuthorityDatabase as LiveDatabase } from "../../sqlite/authority-database.js";
 import { assertProfileRestoreDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { requireRuntimeAdmission } from "../admission-identity.js";
@@ -117,7 +118,26 @@ function readStoppedControlCredentialInventorySource(self: RuntimeAdmission, cla
   return r.stoppedControlInventory.source;
 }
 
-async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmission): Promise<void> {
+function repairOwner(self: RuntimeAdmission, path: string, database?: LiveDatabase) {
+  const r = recordOf(self);
+  if (r.scope === "profile") {
+    self.assertProfileRuntime();
+    if (database === undefined) throw new Error("diagnostic-stage-live-source-required");
+    return { database, held: undefined, logout: undefined };
+  }
+  if (r.scope === "profile-pending-logout-inventory") {
+    const logout = self.logout.assertPendingLogoutSettlementDatabase(path);
+    if (logout.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
+    const held = r.stoppedLogout?.restore;
+    if (held === undefined) throw new Error("profile-logout-settlement-required");
+    return { held, logout, database: undefined };
+  }
+  if (r.readyUpgrade === undefined || r.profileParent === undefined) throw new Error("diagnostic-stage-profile-required");
+  self.upgrade.assertReadyStoppedProfileUpgradeOwner(r.profileParent);
+  return { held: self.machine.maintenanceOperation(), database: undefined, logout: undefined };
+}
+
+async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmission, live?: LiveDatabase): Promise<void> {
   const r = recordOf(self);
   self.checks.assertStorageRootsSafe();
   if (!readdirSync(r.artifactRoot).some(name => name.endsWith(".diagnostic.tmp"))) return;
@@ -125,16 +145,7 @@ async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmiss
   const context = self.readInstallationContext(), lifetime = self.lifetime;
   if (context === undefined || !(lifetime instanceof RuntimeLifetimeLock)) throw new Error("diagnostic-stage-controller-required");
   const path = join(r.stateRoot, "state.db");
-  let held: OfflineMaintenanceOperation | undefined;
-  if (r.scope === "profile") self.assertProfileRuntime();
-  else if (r.scope === "profile-pending-logout-inventory") {
-    if (self.logout.assertPendingLogoutSettlementDatabase(path).settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
-    held = r.stoppedLogout?.restore;
-    if (held === undefined) throw new Error("profile-logout-settlement-required");
-  } else if (r.readyUpgrade !== undefined && r.profileParent !== undefined) {
-    self.upgrade.assertReadyStoppedProfileUpgradeOwner(r.profileParent);
-    held = self.machine.maintenanceOperation();
-  } else throw new Error("diagnostic-stage-profile-required");
+  const { held, database, logout } = repairOwner(self, path, live);
   const schemaVersion = self.upgrade.profileMaintenanceSchemaVersion();
   if (!isOpenableAuthoritySchemaVersion(schemaVersion)) throw new Error("diagnostic-stage-schema-unavailable");
   const operation = held ?? lifetime.beginOfflineMaintenance(context.workspace);
@@ -142,6 +153,7 @@ async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmiss
     const assertHeld = () => {
       self.assertLive();
       lifetime.assertOfflineMaintenance(operation, context.workspace);
+      assertOfflineMaintenanceForProcessRoot(operation, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
     };
     assertHeld();
     const admission = issue({
@@ -151,7 +163,8 @@ async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmiss
     });
     try {
       recordOf(admission).repairSchemaVersion = schemaVersion;
-      AuthorityDatabase.stopped.reclaimProfileDiagnostics(admission, operation);
+      if (database !== undefined) database.custody.reclaimShutdownDiagnostics(self, admission, operation);
+      else AuthorityDatabase.stopped.reclaimProfileDiagnostics(admission, operation, logout);
     } finally { admission.release(); }
   } finally {
     if (held === undefined) operation.release();
@@ -162,7 +175,7 @@ export type AdmissionStopped = ReturnType<typeof createStopped>;
 
 export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
   const stopped = {
-    reclaimBeforeInventory: () => reclaimBeforeInventory(self, issue),
+    reclaimBeforeInventory: (live?: LiveDatabase) => reclaimBeforeInventory(self, issue, live),
     forStoppedMaintenance: (operation: OfflineMaintenanceOperation) => forStoppedMaintenance(self, issue, operation),
     assertStoppedProfile: (operation: OfflineMaintenanceOperation) => { assertStoppedProfile(self, operation); },
     assertProfileRestoreOwner: (path: string) => { assertProfileRestoreOwner(self, path); },

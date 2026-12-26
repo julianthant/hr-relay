@@ -1,4 +1,5 @@
 import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { ArtifactIdSchema } from "../../../rules/identity/ids.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, openSync, closeSync, lstatSync, unlinkSync, fsyncSync, readdirSync } from "node:fs";
@@ -110,8 +111,10 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission,
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
-  const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
+  const candidates = names.filter(name => name.endsWith(".diagnostic.tmp"));
+  if (candidates.length === 0) return 0;
+  assertMaintenanceCustodyAvailable("diagnostic-cleanup");
+  const stages = candidates.map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
   const inventory = Array.from(Map.groupBy(stages, stage => stage.ref.sha256).values(), siblings => diagnosticGroup(admission, siblings, referenced));
   for (const stage of stages) assertDiagnosticStage(admission, stage);
   for (const { final, retained } of inventory) if (final !== undefined) assertDiagnosticPublication(admission, final, retained === true);
@@ -120,15 +123,15 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission,
   return removed;
 }
 
-const activeWrites = new Map<string, Set<Promise<void>>>();
+const activeWrites = new Map<string, Map<Promise<void>, RuntimeAdmission>>();
 const closedWriters = new WeakSet<RuntimeAdmission>();
 
 function beginWrite(admission: RuntimeAdmission) {
   if (closedWriters.has(admission)) throw new Error("artifact-writer-closed");
   const root = admission.artifactRoot;
-  const pending = activeWrites.get(root) ?? new Set<Promise<void>>();
+  const pending = activeWrites.get(root) ?? new Map<Promise<void>, RuntimeAdmission>();
   const { promise, resolve } = Promise.withResolvers<void>();
-  pending.add(promise);
+  pending.set(promise, admission);
   activeWrites.set(root, pending);
   return () => {
     if (pending.delete(promise) && pending.size === 0) activeWrites.delete(root);
@@ -138,7 +141,8 @@ function beginWrite(admission: RuntimeAdmission) {
 
 export async function closeArtifactWrites(admission: RuntimeAdmission) {
   closedWriters.add(admission);
-  await Promise.all(activeWrites.get(admission.artifactRoot) ?? []);
+  const pending = activeWrites.get(admission.artifactRoot);
+  if (pending !== undefined) await Promise.all([...pending].filter(([, owner]) => owner === admission).map(([write]) => write));
 }
 
 export function createContentAddressedArtifactWriter(

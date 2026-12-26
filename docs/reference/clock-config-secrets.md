@@ -971,7 +971,11 @@ count and raises the capacity warning. Cleanup can still remove unrelated orphan
 retains a published artifact, it verifies the stored ID, digest, byte length and media type, syncs
 the file and directory, then rechecks the file before unlinking each redundant stage.
 Shutdown, logout settlement and applied profile upgrades check for abandoned diagnostic stages
-before the strict file inventory. Cleanup requires exclusive maintenance and no active writers.
+before the strict file inventory. Shutdown waits for its own writes. A writer on another admission
+blocks repair without delaying a stop that has no stages. A candidate requires supported exclusive
+maintenance, an empty process lock directory and no active writers. Shutdown checks the database
+file identity and reads references from the open connection. Logout verifies the settled database
+identity and content fingerprint before cleanup and again at completion.
 An ordinary stage can lose both names only when it and the publication are the only two links
 to the same verified file and no reference or pin protects it. Relay removes the publication
 first and syncs the directory. If interrupted, the next cleanup can still identify the stage,

@@ -71,12 +71,16 @@ export function assertPendingLogoutCompletion(
   state: LogoutCustody["completion"], closed: boolean, admission: RuntimeAdmission, operation: LogoutOperation,
 ): void {
   if (!closed || state?.admission !== admission || canonicalJsonStringify(state.operation) !== canonicalJsonStringify(operation)) throw new Error("profile-logout-native-completion-required");
-  const file = fileStatus(state.path);
-  if (!file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(state.path, file, "owner")
-    || !sameDirectory({ device: file.dev, inode: file.ino }, operation.source.database)) throw new Error("profile-logout-completion-source-changed");
+  assertSettledLogoutSource(state.path, operation);
   const observed = withReadonlyAuthoritySnapshot(state.path, native => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION));
   if (observed.installationId !== state.binding.installationId || observed.profileId !== state.binding.profileId
     || observed.authorityContentFingerprint !== operation.settlement?.after) throw new Error("profile-logout-completion-source-changed");
+}
+
+export function assertSettledLogoutSource(path: string, operation: LogoutOperation): void {
+  const file = fileStatus(path);
+  if (!file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(path, file, "owner")
+    || !sameDirectory({ device: file.dev, inode: file.ino }, operation.source.database)) throw new Error("profile-logout-completion-source-changed");
 }
 
 async function completePendingLogout(

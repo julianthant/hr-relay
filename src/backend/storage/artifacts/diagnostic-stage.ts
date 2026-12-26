@@ -19,7 +19,7 @@ import {
   diagnosticStageName,
 } from "./stored-artifact.js";
 
-export function syncArtifactDirectory(root: string): void {
+function syncArtifactDirectory(root: string): void {
   const descriptor = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);
   try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
 }
@@ -28,7 +28,7 @@ const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096
 
 type ReadPurpose = "sync" | "stage" | "pending" | "reclaim" | "publish";
 
-export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
   admission.checks.assertArtifactRoot(path);
   return inspectOwnedStoredFile(path, digest, purpose);
 }
