@@ -267,18 +267,18 @@ it("hands log rows only to the log files, which assign their cursors and prune t
         logs.apply(published);
         assert.deepEqual(reader.page({ after: since }).map(record => record.payload.kind === "note" ? record.payload.note.message : undefined),
           ["Later worker publication"]);
-        published.length = 0;
-        for (const message of ["Éclair", "Unrelated", "École"]) {
-          note.emitNote({ workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message });
-        }
-        logs.apply(published);
         using rows = vi.spyOn(StatementSync.prototype, "all");
+        assert.deepEqual(reader.searchStepNotes("V").map(row => row.cursor), [1]);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 1);
+        published.length = 0;
+        ["Éclair", "Unrelated", "École"].forEach(message => {
+          note.emitNote({ workflow: "person-lookup", address: { workerId: "person-lookup-worker-1", spanPath: "worker" }, level: "step", message });
+        });
+        logs.apply(published);
+        rows.mockClear();
         const short = reader.searchStepNotes(" ÉC ");
         assert.deepEqual(short.map(row => row.cursor), [4, 6]);
-        assert.equal(rows.mock.results.flatMap(result => result.value).length, 2);
-        rows.mockClear();
-        assert.deepEqual(reader.searchStepNotes("V").map(row => row.cursor), [1]);
-        assert.equal(rows.mock.results.flatMap(result => result.value).length, 1);
+        assert.equal(rows.mock.results.flatMap(result => result.type === "return" ? result.value : []).length, 2);
         assert.deepEqual(reader.searchStepNotes("%"), []);
         assert.throws(() => reader.searchStepNotes("a".repeat(257)));
       } finally { reader.close(); }
