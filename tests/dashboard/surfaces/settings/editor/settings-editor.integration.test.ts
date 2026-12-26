@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { afterEach,describe,it } from "vitest";
+import { afterEach,describe,it,vi } from "vitest";
 import { EditableSettingsWireSchema } from "../../../../../src/models/dashboard/settings-editor.js";
 import { fixtureSettingsDocument } from "../../../../support/fixtures/dashboard/fixture-settings.js";
 import { mountSettingsHarness,settingsAction,syntheticSettingsAuthority } from "../../../../support/helpers/dashboard/settings-harness.js";
@@ -129,6 +129,18 @@ describe("typed Settings catalog controls", () => {
     assert.equal(h.authority.read().sections[0].leaves[0].settingsValue, undefined);
     assert.equal(h.controller().dirtyCount, 0);
   });
+  it("autosaves Restore standard after a deferred edit", async () => {
+    const h = await setup("general");
+    await settingsAction(() => h.controller().update("actor.label", "Sample", true));
+    vi.useFakeTimers();
+    try {
+      await settingsAction(() => h.controller().update("actor.label", "Draft", "when-left"));
+      await settingsAction(() => h.controller().clear("actor.label"));
+      await settingsAction(() => { vi.advanceTimersByTime(700); });
+      assert.equal(h.commands.length, 2);
+      assert.equal(h.authority.read().sections[0].leaves[0].settingsValue, undefined);
+    } finally { vi.useRealTimers(); }
+  });
   it("resets one coupled leaf without discarding the other deliberate edit", async () => {
     const h = await setup("display");
     await settingsAction(() => h.controller().update("display.screenWidth", "1800"));
@@ -155,4 +167,71 @@ it("publishes failed reload, keeps its draft, and blocks new submissions", async
   assert.match(h.controller().readProblem ?? "", /Settings could not refresh\. Your drafts are kept\./u);
   assert.deepEqual(h.controller().draft["actor.label"], { kind: "set", raw: "Retained after reload" });
   await settingsAction(() => h.controller().submit()); assert.equal(h.commands.length, 0);
+});
+
+async function queueShortcut() {
+  const authority = await syntheticSettingsAuthority();
+  cleanups.push(authority.close);
+  const h = await mountSettingsHarness(authority, "keyboard", undefined, true);
+  cleanups.push(h.close);
+  const reply = Promise.withResolvers<void>();
+  h.ports.execute = async request => {
+    const result = authority.execute(request);
+    await reply.promise;
+    return result;
+  };
+  const click = (selector: string) => settingsAction(() => {
+    const target = document.querySelector<HTMLElement>(selector);
+    assert.ok(target);
+    target.click();
+  });
+  await click('button[aria-label="Send shortcut"]');
+  await click('[role="option"][data-value="mod-enter"]');
+  assert.equal(h.commands.length, 1);
+  await click('button[aria-label="Edit Next run shortcut"]');
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Next run shortcut 1"]');
+  assert.ok(field);
+  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true, cancelable: true })); });
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
+  assert.ok(save);
+  await settingsAction(() => save.click());
+  assert.equal(save.getAttribute("aria-disabled"), "true");
+  return { authority, h, field, save, click, reply };
+}
+
+async function takeShortcut({ authority, h, reply }: Awaited<ReturnType<typeof queueShortcut>>) {
+  assert.equal(authority.apply({ "preferences.shortcuts.bindings.previous": { set: ["x"] } }).state, "applied");
+  await settingsAction(h.ports.deliver);
+  await settingsAction(() => reply.resolve());
+}
+
+it("refuses a queued Next run shortcut taken by Previous run while Send waits", async () => {
+  const queued = await queueShortcut();
+  const { authority, h, field, save } = queued;
+  await takeShortcut(queued);
+  assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Shortcut already assigned");
+  assert.equal(field.value, "x");
+  assert.equal(save.disabled, true);
+  assert.equal(h.commands.length, 1);
+  const bindings = authority.read().sections.flatMap(section => section.leaves);
+  assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.previous")?.effectiveValue, ["x"]);
+  assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.next")?.effectiveValue, ["j", "ArrowDown"]);
+});
+
+it.each(["Next run", "Search"])("keeps a new %s draft editable after a cancelled shortcut is refused", async title => {
+  const queued = await queueShortcut();
+  const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Cancel");
+  assert.ok(cancel);
+  await settingsAction(() => cancel.click());
+  await queued.click(`button[aria-label="Edit ${title} shortcut"]`);
+  const field = document.querySelector<HTMLInputElement>(`input[aria-label="${title} shortcut 1"]`);
+  assert.ok(field);
+  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true, cancelable: true })); });
+  await takeShortcut(queued);
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
+  assert.ok(save);
+  assert.ok(document.querySelector('[role="dialog"] [role="alert"]') === null);
+  assert.equal(field.value, "z");
+  assert.equal(save.disabled, false);
+  assert.equal(queued.h.commands.length, 1);
 });

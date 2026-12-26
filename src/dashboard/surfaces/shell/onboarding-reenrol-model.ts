@@ -4,6 +4,8 @@ import type { DuoReenrolState, ProfileOnboardingState } from "../../../models/pr
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import type { DashboardClient } from "../../client/index.js";
 import { DashboardClientError } from "../../client/errors.js";
+import { readWithDeadline } from "../../client/read-deadline.js";
+import { refusedHttp } from "./onboarding-duo-model.js";
 import { confirmRequest, reenrolFailure, reenrolWait, scopeReplaced, type ServedOnboardingPort } from "./onboarding-model.js";
 import { errorCode } from "./onboarding-profile-state.js";
 import { everySecond } from "./onboarding-session-model.js";
@@ -70,10 +72,21 @@ async function reenrolStep(scope: ReenrolScope, current: () => boolean, setDraft
     scope.inFlightSteps--;
   }
 }
+async function checkStart(scope: ReenrolScope, current: () => boolean) {
+  const fresh = await readWithDeadline(signal => scope.client.readProfileSession(signal), "DASHBOARD_READ_FAILED");
+  const owner = scope.account;
+  if (!owner || !current() || fresh.state !== "active" || fresh.profileId !== owner.profileId || fresh.epoch !== owner.epoch || fresh.duoState !== owner.duoState) throw scopeReplaced();
+  scope.checkStart = false;
+}
+
 async function beginReenrol(scope: ReenrolScope, current: () => boolean, { setUnavailable, setDraft }: ReenrolView): Promise<string | undefined> {
   if (!current() || scope.closing) return reenrolFailure(scopeReplaced());
   scope.closing = true;
   try {
+    if (scope.checkStart) {
+      await checkStart(scope, current);
+      return undefined;
+    }
     const next = await scope.client.beginProfileDuoReenrol();
     if (scope.account && next.profileId !== scope.account.profileId || next.cancelOnly && !firstSetup(scope)) throw scopeReplaced();
     if (current()) {
@@ -82,6 +95,10 @@ async function beginReenrol(scope: ReenrolScope, current: () => boolean, { setUn
     }
     return undefined;
   } catch (error) {
+    scope.checkStart = scope.checkStart === true || !refusedHttp(error);
+    if (scope.checkStart) {
+      return "Could not confirm setup, check status";
+    }
     return errorCode(error) === "PROFILE_AUTHORITY_UNAVAILABLE" ? "Check your saved UCSD username and password." : reenrolFailure(error);
   } finally {
     scope.closing = false;
@@ -153,6 +170,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
     () => createReenrolPort(scope, current, finish, { state, unavailable, reenrolSwitch, setDraft }),
     [scope, current, finish, state, unavailable, reenrolSwitch, setDraft],
   );
+  const [held, hold] = useState<ReenrolScope>();
   const begin = (present = () => true, ownsReturn = () => true, requestExit: SettingsExitGuard = proceed => proceed()) => {
     const ownsSetup = () => current() && present() && ownsReturn();
     return beginReenrol(scope, ownsSetup, {
@@ -161,7 +179,7 @@ export function useDuoReenrol(client: DashboardClient, enabled: boolean, account
         returnOwner.current = ownsReturn;
         setDraft(draft);
       }),
-    });
+    }).finally(() => { if (current()) hold(scope.checkStart ? scope : undefined); });
   };
-  return { port, returnFocus, begin };
+  return { port, returnFocus, begin, checkingStart: held === scope };
 }

@@ -41,8 +41,8 @@ export function ChoicePicker({ label, value, options, onChange, disabled, hideLa
   </div>;
 }
 
-export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false }: {
-  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean;
+export function SegmentedChoice<T extends string>({ label, value, options, onChange, hideLabel = false, disabled = false, busy }: {
+  label: string; value: T; options: readonly { value: T; label: string }[]; onChange: (value: T) => void; hideLabel?: boolean; disabled?: boolean; busy?: boolean;
 }) {
   const name = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -52,7 +52,7 @@ export function SegmentedChoice<T extends string>({ label, value, options, onCha
     <div ref={list} className="ds-segment relative inline-flex h-7 items-center gap-[2px] rounded-[10px] p-[2px]">
       <span ref={thumb} aria-hidden="true" className="ds-segment-thumb" />
       {options.map(option => <label key={option.value} data-segment data-state={option.value === value ? "active" : "inactive"} className="relative h-full cursor-pointer">
-        <input type="radio" name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
+        <input type="radio" aria-busy={busy} name={`${label}-${name}`} value={option.value} checked={option.value === value} onChange={() => onChange(option.value)} className="peer sr-only" />
         <span className="flex h-full items-center whitespace-nowrap rounded-[8px] px-[10px] text-[13px] leading-none text-[color:var(--ds-segment-fg)] transition-colors duration-[140ms] ease-out hover:text-[color:var(--ds-fg)] peer-checked:text-[color:var(--ds-fg)] peer-focus-visible:outline-2 peer-focus-visible:outline-[color:var(--ds-accent)] motion-reduce:transition-none">{option.label}</span>
       </label>)}
     </div>

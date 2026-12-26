@@ -1,4 +1,5 @@
 
+import { EDIT_STORIES } from "./settings-edit-stories.js";
 import type { Page } from "@playwright/test";
 import type { ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
@@ -14,11 +15,12 @@ type Section = "general" | "account" | "keyboard";
 type RuntimeState = EditableSettingsWire["runtimeStatus"]["state"];
 type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
-type SearchState = "results" | "none" | "reading" | "unavailable";
+type SearchState = "no-shortcuts" | "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
   | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
-type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
+type AccountAction = "password-unknown" | "setup-unknown" | "first-setup-unknown" | "sign-in-unknown" | "first-duo-refused"
+  | "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "sample" | "read-only-failed-read" | "environment-loading" | "restart-required" | "opened-for-check" | "setting-unavailable";
 
 interface Scene {
@@ -110,9 +112,9 @@ const SAVE = {
   idle: scene("A setting with nothing changed", { play: loaded }),
   saving: scene("A save sent, no answer yet", { server: { save: "never" }, play: chooseWindow, story: { ready: WINDOW } }),
   applied: saveStory("A save that lands", { save: "applied" }, 'text=/Saved /'),
-  refused: saveStory("A save the server refused", { save: "rejected" }, 'text=/Settings weren.t saved/'),
-  conflict: saveStory("A save over settings that changed elsewhere", { save: "conflict" }, 'text=/Settings weren.t saved/'),
-  unconfirmed: saveStory("A save whose answer was lost", { save: "lost" }, 'text=/Settings weren.t saved/'),
+  refused: saveStory("A save the server refused", { save: "rejected" }, 'text=/Settings not saved/'),
+  conflict: saveStory("A save over settings that changed elsewhere", { save: "conflict" }, 'text=/Settings not saved/'),
+  unconfirmed: saveStory("A save whose answer was lost", { save: "lost" }, 'text=/Could not confirm the save/'),
 } satisfies Record<SettingsSaveState["state"], Story>;
 
 type SaveCombo = "replayed" | "restart-required";
@@ -148,6 +150,11 @@ const CONNECTION = {
     async page => { await page.getByText("API key", { exact: true }).click(); }),
   "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
     async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-too-long": connection("An overlong key rejected locally", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
+    await page.getByText("API key", { exact: true }).click();
+    await page.locator('input[type="password"]').fill("x".repeat(4097));
+    await page.getByRole("button", { name: "Save API key" }).click();
+  }),
   "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
     await page.getByText("API key", { exact: true }).click();
     await page.locator('input[type="password"]').fill("synthetic-story-key");
@@ -164,7 +171,7 @@ const CONNECTION = {
     await page.getByRole("button", { name: "Remove API key", exact: true }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
   }),
-} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-too-long" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
@@ -185,6 +192,8 @@ const DELETE = {
 
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
 const SEARCH = {
+  "no-shortcuts": scene("Keyboard without a matching command", { section: "keyboard",
+    play: async page => { await page.getByLabel("Search shortcuts").fill("zzzz"); }, story: { ready: 'text="No shortcuts found"' } }),
   results: scene("Search with matching settings", { play: then(loaded, find("browser")), story: { ready: '[role="status"]:has-text("found")' } }),
   none: scene("Search with no matching setting", { play: then(loaded, find("zzzz")), story: { ready: 'text="No settings found"' } }),
   reading: scene("Search while settings are still being read", { server: { read: "never" }, play: find("zzzz"), story: { ready: 'text="Reading settings…"', slowFetch: { region: ".settings-content" } } }),
@@ -209,11 +218,21 @@ const DIALOG = {
     story: { ready: 'role=dialog[name="Edit Next run shortcut"]' } }),
   "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard",
     play: then(click("Edit Next run shortcut"), async page => { await page.getByLabel("Next run shortcut 1", { exact: true }).press("r"); }, click("Save")),
-    story: { ready: 'text="This shortcut is already assigned to another action."' } }),
+    story: { ready: 'text="Shortcut already assigned"' } }),
 } satisfies Record<DialogName, Story>;
 
 const ACTION = {
-  "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "password-unknown": onAccount("An unanswered password save with credentials unavailable", then(click("Edit UCSD password"),
+    async page => { await page.getByRole("dialog").locator('input[name="ucpathPassword"]').fill("synthetic-input"); }, click("Save")),
+    'text="Could not confirm the save"', { server: { save: "lost-credential" } }),
+  "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")),
+    'text="Could not confirm the save"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
+  "setup-unknown": scene("No reply to Set up again", { section: "account", host: { account: { checkingStart: true } }, story: { ready: 'button[aria-label="Retry"]' } }),
+  "first-setup-unknown": scene("No reply to Set up Duo", { section: "account", server: { credentials: "saved" },
+    host: { account: { firstDuo: true, checkingStart: true } }, story: { ready: 'button[aria-label="Retry"]' } }),
+  "sign-in-unknown": chatGpt("No reply to Connect", { state: "unavailable", message: "Could not check ChatGPT", account: { state: "signed-out" } }, 'text="Could not check ChatGPT"'),
+  "first-duo-refused": onAccount("First Duo setup refused", click("Set up Duo"), 'text="Setup is busy"',
+    { server: { credentials: "saved" }, host: { account: { firstDuo: true, duo: "Setup is busy. Try later." } } }),
   "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Could not open Duo setup/', { host: { account: { duo: "Could not open Duo setup" } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
@@ -246,7 +265,8 @@ const NOTICE = {
     story: { ready: 'text="Could not load settings"' } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
-  "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
+  "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account",
+    server: { save: "lost-credential" }, story: { ready: 'text=/change the highlighted setting/' } }),
   "setting-unavailable": scene("A search target that is not on the page", { host: { searchTarget: "nothing.here" }, play: loaded, story: { ready: 'text=/Setting unavailable/' } }),
 } satisfies Record<Notice, Story>;
 
@@ -265,6 +285,6 @@ export const SETTINGS_STORIES = defineSurface("settings", {
   load: LOAD, section: SECTION, resolution: RESOLUTION, runtime: RUNTIME, credentials: CREDENTIALS, "credential-recovery": CREDENTIAL_RECOVERY, "credential-combo": CREDENTIAL_COMBO,
   refresh: REFRESH, save: SAVE, "save-combo": SAVE_COMBO, chatgpt: CHATGPT, connection: CONNECTION,
   plan: PLAN, delete: DELETE, search: SEARCH, dialog: DIALOG, action: ACTION, "duo-keys": DUO_KEYS, notice: NOTICE,
-  permission: PERMISSION,
+  permission: PERMISSION, edit: EDIT_STORIES,
 });
 

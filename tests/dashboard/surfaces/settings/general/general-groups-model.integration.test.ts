@@ -63,10 +63,20 @@ describe("Settings > General groups", () => {
     assert.equal(input.checked, false);
     const pending = Promise.withResolvers<void>();
     h.ports.execute = async request => { await pending.promise; return h.authority.execute(request); };
+    input.focus();
     await settingsAction(() => input.click());
     assert.equal(input.checked, true);
+    assert.equal(input.getAttribute("aria-busy"), "true");
+    assert.equal(input.disabled, false);
+    assert.ok(findSwitch(h.host) === input);
+    await settingsAction(() => input.click());
+    assert.equal(input.checked, true);
+    assert.equal(h.commands.length, 1);
     assert.equal(leafValue(h.authority, path), false);
     await settingsAction(() => pending.resolve());
+    assert.ok(document.activeElement === input);
+    assert.equal(input.getAttribute("aria-busy"), "false");
+    assert.equal(h.commands.length, 1);
     assert.equal(leafValue(h.authority, path), true);
     const reopened = await mountSettingsHarness(h.authority, "general", undefined, true);
     cleanups.push(reopened.close);
@@ -74,6 +84,58 @@ describe("Settings > General groups", () => {
     assert.equal(saved?.checked, true);
     await settingsAction(() => saved?.click());
     assert.equal(leafValue(h.authority, path), false);
+  });
+  it.each(["date", "Full access"])("saves both changes against successive revisions with %s first", async first => {
+    const h = await setup(true);
+    const pending = Promise.withResolvers<void>();
+    const path = "annualDates.FY2027.jobEndDate";
+    const toggle = h.host.querySelector<HTMLInputElement>('[data-settings-path="assistant.fullAccess"] input');
+    assert.ok(toggle);
+    h.ports.execute = async request => {
+      await pending.promise;
+      return h.authority.execute(request);
+    };
+    const date = () => h.controller().update(path, "6/29/2027", true);
+    const access = () => toggle.click();
+    await settingsAction(first === "date" ? date : access);
+    await settingsAction(first === "date" ? access : date);
+    assert.equal(h.commands.length, 1);
+    await settingsAction(() => pending.resolve());
+    assert.equal(h.commands.length, 2);
+    assert.equal(leafValue(h.authority, path), "6/29/2027");
+    assert.equal(leafValue(h.authority, "preferences.assistantFullAccess"), true);
+    assert.deepEqual(h.problems, []);
+  });
+  it.each(["discard", "keep", "conflict"])("checks a waiting date draft before dispatch on %s", async choice => {
+    const h = await setup(true);
+    const pending = Promise.withResolvers<void>();
+    const path = "annualDates.FY2027.jobEndDate";
+    const toggle = h.host.querySelector<HTMLInputElement>('[data-settings-path="assistant.fullAccess"] input');
+    assert.ok(toggle);
+    h.ports.execute = async request => {
+      const result = h.authority.execute(request);
+      await pending.promise;
+      return result;
+    };
+    await settingsAction(() => toggle.click());
+    await settingsAction(() => h.controller().update(path, "6/29/2027", true));
+    await settingsAction(() => h.controller().setDiscardChecking(true));
+    await settingsAction(() => {
+      if (choice === "discard") h.controller().discard();
+      h.controller().setDiscardChecking(false);
+      if (choice === "conflict") {
+        h.authority.apply({ [path]: { set: "6/28/2027" } });
+        h.ports.deliver();
+      }
+    });
+    assert.equal(h.commands.length, 1);
+    await settingsAction(() => pending.resolve());
+    assert.equal(h.commands.length, choice === "keep" ? 2 : 1);
+    assert.equal(h.controller().dirtyCount, choice === "conflict" ? 1 : 0);
+    if (choice === "conflict") {
+      assert.equal(leafValue(h.authority, path), "6/28/2027");
+      assert.equal(h.controller().save.state, "conflict");
+    }
   });
   it("finds the ChatGPT card and Full access through the page's search", async () => {
     const h = await setup();

@@ -61,7 +61,14 @@ export function createServedOnboardingPort(client: DashboardClient, settled: (st
   });
 }
 
-export const duoMethodLabels = Object.freeze({ idle: "Not started", pending: "Pending", complete: "Completed", unknown: "Not confirmed", unavailable: "Unavailable" });
+export const duoMethodLabels = Object.freeze({ idle: "Not started", pending: "Pending", complete: "Done", unknown: "Not confirmed", unavailable: "Unavailable" });
+export const duoNextStep = {
+  idle: "In Duo, open Other options, then Manage devices",
+  pending: "Add the matching device in Duo",
+  complete: "Go back to Relay to finish",
+  unknown: "Remove unfamiliar devices, then restart setup in Relay",
+  unavailable: "Return to Relay to check setup",
+} as const;
 export function duoMethodPresentation(state: keyof typeof duoMethodLabels) {
   const failed = state === "unknown" || state === "unavailable";
   return {
@@ -84,14 +91,15 @@ export function duoSummary(methods: DuoMethods, draft?: ProfileOnboardingState):
 }
 
 export const signInSentence = (code: string): string =>
-  code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay. Reload the page to check." : operatorFailureSentence(code);
+  code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay, reload to check" : operatorFailureSentence(code);
 
-const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo lease"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
-function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined): string {
-  if (counts === undefined) return sentence;
+const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo session"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
+function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined, waiting = false): string {
+  if (counts === undefined) return waiting ? `${sentence} when current work is done` : sentence;
   const work = BUSY_LABELS.filter(([kind]) => counts[kind] > 0)
-    .map(([kind, label]) => `${counts[kind]} ${label}${counts[kind] === 1 ? "" : "s"}`);
-  return `${sentence} Busy with ${work.join(", ")}.`;
+    .map(([kind, label]) => `${counts[kind]} ${waiting && kind === "artifacts" ? "file" : label}${counts[kind] === 1 ? "" : "s"}`);
+  if (!waiting) return `${sentence} Busy with ${work.join(", ")}.`;
+  return work.length === 1 ? `${sentence} after ${work[0]}` : `${sentence} when current work is done`;
 }
 
 export function profileFailureSentence(state: FailedProfileState): string {
@@ -99,7 +107,7 @@ export function profileFailureSentence(state: FailedProfileState): string {
 }
 
 export const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: ProfileBusyCounts | undefined): string =>
-  withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
+  withBusyCounts(operation === "duo-switch" ? "Switches" : "Cancels setup", counts, true);
 export const confirmRequest = ({ operationId, method, attemptId }: DuoConfirmationScope): ConfirmProfileOnboardingDuoRequest => ({ operationId, method, attemptId, operatorConfirmed: true });
 export const reenrolFailure = (error: unknown): string =>
   errorCode(error) === "PROFILE_AUTHORITY_CHANGED" ? "Cancel setup, check your UCSD sign-in in Account, then start setup again."

@@ -1,12 +1,12 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
-import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton, Tooltip } from "../../../ds/ui.js";
 import type { SettingsExitGuard } from "../../../app/navigation/navigation-model.js";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
-import { toastSentence, useToasts } from "../../../ds/primitives/toast-model.js";
+import { useToasts } from "../../../ds/primitives/toast-model.js";
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { ProfileDetailsChangeRequestSchema, ProfileDetailsChangeResultSchema } from "../../../../models/profiles/public-profile.js";
 import { formatInstantDate } from "../../../lib/date-format.js";
@@ -16,7 +16,7 @@ import { DUO_SECURITY_TARGET } from "../preflight/preflight-remedy-model.js";
 import { SettingsSearchTargetContext } from "../navigation/settings-search-target-model.js";
 import { EditTextDialog, PencilRow } from "./account-pencil-rows.js";
 import type { SettingsSaveProblemRow } from "../editor/settings-save-problem-model.js";
-import { sendKeyChange, useDuoKeyList, withPending, type DuoKeysPort, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
+import { sendKeyChange, useDuoKeyList, useSetupStart, withPending, type DuoKeysPort, type KeyList, type PendingKey, type SecurityKey } from "./duo-key-change-model.js";
 
 export interface AccountValues {
   readonly ucpathUsername?: string;
@@ -28,6 +28,7 @@ export interface AccountValues {
 export interface AccountPage {
   readonly values: AccountValues;
   readonly returnFocus?: RefObject<boolean>;
+  readonly checkingStart?: boolean;
   readonly duoNotSetUp?: boolean;
   readonly duoKeys?: DuoKeysPort;
   readonly onDuoSetup?: (present?: () => boolean, requestExit?: SettingsExitGuard) => Promise<string | undefined>;
@@ -53,18 +54,30 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
   const revealed = useContext(FirstScreenRevealedContext);
   const { target } = useContext(SettingsSearchTargetContext);
   const [saved, setSaved] = useState<{ readonly base: string; readonly values: AccountValues } | undefined>();
+  const latest = useRef(new Map<string, object>());
   const base = JSON.stringify(page.values);
   const values = saved?.base === base ? saved.values : page.values;
   const save = async (request: ProfileDetailsChangeRequest, title: string): Promise<string | undefined> => {
+    latest.current.set(title, request);
     saveProblem.clear();
     let result: ProfileDetailsChangeResult;
     try { result = await page.details(request); } catch { result = { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" }; }
-    if (result.state === "changed") { setSaved({ base, values: { ...values, ...result.account } }); return undefined; }
+    if (latest.current.get(title) !== request) return;
+    const field = request.timekeeperName === undefined ? "timekeeperInitials" : "timekeeper";
+    const apply = (account: AccountValues) => setSaved(current => ({ base, values: {
+      ...(current?.base === base ? current.values : values), [field]: account[field],
+    } }));
+    if (result.state === "changed") {
+      apply(result.account);
+      return;
+    }
     if (result.code !== "PROFILE_DETAILS_CHANGE_UNKNOWN") return operatorFailureSentence(result.code);
     const read = page.readAccount;
     const served = read === undefined ? undefined : await readBack(read, account => showsChange(request, account));
-    if (showsChange(request, served)) { setSaved({ base, values: { ...values, ...served } }); return undefined; }
-    saveProblem.report({ key: `account-details-${title}`, tone: "danger", title: `${title} not saved` });
+    if (latest.current.get(title) !== request) return;
+    if (served) apply(served);
+    if (showsChange(request, served)) return;
+    saveProblem.report({ key: `account-details-${title}`, tone: "danger", title: served ? `${title} not saved` : "Could not confirm the save" });
     return undefined;
   };
   const details = (label: string, value: string | undefined, request: (next: string) => ProfileDetailsChangeRequest, settingsPath?: string) => {
@@ -91,10 +104,11 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
         if (document.activeElement === row) page.returnFocus.current = false;
       }}><FormGroup label="Duo security keys">
         {duoNotSetUp ? <div data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo"
-          description={credentialsReady === false ? "Save your UCSD username and password first."
+          description={credentialsReady === false ? "UCSD username and password required"
             : undefined}
-          value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady === true} begin={onDuoSetup} /> : "Not set up"} /></div>
-          : <DuoSecurityKeys key={access} port={duoKeys} onSetup={onDuoSetup} />}
+          value={onDuoSetup && credentialsReady !== undefined ? <FirstDuoSetup key={access} ready={access === "installed" && credentialsReady === true}
+            checking={page.checkingStart} begin={onDuoSetup} /> : "Not set up"} /></div>
+          : <DuoSecurityKeys key={access} port={duoKeys} checking={page.checkingStart} onSetup={onDuoSetup} />}
       </FormGroup></div>
     </BodySection>
     <Group label="Workflow configuration">
@@ -106,32 +120,28 @@ export function AccountSettings({ page, saveProblem, ucpath, credentialsNotice, 
 }
 const focusDuoFailure = (node: HTMLSpanElement | null) => node?.focus();
 
-function FirstDuoSetup({ ready, begin }: { ready: boolean; begin: NonNullable<AccountPage["onDuoSetup"]> }) {
-  const [opening, setOpening] = useState(false);
-  const [failure, setFailure] = useState<string>();
-  const start = async (trigger: HTMLButtonElement) => {
-    if (!ready || opening) return;
-    setFailure(undefined);
-    setOpening(true);
-    try { setFailure(await begin(() => trigger.isConnected)); }
-    finally { setOpening(false); }
-  };
-  return <span className="inline-flex items-center justify-end gap-3">
-    {failure ? <span role="alert"><span tabIndex={-1} ref={focusDuoFailure}>{failure}</span></span> : <span>Not set up</span>}
-    <Button variant="ghost" size="sm" disabled={!ready || opening} onClick={event => void start(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
+function FirstDuoSetup({ ready, begin, checking }: { checking: boolean | undefined; ready: boolean; begin: NonNullable<AccountPage["onDuoSetup"]> }) {
+  const { opening, failure, start } = useSetupStart(begin);
+  const open = (button: HTMLButtonElement) => void start(() => ready && button.isConnected);
+  return <span className="inline-flex items-center justify-end gap-3 whitespace-nowrap">
+    {failure || checking ? <span role="alert" className="inline-flex h-7 items-center rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">
+      <span tabIndex={-1} ref={focusDuoFailure}>{failure ?? "Could not confirm setup"}</span>
+      {checking && <IconButton label="Retry" variant="ghost" size="sm" disabled={!ready || opening} icon={<RotateCw className={dsIcon.sm} />} onClick={event => open(event.currentTarget)} />}
+    </span> : <span>Not set up</span>}
+    <Button variant="ghost" size="sm" disabled={!ready || opening || checking} onClick={event => open(event.currentTarget)}>{opening ? "Opening…" : "Set up Duo"}</Button>
   </span>;
 }
 
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
 
-function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry, disabled }: {
-  loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
+function DuoRowValue({ problem, loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry, disabled }: {
+  problem: ReactNode; loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
   setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void; disabled: boolean;
 }) {
-  return <span className="inline-flex items-center justify-end gap-3">
-    {loaded ? <span>{ready ? "Set up" : "Not set up"}</span>
+  return <span className="inline-flex max-w-full items-center justify-end gap-3">
+    {problem ?? (loaded ? <span>{ready ? "Set up" : "Not set up"}</span>
       : unavailable ? <span>Duo keys unavailable</span>
-      : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>}
+      : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>)}
     {loaded && onSetup !== undefined && <IconButton ref={setupRef} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm" disabled={disabled}
       icon={ready ? <RefreshCw aria-hidden className={dsIcon.sm} /> : <Plus aria-hidden className={dsIcon.sm} />} onClick={onSetup} />}
     {failedRead && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={onRetry} />}
@@ -141,7 +151,7 @@ function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup
 function DuoKeyRow({ securityKey, onSelect, disabled }: { securityKey: SecurityKey; disabled: boolean; onSelect: (kind: DuoKeyChange["kind"], trigger: HTMLButtonElement) => void }) {
   const name = securityKey.name ?? `Key ${securityKey.shortId}`;
   const used = securityKey.lastUsedAt === undefined ? "" : ` · Last used ${formatInstantDate(securityKey.lastUsedAt)}`;
-  return <ResultRow label={<span className="break-words">{name}</span>}
+  return <ResultRow label={<Tooltip content={name} whenCut variant="wrap"><span className="block min-w-0 truncate">{name}</span></Tooltip>}
     description={`Added ${formatInstantDate(securityKey.addedAt)}${used}`}
     value={<span className="inline-flex items-center gap-2">
       <IconButton label={`Rename ${name}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("rename", event.currentTarget)} />
@@ -149,20 +159,28 @@ function DuoKeyRow({ securityKey, onSelect, disabled }: { securityKey: SecurityK
     </span>} />;
 }
 
-function setupOpener(onSetup: AccountPage["onDuoSetup"], toast: ReturnType<typeof useToasts>["toast"], present: () => boolean): (() => void) | undefined {
-  if (onSetup === undefined) return undefined;
-  return () => {
-    if (!present()) return;
-    void onSetup(present).then(failure => { if (present() && failure !== undefined) toast({ tone: "danger", title: toastSentence(failure, "Could not open Duo setup") }); });
-  };
-}
-
 function UnclearDuoChange({ shown }: { shown: boolean }) {
   return shown ? <FailureNotice form="row" sentence="Duo change not confirmed; leave this profile as is" /> : null;
 }
 
-function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
-  const { list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
+function selectedKey(selected: KeyDialog | undefined, port: DuoKeysPort | undefined, readOnly: boolean) {
+  return !readOnly && selected?.owner === port ? selected : undefined;
+}
+
+function SetupFailure({ message, retry }: { message: string; retry?: () => void }) {
+  return <span role="alert" className="inline-flex h-7 min-w-0 items-center rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">
+    <Tooltip content={message} whenCut variant="wrap"><span role="note" aria-label={message} tabIndex={0} className="truncate">{message}</span></Tooltip>
+    {retry && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw className={dsIcon.sm} />} onClick={retry} />}
+  </span>;
+}
+
+function keyState(list: KeyList | undefined, port: DuoKeysPort | undefined) {
+  const state = list?.owner === port ? list : undefined;
+  return { snapshot: state?.state === "ready" ? state.snapshot : undefined, failedRead: state?.state === "failed" };
+}
+
+function DuoSecurityKeys({ port, onSetup, checking }: { checking: boolean | undefined; port?: DuoKeysPort; onSetup?: AccountPage["onDuoSetup"] }) {
+  const { queued, list, setList, currentOwner, refresh, unclear, setUnclear } = useDuoKeyList(port);
   const [selected, select] = useState<KeyDialog>();
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   const row = useRef<HTMLDivElement>(null);
@@ -170,10 +188,8 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
   const setup = useRef<HTMLButtonElement>(null);
   const { toast } = useToasts();
   const [pending, setPending] = useState<readonly PendingKey[]>([]);
-  const queued = useRef<Promise<number>>(Promise.resolve(0));
-  const state = list?.owner === port ? list : undefined;
-  const snapshot = state?.state === "ready" ? state.snapshot : undefined;
-  const dialog = !readOnly && selected?.owner === port ? selected : undefined;
+  const { snapshot, failedRead } = keyState(list, port);
+  const dialog = selectedKey(selected, port, readOnly);
   const saving = pending.filter(change => change.owner === port);
   const keys = withPending(snapshot?.keys ?? [], saving);
   const change = (next: PendingKey, shownRevision: number): void => {
@@ -182,12 +198,13 @@ function DuoSecurityKeys({ port, onSetup }: { port?: DuoKeysPort; onSetup?: Acco
     queued.current = before.then(revision => present() ? sendKeyChange(next, revision, { currentOwner, setList, refresh, setUnclear, toast }) : revision)
       .finally(() => setPending(current => current.filter(item => item !== next)));
   };
-  const openSetup = setupOpener(onSetup, toast, present);
-  const failedRead = state?.state === "failed";
+  const { failure, opening, start } = useSetupStart(onSetup);
+  const openSetup = onSetup && (() => void start(present));
   return <>
     <UnclearDuoChange shown={unclear} />
     <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
-      failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly} />} /></div>
+      problem={failure || checking ? <SetupFailure message={failure ?? "Could not confirm setup"} retry={checking ? openSetup : undefined} /> : null}
+      failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly || opening || !!checking} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}
       focusFallback={() => setup.current?.focus({ preventScroll: true })} submit={name => change({ owner: dialog.owner, kind: dialog.kind, keyId: dialog.key.id, name }, snapshot.revision)} />}

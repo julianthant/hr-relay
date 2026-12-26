@@ -62,7 +62,8 @@ export function DateInput({ name, label, value, onChange, range, text = {}, cale
       <DateSuffixTrigger ref={entry.calendarTrigger} aria-label={pickerLabel} aria-controls={view.controls} />
     </DateField.Group>
     </HeroDatePicker></PopoverAnchor>
-    <PopoverContent id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onBlur={entry.leaveCalendar} onCloseAutoFocus={entry.closed} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent data-slot="calendar-popover" id={id} title={pickerLabel} hideTitle hideClose align="end" sideOffset={4} onBlur={entry.leaveCalendar} onCloseAutoFocus={entry.closed}
+      className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <Calendar label={pickerLabel} value={selected} focusedValue={entry.month} onChange={pick} minValue={minimum} maxValue={maximum} autoFocus />
       {footerNode(footer, next => pick(dateValue(next)))}
     </PopoverContent>
@@ -128,7 +129,8 @@ export function DateRangeInput({ label, value, onChange, onEdit, labels = {}, cl
       <RangeEndpoint key="from" picker={pickerFor("from", from)} label={labels.from ?? "Start"} {...trigger} />
       <RangeEndpoint key="to" picker={pickerFor("to", to)} label={labels.to ?? "End"} {...trigger} />
     </div></PopoverAnchor>
-    <PopoverContent id={id} title={label} hideTitle hideClose align="center" onCloseAutoFocus={focusReturn(opener)} className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
+    <PopoverContent data-slot="calendar-popover" id={id} title={label} hideTitle hideClose align="center" onCloseAutoFocus={focusReturn(opener)}
+      className="date-picker__popover ds-calendar-popover !w-auto !max-w-[calc(100vw-24px)]">
       <RangeCalendar label={label} value={rangeSelection(from, to)} focusedValue={from ?? to ?? undefined} minValue={minimum} maxValue={maximum} disabled={disabled}
         onChange={choose} />
     </PopoverContent>
