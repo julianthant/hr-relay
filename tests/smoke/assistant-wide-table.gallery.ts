@@ -59,3 +59,20 @@ test("the text of a date field has the size of the text in other fields", async 
   const size = (locator: Locator) => locator.first().evaluate(element => getComputedStyle(element).fontSize);
   expect(await size(page.locator(".date-input-group__segment"))).toBe(await size(page.locator(".ds-select-control")));
 });
+
+for (const story of ["started/linked", "stress/long-names"]) {
+  test(`a linked person has only its row arrow in ${story}`, async ({ mount, page }) => {
+    await mount(`assistant-reply-parts/${story}`);
+    const table = page.locator(".reply-table").first();
+    await expect(table.locator(".reply-open").first()).toBeVisible();
+    await expect(table.getByRole("columnheader")).toHaveCount(1);
+    expect(await table.evaluate(element => getComputedStyle(element, "::after").content)).toBe("none");
+  });
+}
+
+test("the queued card shows three whole rows before scrolling", async ({ mount, page }) => {
+  await mount("assistant/queue/many");
+  const queue = page.locator(".hub-queue");
+  await expect(queue.getByRole("listitem")).toHaveCount(5);
+  expect(await queue.evaluate(list => list.clientHeight)).toBe(116);
+});

@@ -33,5 +33,6 @@ test("chat dialogs show the name without a subtitle and keep the deletion warnin
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await row.hover();
   await row.getByRole("button", { name: /^Delete chat /u }).click();
+  await expect(dialog).toHaveAccessibleDescription("“Look up Avery Sample” cannot be restored");
   await expect(dialog.getByText("“Look up Avery Sample” cannot be restored", { exact: true })).toBeVisible();
 });

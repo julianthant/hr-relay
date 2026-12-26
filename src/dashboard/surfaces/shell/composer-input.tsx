@@ -92,8 +92,8 @@ const leftQueue = (files: readonly string[]) => files.length === 0
   ? 'Original already left the queue.'
   : `Original already left the queue. ${files.join(', ')} ${files.length === 1 ? 'is' : 'are'} not attached.`;
 
-export function QueuedMessageEditor({ edit: { item, queued }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
-  const composer = useComposer({ onSend, initialText: item.message, awaitsReply: settlesAtOnce });
+export function QueuedMessageEditor({ edit: { item, queued, initialText }, disabled, onEdit, onSend, onCancel, children }: QueuedEditorProps) {
+  const composer = useComposer({ onSend, initialText, awaitsReply: settlesAtOnce });
   const empty = !composer.text.trim();
   const send = () => { if (!disabled && !empty) void composer.send(); };
   const setText = (next: string) => {

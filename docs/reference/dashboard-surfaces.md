@@ -690,6 +690,7 @@ Chat titles, drafts and settled replies use the profile-scoped history service. 
 
 The operator can edit, steer or remove a waiting message. Steer interrupts model generation, lets a running
 tool finish and keeps the messages in order. A yes, a retry and an approved start finish separately.
+Switching between waiting messages keeps each unfinished edit separate from the composer draft.
 If the original leaves the queue during an edit, sending the new text uses Ask.
 
 The composer provides model, effort and approval controls. The model and effort picker saves through the same preference command as the text setup command. Supported dry runs can start in Full access when the active profile permits it. Run and spreadsheet proposals that require confirmation wait for an explicit typed answer. Started sessions can be opened in Queue and Logs or cancelled with Stop.
@@ -1252,7 +1253,7 @@ between two checks also end it.
 
 `start_session` uses a durable claim and the canonical start command. Transaction-free reads can continue under Ask
 after Full access ends. Supported dry runs require Full access through dispatch. When a message joins
-an answer, Relay checks the resolved workflow and entries to avoid starting the same request twice. The chat links each started run
+an answer, Relay checks the workflow and parsed submissions to avoid starting the same request twice. The chat links each started run
 and shows no live state. A Separations tracker cross-check reads up to 200 rows from the current spreadsheet and starts up to 20
 UCPath checks at a time. Relay compares EID, name and termination date locally. It lists differences and separately
 lists rows missing from UCPath. The workbook stays read-only. The chat shows only that Relay works on the reply. Stop requests

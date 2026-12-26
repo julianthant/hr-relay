@@ -223,3 +223,22 @@ it.each([{ steer: false, names: ['Edit', 'Remove'] }, { steer: true, names: ['Ed
   host.querySelector<HTMLButtonElement>('button[aria-label="Steer"]')?.click();
   assert.equal(onSteer.mock.calls.length, steer ? 1 : 0);
 });
+
+it('keeps each unfinished queued edit separate from the composer and other messages', async () => {
+  const panel = await mountQueue();
+  await panel.press('Edit');
+  await panel.type('First revision');
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, SECOND.message);
+  await panel.type('Second revision');
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, 'First revision');
+  await panel.press('Cancel');
+  assert.equal(panel.box()?.value, 'Not sent yet');
+  await panel.press('Edit', 1);
+  assert.equal(panel.box()?.value, 'Second revision');
+  await panel.press('Save message');
+  assert.deepEqual(panel.editQueued.mock.calls, [[SECOND.messageId, 'Second revision']]);
+  await panel.press('Edit');
+  assert.equal(panel.box()?.value, FIRST.message);
+});
