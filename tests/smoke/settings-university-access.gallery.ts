@@ -1,6 +1,101 @@
+import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
+async function show(page: Page, story: string) {
+  await page.goto("/");
+  await page.evaluate(id => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("Missing gallery mount");
+    Reflect.apply(mount, window, [{ story: id }]);
+  }, story);
+}
+
 for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900 }]) {
+  test(`Settings failures keep controls in place at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    const positions = async () => {
+      const rows = page.locator(".ds-page-heading, .ds-body-section-heading, .ds-body-row, .ds-switch-row");
+      await expect(page.getByText("App", { exact: true })).toBeVisible();
+      return rows.evaluateAll(nodes => nodes.map(node => node.getBoundingClientRect().top));
+    };
+    await show(page, "settings/chatgpt/signed-out");
+    await expect(page.getByRole("button", { name: "Connect", exact: true })).toBeVisible();
+    const normal = await positions();
+    await show(page, "settings/action/sign-in-unknown");
+    await expect(page.getByText("Could not check ChatGPT")).toBeVisible();
+    expect(await positions()).toEqual(normal);
+    await show(page, "settings/connection/unconfirmed");
+    const connection = await positions();
+    await page.getByText("API key", { exact: true }).click();
+    await expect(page.getByText("Could not confirm the change")).toBeVisible();
+    expect(await positions()).toEqual(connection);
+    await show(page, "settings/action/timekeeper-name-not-saved");
+    const heading = page.getByText("Workflow configuration", { exact: true });
+    await expect(heading).toBeVisible();
+    const before = await heading.boundingBox();
+    await page.getByRole("button", { name: "Edit timekeeper name" }).click();
+    await page.getByRole("dialog").getByRole("textbox").fill("Sample Person");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.getByText("Could not confirm the save")).toBeVisible();
+    expect(await heading.boundingBox()).toEqual(before);
+
+    await show(page, "settings/action/duo-not-opened");
+    const card = page.getByRole("group", { name: "Duo security keys" });
+    const duo = card.locator('[data-settings-path="security.duo"]');
+    await expect(duo.getByText("Set up", { exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const layout = async () => Promise.all([duo.boundingBox(), card.boundingBox(), heading.boundingBox()]);
+    const quiet = await layout();
+    if (!quiet[0] || !quiet[1]) throw new Error("Missing Duo row or card");
+    expect(quiet[0].y - quiet[1].y).toBeLessThan(16);
+    await duo.getByRole("button", { name: "Set up again" }).click();
+    await expect(duo.getByRole("alert")).toHaveText("Could not open Duo setup");
+    expect(await layout()).toEqual(quiet);
+    await show(page, "settings/action/setup-unknown");
+    await expect(duo.getByRole("alert")).toHaveText("Could not confirm setup");
+    await expect(duo.getByRole("button", { name: "Retry" })).toBeEnabled();
+    await expect(card.getByText("Work security key")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await layout()).toEqual(quiet);
+  });
+
+  test(`Run check yields to a password failure and returns after Retry at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await show(page, "settings/notice/opened-for-check");
+    const instruction = page.getByText("UCSD sign-in: change the highlighted setting", { exact: true });
+    const failure = page.getByText("Could not confirm the save", { exact: true });
+    const edit = page.getByRole("button", { name: "Edit UCSD username" });
+    await expect(instruction).toBeVisible();
+    await expect(edit).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const heading = page.locator(".ds-page-heading").first();
+    const password = page.locator('[data-settings-path="protected.ucpathPassword"]');
+    const row = await password.boundingBox();
+    const before = await heading.boundingBox();
+    const guidance = await instruction.boundingBox();
+    await page.getByRole("button", { name: "Edit UCSD password" }).click();
+    await page.locator('input[name="ucpathPassword"]').fill("synthetic-input");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(failure).toBeVisible();
+    await expect(instruction).toHaveCount(0);
+    const warning = await page.locator(".settings-save-problem").boundingBox();
+    if (!warning || !before || !guidance) throw new Error("Missing Account notice or heading");
+    expect(warning.y + warning.height).toBeLessThanOrEqual(before.y);
+    expect(await heading.boundingBox()).toEqual(before);
+    expect(await password.boundingBox()).toEqual(row);
+    await page.evaluate(() => {
+      const restore: unknown = Reflect.get(window, "restoreCredentials");
+      if (typeof restore !== "function") throw new Error("Missing credential recovery");
+      Reflect.apply(restore, window, []);
+    });
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(failure).toHaveCount(0);
+    await expect(instruction).toBeVisible();
+    expect(await instruction.boundingBox()).toEqual(guidance);
+    expect(await heading.boundingBox()).toEqual(before);
+    expect(await password.boundingBox()).toEqual(row);
+  });
+
   for (const [story, duoLabel] of [
     ["settings/credential-combo/none-saved", "Not set up"],
     ["settings/duo-keys/one-key", "Work security key"],

@@ -15,6 +15,42 @@ function savedText(host: HTMLElement): string {
   return copy.outerHTML;
 }
 describe("independent protected Settings surface", () => {
+  it.each(["close", "hide"])("drops refused protected edits after Settings returns from %s", async exit => {
+    const h = await setup();
+    const revision = h.authority.credentials.read().revision;
+    const editor = () => h.controller().protectedEditor;
+    const field = (name: string) => h.host.querySelector<HTMLInputElement>(`input[name="${name}"]`) ?? assert.fail("missing protected field");
+    const username = field("ucpathUserId").value;
+    h.ports.execute = input => ({
+      state: "rejected", commandId: ProtectedSettingsCommandRequestSchema.parse(input).commandId, code: "not-editable", message: "Cannot save",
+    });
+    for (const name of ["ucpathUserId", "ucpathPassword"] as const) {
+      await settingsAction(() => editor().update(name, "synthetic-edit", true));
+      await settingsAction(() => editor().submit(name));
+      assert.equal(editor().save.state, "refused");
+      assert.ok(field(name).value === "synthetic-edit");
+    }
+    assert.equal(editor().dirtyCount, 2);
+    if (exit === "close") {
+      await h.render("protected-store", false);
+      await h.render("protected-store");
+    } else {
+      const visibility = vi.spyOn(document, "visibilityState", "get");
+      try {
+        for (const state of ["hidden", "visible"] as const) {
+          visibility.mockReturnValue(state);
+          await settingsAction(() => document.dispatchEvent(new Event("visibilitychange")));
+        }
+      } finally {
+        visibility.mockRestore();
+      }
+    }
+    assert.equal(editor().dirtyCount, 0);
+    assert.ok(field("ucpathPassword").value === "");
+    assert.ok(field("ucpathUserId").value === username);
+    assert.equal(h.commands.length, 2);
+    assert.equal(h.authority.credentials.read().revision, revision);
+  });
   it("validates and saves UCPath and roster credentials without exposing the password", async () => {
     const h = await setup(); const ordinary = h.authority.read();
     const before = h.authority.credentials.read();

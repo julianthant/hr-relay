@@ -68,14 +68,15 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 }
 
 function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
-  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined }>;
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined; retry?: () => void }>;
 }) {
+  const failure = saveProblem.title !== undefined && <FailureNotice className="settings-save-problem" key={saveProblem.attempt} form="row" sentence={saveProblem.title}
+    {...(saveProblem.retry && { action: { label: "Retry", onClick: saveProblem.retry } })} />;
   return <>
-    {(saveProblem.title !== undefined || stale || checkName !== undefined) && <div className="settings-notices">
-      {saveProblem.title !== undefined && <FailureNotice key={saveProblem.attempt} form="row" sentence={saveProblem.title} />}
+    {stale || checkName !== undefined ? <div className="settings-notices">
       {stale && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
-      {checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />}
-    </div>}
+      {failure || (checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />)}
+    </div> : failure}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
   </>;
 }
@@ -113,6 +114,9 @@ export function SettingsPage(page: SettingsPageProps) {
   };
   const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved, onSaveProblem: problem.report });
   const exit = useExitGuard(editor, onClose, onExitGuardChange);
+  const saveProblem = editor.credentialsUncertain ? { ...problem, title: "Could not confirm the save", retry: editor.reload }
+    : editor.save.state === "conflict" ? { ...problem, title: editor.save.message }
+    : editor.uncertain ? { ...problem, title: "Could not confirm the save" } : problem;
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
   const { resolution, activeId } = settingsDestination(groups, section);
@@ -140,7 +144,8 @@ export function SettingsPage(page: SettingsPageProps) {
       <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
+        <SettingsNotices saveProblem={saveProblem} stale={!editor.credentialsUncertain && showStaleSettings(editor, activeId)}
+          checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
         <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} leaveSheet={leaveSheet} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>

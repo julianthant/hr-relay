@@ -3,7 +3,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react"
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import { useDashboardCommandExecutor, useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
-import { settingsProblemToast, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import type { CommandExecutionScope, CommandExecutor, CommandOutcome, RetainedCommandRequest } from "./commands/command-executor.js";
 import { commandAttemptView } from "./commands/command-outcome.js";
 import { sampleRunRefusalToast } from "./commands/command-result.js";
@@ -64,8 +63,7 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
 }
 
-export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay,
-  { settingsOpen, toast }: { settingsOpen: boolean; toast: ShowToast }) {
+export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay) {
   const currentBinding = useRef(binding);
   currentBinding.current = binding;
   useEffect(() => {
@@ -73,9 +71,5 @@ export function usePreferenceConnection(preferences: PersonPreferencesOwner, { c
     return preferences.connect(client, { ...connected, scope, authority: { ...connected.authority, epoch } }, () => currentBinding.current);
   }, [preferences, client, epoch, scope]);
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
-  const { value, problem } = usePersonPreferences();
-  const shownInSettings = useRef(settingsOpen);
-  shownInSettings.current = settingsOpen;
-  useEffect(() => { if (problem && !shownInSettings.current) toast(settingsProblemToast(settingsSaveFailure())); }, [problem, toast]);
-  return value;
+  return usePersonPreferences().value;
 }
