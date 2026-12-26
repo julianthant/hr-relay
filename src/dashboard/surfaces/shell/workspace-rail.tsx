@@ -9,7 +9,6 @@ import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/ke
 import { RailSearch } from "./search/navbar-view.js";
 import { NotificationsPopover, type NotificationsShow } from "../notifications/notifications-popover.js";
 import { useNotificationAlert, useNotificationRailModel } from "../notifications/notification-rail-model.js";
-import type { WorkflowCountWire } from "./shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
@@ -18,7 +17,7 @@ import { MacWindowContext } from "./mac-window-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{
-  workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[] | undefined; active: string;
+  workflows: readonly WorkflowCatalogEntry[]; counts?: ReadonlyMap<string, number> | undefined; active: string;
   onSelect: (id: string) => void; onStart: (id: string) => void; canStart: (id: string) => boolean;
 }>;
 type WorkspaceRailProfile = Readonly<{
@@ -31,7 +30,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   inbox: InboxWiring;
   notificationScope: object;
   searchData: NavbarData;
-  onSearchAction: (action: PaletteAction) => void;
+  onSearchAction: (action: PaletteAction, spreadsheet?: string, close?: () => void) => void;
   onSearch: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
   onOpenNotification: NoticeNavigation["navigate"];
 }) {
@@ -47,19 +46,18 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
     view={{ open, onOpenChange: notificationRail.changeOpen, show, onShow: setShow }}
     actions={{ onReadAll: notificationRail.onReadAll, onClear: notificationRail.onClear, onClearAll: () => notificationRail.onClearAll(show), onOpen: notificationRail.onOpenItem,
       canAct: notificationRail.canAct, canClear: notificationRail.canClear }} />;
-  const tiles = collapsed && !mac;
-  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={tiles || undefined}>
+  const sidebar = <aside aria-label="Workspace" className="workspace-rail" data-settings-open={settingsOpen} data-collapsed={!mac && collapsed || undefined}>
     <header className="workspace-rail-header">
       <h2 className={dsText.brand}>Relay</h2>
       <div className="workspace-rail-actions">
-        {!mac && <RailButton side={collapsed ? "right" : "bottom"} label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+        {!mac && <RailButton side="bottom" label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
           aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)} icon={PanelLeft} />}
         {!mac && bell}
         <RailSearch data={searchData} workflows={rail.workflows} startKey={start && shortcutLabel(start).toUpperCase()} onAction={onSearchAction} onWorkflow={rail.onSelect} onResult={onSearch} />
       </div>
     </header>
     <div className="workspace-rail-body">
-      <WorkflowRail {...rail} collapsed={tiles} />
+      <WorkflowRail {...rail} />
     </div>
     <footer className="workspace-rail-footer">
       <div className="workspace-rail-icons">

@@ -16,8 +16,15 @@ import { ABSENCE_1, ABSENCE_2, WRITE_ATTEMPT } from "../../../support/fixtures/p
 import { writeFenceFixtureInput } from "../../../support/helpers/write-fence-fixture.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import type { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { WRITE_FIXTURE_RUN_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
+import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
+import { queueFor } from "../../../support/helpers/backend/parked-write-section.js";
+import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 
 const world = createRunRecordServiceTestWorld();
+const writes = createParkedWriteRoundTripTestWorld();
+afterEach(writes.cleanup);
 afterEach(async () => { await world.cleanup(); vi.restoreAllMocks(); });
 
 it("settles an interrupted run without reading the backup and artifact inventory", async () => {
@@ -175,6 +182,46 @@ it.each(["attempting", "parked"] as const)("skips a settled system pause whose d
   resumeSystemPausedRuns(database, { resumePaused: () => assert.fail("unresolved write must not dispatch Resume") });
   assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
+});
+
+it("finishes a healthy run after restart while a damaged Mark as failed record stays paused", async () => {
+  const h = await writes.roundTrip();
+  h.world.afterCommitClickBeforeTaskSettlement = async () => { throw new Error("Save response lost"); };
+  await h.park(false);
+  const intent = writes.parkedIntent(h.database);
+  const run = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  assert.equal(h.kernel.execute(writes.resolutionCommand("fail-read-back", target, {})).state, "applied");
+  const healthy = randomUUID();
+  h.enqueue(healthy, 2, undefined, true);
+  const service = testRunService(h.database, h.clock);
+  for (const runId of [WRITE_FIXTURE_RUN_ID, healthy]) {
+    const queued = h.database.authority.runs.get(runId);
+    assert.ok(queued?.lifecycle.state === "queued");
+    requireLifecycleApplied(service.pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }));
+  }
+  const held = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.equal(held?.pause?.state, "paused");
+  {
+    using raw = new DatabaseSync(h.profile.path);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck') WHERE id=?", [intent.writeIntentId]);
+  }
+
+  const { database, resume } = h.restart();
+  const lifecycle = testRunService(database, h.clock);
+  const { machine, admission, lifetime: lock } = h.profile;
+  reconcileStartupCrash({ database, machine, admission, lock, clock: h.clock, lifecycle });
+  resumeSystemPausedRuns(database, lifecycle);
+
+  assert.deepEqual((await resume()).outcomes.map(outcome => outcome.runId), [healthy]);
+  assert.equal(database.authority.runs.get(healthy)?.lifecycle.state, "terminal");
+  assert.deepEqual(database.authority.runs.get(WRITE_FIXTURE_RUN_ID), held);
+  const day = queueFor({ ...h, database }).buildDashboardDayWire(h.clock.todayLocal());
+  assert.ok(day.queueSurfaces.some(row => row.status === "blocked" && row.cardLine === "Mark as failed record is damaged"));
+  assert.equal(writes.parkedIntent(database).status, "parked");
+  assert.equal(database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+  assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
 });
 
 type Interrupted = Awaited<ReturnType<typeof world.interruptedFixture>>;

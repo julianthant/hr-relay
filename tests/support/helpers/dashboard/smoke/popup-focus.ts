@@ -6,6 +6,7 @@ export function markPopup() {
     if (!panel?.matches('[role="menu"], [role="listbox"], [role="grid"], [role="dialog"]:has([role="grid"])')) return [];
     if (!panel.checkVisibility() || panel.closest('[data-closed], [aria-hidden="true"], [inert]')) return [];
     if (!trigger.matches('[aria-expanded="true"], [data-popup-open], [role^="menuitem"][aria-haspopup="menu"]')) return [];
+    if (trigger.hasAttribute("data-state-rule-field") && panel.hasAttribute("data-state-rule-inline")) return [];
     return [{ trigger, panel }];
   });
   const leaf = links.find(({ panel }) => !links.some(link => panel.contains(link.trigger)));
@@ -26,7 +27,12 @@ export function markShell() {
   if (!child || shell.children.length !== 1 || !shell.matches('div[data-base-ui-focusable][tabindex="-1"]')) return;
   if ([...shell.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) return;
   if (shell.matches("[title], [draggable], [aria-haspopup], [aria-pressed], [aria-expanded]") || shell.isContentEditable) return;
-  if ([shell.onclick, shell.onpointerdown, shell.onpointerup, shell.onmousedown, shell.ondblclick, shell.onkeyup].some(Boolean)) return;
+  const submenu = trigger.matches('[role="menuitem"][aria-haspopup="menu"]') && shell.dataset.slot === "dropdown-menu-sub-content";
+  const delegatedClick = () => submenu && shell.matches('[role="menu"].queue-date-menu[aria-label="Pick a date"]')
+    && shell.parentElement?.matches('[data-queue-calendar="true"]') && child.querySelector('.ds-calendar [role="grid"]')
+    && trigger instanceof HTMLElement && shell.onclick === trigger.onclick;
+  if (shell.onclick && !delegatedClick()) return;
+  if ([shell.onpointerdown, shell.onpointerup, shell.onmousedown, shell.ondblclick, shell.onkeyup].some(Boolean)) return;
   if (getComputedStyle(child).pointerEvents === "none") return;
   const allowed = () => {
     const named = shell.matches("[aria-label], [aria-labelledby]");
@@ -35,8 +41,7 @@ export function markShell() {
     }
     const grids = child.querySelectorAll('[role="grid"]');
     if (shell.role !== "menu" || grids.length !== 1 || !grids[0].querySelector('[role="button"]')) return false;
-    return !named || trigger.matches('[role="menuitem"][aria-haspopup="menu"]')
-      && shell.dataset.slot === "dropdown-menu-sub-content" && grids[0].matches('[aria-label], [aria-labelledby]');
+    return !named || submenu && grids[0].matches('[aria-label], [aria-labelledby]');
   };
   if (!allowed()) return;
   const style = getComputedStyle(shell);
@@ -47,8 +52,9 @@ export function markShell() {
     const border = Number.parseFloat(style.getPropertyValue(`border-${side}-width`));
     return padding >= 0 && padding <= 8 && border >= 0 && border <= 1 && gap === padding + border;
   };
-  if (fits("top", inner.top - box.top) && fits("left", inner.left - box.left)
-    && fits("bottom", box.bottom - inner.bottom) && fits("right", box.right - inner.right)) shell.setAttribute("data-state-rule-shell", "");
+  const fillsShell = () => fits("top", inner.top - box.top) && fits("left", inner.left - box.left)
+    && fits("bottom", box.bottom - inner.bottom) && fits("right", box.right - inner.right);
+  if (fillsShell()) shell.setAttribute("data-state-rule-shell", "");
 }
 
 type Popup = NonNullable<ReturnType<typeof markPopup>>;

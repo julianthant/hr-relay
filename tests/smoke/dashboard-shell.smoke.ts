@@ -96,8 +96,23 @@ test("the collapsed sidebar still opens a workflow and a data page", async ({ da
   await expect(page.getByRole("tooltip", { name: "Collapse sidebar" })).toBeAttached();
   await collapse.click();
   await expect(page.getByRole("button", { name: "Expand sidebar" })).toBeVisible();
-  await dashboard.openWorkflow("Separations");
-  await dashboard.openDataPage("Explorer");
+  await expect(dashboard.workflows).toBeHidden();
+  await page.getByRole("button", { name: "Expand sidebar" }).click();
+  const separations = dashboard.workflows.getByRole("button", { name: "Separations", exact: true });
+  await separations.click();
+  await expect(separations).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Separations queue")).toBeVisible();
+  await collapse.click();
+  await expect(dashboard.workflows).toBeHidden();
+  await page.getByRole("button", { name: "Expand sidebar" }).press("Enter");
+  const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  await lookup.press("Enter");
+  await expect(lookup).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Person Lookup queue")).toBeVisible();
+  await collapse.click();
+  await page.getByRole("button", { name: "Settings", exact: true }).press("Enter");
+  await page.getByRole("link", { name: "Explorer", exact: true }).press("Enter");
+  await expect(dashboard.pageHeading("Explorer")).toBeVisible();
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByRole("button", { name: "Expand sidebar" }).click();
   await expect(page.getByRole("button", { name: "Collapse sidebar" })).toBeVisible();
@@ -129,8 +144,12 @@ test("search shows the empty state for a query with no match", async ({ dashboar
   await dashboard.open();
   await openSearch(page);
   const query = page.getByRole("combobox", { name: "Search Relay" });
+  const dialog = page.getByRole("dialog", { name: "Search Relay" });
+  const before = await dialog.boundingBox();
+  expect(before).not.toBeNull();
   await query.fill("no such thing anywhere");
   await expect(page.getByRole("status").filter({ hasText: "No matches" })).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(before);
 });
 
 test("Escape closes search when the query is empty", async ({ dashboard, page }) => {

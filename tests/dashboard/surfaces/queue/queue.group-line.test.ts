@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
 import { QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
-import { group, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
+import { filterQueueSurfaces, queueCards, QUEUE_STATUS_FILTER_GROUPS } from "../../../../src/dashboard/surfaces/queue/queue-filter-model.js";
+import { group, NOW, run, uuid, queueSectionsHost } from "../../../support/helpers/dashboard/queue-sections-fixtures.js";
 
 const { host, render } = queueSectionsHost();
 
@@ -14,7 +15,7 @@ it.each([
   { status: "blocked", people: ["awaiting-approval", "done"], cardLine: "Confirm the save",
     line: "Confirm the save · 1 of 2 done", full: "Confirm the save · 1 person to check · 1 of 2 done" },
   { status: "failed", people: ["running", "failed"], cardLine: "Employee not found", message: SENTENCE,
-    line: "Employee not found · 0 of 2 done · 1 failed", full: `${SENTENCE} · 0 of 2 done · 1 failed` },
+    line: "Employee not found · 1 of 2 ended · 1 failed", full: `${SENTENCE} · 1 of 2 ended · 1 failed` },
 ])("shows what a $status group says itself first, and the people to check in the full text", async ({ status, people, cardLine, message, line, full }) => {
   const [parent, ...members] = group(10, "August", status, people.map((state, index) => [`Person ${String(index)}`, state] as const));
   const said = message === undefined ? {} : { liveMessage: { state: "present", value: message } };
@@ -23,4 +24,52 @@ it.each([
   assert.equal(drawn?.textContent, line);
   assert.equal(drawn?.getAttribute("data-hover-label"), full);
   assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
+});
+
+it("counts a refused Start once beside a completed group when both failure filters match", async () => {
+  const rows = group(10, "August", "done", [["Ann", "done"], ["Ben", "done"]]);
+  const starts = [{ commandId: uuid(50), workflowId: rows[0].workflowId, people: ["Sky Example"] }];
+  const { counts, surfaces, failedStarts } = filterQueueSurfaces(rows, ["failed", "needsYou"], queueCards(rows), starts);
+  assert.deepEqual(Object.fromEntries(counts), { all: 2, done: 1, failed: 1, needsYou: 1 });
+  assert.deepEqual(surfaces, []);
+  await render(surfaces, { listing: { failedStarts, filter: { kind: "status", word: "failed" } } });
+  assert.equal(host.querySelectorAll('[data-queue-mark="failed"]').length, 1);
+  assert.match(host.textContent ?? "", /Sky Example/u);
+});
+
+it("finds an unloaded failed group under Failed and Needs you or failed only once", () => {
+  const rows = group(10, "August", "done", [["Ann", "failed"], ["Ben", "done"]]).slice(0, 1);
+  const cards = queueCards(rows);
+  assert.equal(cards.byRun.get(rows[0].runId)?.status, "failed");
+  assert.deepEqual(Object.fromEntries(filterQueueSurfaces(rows, ["all"], cards).counts), { all: 1, failed: 1, done: 1, needsYou: 1 });
+  assert.deepEqual(filterQueueSurfaces(rows, ["failed"]).surfaces, rows);
+  assert.deepEqual(filterQueueSurfaces(rows, ["needsYou"]).surfaces, rows);
+});
+
+it("counts a partial result as ended without claiming both people succeeded", async () => {
+  await render(group(10, "August", "partial", [["Ann", "partial"], ["Ben", "done"]]));
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "2 of 2 ended");
+});
+
+const session = { state: "present", itemScope: "session", sessionId: uuid(90), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
+
+it.each([
+  { shape: "mixed parked batch", rows: [run(1, "Ann", "blocked", { session }), run(2, "Ben", "awaiting-approval", { session })],
+    matches: ["awaiting-approval", "blocked", "needsYou"], waiting: true },
+  { shape: "failed member unloaded", rows: group(3, "July", "done", [["Ann", "failed"]]).slice(0, 1), matches: ["done", "failed", "needsYou"] },
+  { shape: "running with a failure", rows: group(4, "July", "running", [["Ann", "running"], ["Ben", "failed"]]), matches: ["running", "failed", "needsYou"] },
+  { shape: "retry after failure", rows: [run(8, "Ann", "failed"), run(7, "Ann", "done", { itemId: uuid(8), attempt: 2 })], matches: ["done", "failed", "needsYou"] },
+  { shape: "partial", rows: [run(9, "Ann", "partial")], matches: ["partial"] },
+  { shape: "cancelled", rows: [run(10, "Ann", "cancelled")], matches: ["cancelled"] },
+  { shape: "interrupted", rows: [run(11, "Ann", "interrupted")], matches: ["interrupted", "needsYou"] },
+])("counts exactly the cards each filter shows for $shape", ({ rows, matches, waiting }) => {
+  const cards = queueCards(rows);
+  assert.equal(new Set(cards.byRun.values()).size, 1);
+  for (const status of QUEUE_STATUS_FILTER_GROUPS.flatMap(group => group.statuses)) {
+    const selected = filterQueueSurfaces(rows, [status], cards);
+    const visible = status === "all" || matches.includes(status);
+    assert.deepEqual(selected.surfaces, visible ? rows : []);
+    assert.equal(selected.counts.get(status) ?? 0, Number(visible));
+    assert.equal(selected.hidden, waiting && !visible ? 1 : 0);
+  }
 });
