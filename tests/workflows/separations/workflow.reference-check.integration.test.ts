@@ -23,7 +23,6 @@ import { parsePersonOrgGridRows, type PersonOrgSearchPageOutcome } from "../../.
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
-
 const operatorComments = "Termination eff 06/20/2026. Last Day Worked 06/12/2026. Kuali form #4444.";
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
@@ -43,7 +42,6 @@ function upstreamOf(id: string): ReadonlySet<string> {
   visit(id);
   return seen;
 }
-
 async function fixture() {
   const f = await world.fixture(descriptor, sessionFactoryHarness({}));
   const holding = () => f.spreadsheet("Separations roster", "People", ["eid", "fullName"], [["10000009", "Blair Example"], [INPUT.emplId, "Jordan Lee"]]);
@@ -372,18 +370,19 @@ describe("Separations composition with a reference spreadsheet", () => {
     assert.deepEqual(c.nodeSpans(run, "receipt-job").map(([outcome]) => outcome), ["done"]);
     assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button"]);
     assert.deepEqual(c.writeIntents(run).map(intent => intent.system), ["kuali"]);
-    for (const skipped of ["pending-set", "clear-pending", "file-termination"]) assert.deepEqual(c.nodeSpans(run, skipped), [["skipped", "step-omitted"]], skipped);
+    for (const skipped of ["pending-set", "clear-pending", "filing-job", "file-termination"]) assert.deepEqual(c.nodeSpans(run, skipped), [["skipped", "step-omitted"]], skipped);
     const receipt = c.database.authority.runCheckpoints.listByItem(separationsDescriptor.id, run.envelope.itemId).find(record => record.nodeId === "receipt");
     assert.equal((receipt?.output.value as { effectiveDate?: string } | undefined)?.effectiveDate, "06/22/2026", "the receipt carries the typed filing date, not the plan's 06/20/2026");
   }
   it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", () => manualReceipt(false));
   it("verifies a manual receipt after manual identity before the only Kuali save", () => manualReceipt(true));
-  it("reruns a filed termination whose pending sweep was done by hand, warning of the filed write", async () => {
+  it.each([false, true])("warns of a filed termination with manual sweep and typed identity %s", async typed => {
     const c = await composition();
-    const omissions = [...OMIT_KRONOS, { step: "pending-termination", facts: {} }];
+    const omissions = [...(typed ? typedIdentity() : OMIT_KRONOS), { step: "pending-termination", facts: {} }];
     const run = await c.execute(c.begin([], false, omissions));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
     assert.deepEqual(c.nodeSpans(run, "clear-pending"), [["skipped", "step-omitted"]]);
+    assert.deepEqual(c.nodeSpans(run, "filing-job").map(([outcome]) => outcome), [typed ? "done" : "skipped"]);
     const plan = previewRerunWarnings(c.database.authority, separationsDescriptor, { runId: run.envelope.runId, expectedVersion: run.version, intent: "rerun",
       selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => !omissions.some(omitted => omitted.step === key)) });
     assert.ok(plan.warnings.some(warning => warning.nodeId === "file-termination"), JSON.stringify(plan.warnings));
@@ -546,6 +545,7 @@ describe("Separations composition with a reference spreadsheet", () => {
       selectedStepKeys, rerunSource: { ...source, intent: "rerun", selectedStepKeys },
     });
     assert.ok(successor.envelope.continuation !== undefined);
+    assert.deepEqual(successor.envelope.stepOmissions, active.envelope.stepOmissions);
     const done = await c.execute(successor);
     assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done", JSON.stringify(done.lifecycle));
     assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"], "the termination is filed once");
