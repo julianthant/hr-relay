@@ -147,7 +147,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
     <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
       value={<span className="inline-flex items-center gap-2">
         {failed && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={() => window.location.reload()} />}
-        <IconButton ref={trigger} label={deleting ? "Erasing Relay data" : "Erase Relay data"} variant="ghost" size="sm" loading={deleting}
+        <IconButton ref={trigger} label={deleting ? "Erasing Relay data" : "Erase"} variant="ghost" size="sm" loading={deleting}
           disabled={readOnly || presentation.state !== "ready"} icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={() => setConfirming(true)} />
       </span>} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>
@@ -164,7 +164,11 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
         <DialogBody><p>Devices stay registered in Duo.</p></DialogBody>
         <DialogFooter>
           <Button ref={cancel} variant="secondary" onClick={() => setConfirming(false)}>Cancel</Button>
-          <Button variant="danger" onClick={() => { if (!readOnly && presentation.state === "ready") { setConfirming(false); presentation.onConfirm(); } }}>Erase Relay data</Button>
+          <Button variant="danger" onClick={() => {
+            if (readOnly || presentation.state !== "ready") return;
+            setConfirming(false);
+            presentation.onConfirm();
+          }}>Erase</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

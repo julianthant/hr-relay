@@ -799,7 +799,7 @@ Settings sidebar has no Advanced or Status group, and no Preflight, Storage or c
 
 General composes ChatGPT account, appearance, ordinary General fields and annual dates. Appearance has a Light/Dark toggle and an Animations switch. A preference shows its new value at once, with a row that stays in view at the top of the page if saving fails. The Full access setting governs whether the assistant can directly start supported dry runs.
 
-**Erase Relay data** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
+**Erase** in Account uses the active ready profile's session owner and the typed delete client. Its confirmation
 is keyed to the profile and session epoch, and the request carries both as expected authority. The server
 atomically compares them with the authenticated selection before stopping work, detaching or erasing data. Rendering, navigation and Cancel dispatch nothing; confirmation
 dispatches once and disables deletion. Only the delete endpoint's final signed-out acknowledgment clears
