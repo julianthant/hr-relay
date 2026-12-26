@@ -225,3 +225,27 @@ it("prints a failed worker exit as the codes and class names of its nested cause
     for (const cause of printed.causes) assert.deepEqual(Object.keys(cause).filter(key => key !== "name" && key !== "code"), []);
   } finally { stderr.mockRestore(); }
 });
+
+it.each(["unsafe-mode-evidence", "unsafe-invented-evidence", "unsafe-mode-invented", "/invented/private", "invented-private.bin"])(
+  "omits unapproved inventory details from the shutdown line for %s", async detail => {
+    class ProfileInventoryRefused extends Error {}
+    const nested = Object.assign(new ProfileInventoryRefused("authority-writer-busy: invented-value"), {
+      code: "UNSAFE_MODE_INVENTED", stack: "Error: invented-value\n    at /invented/private/invented-private.bin:1:2",
+    });
+    const refusal = Object.assign(new ProfileInventoryRefused(detail, { cause: nested }), {
+      code: detail.toUpperCase().replaceAll("-", "_"),
+      stack: "Error: invented-value\n    at /invented/private/invented-private.bin:1:2\n    at /invented/private/src/backend/storage/source-closure.ts:47:1",
+    });
+    const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([refusal]));
+    assert.deepEqual(printed.causes.slice(1), [
+      { name: "Error", code: "INTERNAL_FAILURE", origin: "src/backend/storage/source-closure.ts:47:1" },
+      { name: "Error", code: "INTERNAL_FAILURE", origin: "authority-writer-busy" },
+    ]);
+    assert.doesNotMatch(JSON.stringify(printed), /invented|unsafe-mode-evidence|UNSAFE_MODE_EVIDENCE/u);
+  },
+);
+
+it("rejects an invented witness exit signal in both the message and code", async () => {
+  const printed = await dashboardStopLine(new RuntimeCustodyUncertainError([helperToken("witness-write-exit-signal-siginvented")]));
+  assert.deepEqual(printed.causes[1], { name: "Error", code: "INTERNAL_FAILURE", origin: "cause-unavailable" });
+});
