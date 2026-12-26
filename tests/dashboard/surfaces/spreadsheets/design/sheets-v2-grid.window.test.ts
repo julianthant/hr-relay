@@ -123,3 +123,26 @@ it('finds a row far outside the visible part and copies its whole selection', as
   expect(await formats['text/plain'].text()).toBe('R1999C0\t1999\tR1999C2');
   expect(await formats['text/html'].text()).toBe('<table><tr><td style="background:#ffeeaa;">R1999C0</td><td style="text-align:right;">1999</td><td style="">R1999C2</td></tr></table>');
 });
+
+it('selects and extends cells with arrows without starting a pointer drag', async () => {
+  await show(100);
+  const box = viewport();
+  box.focus();
+  const press = (key: string, shiftKey = false) => act(async () => {
+    const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true });
+    box.dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+  });
+  await press('ArrowDown');
+  assert.equal(cellAt(0, 0).hasAttribute('title'), false);
+  assert.equal(cellAt(0, 0).getAttribute('data-selected'), 'true');
+  await press('ArrowRight', true);
+  await press('ArrowDown', true);
+  await act(async () => cellAt(3, 3).dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
+  assert.equal(host.querySelectorAll('td[data-selected]').length, 4);
+  await press('ArrowUp', true);
+  assert.equal(host.querySelectorAll('td[data-selected]').length, 2);
+  await press('ArrowLeft');
+  assert.equal(host.querySelectorAll('td[data-selected]').length, 1);
+  assert.equal(cellAt(0, 0).getAttribute('data-selected'), 'true');
+});

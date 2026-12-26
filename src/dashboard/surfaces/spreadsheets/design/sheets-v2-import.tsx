@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'react';
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
-import { ChevronDown, Link2, Plus, TriangleAlert, Upload, type LucideIcon } from 'lucide-react';
-import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FailureNotice, Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
+import { ChevronDown, Link2, Plus, TriangleAlert, Upload } from 'lucide-react';
+import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger,
+  FailureNotice, Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -9,11 +10,8 @@ import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-
 import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
-import { Grey, Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
+import { Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
 import './sheets-v2.css';
-
-const Option = ({ icon: Icon, title, note }: { icon: LucideIcon; title: string; note: string }) =>
-  <span className="flex items-start gap-2.5"><Icon aria-hidden className={`${dsIcon.lg} mt-0.5 shrink-0`} /><span className="grid"><span>{title}</span><Grey>{note}</Grey></span></span>;
 
 export function ImportFile({ input, readOnly, onFile }: { input: RefObject<HTMLInputElement | null>; readOnly: boolean; onFile: (file: File) => void }) {
   if (readOnly) return null;
@@ -24,9 +22,9 @@ export function ImportMenu({ onBrowse, onSharePoint }: { onBrowse: () => void; o
   return <DropdownMenu>
     <DropdownMenuTrigger render={<V2Button look="primary" className="aria-expanded:bg-[var(--ds-accent)]" icon={<Plus aria-hidden className={dsIcon.md} />}
       iconAfter={<ChevronDown aria-hidden className={dsIcon.md} />}>Import</V2Button>} />
-    <DropdownMenuContent align="end" className="w-[260px]">
-      <DropdownMenuItem onSelect={onBrowse}><Option icon={Upload} title="From this computer" note=".xlsx or .csv" /></DropdownMenuItem>
-      <DropdownMenuItem onSelect={onSharePoint}><Option icon={Link2} title="SharePoint link" note="Sync manually" /></DropdownMenuItem>
+    <DropdownMenuContent align="end" className="w-max">
+      <DropdownMenuItem onSelect={onBrowse}><Upload aria-hidden /><DropdownMenuItemCopy title="From this computer" description=".xlsx or .csv" /></DropdownMenuItem>
+      <DropdownMenuItem onSelect={onSharePoint}><Link2 aria-hidden /><DropdownMenuItemCopy title="SharePoint link" description="Sync manually" /></DropdownMenuItem>
     </DropdownMenuContent>
   </DropdownMenu>;
 }

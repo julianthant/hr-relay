@@ -1,5 +1,5 @@
 import { Tooltip } from "../../../ds/ui.js";
-import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode, type UIEventHandler } from 'react';
+import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
@@ -57,18 +57,18 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
     {columns.before > 0 && gap}
     {cellsOf(dataset.rows[i], columns.start, columns.end).map((cell, offset) => {
       const c = columns.start + offset, on = pick.inside(r, c);
-      return <td key={c} onMouseDown={event => {
-        const container = viewport.current;
-        if (event.button === 0 && container?.tabIndex === 0) {
+      return <Tooltip key={c} content={windowed ? cell.text : undefined} whenCut variant="wrap">
+        <td tabIndex={-1} data-cell={`${r}:${c}`} onMouseDown={event => {
+          if (event.button !== 0) return;
           event.preventDefault();
-          container.focus({ preventScroll: true });
-        }
-        pick.down(r, c, event.shiftKey);
-      }} onMouseEnter={() => pick.enter(r, c)}
-        {...windowed && { 'aria-colindex': c + 2, title: cell.text }}
+          viewport.current?.focus({ preventScroll: true });
+          pick.down(r, c, event.shiftKey);
+        }} onMouseEnter={() => pick.enter(r, c)}
+        aria-colindex={windowed ? c + 2 : undefined}
         style={on ? { boxShadow: pick.edge(r, c) } : cell.fill ? { '--sv2-fill': cell.fill } as CSSProperties : undefined}
         data-selected={on || undefined} data-marked={c === marked || undefined} data-fill={cell.fill && !on ? '' : undefined}
-        className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}><Highlight text={cell.text} query={query} /></td>;
+        className={`whitespace-nowrap px-2.5 ${windowed ? `truncate ${line}` : 'py-1'} ${cell.align === 'right' ? 'text-right tabular-nums' : ''}`}>
+          <Highlight text={cell.text} query={query} /></td></Tooltip>;
     })}
     {columns.after > 0 && gap}
   </tr>;
@@ -99,21 +99,24 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
-function gridViewportProps({ windowed, saved, canMap, onScroll, notice }: { windowed: boolean; saved: boolean; canMap: boolean; onScroll: UIEventHandler<HTMLDivElement>; notice?: MappingNotice }) {
-  const focusable = saved || windowed || !canMap;
-  return {
-    ...focusable && { tabIndex: 0, role: 'region', 'aria-label': 'Worksheet cells', 'aria-description': notice?.readOnly ? notice.reason : undefined },
-    onScroll: windowed ? onScroll : undefined,
-    className: `max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${focusable ? dsFocus : ''}`,
-  };
+function moveCell(event: KeyboardEvent<HTMLDivElement>, pick: CellPick, range: ReturnType<typeof useCellSelection>["range"], view: Pick<GridView, "rows" | "columns">) {
+  const { key, currentTarget } = event;
+  if (!key.startsWith('Arrow') || event.metaKey || event.ctrlKey || event.altKey) return;
+  event.preventDefault();
+  const r = range ? range.r1 + Number(key === 'ArrowDown') - Number(key === 'ArrowUp') : view.rows.start;
+  const c = range ? range.c1 + Number(key === 'ArrowRight') - Number(key === 'ArrowLeft') : view.columns.start;
+  const cell = currentTarget.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
+  if (!cell) return;
+  pick.down(r, c, event.shiftKey, false);
+  cell.focus();
+  cell.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
 }
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
 }) {
-  const saved = draft !== undefined;
-  const bound = useMemo(() => (columnFields ?? (saved ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
-    ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, saved]);
+  const bound = useMemo(() => (columnFields ?? (draft ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
+    ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, draft]);
   const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
@@ -127,7 +130,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const { wrap, onScroll, toTop, toColumn, ...view } = useGridScroll(windowed, columnWidth, { rowCount, columnCount });
   const rowIndex = (index: number) => matches ? matches[index] : index;
   const { toast } = useToasts();
-  const { box, pick, clear } = useCellSelection({ dataset, matches });
+  const { box, pick, clear, range } = useCellSelection({ dataset, matches });
   const updateQuery = (value: string) => {
     clear();
     setQuery(value);
@@ -159,7 +162,9 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
           setField(key);
           toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
         } }}>
-      <div ref={wrap} {...gridViewportProps({ windowed, saved, canMap: Boolean(onMap), onScroll, notice })}>
+      <div ref={wrap} tabIndex={0} role="region" aria-label="Worksheet cells" aria-description={notice?.readOnly ? notice.reason : undefined}
+        onScroll={windowed ? onScroll : undefined} onKeyDown={event => moveCell(event, pick, range, view)}
+        className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${dsFocus}`}>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
     </ColumnsLayout></section>;

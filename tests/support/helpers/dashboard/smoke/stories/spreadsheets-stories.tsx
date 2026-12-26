@@ -87,13 +87,18 @@ const OUTCOME = {
 
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
-type Detail = "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu" | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
+type Detail = "keyboard" | "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu"
+  | "mapping-saved" | "mapping-failed" | "worksheets" | "worksheets-many" | "worksheets-narrow" | "copied" | "back";
 const pickColumn = async (page: Page): Promise<void> => {
   await page.getByRole("button", { name: /column, not mapped/ }).first().click();
   await page.getByRole("menuitemradio").first().click();
 };
 const mapped = '[aria-label="Columns"] >> text="1 of 1"';
 const DETAIL = {
+  keyboard: scene("A range selected with the keyboard", { ...OPEN(then(loaded, openRow(SHEET), async page => {
+    await page.getByRole("region", { name: "Worksheet cells" }).press("ArrowDown");
+    await page.keyboard.press("Shift+ArrowRight");
+  })), story: { ready: 'td[data-selected]:focus' } }),
   grid: scene("A spreadsheet opened", { ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   sample: scene("A spreadsheet opened in a read-only sample", { sample: true, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
   formulas: scene("A spreadsheet with formulas, open for reading", { server: { seed: "formulas" }, ...OPEN(), story: { ready: '[aria-label="Preview"]' } }),
@@ -134,7 +139,8 @@ const IMPORT = {
 } satisfies Record<Import, Story>;
 
 const AUDIT_FIXES = "#532";
-type RecordsState = "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged" | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
+type RecordsState = "retrying" | "loading" | "loaded" | "light" | "empty" | "no-match" | "failed" | "unreadable" | "paged"
+  | "stale" | "export-failed" | "future-date" | "long-names" | "people" | "row-open" | "search" | "search-none";
 
 const PEOPLE_STATES: ReadonlySet<RecordsState> = new Set(["people", "row-open", "search", "search-none"]);
 
@@ -162,9 +168,14 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
     title: `Daily records · ${state}`,
     render: () => {
       const server = sheetsStoryServer();
+      let retrying = false;
       return <SpreadsheetsHost records clock={createServedClock("2026-12-21T20:00:00Z")} theme={state === "light" ? "light" : undefined}
         server={{ ...server, client: { ...server.client, dailyRecords: async query => {
-        if (state === "loading") return new Promise<never>(() => {});
+        if (state === "retrying" && !retrying) {
+          retrying = true;
+          throw new Error("Synthetic records read refusal");
+        }
+        if (state === "loading" || state === "retrying") return new Promise<never>(() => {});
         if (state === "failed") throw new Error("Synthetic records read refusal");
         if (state === "unreadable" && query.workflow !== undefined) throw RECORDS_UNREADABLE;
         if (state === "stale" && query.offset === 100) throw RECORDS_STALE;
@@ -183,6 +194,7 @@ function recordsScene(state: RecordsState, ready: string, advance?: (page: Page)
   };
 }
 const RECORDS = {
+  retrying: { ...recordsScene("retrying", '[aria-label="Loading records"]', click("Retry")), slowFetch: { region: '[aria-label="Daily records"]' } },
   loading: { ...recordsScene("loading", '[aria-label="Loading records"]'), slowFetch: { region: '[aria-label="Daily records"]' } },
   loaded: recordsScene("loaded", '[aria-label="Daily record worksheet"]'),
   "long-names": recordsScene("long-names", '[aria-label="Daily record worksheet"]'),
@@ -202,7 +214,7 @@ const RECORDS = {
     await page.getByRole("button", { name: /December 22, 2026/ }).click();
   }),
   failed: recordsScene("failed", "text=/Could not load records/"),
-  unreadable: recordsScene("unreadable", "text=/Could not read run .*[0-9]{8} in Person Lookup/", chooseWorkbook),
+  unreadable: recordsScene("unreadable", "text=/Could not read a run in Person Lookup/", chooseWorkbook),
   paged: recordsScene("paged", "text=/101–101 of 101/", click("Next")),
   stale: recordsScene("stale", 'text="Records changed"', click("Next")),
   "export-failed": recordsScene("export-failed", "text=/Could not download records/", then(

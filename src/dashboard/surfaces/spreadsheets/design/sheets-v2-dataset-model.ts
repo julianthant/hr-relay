@@ -129,7 +129,7 @@ function sameSelectedCells(before: DisplayLayout, after: DisplayLayout, box: Ran
 }
 export type CellPick = Readonly<{
   inside: (row: number, column: number) => boolean; edge: (row: number, column: number) => string | undefined;
-  down: (row: number, column: number, extend: boolean) => void; enter: (row: number, column: number) => void;
+  down: (row: number, column: number, extend: boolean, dragging?: boolean) => void; enter: (row: number, column: number) => void;
 }>;
 
 function edgeShadow(box: Range, row: number, column: number): string | undefined {
@@ -155,11 +155,11 @@ export function useCellSelection(layout: DisplayLayout) {
   const inside = (row: number, column: number) => !!box && row >= box.r0 && row <= box.r1 && column >= box.c0 && column <= box.c1;
   const edge = (row: number, column: number) => !box || !inside(row, column) ? undefined : edgeShadow(box, row, column);
   const pick: CellPick = { inside, edge,
-    down: (r, c, extend) => setSelection({
-      layout, dragging: true, range: extend && box && range ? { ...range, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c },
+    down: (r, c, extend, dragging = true) => setSelection({
+      layout, dragging, range: extend && box && range ? { ...range, r1: r, c1: c } : { r0: r, c0: c, r1: r, c1: c },
     }),
     enter: (r, c) => setSelection(current => current?.dragging ? { ...current, range: { ...current.range, r1: r, c1: c } } : current) };
-  return { box, pick, clear: () => setSelection(undefined) };
+  return { box, pick, range, clear: () => setSelection(undefined) };
 }
 
 export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount, columnCount }: { rowCount: number; columnCount: number }) {
