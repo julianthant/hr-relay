@@ -11,8 +11,6 @@ import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js
 import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { onbaseImportPagesDefinition } from "./steps/members/step.js";
 
-const UNNAMED_PDF_TITLE = "Emergency Contact PDF";
-
 export const onbaseImportWorkflow = defineWorkflow({
   id: ONBASE_IMPORT_WORKFLOW_ID, version: 1, code: "oi", label: "OnBase Import", icon: "Upload", category: "documents",
   summary: "Reviews Emergency Contact PDFs and files approved pages in OnBase.",
@@ -32,7 +30,7 @@ export const onbaseImportWorkflow = defineWorkflow({
     },
   },
   identity: { matchKey: input => input.document.sha256 },
-  presentation: { title: input => input.fileName ?? UNNAMED_PDF_TITLE, subtitle: () => "OnBase Import" },
+  presentation: { hideSubject: true, title: () => "Emergency Contact PDF", subtitle: () => "OnBase Import" },
   scenarios: [
     "onbase-import/approved-pages", "onbase-import/restart", "onbase-import/dry-run",
     "onbase-import/unknown", "onbase-import/partial-failure", "onbase-import/ambiguous-page",

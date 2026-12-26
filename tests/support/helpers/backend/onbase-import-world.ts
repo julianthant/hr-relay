@@ -12,12 +12,7 @@ import { onbaseFilingFixture } from "./onbase-filing-fixture.js";
 const world = createOcrReviewWorld();
 export const cleanup = world.cleanup;
 
-const people = [
-  { emplId: "10800000", name: "Example, Avery" },
-  { emplId: "10800001", name: "Example, Riley" },
-] as const;
-
-function lookupDriver() {
+function lookupDriver(people: readonly { emplId: string; name: string }[]) {
   const refuseContact = () => { throw new Error("Standalone import reached a UCPath contact operation"); };
   return { ...healthyUcpathDriver(), readEmergencyContacts: refuseContact, stageEmergencyContact: refuseContact, saveEmergencyContact: refuseContact,
     async searchPersonOrg(input: Parameters<ReturnType<typeof healthyUcpathDriver>["searchPersonOrg"]>[0]) {
@@ -31,6 +26,10 @@ function lookupDriver() {
 }
 
 export async function fixture(dryRun = false, proof = false, rosterSheets?: "conflicting") {
+  const people = [
+    { emplId: "10800000", name: rosterSheets === "conflicting" ? "Example, Jamie" : "Example, Avery" },
+    { emplId: "10800001", name: "Example, Riley" },
+  ];
   const filing = await onbaseFilingFixture();
   let clock: Parameters<typeof filing.session>[0] = () => { throw new Error("Fixture clock unavailable"); };
   const parent = proof ? stepProofModuleOf("onbase-import-members") : workflowModuleOf("onbase-import");
@@ -40,7 +39,7 @@ export async function fixture(dryRun = false, proof = false, rosterSheets?: "con
     parent, member, release: true, record: true, pageCount: 2, dryRun, documentBytes: filing.bytes,
     fileName: "Avery-10800000.pdf", ...(rosterSheets === undefined ? {} : { rosterSheets }),
     employeeIds: people.map(person => person.emplId), lookupNames: people.map(person => person.name),
-    sessions: sessionFactoryHarness({ onbase: filing.session(() => clock()), ucpath: lookupDriver, crm: healthyCrmDriver }),
+    sessions: sessionFactoryHarness({ onbase: filing.session(() => clock()), ucpath: () => lookupDriver(people), crm: healthyCrmDriver }),
     onHarness: harness => { clock = () => harness.authority.clock; },
   });
   const { database, parentRun, run } = f;

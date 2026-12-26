@@ -34,7 +34,7 @@ function assertHeld(f: Fixture, review: Review, recordId: string) {
   const { runId, gateId } = command.target;
   const { ocrReviews, gateResults, runs } = f.database.authority;
   const result = f.canonical.kernel.execute(command);
-  assert.ok(result.state === "rejected" && result.code === "invalid-state");
+  assert.ok(result.state === "rejected" && result.code === "OCR_REVIEW_REFUSED");
   assert.deepEqual(ocrReviews.snapshots(runId), []);
   assert.equal(gateResults.get(`${runId}:${gateId}`), undefined);
   assert.equal(runs.get(runId)?.lifecycle.state, "parked-gate");
@@ -81,9 +81,11 @@ it("holds a replacement for another employee after the same upload was filed", a
 it("rejects an assertion that conflicts with the record after resolving a roster choice", async () => {
   const f = await fixture(false, false, "conflicting");
   assert.deepEqual(f.review.seed.review.roster?.rows.map(row => row.name), ["Example, Alexander", "Example, Jamie"]);
-  const [first, second] = f.review.records;
-  assert.ok(first && second?.assertedEid);
-  const payload = { recordId: first.recordId, fields: first.fields, assertedEid: second.assertedEid };
+  assert.equal(f.review.seed.review.records[0]?.rosterMatch?.mismatch, "name-eid-conflict");
+  const first = f.review.records[0];
+  const roster = f.review.seed.review.roster?.rows[1];
+  assert.ok(first && roster?.eid);
+  const payload = { recordId: first.recordId, fields: first.fields, assertedEid: roster.eid };
   assert.equal(f.canonical.kernel.execute({ ...f.command("correct-ocr-record", 1), payload }).state, "rejected");
   assert.deepEqual(f.database.authority.ocrReviews.latest(f.run.envelope.runId), f.review);
   assert.deepEqual(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId), []);
