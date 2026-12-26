@@ -14,6 +14,7 @@ import { TaskError } from "../../../../../src/workflow-kit/errors.js";
 import { mintMutationCapability } from "../../../../../src/workflow-kit/mutation-capability.js";
 import { invocation } from "../../../../support/helpers/backend/kuali-task-world.js";
 import { kualiFinalizationVariablesInput } from "../../../../support/helpers/kuali-finalization-input-fixtures.js";
+import { ACTION_LIST_QUERY, SAVE_QUERY } from "../../../../support/fixtures/kuali-finalization-queries.js";
 
 const ACTION_LIST_URL = `https://ucsd.kualibuild.com/build/space/${KUALI_RRSS_SPACE_ID}/actions`;
 const DOCUMENT_NUMBER = "123456";
@@ -30,59 +31,6 @@ const TARGET = KualiFinalizationTargetSchema.parse({
 });
 const DOCUMENT_URL = `${ACTION_LIST_URL}/${TARGET.actionId}`;
 const GRAPHQL_URL = "https://ucsd.kualibuild.com/app/api/v0/graphql";
-const SAVE_QUERY = `mutation submitDocumentV2($documentId: ID!, $data: JSON, $actionId: ID!, $status: String, $comment: String, $timeZone: String, $overriddenFields: [String!]) {
-  submitDocumentV2(
-    id: $documentId
-    data: $data
-    actionId: $actionId
-    status: $status
-    comment: $comment
-    timeZone: $timeZone
-    overriddenFields: $overriddenFields
-  ) {
-    id
-    status
-    label
-    documentSetId
-    validations {
-      formKeys
-      label
-      message
-      __typename
-    }
-    query {
-      viewer {
-        id
-        actionCount
-        __typename
-      }
-      myDrafts(args: {skip: 0, limit: 1}) {
-        totalCount
-        __typename
-      }
-      __typename
-    }
-    __typename
-  }
-}`;
-const ACTION_LIST_QUERY = `query OldActions($args: ActionConnectionInput!) {
-  actions: actionsConnection(args: $args) {
-    totalCount
-    edges {
-      node {
-        id
-        type
-        createdAt
-        display
-        details
-        handlerUrl
-        __typename
-      }
-      __typename
-    }
-    __typename
-  }
-}`;
 
 let browser: Browser;
 let context: BrowserContext;
