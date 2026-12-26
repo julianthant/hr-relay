@@ -867,6 +867,11 @@ Name-only CRM discovery independently requires the exact full requested name on 
 and opened record, so CRM-only recovery cannot introduce a prefix employee. A supplied EID keeps
 its exact displayed-EID lookup and name fallback.
 
+A CRM-only recovery must reopen the selected record and confirm its record ID, URL, employee ID and name.
+A failed check stops both automatic and manually entered employment status with `PERSON_LOOKUP_CRM_CHECK_FAILED`.
+Relay returns no person result, reads no dates and makes no second UCPath search.
+When several forms share one employee ID, Relay rereads the results before searching again.
+
 The result uses `active-status` in Search mode. In Match mode, it derives the outcome from the identity, match output, and any verified CRM record. CRM dates are `included` when `crm-dates` runs and `not-requested` otherwise. `requireFact` refuses a missing required fact.
 
 `unselectedCrmRecords` is nullable. `crm-results` runs for an array, including `[]`, and skips when the field is `null`. Its bind builds the same query as `cross-verify`. The task reads the current CRM results and compares them with the discovered records. If they differ, it fails with `PERSON_LOOKUP_CRM_RESULTS_CHANGED`. `crm-results` returns unresolved rows without treating a row as the selected CRM record. When `crmRecord` is present, `crm-selected-record` reopens the record and verifies its current identity and facts. `crm-results` skips on this branch.
@@ -877,6 +882,20 @@ These workflow captures are required even when `captureBrowserScreenshots` is fa
 
 Person Lookup declares no transaction or publication preview boundary. Its optional workbook
 reference check can open a review gate.
+
+## I-9 Check results
+
+Each approved employee has one UCPath check across the selected PDFs. Relay compares a unique match
+with the approved employee key even when Action History has no row. A mismatch needs review and
+leaves the employee ID and retention action blank. A missing or ambiguous match also leaves the action
+blank. Signer failures remain separate from the employee check. Queue names the PDF by position when
+there is more than one and keeps the lookup reason on unresolved pages left out of approval.
+
+New `check-people` groups use `all` and `block-parent`. A failure leaves the run partial until the
+operator retries that person or cancels the run. Successful checks stay in place. Relay publishes one
+workbook only after all approved checks succeed. A group already admitted with `all-settled` and
+`allow-partial` keeps those terms for replay, including Logs and resume. The original plan fingerprint,
+ordered children, inputs and other policy fields must still match.
 
 ## Not built yet
 
