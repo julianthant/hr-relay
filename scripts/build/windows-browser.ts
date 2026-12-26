@@ -1,14 +1,12 @@
 import { execFileSync } from "node:child_process";
 import { lstatSync, mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import lock from "../../package-lock.json" with { type: "json" };
 import { workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { filesUnder } from "../../src/backend/runtime/source-digest.js";
 
-const modules = resolve(import.meta.dirname, "../../node_modules");
-
-function chromiumBuild() {
+function chromiumBuild(modules: string) {
   for (const name of ["playwright", "playwright-core"] as const) {
     const version = lock.packages[`node_modules/${name}`].version;
     z.object({ version: z.literal(version) }).parse(JSON.parse(readFileSync(join(modules, name, "package.json"), "utf8")));
@@ -23,7 +21,7 @@ function chromiumBuild() {
 
 export function verifyWindowsBrowser(browsers: string): string {
   try {
-    const { revision, browserVersion } = chromiumBuild();
+    const { revision, browserVersion } = chromiumBuild(dirname(dirname(browsers)));
     const folder = join(browsers, `chromium-${revision}`);
     const chrome = join(folder, "chrome-win64");
     const files: string[] = [];
@@ -40,10 +38,11 @@ export function verifyWindowsBrowser(browsers: string): string {
 }
 
 export function stageWindowsBrowser(runtime: string): string {
-  const browsers = join(runtime, "node_modules", "playwright-core", ".local-browsers");
+  const modules = join(runtime, "node_modules");
+  const browsers = join(modules, "playwright-core", ".local-browsers");
   try {
     if (process.platform !== "win32" || process.arch !== "x64") throw new Error("windows-browser-platform-refused");
-    chromiumBuild();
+    chromiumBuild(modules);
     mkdirSync(browsers);
     execFileSync(process.execPath, [join(modules, "playwright", "cli.js"), "install", "--no-shell", "chromium"], {
       env: { ...workerBootstrapEnvironment(), PLAYWRIGHT_BROWSERS_PATH: browsers }, stdio: "inherit", timeout: 90_000,

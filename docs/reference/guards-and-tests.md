@@ -60,10 +60,15 @@ Node executable, dashboard, backend and Electron entry. The build keeps the exte
 esbuild output lists and their locked dependencies. It includes Koffi because the app loads it by
 name at runtime. It keeps the tracked sources and configuration for dashboard identity, the lock for
 build identity, Fast Duo and the observer inputs, including the esbuild package description.
-The locked Playwright CLI downloads full Chromium into a fresh
+For each selected package, npm’s bundled pacote reads the job’s archive cache or fetches the
+locked URL. The builder checks the archive against the lock’s SHA-512 digest before extracting
+it in a fresh directory with scripts disabled. It checks the package name and version before staging.
+The staged Playwright CLI downloads full Chromium into a fresh
 `relay/node_modules/playwright-core/.local-browsers` directory at build time.
 The build checks the installation marker, revision, version manifest and required assets
-before the startup inventory hashes the browser files. The packaged backend uses this local copy.
+before the startup inventory hashes the browser files. The npm lock authenticates the installer
+and revision metadata. The browser download relies on HTTPS and has no independent digest in
+the lock. The packaged backend uses this local copy.
 
 The trusted Electron entry checks the generation and all files under `node` and `relay` once at
 startup before importing the window. Each backend and worker checks its generation, module list
