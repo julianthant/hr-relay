@@ -10,6 +10,7 @@ import {
 } from './composer-model.js';
 import { readAssistantAttachment, type AssistantPorts, type UnsentFile } from './assistant-panel-model.js';
 import { useAssistantModelChoice } from './assistant-approval-model.js';
+import { FILE_MISSING } from './assistant-file-model.js';
 import { FileTile } from './assistant-thread.js';
 import type { QueueEdit } from './assistant-queue-edit-model.js';
 import './composer-input.css';
@@ -129,7 +130,8 @@ function AttachedFiles({ composer: { files, setFiles }, attachments: { pending, 
 }) {
   if (files.length + pending.length === 0) return null;
   return <ul className="hub-files" aria-label="Attached files">
-    {files.map(({ id, name, preview, stage }) => <FileTile key={id} name={name} preview={preview} disabled={sending} problem={unsentFile?.id === id ? unsentFile.words : undefined}
+    {files.map(({ id, name, preview, stage, missing }) => <FileTile key={id} name={name} preview={preview} disabled={sending}
+      problem={missing ? FILE_MISSING : unsentFile?.id === id ? unsentFile.words : undefined}
       note={stage?.state === 'spreadsheet' ? 'Added to Spreadsheets only' : undefined} onRemove={() => setFiles(current => current.filter(file => file.id !== id))} />)}
     {pending.map(({ id, source, problem }) => <FileTile key={id} name={source.name} reading={problem === undefined} problem={problem?.words}
       onRetry={problem?.retry ? () => { void attach(source, id); } : undefined} onRemove={problem && (() => drop(id))} />)}
@@ -147,8 +149,7 @@ export function ComposerInput({ onSend, onAttachFile, disabled, autoFocus, child
   const [picked, setPicked] = usePickedModel(modelPreference);
   const attachments = useAttachments(composer, onAttachFile ?? readAssistantAttachment), { attaching, attach, dropFailed } = attachments;
   const empty = !text.trim(), stop = onStop !== undefined && empty;
-  const { unsentFile } = submission;
-  const missing = composer.files.some(file => unsentFile?.missing && file.id === unsentFile.id);
+  const missing = composer.files.some(file => file.missing);
   const blocked = disabled || submission.sending || sendDisabled || attaching || picked !== undefined || missing;
   const send = () => {
     if (blocked || empty) return;

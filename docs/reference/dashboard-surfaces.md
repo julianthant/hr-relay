@@ -746,8 +746,10 @@ sends nothing. Spreadsheets are saved to the library. Attached files upload
 when Send is pressed, never in the background. A missing file stops the send, including when an
 expired upload is read again. The draft stays in the composer, the tile says "File not found" and
 the toast says "Message not sent". Send stays off until the operator removes or replaces the file.
-Other read failures and upload refusals also stop the send. A file refused before it became an
-attachment stays out of the message. Its tile stays until the message is sent and the request carries
+The warning follows the file through queue changes and chat switches, even if the read fails
+while another chat is open. Other read failures and upload refusals also stop the send.
+A file refused before it became an attachment stays with the draft across chat switches.
+Unless the operator removes it, its tile stays until the message is sent and the request carries
 `attachmentsLeftOut: true` without a name. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.

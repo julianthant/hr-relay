@@ -505,7 +505,10 @@ it('retries an absent message with its uploaded file and edited text after readb
     expect(model.error).toBeNull();
     expect(uploaded).toHaveLength(1);
     expect(sent).toHaveLength(2);
+    assert.ok(sent[1]?.operation === 'enqueue');
     expect(sent[1]).toMatchObject({ request: { message: 'File these', attachments: uploaded } });
+    expect(sent[1].request.attachmentsLeftOut).toBeUndefined();
+    expect(model.conversation.files.map(({ name }) => name)).toEqual(['kept.pdf']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
     await act(async () => root?.unmount());
