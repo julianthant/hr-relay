@@ -92,6 +92,24 @@ it.each([undefined, "RUN_CONTINUATION_REFUSED"] as const)("keeps entry validatio
 });
 
 describe("node failure write state", () => {
+  it.each([
+    ["ucpath/create-hire", "EARLIER_HIRE_UNREADABLE"],
+    ["ucpath/submit-write-fixture", "EARLIER_SAVE_UNREADABLE"],
+  ] as const)("preserves uncertain commit evidence for %s in protected failures", (task, code) => {
+    const taskId = TaskIdSchema.parse(task);
+    const failure = buildNodeFailureRecord({
+      run: QUEUED_RUN, failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId,
+      error: new TaskError(taskId, code, ERROR_CATALOG[code].text), occurredAt: "2026-08-29T08:00:00.000Z", writes: "unknown",
+    });
+    const shown = projectFailureForOperator(failure, true);
+    assert.equal(shown.code, code);
+    assert.equal(shown.writeState, "unknown");
+    assert.deepEqual(shown.action, { operation: "commit" });
+    assert.equal(shown.transient, false);
+    assert.deepEqual(shown.remediation.map(action => action.kind), ["operator-action"]);
+    assert.equal(shown.summary, operatorFailureSentence(code));
+  });
+
   it("records a failure after a write this run settled as after that write, and anything else as not written", () => {
     const stateAfter = (writes: readonly Readonly<{ status: "committed" | "observed-present" | "retryable" }>[]) => buildNodeFailureRecord({ run: QUEUED_RUN,
       failureId: "10000000-0000-4000-8000-000000000007", nodeId: NODE_ID, taskId: TASK_ID, error: new Error("receipt refused"),

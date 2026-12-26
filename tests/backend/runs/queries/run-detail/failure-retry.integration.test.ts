@@ -200,7 +200,8 @@ it.each([
     setCreatedAt(secret);
     assert.throws(() => writeIntents.get(id), /write_intents-row-created_at-mismatch/u);
     h.enqueue(runId, 1, undefined, dryRun);
-    await h.resume();
+    const [outcome] = (await h.resume()).outcomes;
+    assert.ok(outcome?.state === "failed" && outcome.runId === runId, JSON.stringify(outcome));
     const [failure] = failures.listByRun(runId);
     assert.ok(failure);
     assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
@@ -209,6 +210,9 @@ it.each([
     assert.equal(failure.transient, false);
     const output = served(h, runId);
     assert.equal(output.retry, undefined);
+    assert.equal(output.decision?.earlierRun, undefined);
+    assert.equal(failure.writeState, "not-attempted");
+    assert.equal(failure.action, undefined);
     assert.match(output.decision?.context ?? "", /Ask support/u);
     const published = JSON.stringify([failure, h.logs(), h.spans(), output]);
     assert.equal(published.includes(secret), false);

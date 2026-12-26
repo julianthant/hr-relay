@@ -129,6 +129,9 @@ it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign chec
   assert.ok(failure);
   assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
   assert.equal(failure.writeState, mode === "continuation" ? "unknown" : "not-attempted");
+  assert.deepEqual(failure.action, mode === "continuation" ? { operation: "commit" } : undefined);
+  assert.equal(failure.transient, false);
+  assert.deepEqual(failure.remediation.map(action => action.kind), ["operator-action"]);
   assert.equal(failure.summary, `[${WriteFixtureCommit.id}] EARLIER_SAVE_UNREADABLE: Relay could not read an earlier save. Ask support to check it.`);
   assert.deepEqual(failure.debug?.causes, []);
   assert.equal(JSON.stringify([failure, logger.entries(), h.emitter.events()]).includes(secret), false);
