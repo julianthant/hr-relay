@@ -29,7 +29,7 @@ export function useWorkspaceSearch({ commandScope: { client, epoch }, catalog: {
 
 export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings, leaveSettings }: WorkspaceNavigation, openNotification: ReturnType<typeof useNotificationOpening>) {
   const onSearchAction = useCallback((action: PaletteAction, spreadsheet?: string, close?: () => void) => {
-    if (spreadsheet !== undefined) return leaveSettings(() => {
+    if (action === "spreadsheets") return leaveSettings(() => {
       close?.();
       openSettings("spreadsheets", undefined, spreadsheet);
     });

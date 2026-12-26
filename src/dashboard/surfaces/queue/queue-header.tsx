@@ -74,23 +74,18 @@ function SortMenu({ sort, order, onSort }: SortProps) {
   </DropdownMenuSub>;
 }
 
-function StatusChoices({ active, counts, onFilter }: Pick<QueueHeaderOptions, "active" | "counts" | "onFilter">) {
-  const cards = counts();
-  const count = (status: StatusBucket) => cards.get(status) ?? 0;
-  return <>{QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
+function StatusMenu({ active, counts, onFilter }: Pick<QueueHeaderOptions, "active" | "counts" | "onFilter">) {
+  const count = (status: StatusBucket) => counts.get(status) ?? 0;
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
+    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub">
+      {QUEUE_STATUS_FILTER_GROUPS.map((group, index) => <DropdownMenuGroup key={group.label ?? 'all'}>
         {index > 0 && <DropdownMenuSeparator />}{group.label !== undefined && <DropdownMenuLabel>{group.label}</DropdownMenuLabel>}
         {shownStatuses(group.statuses, active, count).map(status => <DropdownMenuCheckboxItem key={status} closeOnClick={false} checked={active.includes(status)}
           onCheckedChange={() => onFilter(toggleQueueFilter(active, status))}>
           <span className="flex-1">{queueStatusFilterLabel(status)}</span><span className="queue-options-count">{count(status)}</span>
         </DropdownMenuCheckboxItem>)}
-      </DropdownMenuGroup>)}</>;
-}
-
-function StatusMenu({ active, counts, onFilter }: Pick<QueueHeaderOptions, "active" | "counts" | "onFilter">) {
-  return <DropdownMenuSub>
-    <DropdownMenuSubTrigger><ListFilter aria-hidden />Status<span className="queue-options-value">{statusFilterValue(active, queueStatusFilterLabel)}</span></DropdownMenuSubTrigger>
-    <DropdownMenuSubContent aria-label="Filter by status" className="queue-options-sub">
-      <StatusChoices active={active} counts={counts} onFilter={onFilter} />
+      </DropdownMenuGroup>)}
     </DropdownMenuSubContent>
   </DropdownMenuSub>;
 }
@@ -108,10 +103,11 @@ export type QueueHeaderDays = Readonly<{ day: string; today: string; onDay: (day
 export type QueueHeaderOptions = Readonly<{
   sort: QueueSortKey; order: QueueOrder; onSort: (next: QueueSortKey, order: QueueOrder) => void;
   group: QueueGrouping; groups: readonly GroupChoice[]; onGroup: (next: QueueGrouping) => void;
-  active: readonly StatusBucket[]; counts: () => ReadonlyMap<StatusBucket, number>; onFilter: (next: readonly StatusBucket[]) => void;
+  active: readonly StatusBucket[]; counts: ReadonlyMap<StatusBucket, number>; hidden?: number; onFilter: (next: readonly StatusBucket[]) => void;
 }>;
 
-export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay }, options: { sort, order: chosen, onSort, group, groups, onGroup, active, counts, onFilter } }: Readonly<{
+export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, today, onDay },
+  options: { sort, order: chosen, onSort, group, groups, onGroup, active, counts, hidden = 0, onFilter } }: Readonly<{
   title: string; startId: string; onStartRun: () => void; dayMark?: ReactNode;
   days: QueueHeaderDays; options: QueueHeaderOptions;
 }>) {
@@ -126,8 +122,13 @@ export function QueueHeader({ title, startId, onStartRun, dayMark, days: { day, 
   return <header aria-label="Queue header" className="queue-header">
     <Tooltip content={title} whenCut variant="wrap"><h2 className="queue-header-title">{title}</h2></Tooltip>
     {day !== today && <span className="queue-header-day">{dayLabel(day, today)}</span>}
-    <div className="queue-header-actions">
+    <div className="queue-header-actions" data-filtered={active.length > 0 && !active.includes("all") || undefined}>
       {dayMark}
+      {hidden > 0 && <Tooltip content="Show Needs you or failed" side="bottom">
+        <BareButton type="button" className={cn("queue-decisions", dsFocus)} onClick={() => onFilter(["needsYou"])}>
+          {hidden} {hidden === 1 ? "needs" : "need"} you
+        </BareButton>
+      </Tooltip>}
       <DropdownMenu>
         <OptionsTrigger changed={changed} />
         <DropdownMenuContent aria-label="Queue options" align="end" className="queue-options-menu">

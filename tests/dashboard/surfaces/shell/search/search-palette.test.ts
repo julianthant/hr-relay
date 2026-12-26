@@ -37,11 +37,27 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
   const actions: string[] = [];
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(RailSearch, { data: { today: "2026-08-03", counts: {}, results: [] }, workflows: [{ id: "separations", label: "Separations", icon: "UserMinus" }], startKey: "R", onAction: action => actions.push(action), onWorkflow: () => {}, onResult: () => {} }))));
+  const search = createElement(RailSearch, {
+    data: { today: "2026-08-03", counts: {}, results: [] }, workflows: [{ id: "separations", label: "Separations", icon: "UserMinus" }], startKey: "R",
+    onAction: (action, _key, close) => {
+      actions.push(action);
+      close?.();
+    },
+    onWorkflow: () => {}, onResult: () => {},
+  });
+  await act(async () => root?.render(createElement(TooltipProvider, null, search)));
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
   const palette = document.querySelector(".search-palette")!;
-  const order = [...palette.querySelector("[cmdk-root]")!.children].filter(child => !child.hasAttribute("cmdk-label")).map(child => child.querySelector("[cmdk-input]") ? "input" : child.classList.contains("search-palette-chips") ? "tabs" : "list");
-  assert.deepEqual(order, ["input", "list", "tabs"]);
+  const order = [...palette.querySelector("[cmdk-root]")!.children].filter(child => !child.hasAttribute("cmdk-label")).map(child => {
+    if (child.querySelector("[cmdk-input]")) return "input";
+    if (child.matches(".search-palette-feedback")) return "feedback";
+    if (child.matches('[role="listbox"]')) return "list";
+    if (child.matches(".search-palette-chips")) return "tabs";
+    return "unknown";
+  });
+  assert.deepEqual(order, ["input", "feedback", "list", "tabs"]);
+  assert.equal(palette.querySelectorAll('[role="listbox"]').length, 1);
+  assert.equal(palette.querySelector(".search-palette-feedback")?.textContent, "");
   const rows = [...palette.querySelectorAll(".search-palette-row")];
   assert.deepEqual(rows.slice(0, 6).map(row => row.textContent), ["Start a runR", "Spreadsheets", "Records", "Explorer", "Analytics", "Settings"]);
   assert.equal(palette.querySelector(".search-palette-key") === null, true);

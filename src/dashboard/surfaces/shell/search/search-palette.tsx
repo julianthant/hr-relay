@@ -92,7 +92,9 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
       setFilter("runs");
       field.current?.focus();
     }
-    else if (row.kind === "sheet") onAction("spreadsheets", row.id, () => onOpenChange(false));
+    else if (row.kind === "sheet" || row.kind === "action" && row.id === "spreadsheets") {
+      onAction("spreadsheets", row.kind === "sheet" ? row.id : undefined, () => onOpenChange(false));
+    }
     else {
       onOpenChange(false);
       if (row.kind === "action") onAction(row.id);

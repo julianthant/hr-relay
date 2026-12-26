@@ -1,4 +1,4 @@
-import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
+import { DESKTOP_VIEWPORTS, type DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, SEEDED_PREFERENCE_WRITE, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
 const wrongPointers = (found: Element[]) => found
@@ -9,6 +9,27 @@ const headerButtons = (found: Element[]) => found.map(button => {
   const { x, width } = button.getBoundingClientRect();
   return { x, width, cursor: getComputedStyle(button).cursor };
 });
+
+async function checkSelection(dashboard: DashboardPage) {
+  const { page } = dashboard;
+  const current = dashboard.workflows.locator('button[aria-current="page"]');
+  await expect(current).toHaveAccessibleName("Person Lookup");
+  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
+  await dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true }).click();
+  const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
+  await page.keyboard.press("Shift+Tab");
+  const start = dashboard.workflows.getByRole("button", { name: "Start run: Person Lookup" });
+  if (await start.count()) {
+    await expect(start).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+  }
+  await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
+  await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
+  await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
+  await expect(lookup).toBeFocused();
+  await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
+  await expect(current).toHaveText("Search Smart HR Transactions");
+}
 
 for (const viewport of DESKTOP_VIEWPORTS) {
   test.describe(`workflow sidebar at ${viewport.width}x${viewport.height}`, () => {
@@ -24,23 +45,7 @@ for (const viewport of DESKTOP_VIEWPORTS) {
       await expect(page.locator(".workflow-rail-initials")).toHaveCount(0);
       await expect(page.locator(".dashboard-workspace > main")).toHaveCSS("margin-left", "0px");
       await page.getByRole("button", { name: "Expand sidebar" }).click();
-      const current = dashboard.workflows.locator('button[aria-current="page"]');
-      await expect(current).toHaveAccessibleName("Person Lookup");
-      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-      await dashboard.workflows.getByRole("button", { name: "Search Smart HR Transactions", exact: true }).click();
-      const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
-      await page.keyboard.press("Shift+Tab");
-      const start = dashboard.workflows.getByRole("button", { name: "Start run: Person Lookup" });
-      if (await start.count()) {
-        await expect(start).toBeFocused();
-        await page.keyboard.press("Shift+Tab");
-      }
-      await expect(lookup).toHaveCSS("content", "none", { pseudo: "before" });
-      await expect(current).toHaveCSS("content", '""', { pseudo: "before" });
-      await expect(current).toHaveCSS("height", "14px", { pseudo: "before" });
-      await expect(lookup).toBeFocused();
-      await expect(current).toHaveAccessibleName("Search Smart HR Transactions");
-      await expect(current).toHaveText("Search Smart HR Transactions");
+      await checkSelection(dashboard);
       await collapse.click();
       await expect(dashboard.workflows).toBeHidden();
     });

@@ -7,7 +7,8 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it } from "vitest";
 import { TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
-import { workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
+import { Folder } from "lucide-react";
+import { categoryIcon, workflowNavigationGroups } from "../../../../src/dashboard/surfaces/shell/workflow-rail-model.js";
 import { WorkflowRail } from "../../../../src/dashboard/surfaces/shell/workflow-rail.js";
 import { SHELL_STORY_WORKFLOWS, SHELL_STORY_COUNTS_RUNNING } from "../../../support/fixtures/dashboard/shell-story-fixtures.js";
 import { WorkflowNavigation } from "../../../../src/dashboard/surfaces/shell/workflow-navigation.js";
@@ -48,6 +49,7 @@ it("announces running counts only in the workflow description", async () => {
 });
 
 it("names the lookup category Lookup, not Search", () => {
+  assert.equal(categoryIcon("Other workflows"), Folder);
   const labels = workflowNavigationGroups(entries).map(group => group.label);
   assert.ok(labels.includes("Lookup")); assert.ok(!labels.includes("Search"));
 });
@@ -63,7 +65,7 @@ it("keeps every full workflow name keyboard accessible without any letter tiles"
     assert.ok(button.querySelector("svg") === null);
     assert.equal(button.tabIndex, 0);
   }
-  assert.equal(host.querySelector('[aria-current="page"]')?.getAttribute("aria-label"), "OCR");
+  assert.equal(host.querySelector('button[aria-current="page"]')?.getAttribute("aria-label"), "OCR");
 });
 
 it("renders the expanded rail under category headings: one plain text row per workflow, an icon on each category heading, selected row announced", async () => {

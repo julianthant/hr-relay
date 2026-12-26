@@ -39,8 +39,8 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   const queueMember = route.view?.queueMember;
   const calls = useSteadyCalls({ selectRun, openRelatedRun, openMember: openQueueMember, onWells, setBatchGrouping: actions.setBatchGrouping,
     runQueueAction: actions.runQueueAction, renameTitle: actions.renameTitle });
-  const { surfaces, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
-    allRows: rows.runRows, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId: rows.activeWorkflowId,
+  const { surfaces, counts, hidden, outcomes, viewState, sortNowIso, queueHandlers, actionsOf } = useQueueWiring({
+    allRows: rows.runRows, cards: rows.cards, attemptHistory: dayView.shown?.attemptHistory, rows: rows.shownQueueRows, activeWorkflowId: rows.activeWorkflowId,
     kept: dayView.served === undefined, filter, selectedRunId: route.run, openWells, now: dayView.clock.now, sort, selectedMember: queueMember, ...calls,
   });
   const groups = useMemo(() => groupChoices(surfaces), [surfaces]);
@@ -63,5 +63,5 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
   });
   const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, queueView.group, keyMoves]);
   const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, group, sortNowIso, filter, scope]);
-  return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
+  return { surfaces, counts, hidden, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
 }

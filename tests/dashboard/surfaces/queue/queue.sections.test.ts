@@ -367,9 +367,9 @@ it.each([
 ] as const)("finds a group whose filing is %s with every filter that names it", async (filing, filters, band) => {
   const waiting = filingGroup("done", [{ title: "Ann", filing }, { title: "Ben", filing: "filed" }]);
   const surfaces = [waiting, run(30, "Other", "done")];
-  for (const filter of filters) assert.deepEqual(filterQueueSurfaces(surfaces, filter), [waiting]);
-  assert.deepEqual(filterQueueSurfaces(surfaces, "queued"), []);
-  await render(filterQueueSurfaces(surfaces, filters[0]), { listing: { filter: { kind: "status", word: "matching" } } });
+  for (const filter of filters) assert.deepEqual(filterQueueSurfaces(surfaces, [filter]).surfaces, [waiting]);
+  assert.deepEqual(filterQueueSurfaces(surfaces, ["queued"]).surfaces, []);
+  await render(filterQueueSurfaces(surfaces, [filters[0]]).surfaces, { listing: { filter: { kind: "status", word: "matching" } } });
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
 });
 

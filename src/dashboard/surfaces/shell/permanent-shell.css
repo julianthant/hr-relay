@@ -93,6 +93,8 @@
 .queue-header-actions { display: flex; flex-shrink: 0; margin-left: auto; align-items: center; gap: 6px; }
 .queue-header-actions button > svg, .queue-header-actions button span > svg { width: 16px; height: 16px; }
 .queue-header-actions button { width: 28px; height: 28px; background: transparent; box-shadow: none; }
+.queue-header-actions[data-filtered] { min-width: 140px; justify-content: flex-end; }
+.queue-header-actions .queue-decisions { width: auto; padding: 0 2px; border-radius: 6px; color: var(--ui-secondary); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .queue-header-actions button:hover, .queue-header-actions button[data-popup-open], .queue-header-actions button[aria-expanded="true"] { background: var(--ui-hover); }
 .queue-options-badge { position: absolute; top: -7px; right: -8px; display: inline-flex; min-width: 14px; height: 14px; align-items: center; justify-content: center; padding: 0 4px; border-radius: 9999px; background: var(--ds-switch-on); color: var(--ds-on-signal); font-size: 10px; font-weight: 600; line-height: 1; }
 .queue-row-end { display: inline-flex; flex-shrink: 0; min-width: 52px; justify-content: flex-end; }

@@ -9,7 +9,6 @@ import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/ke
 import { RailSearch } from "./search/navbar-view.js";
 import { NotificationsPopover, type NotificationsShow } from "../notifications/notifications-popover.js";
 import { useNotificationAlert, useNotificationRailModel } from "../notifications/notification-rail-model.js";
-import type { WorkflowCountWire } from "./shell-model.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { WorkflowRail } from "./workflow-rail.js";
 import { useRailCollapsed } from "./workflow-rail-model.js";
@@ -18,7 +17,7 @@ import { MacWindowContext } from "./mac-window-model.js";
 import { SETTINGS_GEAR_ID } from "../settings/settings-model.js";
 
 type WorkspaceRailWorkflows = Readonly<{
-  workflows: readonly WorkflowCatalogEntry[]; counts?: readonly WorkflowCountWire[] | undefined; active: string;
+  workflows: readonly WorkflowCatalogEntry[]; counts?: ReadonlyMap<string, number> | undefined; active: string;
   onSelect: (id: string) => void; onStart: (id: string) => void; canStart: (id: string) => boolean;
 }>;
 type WorkspaceRailProfile = Readonly<{

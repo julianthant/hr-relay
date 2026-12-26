@@ -232,7 +232,7 @@ Lookup status filters admit a batch when one of its attempts matches and retain 
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
 a missing terminal end stays duration unknown. A finished batch with done and cancelled members
-shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+shows Done with "2 of 2 ended · 1 cancelled". A member
 with warnings still makes the finished batch count under "with warnings". Selection and well expansion
 use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
@@ -243,8 +243,9 @@ Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
 Group by in Options offers Status, Run type, Started by, a groupable fact or None. The Status menu,
-headings and sidebar count cards. A batch counts once under its displayed status, even when several
-members match a filter. Calendar and Analytics retain their run counts. A status
+headings and sidebar count cards. A batch has one heading and counts once in All and once in every
+matching option, even when several members or attempts match. A button beside Options counts
+hidden cards waiting for a decision and opens Needs you or failed. Calendar and Analytics retain their run counts. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record

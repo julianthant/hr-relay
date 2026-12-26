@@ -38,18 +38,18 @@ const groupingShown = async () => {
   return menuItem("Group by")?.querySelector(".queue-options-value")?.textContent;
 };
 
-async function openQueue(queueGroup: string, day: DashboardDayWire = FIXTURE_DAY_WIRE): Promise<void> {
+async function openQueue(queueGroup: string, day: DashboardDayWire = FIXTURE_DAY_WIRE, queueFilter?: string[], previous?: DashboardDayWire): Promise<void> {
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   const client: DashboardClient = { ...transport, subscribeDay: input => {
     push = next => { input.onDay(next); };
     queueMicrotask(() => {
-      input.onDay(day);
+      input.onDay(previous && previous.day === input.day ? previous : day);
       input.onState({ state: "live" });
     });
     return { select() {}, close: () => undefined };
   } };
-  window.history.replaceState(null, "", `/?day=${day.day}&view=${encodeURIComponent(JSON.stringify({ queueGroup }))}`);
+  window.history.replaceState(null, "", `/?day=${day.day}&view=${encodeURIComponent(JSON.stringify({ queueGroup, queueFilter }))}`);
   root = createRoot(document.body.appendChild(document.createElement("div")));
   const children = createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION, previewPreferences: createPersonPreferences("preview") });
   await act(async () => root?.render(createElement(DashboardClientProvider, { client, children })));
@@ -105,4 +105,28 @@ it("asks about a cancel with the name the card shows", async () => {
   assert.equal(card?.querySelector("[data-demo-row-title]")?.textContent, "Night batch");
   await act(async () => card?.querySelector<HTMLButtonElement>('button[aria-label="Cancel run"]')?.click());
   assert.ok(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent?.includes("Cancels Night batch."));
+});
+
+it("shows only hidden decisions on arrival and day change and opens them without the menu", async () => {
+  const [, , done, failed, review, blocked] = FIXTURE_DAY_WIRE.queueSurfaces;
+  const day = { ...FIXTURE_DAY_WIRE, queueSurfaces: [done, failed] };
+  const previous = DashboardDayWireSchema.parse({ ...day, day: "2026-08-02", queueSurfaces: [done, review, blocked] });
+  const hidden = () => [...document.querySelectorAll<HTMLButtonElement>(".queue-header button")].find(button => button.textContent?.includes("need"));
+  await openQueue("status", day, ["done"], previous);
+  assert.ok(!hidden());
+  const arrival = DashboardDayWireSchema.parse({ ...day, projectionGeneration: day.projectionGeneration + 1, queueSurfaces: [done, failed, review] });
+  await act(async () => push?.(arrival));
+  await vi.waitFor(() => assert.equal(hidden()?.textContent, "1 needs you"));
+  await act(async () => {
+    const url = new URL(location.href);
+    url.searchParams.set("day", previous.day);
+    window.history.pushState(null, "", url);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await vi.waitFor(() => assert.equal(hidden()?.textContent, "2 need you"));
+  await act(async () => hidden()?.click());
+  assert.deepEqual(parseRoute(location.search).view?.queueFilter, ["needsYou"]);
+  assert.deepEqual(headings(), ["attention"]);
+  assert.ok(!hidden());
+  for (const row of [review, blocked]) assert.ok(document.querySelector(`[data-demo-row-id="${row.runId}"]`));
 });

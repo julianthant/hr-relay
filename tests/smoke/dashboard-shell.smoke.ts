@@ -101,12 +101,14 @@ test("the collapsed sidebar still opens a workflow and a data page", async ({ da
   const separations = dashboard.workflows.getByRole("button", { name: "Separations", exact: true });
   await separations.click();
   await expect(separations).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Separations queue")).toBeVisible();
   await collapse.click();
   await expect(dashboard.workflows).toBeHidden();
   await page.getByRole("button", { name: "Expand sidebar" }).press("Enter");
   const lookup = dashboard.workflows.getByRole("button", { name: "Person Lookup", exact: true });
   await lookup.press("Enter");
   await expect(lookup).toHaveAttribute("aria-current", "page");
+  await expect(dashboard.pageHeading("Person Lookup queue")).toBeVisible();
   await collapse.click();
   await page.getByRole("button", { name: "Settings", exact: true }).press("Enter");
   await page.getByRole("link", { name: "Explorer", exact: true }).press("Enter");

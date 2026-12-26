@@ -372,7 +372,7 @@ it("returns focus to Notifications when Keep editing closes over a disabled row"
   assert.equal(draft.input.value, draft.value);
 });
 
-it("keeps Search and the edited Settings date when a spreadsheet departure is cancelled", async () => {
+it.each(["East roster", "Spreadsheets"])("keeps Search and the edited Settings date when leaving for %s is cancelled", async destination => {
   vi.spyOn(search, "useLibrarySheets").mockReturnValue({ sheets: [{ id: "east", name: "East roster", detail: "July" }] });
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
   const { draft, bell } = await mountInbox(false, false, "settings");
@@ -382,7 +382,7 @@ it("keeps Search and the edited Settings date when a spreadsheet departure is ca
   assert(origin);
   origin.focus();
   await act(async () => { origin.dispatchEvent(new KeyboardEvent("keydown", { key: "/", code: "Slash", bubbles: true })); });
-  const sheet = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes("East roster"));
+  const sheet = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(el => el.textContent?.includes(destination));
   assert(sheet);
   const input = document.activeElement;
   assert.ok(input && input.matches('[aria-label="Search Relay"]'));

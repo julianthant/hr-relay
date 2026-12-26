@@ -1,5 +1,6 @@
 import { useMemo, useRef } from "react";
 import { isQueueTopLevel } from "../../models/dashboard/queue-parent.js";
+import { queueCards } from "../surfaces/queue/queue-filter-model.js";
 import { queueScopeWorkflow } from "../surfaces/queue/queue-items-model.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { useSelectedWorkflow } from "../surfaces/shell/shell-model.js";
@@ -45,6 +46,7 @@ export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, ca
   const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
   const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
     || unavailableScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
-  return { runRows, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
+  const cards = useMemo(() => queueCards(shownQueueRows), [shownQueueRows]);
+  return { runRows, cards, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
     selectedRow, logRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
 }
