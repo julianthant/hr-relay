@@ -59,7 +59,7 @@ it.skipIf(process.platform !== "win32")("stages only verified Playwright archive
     const emptyCache = join(fixture.root, "empty-cache");
     mkdirSync(emptyCache);
     await assert.rejects(stagePlaywright(script, refused, emptyCache), {
-      code: 1, stderr: /windows-package-integrity: node_modules\/playwright[\s\S]*ENOTCACHED/u,
+      code: 1, stderr: /windows-package-integrity: node_modules\/playwright[\s\S]*ENOENT/u,
     });
     assert.equal(existsSync(join(refused, "node_modules")), false);
     for (const integrity of [undefined, "sha512-" + Buffer.alloc(64).toString("base64"), lock.packages["node_modules/playwright-core"].integrity]) {
