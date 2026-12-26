@@ -124,28 +124,37 @@ function authorApproval({ task, gate }: ProofAuthor, { jobSummary, nameSearch, t
   return { comparison, identityGate, approval };
 }
 
-function authorFiling({ task, transaction }: ProofAuthor, { approval }: Approval, { terminationType }: Reads, nodes: TerminationProofNodes) {
+function selectedPosition(summary: z.output<typeof UcpathReadJobSummary.output>, record: string) {
+  const rows = summary.jobRows.filter(row => row.emplRecord === record);
+  const position = rows[0]?.positionNumber;
+  if (rows.length !== 1 || position?.state !== "present") throw new Error("UCPath did not prove one position for the selected employment record");
+  return position.value;
+}
+
+function authorFiling({ task, transaction }: ProofAuthor, { approval }: Approval, { terminationType, jobSummary }: Reads, nodes: TerminationProofNodes) {
   const pendingSet = task(nodes.pendingSet, [approval], ({ outputs }) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
   }));
-  const clearPending = transaction(nodes.clearPending, [approval, pendingSet], {
-    prepareBind: ({ outputs }) => ({
-      emplId: outputs["approval"].approved.emplId,
-      expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs["pending-set"],
-    }),
-    commitBind: ({ outputs }) => ({
-      emplId: outputs["approval"].approved.emplId,
-      expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs["pending-set"],
-    }),
+  const sweepDependencies = [approval, pendingSet, jobSummary] as const;
+  const sweepTarget = ({ input, outputs }: WorkflowEntryScope<ProofInput, typeof sweepDependencies>) => ({
+    emplId: outputs["approval"].approved.emplId,
+    expectedName: outputs["approval"].approved.ucpathName,
+    observedSet: outputs["pending-set"],
+    filing: {
+      emplRecord: input.emplRecord,
+      positionNumber: selectedPosition(outputs["job-summary"], input.emplRecord),
+      effectiveDate: input.effectiveDate,
+      initiatorComments: input.initiatorComments,
+    },
   });
-  const filingDependencies = [approval, terminationType, clearPending] as const;
+  const clearPending = transaction(nodes.clearPending, sweepDependencies, { prepareBind: sweepTarget, commitBind: sweepTarget });
+  const filingDependencies = [approval, terminationType, clearPending, jobSummary] as const;
   const filingTarget = ({ input, outputs }: WorkflowEntryScope<ProofInput, typeof filingDependencies>) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
     emplRecord: input.emplRecord,
+    positionNumber: selectedPosition(outputs["job-summary"], input.emplRecord),
     effectiveDate: input.effectiveDate,
     template: outputs["termination-type"].template,
     reasonCode: outputs["termination-type"].reasonCode,

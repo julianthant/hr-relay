@@ -169,35 +169,37 @@ export const SeparationsUcpathTerminationCanonicalInput = defineCanonicalInput(
   ],
 );
 
-function authorPendingSweep({ task, transaction }: Author, approval: Identity["approval"]) {
+function authorPendingSweep({ task, transaction }: Author, approval: Identity["approval"], employment: Jobs["employment"], dates: Timecard["dates"]) {
   const pendingSet = task(pendingSetNode, [approval], ({ outputs }) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
   }));
-  const clearPending = transaction(clearPendingNode, [approval, pendingSet], {
-    prepareBind: ({ outputs }) => ({
-      emplId: outputs["approval"].approved.emplId,
-      expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs[PENDING_SET_NODE],
-    }),
-    commitBind: ({ outputs }) => ({
-      emplId: outputs["approval"].approved.emplId,
-      expectedName: outputs["approval"].approved.ucpathName,
-      observedSet: outputs[PENDING_SET_NODE],
-    }),
+  const dependencies = [approval, pendingSet, employment, dates] as const;
+  const sweepTarget = ({ outputs }: WorkflowEntryScope<typeof SeparationsCanonicalInput, typeof dependencies>) => ({
+    emplId: outputs["approval"].approved.emplId,
+    expectedName: outputs["approval"].approved.ucpathName,
+    observedSet: outputs[PENDING_SET_NODE],
+    filing: {
+      emplRecord: outputs["employment"].emplRecord,
+      positionNumber: outputs["employment"].positionNumber,
+      effectiveDate: outputs["dates"].terminationEffectiveDate,
+      initiatorComments: outputs["dates"].terminationComments,
+    },
   });
+  const clearPending = transaction(clearPendingNode, dependencies, { prepareBind: sweepTarget, commitBind: sweepTarget });
   return { pendingSet, clearPending };
 }
 
 export function buildTermination(author: Author, { extraction, jobs, timecard, identity }: Upstream) {
   const { task, transaction, group } = author;
   const { terminationType } = extraction, { employment } = jobs, { dates } = timecard, { approval } = identity;
-  const { pendingSet, clearPending } = authorPendingSweep(author, approval);
+  const { pendingSet, clearPending } = authorPendingSweep(author, approval, employment, dates);
   const terminationDependencies = [approval, terminationType, employment, dates, clearPending] as const;
   const terminationTarget = ({ outputs }: WorkflowEntryScope<typeof SeparationsCanonicalInput, typeof terminationDependencies>) => ({
     emplId: outputs["approval"].approved.emplId,
     expectedName: outputs["approval"].approved.ucpathName,
     emplRecord: outputs["employment"].emplRecord,
+    positionNumber: outputs["employment"].positionNumber,
     effectiveDate: outputs["dates"].terminationEffectiveDate,
     template: outputs["termination-type"].template,
     reasonCode: outputs["termination-type"].reasonCode,

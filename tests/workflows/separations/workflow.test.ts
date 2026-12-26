@@ -318,10 +318,10 @@ describe("workflow definition public equivalence characterization", () => {
         { id: "approval", kind: "task", dependsOn: ["comparison", "identity-approval", "plan", "employment", "subject", "reference-field-review-job-summary"] },
         ...referenceStages[4].graph,
         { id: "pending-set", kind: "task", dependsOn: ["approval", "reference-field-review-approval"] },
-        { id: "clear-pending", kind: "transaction", dependsOn: ["approval", "pending-set"], dryRun: "stop-after-prepare" },
+        { id: "clear-pending", kind: "transaction", dependsOn: ["approval", "pending-set", "employment", "dates"], dryRun: "stop-after-prepare" },
         { id: "file-termination", kind: "transaction", dependsOn: ["approval", "termination-type", "employment", "dates", "clear-pending"], dryRun: "stop-after-prepare" },
         { id: "receipt", kind: "task", dependsOn: ["approval", "dates", "file-termination"] },
-        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "reference-field-review-approval"] },
+        { id: "filing-presence", kind: "task", dependsOn: ["receipt", "employment", "dates", "reference-field-review-approval"] },
         { id: "finalize-kuali", kind: "transaction", dependsOn: ["approval", "resolve-action", "document", "plan", "employment", "department-option", "dates", "receipt", "filing-presence"], dryRun: "stop-after-prepare" },
       ],
       omissions: {

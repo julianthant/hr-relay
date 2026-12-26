@@ -24,6 +24,7 @@ import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EFFECTIVE_DATE, COMPOSITION_EID, COMPOSITION_NOW, COMPOSITION_RECEIPT, COMPOSITION_UCPATH_NAME } from "../../support/helpers/separations-composition-fixtures.js";
 
+const operatorComments = "Termination eff 06/20/2026. Last Day Worked 06/12/2026. Kuali form #4444.";
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
 const proof = stepProofModuleOf("separations-reference-check");
@@ -188,6 +189,47 @@ describe("Separations composition with a reference spreadsheet", () => {
     },
   );
 
+  it.each(["matching", "foreign", "missing", "mixed", "approved with stale", "wrong position", "wrong comments", "duplicate"])(
+    "holds a %s pending filing before selection or submission", async variant => {
+      const c = await composition();
+      const exact = variant !== "foreign" && variant !== "missing";
+      const row = { transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending" as const,
+        startDate: exact ? COMPOSITION_EFFECTIVE_DATE : "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME };
+      c.ucpath.rows.push(variant === "approved with stale" ? { ...row, approvalStatus: "Approved" } : row);
+      const detail = { transactionId: row.transactionId, emplRecord: exact ? "0" : "1", positionNumber: variant === "wrong position" ? "40012346" : "40012345",
+        comments: variant === "wrong comments" ? "Other request" : operatorComments, initiatorComments: operatorComments };
+      if (variant !== "missing") c.ucpath.employmentRecords.push(detail);
+      if (variant === "duplicate") c.ucpath.employmentRecords.push(detail);
+      if (variant === "mixed" || variant === "approved with stale") {
+        c.ucpath.rows.push({ ...row, transactionId: "T009000777", startDate: "06/15/2026" });
+        c.ucpath.employmentRecords.push({ ...detail, transactionId: "T009000777", emplRecord: variant === "mixed" ? "1" : "0" });
+      }
+      const run = await c.execute(c.begin([]));
+      assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+      assert.deepEqual(c.writeIntents(run), []);
+      assert.deepEqual(c.commits(), []);
+      assert.deepEqual(c.ucpath.events.filter(event => /^(select|stage):/u.test(event)), []);
+      assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    },
+  );
+
+  it("leaves both systems unchanged when Kuali advances after the filing check", async () => {
+    const c = await composition({ beforeKualiFinalization: () => {
+      c.kuali.checklist = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+    } });
+    c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved",
+      startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
+    const run = await c.execute(c.begin([]));
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.match(c.kuali.checklist, /Task 2/u);
+    assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
+    assert.deepEqual(c.writeIntents(run), []);
+    assert.deepEqual(c.commits(), []);
+  });
+
   it("stops before searching UCPath when the Kuali document has no Employee ID", async () => {
     const c = await composition({ documentEid: "" });
     const run = await c.execute(c.begin([], true));
@@ -283,7 +325,9 @@ describe("Separations composition with a reference spreadsheet", () => {
   it("sends no UCPath write when its form actions were done by hand, and records the typed receipt", async () => {
     const c = await composition();
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved", startDate: "06/22/2026", displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
     const run = await c.execute(c.begin([], false, [...OMIT_KRONOS, { step: "pending-termination", facts: {} },
       { step: "ucpath-transaction", facts: { transactionNumber: COMPOSITION_RECEIPT, approvalStatus: "Approved", effectiveDate: "06/22/2026" } }]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
@@ -366,7 +410,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" });
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
@@ -391,7 +435,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     } });
     c.ucpath.rows.push({ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026",
       displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0" });
+    c.ucpath.employmentRecords.push({ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" });
     c.systemClock.setWall(c.clock.now());
     const started = c.begin([]);
     const parked = await c.execute(started);
@@ -401,7 +445,9 @@ describe("Separations composition with a reference spreadsheet", () => {
     const filed = c.ucpath.events.filter(event => event.startsWith("commit:"));
     c.ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
       startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
-    c.ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: "0" });
+    c.ucpath.employmentRecords.push({
+      transactionId: COMPOSITION_RECEIPT, emplRecord: "0", positionNumber: "40012345", comments: operatorComments, initiatorComments: operatorComments,
+    });
     c.clock.advanceWall(waitedMs);
     c.systemClock.setWall(c.clock.now());
     assert.equal(c.answerSaved(parked, COMPOSITION_RECEIPT).state, "applied");

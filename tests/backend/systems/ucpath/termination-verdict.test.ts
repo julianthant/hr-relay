@@ -28,6 +28,7 @@ const TARGET = {
   emplId: EID,
   expectedName: NAME,
   emplRecord: "0",
+  positionNumber: "40012345",
   effectiveDate: EFFDT,
   template: "UC_VOL_TERM" as const,
   reasonCode: "Resign - No Reason Given",
@@ -41,7 +42,9 @@ function scan(rows: readonly UcpathTransactionRow[], employmentRecords: UcpathTe
   return { state: "read", emplId: EID, rows: [...rows], employmentRecords, scannedRowCount: rows.length, observedAt: OBSERVED_AT };
 }
 
-const record = (transactionId = row().transactionId) => ({ transactionId, emplRecord: TARGET.emplRecord });
+const record = (transactionId = row().transactionId) => ({
+  transactionId, emplRecord: TARGET.emplRecord, positionNumber: TARGET.positionNumber, comments: "x", initiatorComments: "x",
+});
 
 const EMPTY_SET = {
   kind: "ucpath-pending-termination-set" as const,
@@ -62,11 +65,10 @@ describe("ucpath termination verdicts", () => {
       row({ transactionId: "T002197996", approvalStatus: "Approved", startDate: "07/01/2026" }),
       row({ transactionId: "T001816218", action: "(blank)", approvalStatus: "Approved", startDate: "01/02/2025" }),
       row({ transactionId: "T001781115", action: "HIR", approvalStatus: "Approved", startDate: "09/01/2024" }),
-    ], [record()]));
+    ], [record(), record("T002197996")]));
     assert.equal(verdict.state, "present");
     if (verdict.state !== "present") return;
     assert.equal(verdict.proof.transactionId, "T002209631");
-    // The PAIR: a Denied transaction carries a well-formed T… too.
     assert.equal(verdict.proof.approvalStatus, "Pending");
   });
 
@@ -127,8 +129,8 @@ describe("ucpath termination verdicts", () => {
 
     const pending = row();
     const dirty = ucpathPendingSweepVerdict(
-      { ...SWEEP_TARGET, observedSet: { ...EMPTY_SET, eligible: [pending] } },
-      scan([pending]),
+      { ...SWEEP_TARGET, filing: { ...TARGET, effectiveDate: "06/12/2026" }, observedSet: { ...EMPTY_SET, eligible: [pending] } },
+      scan([pending], [record()]),
     );
     assert.equal(dirty.state, "absent");
   });
@@ -166,20 +168,15 @@ describe("ucpath termination verdicts", () => {
     assert.equal(june.state, "absent");
     assert.equal(july.state, "absent");
     if (june.state !== "absent" || july.state !== "absent") return;
-    // Different questions ⇒ different digests, so an absence gathered for one
-    // date can never be counted toward the other key's settlement.
     assert.notEqual(june.evidence.queryDigest, july.evidence.queryDigest);
     assert.notEqual(june.evidence.idempotencyKeyDigest, july.evidence.idempotencyKeyDigest);
     assert.notEqual(june.evidence.evidenceRef, july.evidence.evidenceRef);
   });
 
   it("compares names as token multisets, because UCPath and Kuali order them differently", () => {
-    // Live: UCPath renders `Droli Clauldoa`, the Kuali document says
-    // `Clauldoa, Droli`. Both are the same person and neither is a mismatch.
     assert.equal(firstDisagreeingName(scan([row()]), "Clauldoa, Droli"), undefined);
     assert.equal(firstDisagreeingName(scan([row()]), "  droli   clauldoa "), undefined);
     assert.equal(firstDisagreeingName(scan([row()]), "Dreindo Craria"), NAME);
-    // An unreadable scan has no rows to disagree — the verdict handles it.
     assert.equal(
       firstDisagreeingName(
         {
@@ -204,7 +201,7 @@ describe("ucpath termination verdicts", () => {
       displayedName: NAME,
       disposition: "committed",
     });
-    const present = ucpathTerminationFilingPresence(receipt, scan([row()], [record()]), TARGET.emplRecord);
+    const present = ucpathTerminationFilingPresence(receipt, scan([row()], [record()]), TARGET);
     assert.equal(present.state, "present");
     if (present.state === "present") {
       assert.equal(present.proof.transactionId, receipt.transactionNumber);
@@ -220,20 +217,20 @@ describe("ucpath termination verdicts", () => {
       scan([row({ displayedName: "Somebody Else" })], [record()]),
       scan([row(), row()], [record()]),
     ]) {
-      assert.notEqual(ucpathTerminationFilingPresence(receipt, invalid, TARGET.emplRecord).state, "present");
+      assert.notEqual(ucpathTerminationFilingPresence(receipt, invalid, TARGET).state, "present");
     }
 
     const advanced = ucpathTerminationFilingPresence(
       receipt,
       scan([row({ approvalStatus: "Approved" })], [record()]),
-      TARGET.emplRecord,
+      TARGET,
     );
     assert.equal(advanced.state, "present", "a still-acceptable status may advance after filing");
 
     const asserted = ucpathTerminationFilingPresence(
       TerminationReceiptSchema.parse({ ...receipt, disposition: "operator-asserted" }),
       scan([row()], [record()]),
-      TARGET.emplRecord,
+      TARGET,
     );
     assert.equal(
       asserted.state === "present" ? asserted.proof.receiptDisposition : undefined,

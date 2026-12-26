@@ -20,6 +20,7 @@ describe("separations workflow task wrappers", () => {
     const expected = {
       rowIndex: 0,
       emplRecord: "0",
+      positionNumber: "40012345",
       hrStatus: "Active",
       businessUnit: "SDCMP",
       deptId: cell("000412"),

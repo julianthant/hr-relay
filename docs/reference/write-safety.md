@@ -127,6 +127,16 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
 
+Separations requires one active Task 1 checklist instruction in the Kuali Action dialog at intake,
+before filling and on readback. Task 2 can still display Task 1 fields. Its displayed transaction
+number alone cannot establish that the prior work landed.
+
+Before selecting a pending termination, Relay checks each termination against the selected
+employment record and position. A filing on the requested date stops cleanup. Relay checks
+the exact transaction, employee, job, date and both comment fields again for filing verification,
+recovery and the fresh read before Kuali. Missing or conflicting evidence stops a new write
+and leaves an uncertain submission parked.
+
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
 kind shows the effective date; any row on that date is unknown and the run refuses with nothing staged, so an
@@ -398,7 +408,7 @@ recovery probe therefore parks for:
 | Commit contract | Saved eligibility and identity |
 | --- | --- |
 | `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
-| `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
+| `ucpath/create-termination` | Exact transaction number, subject, employment record, position, effective date and both comment fields. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |

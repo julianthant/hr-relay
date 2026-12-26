@@ -50,10 +50,12 @@ function existingComments(comments: { state: "present"; value: string } | { stat
   return comments.state === "present" ? comments.value : "";
 }
 
-function filingPresenceEntry({ task }: Author, receipt: Termination["receipt"], employment: Jobs["employment"]) {
-  return task(filingPresenceNode, [receipt, employment], ({ outputs }) => ({
+function filingPresenceEntry({ task }: Author, receipt: Termination["receipt"], employment: Jobs["employment"], dates: Timecard["dates"]) {
+  return task(filingPresenceNode, [receipt, employment, dates], ({ outputs }) => ({
     ...outputs["receipt"],
     expectedEmplRecord: outputs["employment"].emplRecord,
+    positionNumber: outputs["employment"].positionNumber,
+    initiatorComments: outputs["dates"].terminationComments,
   }));
 }
 
@@ -108,7 +110,7 @@ export function buildFinalization(author: Author, { extraction, jobs, timecard, 
   const { transaction, group } = author;
   const { action, document, plan } = extraction, { employment, departmentOption } = jobs;
   const { dates } = timecard, { approval } = identity, { receipt } = termination;
-  const filingPresence = filingPresenceEntry(author, receipt, employment);
+  const filingPresence = filingPresenceEntry(author, receipt, employment, dates);
   const dependencies: FinalizationDependencies = [approval, action, document, plan, employment, departmentOption, dates, receipt, filingPresence];
   const finalizeKuali = transaction(finalizeKualiNode, dependencies, {
     prepareBind: scope => finalizationTarget(scope, scope.outputs[FILING_PRESENCE_NODE].transactionId),

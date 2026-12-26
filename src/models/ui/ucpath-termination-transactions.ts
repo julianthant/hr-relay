@@ -52,6 +52,12 @@ export const UcpathPendingSweepTargetSchema = z.strictObject({
   emplId: EidSchema,
   expectedName: z.string().min(1),
   observedSet: UcpathPendingTransactionSetSchema,
+  filing: z.strictObject({
+    emplRecord: z.string().regex(/^\d+$/u),
+    positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+    effectiveDate: UcpathUsDateSchema,
+    initiatorComments: z.string().min(1),
+  }).optional(),
 }).superRefine((target, ctx) => {
   if (target.observedSet.emplId !== target.emplId) {
     ctx.addIssue({ code: "custom", message: "the pending transaction set belongs to another EID" });
@@ -85,6 +91,9 @@ export type UcpathSsSmartHrSettlementDiagnostic = z.infer<
 
 export const UcpathTerminationEmploymentRecordObservationSchema = z.strictObject({
   transactionId: UcpathTransactionReceiptSchema,
+  positionNumber: z.string().regex(/^\d{7,8}$/u).optional(),
+  comments: z.string().optional(),
+  initiatorComments: z.string().optional(),
   emplRecord: z.string().regex(/^\d+$/u),
 });
 export type UcpathTerminationEmploymentRecordObservation =

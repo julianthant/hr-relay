@@ -6,7 +6,8 @@ import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
-import { UcpathTransactionScanSchema } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { readTerminationJob } from "./termination-job.js";
+import { UcpathTransactionScanSchema, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
   UCPATH_SS_SMART_HR_RECEIPT_DISPLAY,
@@ -248,10 +249,25 @@ function unreadableFindings(
   });
 }
 
+async function leaveFindingDetail(
+  assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, records?: UcpathTerminationEmploymentRecordObservation[],
+) {
+  const job = records !== undefined && isUcpathTerminationAction(row.action)
+    ? await readTerminationJob(assertCurrent, page, row) : undefined;
+  if (job === undefined) {
+    await returnToFindingList(assertCurrent, page);
+  } else {
+    records?.push(job);
+    const refreshed = await searchFindings(assertCurrent, page, row.emplId);
+    if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page);
+    else if (refreshed.state !== "rows") throw new Error("UCPath could not return to the same transaction list after reading the job");
+  }
+}
+
 export async function readTransactionFindingsOnPage(
   assertCurrent: () => void,
   page: Page,
-  input: Readonly<{ emplId: Eid }>,
+  input: Readonly<{ emplId: Eid; records?: UcpathTerminationEmploymentRecordObservation[] }>,
   observedAt: string,
 ): Promise<UcpathTransactionFindings> {
   try {
@@ -270,8 +286,9 @@ export async function readTransactionFindingsOnPage(
     const originalSet = findingSet(initial.bindings);
     const rows: UcpathTransactionFinding[] = [];
     for (const binding of initial.bindings) {
-      rows.push(await readFindingDetail(assertCurrent, page, binding));
-      await returnToFindingList(assertCurrent, page);
+      const row = await readFindingDetail(assertCurrent, page, binding);
+      rows.push(row);
+      await leaveFindingDetail(assertCurrent, page, row, input.records);
       await ensureCompleteFindingList(assertCurrent, page, initial.reported);
     }
     const final = await readFindingList(assertCurrent, page, input.emplId, initial.reported);
@@ -341,7 +358,8 @@ export async function scanTerminationTransactionsOnPage(
   input: Readonly<{ emplId: Eid; transactionId?: string }>,
   observedAt: string,
 ): Promise<UcpathTransactionScan> {
-  const findings = await readTransactionFindingsOnPage(assertCurrent, page, { emplId: input.emplId }, observedAt);
+  const records: UcpathTerminationEmploymentRecordObservation[] = [];
+  const findings = await readTransactionFindingsOnPage(assertCurrent, page, { emplId: input.emplId, records }, observedAt);
   if (findings.state === "unreadable") return UcpathTransactionScanSchema.parse(findings);
   if (findings.completeness.state !== "complete") {
     return UcpathTransactionScanSchema.parse({ state: "unreadable", emplId: input.emplId,
@@ -350,5 +368,8 @@ export async function scanTerminationTransactionsOnPage(
   }
   const rows = findings.rows.filter(row => input.transactionId === undefined || row.transactionId === input.transactionId)
     .map(({ transactionId, emplId, displayedName, action, approvalStatus, startDate }) => ({ transactionId, emplId, displayedName, action, approvalStatus, startDate }));
-  return UcpathTransactionScanSchema.parse({ state: "read", emplId: input.emplId, rows, scannedRowCount: rows.length, observedAt });
+  return UcpathTransactionScanSchema.parse({
+    state: "read", emplId: input.emplId, rows, scannedRowCount: rows.length, observedAt,
+    ...(records.length === 0 ? {} : { employmentRecords: records }),
+  });
 }

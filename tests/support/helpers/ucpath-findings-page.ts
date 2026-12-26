@@ -137,6 +137,7 @@ function resultLocator(state: FindingsState) {
       selectOption: async () => [],
       click: async () => clickResult(state, selector),
       count: async () => {
+        if (selector === '[id="NAME$0"]') return 0;
         if (options.missingCell === true && selector.includes("SRCH3")) return 0;
         if (selector === "#UC_SS_TRANSACT_UC_TRANSACT_ID") return currentReceiptCount();
         if (selector.startsWith('tr[id^="trPTS_CFG_CL_STD_RSL"]')) {

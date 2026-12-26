@@ -136,7 +136,7 @@ it("parks a submitted termination whose read-back cannot prove the employment re
 });
 
 describe("termination verification for a specific employment record", () => {
-  const target = { ...input, emplRecord: "0" };
+  const target = { ...input, emplRecord: "0", positionNumber: "40012345" };
   const { transactionRow } = createDeterministicUcpathDriverRow(target.emplId);
   const row = transactionRow({ approvalStatus: "Approved" });
   const scan = {
@@ -154,9 +154,13 @@ describe("termination verification for a specific employment record", () => {
     effectiveDate: target.effectiveDate,
   });
 
-  const exactObservation = { transactionId: row.transactionId, emplRecord: "0" };
+  const exactObservation = { transactionId: row.transactionId, emplRecord: "0", positionNumber: target.positionNumber,
+    comments: target.initiatorComments, initiatorComments: target.initiatorComments };
   for (const [label, employmentRecords] of [
     ["missing record evidence", []],
+    ["another position", [{ ...exactObservation, positionNumber: "40012346" }]],
+    ["other comments", [{ ...exactObservation, comments: "unrelated" }]],
+    ["other initiator comments", [{ ...exactObservation, initiatorComments: "unrelated" }]],
     ["an unreadable record on the exact T-number", [{ ...exactObservation, emplRecord: "" }]],
     ["record 1 on the exact T-number", [{ ...exactObservation, emplRecord: "1" }]],
     ["record 0 bound to another T-number", [{ ...exactObservation, transactionId: "T009000002" }]],
@@ -165,7 +169,7 @@ describe("termination verification for a specific employment record", () => {
     it(`returns unknown at both checks with ${label}`, () => {
       const observed = { ...scan, employmentRecords: [...employmentRecords] };
       const verdict = ucpathTerminationVerdict(target, observed);
-      const filing = ucpathTerminationFilingPresence(receipt, observed, target.emplRecord);
+      const filing = ucpathTerminationFilingPresence(receipt, observed, target);
       assert.deepEqual([verdict.state, filing.state], ["unknown", "unknown"]);
     });
   }
@@ -173,7 +177,7 @@ describe("termination verification for a specific employment record", () => {
   it("accepts only a readable matching record independently observed for the exact filing", () => {
     const observed = { ...scan, employmentRecords: [exactObservation] };
     assert.equal(ucpathTerminationVerdict(target, observed).state, "present");
-    assert.equal(ucpathTerminationFilingPresence(receipt, observed, target.emplRecord).state, "present");
+    assert.equal(ucpathTerminationFilingPresence(receipt, observed, target).state, "present");
   });
 
   it("returns unknown in the Kuali-only path without an independent expected record", () => {

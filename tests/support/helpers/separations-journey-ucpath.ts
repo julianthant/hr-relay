@@ -14,7 +14,7 @@ type Transactions = z.infer<typeof TransactionsSchema>;
 
 const PENDING_TERMINATION: Transactions = {
   rows: [{ transactionId: "T009000777", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending", startDate: "06/15/2026", displayedName: COMPOSITION_UCPATH_NAME }],
-  employmentRecords: [{ transactionId: "T009000777", emplRecord: "0" }],
+  employmentRecords: [{ transactionId: "T009000777", emplRecord: "0", positionNumber: "40012345" }],
 };
 const transactionsFile = (controls: string) => join(controls, "ucpath-transactions.json");
 const clicksFile = (controls: string) => join(controls, "ucpath-clicks");

@@ -3,6 +3,7 @@ import { setTimeout as delay } from "node:timers/promises";
 
 import { chromium, type Page } from "playwright";
 import { describe, it, vi } from "vitest";
+import { ucpathTerminationVerdict } from "../../../../../src/backend/systems/ucpath/termination-verdict.js";
 import { joinPendingSweepGridRows, readInProgressSubjectOnPage, ucpathSmartHrOperations } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-operation.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathPendingSweepTarget, UcpathTransactionRow } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
@@ -22,6 +23,7 @@ function sweepTarget(
   return {
     emplId: EID,
     expectedName: "Deterministic Person",
+    filing: { emplRecord: "0", positionNumber: "40012345", effectiveDate: "06/20/2026", initiatorComments: "Synthetic request" },
     observedSet: {
       kind: "ucpath-pending-termination-set",
       emplId: EID,
@@ -112,7 +114,7 @@ describe("Transactions in Progress exact-set join", () => {
   });
 });
 
-async function routeSweepFixture(page: Page, foreignChecked: boolean): Promise<void> {
+async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "exact"): Promise<void> {
   const row = transactionRow();
   const result = `
     <p>1-1 of 1</p>
@@ -131,10 +133,19 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean): Promise<v
       <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${row.transactionId}</span>
       <span id="UC_SS_TRANSACT_APPR_STATUS">${row.approvalStatus}</span>
       <span id="UC_SS_TRANSACT_DTTM_CREATED">06/10/26 9:12:34.123456AM</span>
-      <span id="NAME$span$0">${row.displayedName}</span>
+      <span id="NAME$span$0"><button id="NAME$0" onclick="show('job')">${row.displayedName}</button></span>
       <span id="UC_SS_TBH_VW_ACTION$0">${row.action}</span>
       <span id="UC_SS_TBH_VW_START_DT$0">${row.startDate}</span>
       <button id="#ICList" onclick="show('result')">Return to list</button>
+    </template>
+    <template id="job">
+      <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${detail === "different receipt" ? "T009999999" : row.transactionId}</span>
+      Employee ID: ${row.emplId} Employee Record: ${detail === "foreign" ? "1" : "0"} (Fixture)
+      Effective Date: ${row.startDate}
+      ${detail === "missing" ? "" : "40012345 Position Number"}
+      ${detail === "ambiguous" ? "Employee Record: 1 (Fixture)" : ""}
+      <textarea id="HR_TBH_WRK_DESCRLONG_NOTES">${detail === "comments" ? "Other" : "Synthetic request"}</textarea>
+      <textarea id="UC_SS_TRANSACT_COMMENTS">Synthetic request</textarea>
     </template>
     <div id="surface"></div>
     <script>function show(id) {
@@ -165,6 +176,26 @@ function expiringCapability(budgetMs: number) {
   const expires = performance.now() + budgetMs;
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => expires - performance.now());
 }
+
+it.each(["exact", "missing", "foreign", "ambiguous", "position", "comments", "different receipt"])(
+  "binds the employee drill-in to the exact receipt with %s detail", async detail => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage();
+      await routeSweepFixture(page, false, detail);
+      const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID }, OBSERVED_AT);
+      const verdict = ucpathTerminationVerdict({
+        emplId: EID, expectedName: "Deterministic Person", emplRecord: "0", positionNumber: detail === "position" ? "40012346" : "40012345",
+        effectiveDate: transactionRow().startDate, initiatorComments: "Synthetic request", template: "UC_VOL_TERM",
+        lastDateWorked: "06/10/2026", reasonCode: "Resign - No Reason Given",
+      }, scan);
+      assert.equal(verdict.state, detail === "exact" ? "present" : "unknown");
+      assert.equal(await page.locator("#HR_TBH_WRK_DELETE_BTN").count(), 0);
+    } finally {
+      await browser.close();
+    }
+  },
+);
 
 describe("browser dispatch of a fenced click", () => {
   it("refuses a real click queued before expiry and delivered afterwards", async () => {
