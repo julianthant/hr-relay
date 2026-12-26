@@ -8,7 +8,7 @@ import { STARTUP_READ_DEADLINE_MS } from "../../state/use-bootstrap.js";
 export const SLOW_STARTUP_MS = 5_000;
 export { STARTUP_READ_DEADLINE_MS };
 const FIRST_SCREEN_READS = new Set(["activityPopulation", "activityReport", "applicationLifecycle", "assistantActivity", "assistantConversation", "assistantHistory",
-  "assistantModelPreference", "assistantModels", "calendar", "chatGptAccount", "checkChatGptAccount", "editableSettings", "intakeSession", "itemAttemptHistory",
+  "assistantModelPreference", "assistantModels", "calendar", "chatGptAccount", "checkChatGptAccount", "editableSettings", "itemAttemptHistory",
   "notificationSnapshot", "preflightScopes", "readActivityPopulation", "readPreflight", "readProfileDuoKeys", "readiness", "runDetail", "runSection",
   "workbookCatalog", "workbookCompatibility", "workbookList", "workbookTypes", "workflowExplorer"]);
 const STILL_LOADING = '[data-slot="skeleton"], [data-loading-layout], [aria-busy="true"]:not(button)';

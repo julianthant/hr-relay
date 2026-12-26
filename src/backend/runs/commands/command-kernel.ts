@@ -6,7 +6,6 @@ import { type AssistantModelPreferenceCommandRequestSchema, type commandAssistan
 import type { IdFactory } from "../../../rules/identity/identifiers.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../rules/time/clock.js";
-import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { withCanonicalRunCommandScope } from "../../storage/sqlite/command-record-row.js";
 import type { executeFailureResolution } from "../lifecycle/failure-resolution.js";
@@ -19,7 +18,6 @@ import { applied, applyAdministrative, rollbackSettings, failedStart, unexpected
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
-import { executeIntake, type IntakeProjectionResolver } from "./intake-commands.js";
 import { executeNotification, notificationCommandReceipt } from "./notification-commands.js";
 import { pauseApplication, lifecycleRun, editableReview, reviewRefusalText, requireRun, requireStoredRunContract, requireStoredRunWorkflow, type WorkflowDescriptorResolver } from "./run-command-context.js";
 import { executeBump, executeCancel, executeDelete, executePauseResume, executeRetry } from "./run-lifecycle-commands.js";
@@ -58,8 +56,6 @@ export interface CommandKernelDependencies {
   readonly readableDescriptors?: WorkflowDescriptorResolver;
   readonly writeResolution: WriteResolutionExecutor;
   readonly workerRuntime: WorkerPoolRuntimeAdoption;
-  readonly intakeParser: IntakeParser;
-  readonly intakeProjections: IntakeProjectionResolver;
   readonly configIdentity: RunConfigIdentity;
   readonly settings?: SettingsApplicationExecutor;
   readonly settingsCommitted?: SettingsCommitted;
@@ -176,9 +172,7 @@ function dispatchOperator(dependencies: CommandKernelDependencies, repositories:
     case "run": return dispatchRun(dependencies, repositories, request, time);
     case "notification":
       return executeNotification(repositories, request, now);
-    case "intake":
-      if (request.type === "enqueue-intake-manifest") requireAdmission(repositories, request);
-      return executeIntake(dependencies, repositories, request, now);
+    case "intake": return reject(request, "capability-unavailable", "Spreadsheet intake is no longer available");
     case "settings":
       return executeSettings(dependencies, repositories, request);
   }

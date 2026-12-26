@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { afterEach,describe,it } from "vitest";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { NO_INTAKE_PROJECTIONS,UNSTORED_CONFIG_IDENTITY,UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 import { launchDescriptor,launchHarness } from "../../../support/fixtures/run-launch-fixtures.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 
@@ -119,7 +119,7 @@ describe("start-specific supersede review is atomic", () => {
       const lifecycle = new RunRecordService({ database: reopened, clock: h.clock, ids: h.lifecycleIds, publishQueued: () => { throw new Error("replay published new work"); } });
       const kernel = createCommandKernel({ lifecycle, authority: reopened, clock: h.clock, ids: h.ids, appVersion: "0.1.0",
         descriptors: { resolve: () => descriptor }, configIdentity: UNSTORED_CONFIG_IDENTITY,
-        intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
         workerRuntime: { pool: unusedWorkerPool() }, writeResolution: h.resolution });
       const before = JSON.stringify({ meta: reopened.getMeta(), runs: reopened.authority.runs.listByWorkflow(descriptor.id), plan: reopened.authority.startPlans.get(plan.startPlanId) });
       assert.deepEqual(kernel.execute(command), { ...accepted, state: "already-applied" });

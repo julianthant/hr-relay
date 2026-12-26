@@ -22,7 +22,7 @@ export const SEPARATIONS_WORKFLOWS: readonly RunStartWorkflow[] = parseWorkflows
       start.inputRun === undefined
         ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] }
         : { state: "present", surface: start.inputRun },
-    spreadsheetIntake: start.spreadsheetIntake, requiredWorkbookFields: start.requiredWorkbookFields,
+    requiredWorkbookFields: start.requiredWorkbookFields,
     workbookReference: start.workbookReference,
   };
 });

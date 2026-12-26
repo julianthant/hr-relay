@@ -13,8 +13,6 @@ import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures
 import { WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 import type { BoundProfileStorageFixture } from "../../../support/helpers/admission-fixture.js";
-import { INTAKE_FIXTURE_WORKFLOW_ID, intakeFixtureDescriptor, intakeFixtureProjection } from "../../../support/fixtures/intake-workflow-fixture.js";
-import { reviewedIntakeFixture } from "../../../support/fixtures/intake-kernel-seams.js";
 import { composeWorkerPool } from "../../../../src/backend/app/composition/dashboard/worker-process.js";
 import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
 import type { CommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
@@ -23,12 +21,9 @@ import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/st
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { requireStoppedPool, WORKER_IDLE_TIMEOUT_MS } from "../../../../src/backend/runtime/workers/worker-pool.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
-import { deriveIntakeParse } from "../../../../src/backend/processing/spreadsheet/intake-parser.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { workerPoolMember, type WorkerSlotRecord } from "../../../../src/models/run/worker-slot.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
-import { IntakeSessionSchema } from "../../../../src/models/intake/session.js";
-import { headerFingerprint } from "../../../../src/models/intake/mapping.js";
 import { RerunSourceSchema } from "../../../../src/models/run/rerun.js";
 import { descriptorRuntimeNodes } from "../../../../src/workflow-kit/workflow.js";
 import type { ControlHarness } from "../../../support/helpers/backend/dashboard-pool-world.js";
@@ -205,49 +200,6 @@ async function resolveWorkbookReference(): Promise<void> {
   } finally { await cold.close(); }
 }
 
-async function enqueueIntake(): Promise<void> {
-  const sheet = "Reviewed intake";
-  const intakeParser = { parse: () => deriveIntakeParse({ state: "parsed", sheets: [sheet], sheet,
-    grid: [["Employee ID#", "Effective Date"], ["10456712", "07/01/2026"]] }, 0) };
-  const h = await openControlHarness({}, undefined, { maxWorkers: 1, intake: { intakeParser,
-    intakeProjections: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureProjection : undefined },
-    descriptors: { resolve: id => id === INTAKE_FIXTURE_WORKFLOW_ID ? intakeFixtureDescriptor : undefined } } });
-  const [slot] = await planWorkers(h, 1, INTAKE_FIXTURE_WORKFLOW_ID); assert.ok(slot);
-  const commands = launchCommands(h);
-  const { authority } = h.database, now = h.clock.now().toISOString();
-  const intakeSessionId = randomUUID(), sourceName = "Synthetic intake.csv";
-  const session = IntakeSessionSchema.parse({ intakeSessionId, actorId: "local-operator", workflow: INTAKE_FIXTURE_WORKFLOW_ID,
-    artifact: { id: randomUUID(), sha256: "a".repeat(64), bytes: 4096, mediaType: "text/csv" }, sourceName, sheet, headerRowIndex: 0,
-    bindings: [], constants: [], corrections: [], exclusions: [], state: "mapping", validation: { state: "none" },
-    reservedManifestId: randomUUID(), version: 1, createdAt: now, updatedAt: now });
-  h.database.withAuthorityTransaction(repositories => repositories.intakeSessions.create(session));
-  const current = () => { const session = authority.intakeSessions.get(intakeSessionId); assert.ok(session); return session; };
-  const send = (type: string, payload?: unknown) => commands.submit({ ...envelope(h), family: "intake", type,
-    target: { intakeSessionId, expectedVersion: current().version }, ...(payload === undefined ? {} : { payload }) });
-  const layout = intakeParser.parse();
-  assert.ok(layout.state === "parsed" && layout.layout !== null);
-  const columns = layout.layout.columns, fingerprint = headerFingerprint(columns);
-  for (const [index, targetFieldId] of ["emplId", "effectiveDate"].entries()) {
-    const column = columns[index]; assert.ok(column);
-    assert.equal((await send("confirm-intake-mapping", { targetFieldId, sourceColumnId: column.sourceColumnId, headerFingerprint: fingerprint })).state, "applied");
-  }
-  assert.equal((await send("validate-intake")).state, "applied");
-  const reviewBinding = reviewedIntakeFixture({ session: current(), parser: intakeParser, projection: intakeFixtureProjection,
-    descriptor: intakeFixtureDescriptor, manifests: authority.intakeManifests }); assert.ok(reviewBinding);
-  await expireWorker(h, slot.workerId);
-  const result = await send("enqueue-intake-manifest", { dryRun: false, reviewBinding });
-  assert.ok(result.state === "applied", JSON.stringify(result));
-  const target = result.affectedTargets.find(target => target.family === "run"); assert.ok(target?.family === "run");
-  assert.equal(current().state, "enqueued");
-  assert.equal(authority.runs.get(target.runId)?.lifecycle.state, "queued");
-  await vi.waitFor(() => assert.equal(view(h, slot.workerId).state, "running"));
-  assert.deepEqual(h.children.map(child => child.workerId), [slot.workerId, slot.workerId]);
-  const claimed = h.lifecycle.claimNext({ commandId: randomUUID(), workflow: INTAKE_FIXTURE_WORKFLOW_ID, workerId: slot.workerId,
-    runtimeConfig: selectRunRuntime(authority) });
-  assert.ok(claimed.state === "applied" && claimed.run.envelope.runId === target.runId, JSON.stringify(claimed));
-  assert.deepEqual(h.detachedStartupFailures, []);
-}
-
 async function resolveParkedWrite(type: "recheck-write" | "resolve-write-absent" | "fail-read-back"): Promise<void> {
   const markFailed = type === "fail-read-back";
   const descriptor = markFailed ? writeFixtureSaveDescriptor : writeFixtureDescriptor;
@@ -343,14 +295,13 @@ async function ordinaryContinuation(type: "start-run" | "start-run (Rerun)" | "r
 
 describe("cold capacity after a command commits", () => {
   const arms = ["start-run", "start-run (Rerun)", "resume", "retry", "resume-worker", "stop-worker", "cancel", "resolve-gate",
-    "resolve-workbook-reference-row", "enqueue-intake-manifest", "recheck-write", "resolve-write-absent", "fail-read-back"] as const;
+    "resolve-workbook-reference-row", "recheck-write", "resolve-write-absent", "fail-read-back"] as const;
 
   it.each(arms)("%s wakes an expired worker and allows its durable claim", async type => {
     if (type === "stop-worker") return stopWorker();
     if (type === "resolve-gate") return resolveGate();
     if (type === "cancel") return cancelRun();
     if (type === "resolve-workbook-reference-row") return resolveWorkbookReference();
-    if (type === "enqueue-intake-manifest") return enqueueIntake();
     if (type === "recheck-write" || type === "resolve-write-absent" || type === "fail-read-back") return resolveParkedWrite(type);
     return ordinaryContinuation(type);
   }, 15_000);

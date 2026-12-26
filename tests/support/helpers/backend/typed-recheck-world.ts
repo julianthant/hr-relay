@@ -7,7 +7,7 @@ import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/w
 import { createWriteSequencer, type TransactionSessionHost } from "../../../../src/backend/runtime/writes/write-sequencer.js";
 import { createDeterministicUcpathSmartHrWorldDriver } from "../../../../src/backend/systems/ucpath/driver/smart-hr-fake.js";
 import { runClaim, type RunRecord } from "../../../../src/models/run/record.js";
-import { NO_INTAKE_PROJECTIONS, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+
 import { seedTerminationDependencies } from "../../fixtures/integration/separations-run-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { testRunContinuation, testRunLifecycle } from "../../fixtures/run-lifecycle-fixtures.js";
@@ -55,7 +55,7 @@ function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Await
   const kernel = createCommandKernel({
     lifecycle: new RunRecordService({ database: h.database, clock: h.clock, ids: sequentialIdFactory("e"), publishQueued: () => undefined }),
     appVersion: "0.1.0", configIdentity: { configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId },
-    intakeParser: UNWIRED_INTAKE_PARSER, intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: work => h.database.withAuthorityTransaction(work) }, clock: h.clock, ids: sequentialIdFactory("f"),
     descriptors, writeResolution: createWriteResolutionExecutor({ continuation: testRunContinuation(h.database, h.clock), descriptors,
       ids: sequentialIdFactory("g") }),

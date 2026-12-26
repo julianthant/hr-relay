@@ -1,3 +1,6 @@
+import { onTestFinished } from "vitest";
+import { ASSISTANT_DEFAULT_EFFORT, ASSISTANT_DEFAULT_MODEL, AssistantModelPreferenceViewSchema } from "../../../../src/models/dashboard/assistant.js";
+import { assistantHistoryServer } from "./assistant-history-server.js";
 import { act, createElement, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
@@ -34,7 +37,7 @@ export const APP_BOOTSTRAP = FrontendBootstrapWireSchema.parse({
       enqueue: "reject-active",
       version: 1,
 
-      readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: false, requiredWorkbookFields: [],
+      readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [],
       steps: [{
         key: "fixture-step",
         label: "Fixture step",
@@ -89,7 +92,6 @@ export function appClient(): DashboardClient {
     },
     calendar: (input: Parameters<DashboardClient["calendar"]>[0]) => Promise.resolve(CALENDAR(input)),
 
-    intakeSession: () => new Promise<never>(() => undefined),
     editableSettings: () => Promise.resolve(FIXTURE_EDITABLE_SETTINGS),
 
     executeCommand: () => new Promise<never>(() => undefined),
@@ -102,6 +104,20 @@ export function appClient(): DashboardClient {
       return Reflect.get(target, property, receiver) as unknown;
     },
   });
+}
+
+export function appClientWithHistory(): DashboardClient {
+  const client = appClient();
+  const history = assistantHistoryServer();
+  onTestFinished(() => history.close());
+  return {
+    ...client,
+    ...history.client,
+    assistantModelPreference: async () => AssistantModelPreferenceViewSchema.parse({
+      profileId: history.profileId, epoch: 1, revision: 0, preference: { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT },
+    }),
+    chatGptAccount: async () => ({ ...await client.chatGptAccount(), assistantAccess: { mode: "api-key", apiKeyAvailable: true } }),
+  };
 }
 
 export function createDashboardAppMount() {

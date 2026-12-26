@@ -7,7 +7,6 @@ import { resolveWriteCommandTarget } from "../../../../src/backend/runs/commands
 import { unusedWorkerPool } from "./unused-worker-pool.js";
 import { unexpectedWorkbookSync } from "./workbook-sync.js";
 import { createWorkbookLibraryService } from "../../../../src/backend/workbooks/workbook-library-service.js";
-import { createIntakeCommandResultQuery } from "../../../../src/backend/runs/queries/intake-command-result.js";
 import { composeActivity } from "../../../../src/backend/app/composition/dashboard/activity.js";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
@@ -35,7 +34,7 @@ import { defineWorkflowRole } from "../../../../src/workflow-kit/validation/modu
 import { UNOBSERVED_BACKFILL_GAP_NOTIFIER } from "../../fixtures/dashboard-stream-seams.js";
 import { fixtureDescriptor } from "../../fixtures/descriptor-fixtures.js";
 import { registeredExplorerQueryDeps } from "../../fixtures/explorer-seams.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER, UNWIRED_INTAKE_SERVICE } from "../../fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
 import { UUID_4 } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
 import { createPreflightHarness } from "../../fixtures/preflight-seams.js";
@@ -50,14 +49,13 @@ function routeCommands({ database, clock, ids }: Storage,
   { descriptors, spans, projection }: ReturnType<typeof routeProjection>,
   { settingsFile, credentials }: ReturnType<typeof routeSettings>, options: RouteOptions) {
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: (run, publication) => {
+    lifecycle: new RunRecordService({ database: database, clock: clock, ids: options.ids ?? sequentialIdFactory("e"), publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("command-created run lacks queue presentation");
       spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: PublicationActorIdSchema.parse(publication.actorId) }));
     } }),
     appVersion: "0.1.0",
     configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work) },
     clock,
     ids,
@@ -87,7 +85,10 @@ function routeCommands({ database, clock, ids }: Storage,
   }));
   const settingsEditor = { settings: settingsFile, protectedSettings: createProtectedSettingsRuntimeReader(credentials),
     environment: {}, clock };
-  return { commands, startPlans, settingsEditor };
+  return { commands: { ...commands, async submit(input: unknown) {
+    await options.beforeSubmit?.();
+    return commands.submit(input);
+  } }, startPlans, settingsEditor };
 }
 
 function routeStream(projection: Harness["projection"], runDetailDeps: ReturnType<typeof routeDetails>,
@@ -154,19 +155,17 @@ function routeActivity({ clock, database, profile }: Storage,
 }
 
 function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: ReturnType<typeof routeActivity>,
-  { projection, report, credentials, options }: Pick<RouteContext, "projection" | "report" | "credentials" | "options">):
-  Pick<DashboardAppDeps, "protectedCommandAcceptedAt" | "requestIdentity" | "intake" | "ocr" | "notifications" |
-    "intakeCommandResult" | "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "workbooks" | "bootstrap"> {
+  { workflows, projection, report, credentials, options }: Pick<RouteContext, "workflows" | "projection" | "report" | "credentials" | "options">):
+  Pick<DashboardAppDeps, "protectedCommandAcceptedAt" | "requestIdentity" | "ocr" | "notifications" |
+    "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "workbooks" | "bootstrap"> {
   return {
     protectedCommandAcceptedAt: options.protectedCommandAcceptedAt ?? ((commandId) => credentials.acceptedAt(commandId)),
     requestIdentity: options.requestIdentity ?? createSoloRequestIdentityCheckpoint({
       id: "local-operator",
       label: "Local operator",
     }),
-    intake: options.intake ?? UNWIRED_INTAKE_SERVICE,
     ...(options.ocr === undefined ? {} : { ocr: options.ocr }),
     ...(options.notifications === undefined ? {} : { notifications: options.notifications(database) }),
-    intakeCommandResult: createIntakeCommandResultQuery(database),
     workerCommandResult: createWorkerCommandResultQuery(database, { resolve: () => true }),
     resumeCommandResult: createResumeCommandResultQuery(database),
     startCommandResult: createStartCommandResultQuery(database, { resolve: () => true }, () => undefined),
@@ -175,8 +174,8 @@ function routeBootstrap({ database, clock }: Storage, { workbookLibrary }: Retur
     bootstrap: {
       appVersion: "0.1.0",
       clock,
-      modules: [{ descriptor: fixtureDescriptor, role: defineWorkflowRole({ kind: "standalone" }) }],
-      descriptorSetHash: descriptorSetHash([fixtureDescriptor.contractFingerprint]),
+      modules: workflows.map(descriptor => ({ descriptor, role: defineWorkflowRole({ kind: "standalone" }) })),
+      descriptorSetHash: descriptorSetHash(workflows.map(workflow => workflow.contractFingerprint)),
       settingsSchemaHash: descriptorSetHash(["settings-schema"]),
       projection,
       actorLabel: () => "Fixture Operator",
@@ -226,7 +225,7 @@ function routeQueries({ database, clock, artifacts, ids, artifactReader }: Stora
 }
 
 function composeRoutes(storage: Storage, options: RouteOptions) {
-  const queue = routeProjection(storage);
+  const queue = routeProjection(storage, options.descriptors);
   const runDetailDeps = routeDetails(storage, queue, options);
   const settings = routeSettings(storage, options);
   const commands = routeCommands(storage, queue, settings, options);

@@ -10,7 +10,7 @@ import type { ActiveTakeover, AppRouteState } from "./navigation/url-state.js";
 import { STARTUP_READ_DEADLINE_MS } from "./startup/first-screen.js";
 import type { ShowToast } from "./workspace-input.js";
 
-const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object.freeze({ archive: "Archive", activity: "Analytics", explore: "Explorer", intake: "Edit Data" });
+const TAKEOVER_PAGES: Readonly<Partial<Record<ActiveTakeover, string>>> = Object.freeze({ archive: "Archive", activity: "Analytics", explore: "Explorer" });
 
 export const runLaunchHost = preloadable(() => import("../surfaces/run-start/run-launch.js").then(module => module.RunLaunchHost));
 export const renameRunDialog = preloadable(() => import("../surfaces/run-detail/identity/run-identity.js").then(module => module.RenameRunDialog));
