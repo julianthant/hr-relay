@@ -58,7 +58,11 @@ uses the workflow and gate identities because a gate owns no task contract.
 object as one leaf. `classifyEvidenceLeaf` refuses an undeclared leaf by its scope and path.
 `redactEvidenceLeaf` normally retains the supplied value through `redactDiagnosticFields`. It
 applies the declared redaction to SSN leaves and workbook reference-comparison leaves marked
-`drop`. `redactObservedEvidenceLeaf` also masks OCR SSN answers in the observation copy.
+`drop`. For Compensation Update, it drops the entire value for both `last4` and `drop` fields.
+`redactObservedEvidenceLeaf` also masks OCR SSN answers in the observation copy.
+`protectWorkflowObservation` drops private Kronos Pay Rules election values from observed logs.
+Salary Cost Transfer retains local evidence values. Run detail and Logs mask them for display
+without rewriting stored receipts or observations.
 `run-logs.ts` resolves observations from exactly one descriptor data origin for the node/task pair; a service origin without a browser system stays absent, and missing or ambiguous origins refuse.
 
 `src/backend/logs/observed-data.ts` and `src/backend/runs/provenance/evidence-receipt.ts` share this

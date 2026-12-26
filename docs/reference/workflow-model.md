@@ -721,9 +721,10 @@ attempt. Verification checks bind checkpoints and screenshots to that persisted 
 rehearsal declaration cannot change recovery or authorize another submit.
 
 `src/backend/runs/start/rerun.ts` and `rerun-values.ts` own dashboard Rerun prefill and warning
-planning. Ordinary Rerun accepts compatible older source values without requiring the original
-descriptor version or fingerprint. It validates the current input and retained warning evidence.
-The form keeps current input defaults and offers a source value only when the current descriptor's
+planning. Standalone OCR requires the same descriptor version and contract fingerprint even for
+prefill. A mismatch refuses Rerun. Other workflows accept compatible older source values without
+requiring the original descriptor version or fingerprint. Rerun validates the current input and
+retained warning evidence. The form keeps current input defaults and offers a source value only when the current descriptor's
 value mapping, canonical input, and omission schemas accept it. For typed input, the full source value
 is restored only when the current input and canonical-input schemas accept it unchanged. If that parse
 fails for an unprotected source input, `readRerunValues` returns only mode, default, and identity fields
@@ -738,10 +739,10 @@ strict ingress while preserving `email`, explicit `mode`, `postalCodeOverride` a
 in force. Older partial or protected sources retain the rules above. Retained protected-input bindings are
 required storage metadata; missing bindings refuse the source rather than becoming an empty array.
 
-For an older descriptor version or fingerprint, `readRerunValues` reports every current step as
-unfinished, so `defaultRerunSteps` selects every current step. For a matching descriptor, it preserves
-the existing preselection based on source outcome and step completion, then applies current omission
-rules. Incompatible retained transaction-warning evidence still refuses Rerun.
+For workflows other than Standalone OCR, a descriptor version or fingerprint mismatch makes
+`readRerunValues` report every current step as unfinished, so `defaultRerunSteps` selects them all.
+For a matching descriptor, the form preselects steps based on source outcome and step completion,
+then applies current omission rules. Incompatible retained transaction-warning evidence still refuses Rerun.
 
 Rerun reads source checkpoints and gate results to build value offers and validate copied coordinates.
 Accepted continuation retains exact completed task, gate, transaction and child-result evidence.

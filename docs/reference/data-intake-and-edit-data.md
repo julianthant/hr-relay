@@ -307,13 +307,16 @@ descendant transaction still refuse dry-run admission.
 `createArtifactSinkProjector` in `src/backend/storage/artifacts/artifact-sink-projector.ts` resolves pending updates through `artifactOutbox`, `artifactSinkHeads`, and `generatedArtifacts` repositories over the native artifact store. It acquires an exclusive destination lock, checks update order and publication generation, and skips already-projected updates. Head advancement and acknowledgment commit together after file publication. Failed publication remains `failed` or `conflict` and propagates. Lock and descriptor closure failures
 retain actual custody and block worker admission release.
 
-`named-file-output-sink.ts` publishes one named artifact for a run through the closed `documents-file`
+`named-file-output-sink.ts` publishes one named file or one collection per run through the closed `documents-file`
 sink kind. Its durable sink key includes the original run ID. `src/backend/app/composition/worker/artifact-output.ts` composes the
 projector and resolves the configured documents directory from the source run's retained, verified
-configuration snapshot. The named artifact sink validates the artifact and destination filename. The sink verifies retained bytes, syncs a private stage, records preparation, and atomically
-links to an absent destination before head/ack settlement. Existing files, directories and symlinks
-refuse; even byte-identical unowned destinations are collisions. A run cannot register a second named
-output. The zip's folder membership belongs to the producing workflow; publication preserves its bytes.
+configuration snapshot. The sink checks destination names, the collection manifest when present and each
+file's retained bytes. It syncs private stages, records preparation and atomically links each file to
+an absent destination. Existing files, directories and symlinks block publication. Even byte-identical
+unowned destinations are collisions. A run cannot register a second named output.
+CRM Doc Download produces one ZIP per nonempty worksheet in a single run. The workflow chooses
+each ZIP's folder contents. The sink preserves the bytes and acknowledges the collection as one
+output after verifying all published files.
 
 `createXlsxRetentionSink` in `xlsx-retention-sink.ts` owns the four-column layout `stableKey`, `keyValues`, `record`, `projectedAt`. It upserts by stable key and verifies the current head and retained bytes before writing. Existing unowned files, missing recorded files, symbolic-link destinations, and changed bytes refuse. A head-hash conflict preserves the operator file and writes the intended update beside it as `.pending-<outboxId>.xlsx`.
 

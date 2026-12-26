@@ -539,8 +539,10 @@ It uses `redaction-custody.ts` for settings and workbook boundaries, `redaction-
 display and provider checks, and `notification-trigger-events.ts` for event fixtures.
 Canary tests for the receipt, provenance collector, and workbook library mirror their backend modules.
 `tests/architecture/logs/no-secret-values-in-logs.test.ts` checks secret
-interpolation and diagnostic boundaries. Complete local operator evidence retains supplied values;
-provider prompts and OS notifications have separate egress restrictions. The source owners are
+interpolation and diagnostic boundaries. [Local evidence rules](operator-trust.md) drop Compensation
+Update values marked `last4` or `drop`. Observed logs also omit private Kronos election values.
+Salary Cost Transfer masks stored values for display. Provider prompts and OS notifications have
+separate egress restrictions. The source owners are
 `src/rules/redaction/redaction.ts` and its schemas in `src/rules/redaction/redaction-schemas.ts`,
 the receipt producers under `src/backend/runs/provenance/`,
 and notification producers under `src/backend/runs/notifications/`.

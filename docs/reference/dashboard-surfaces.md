@@ -81,16 +81,17 @@ rather than picking a default.
 Search Smart HR Transactions, Separations, Onboarding, Work-Study, Compensation Update, Emergency Contact, Oath Signature,
 Oath Upload, Standalone OCR, OnBase Import, OnBase Document Lookup and I-9 Check are
 `served`. UCPath Check is `assistant-only`. OCR, Process EID, I-9 Lookup, the single-page OnBase child, Salary Cost Transfer, Kronos Pay Rules and CRM Doc Download are
-`hidden`. Only development lists Compensation Update and OnBase Import in Run, Explorer and the Assistant.
+`hidden`. Only development lists Work-Study, Compensation Update and OnBase Import in Run, Explorer
+and the Assistant.
 Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
 selection determines Queue heading, visible rows, launcher target, and Logs context. Exact run
 selection may identify its own workflow. Counts come from the producer corresponding to the
 rows rather than a second browser status authority.
 
-Development also lists Compensation Update. Enter one employee ID. Dry run stays on.
+Compensation Update accepts one employee ID. Dry run stays on.
 The workflow derives the date and rate. A new form alone cannot prove that no prior filing exists,
-so the current browser probe stops before preparation. Staging and production omit the workflow.
+so the current browser probe stops before preparation.
 
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
@@ -502,8 +503,8 @@ Rerun prefills safe source identity fields in Values, using the declared input p
 values and identities that no longer satisfy the current input stay uncopied. Interrupted Rerun
 uses the source run's retained input and workbook references. Ordinary Rerun preselects the source
 spreadsheet and worksheets when they are still available. The operator inspects them in Steps and
-confirms a new capture of their current content. Standalone OCR Rerun requires the original saved
-roster version in both the catalog and every selected worksheet’s compatibility record. If that
+confirms a new capture of their current content. When the source run saved a roster, Standalone OCR Rerun
+requires the original roster version in both the catalog and every selected worksheet’s compatibility record. If that
 version is missing or has changed, use Start run. Ordinary Onboarding Rerun keeps the source input
 identity. Its
 [trusted input projection](workflow-model.md#56-recovery-and-rerun) removes server-owned roster data.
@@ -1333,7 +1334,10 @@ The model receives a fixed sentence in place of the operator's request, the work
 and workbook names, Employee IDs, row positions, cell values and filter matches out of model
 requests and model text.
 
-`scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy. The assistant composition checks that file against the definitions at startup.
+`scripts/build/generate-assistant-knowledge.ts` writes and verifies `src/backend/assistant/plugins/workflows/facts.json` against registered definitions admitted by the workflow source policy.
+At startup, the dashboard computes the facts hash for workflows listed in the active profile.
+On first use, the Assistant validates the file against all registered `served` and `assistant-only`
+definitions, then caches facts for the workflows listed in that profile.
 
 Model choice is separate from command permission and the OCR model. Each turn uses the selected
 person's saved model and effort and refuses with `ASSISTANT_MODEL_CHANGED` if either changes mid-turn. Subject actions,
