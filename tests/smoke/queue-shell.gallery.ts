@@ -88,6 +88,7 @@ test("a failed copy sits in front of two result toasts", async ({ page }) => {
   await expect(stack).toHaveCount(3);
   await expect(stack.first()).toHaveAttribute("role", "alert");
   await expect(stack.first()).toHaveText("Could not copy link");
+  await expect(stack.first()).toHaveCSS("--toast-index", "0");
   await expect(stack.nth(1)).toHaveText("Worker removed");
   await expect(stack.nth(2)).toHaveText("Workers added");
 });
@@ -96,9 +97,18 @@ test("a combobox popup inside another dialog still owes focus to its trigger", a
   const storyId = "shell/search/results";
   const story = storyOf(SHELL_STORIES, storyId);
   await page.setContent('<div role="dialog"><input role="combobox" aria-label="City" aria-expanded="true" aria-controls="cities">'
-    + '<div role="listbox" id="cities" aria-label="Cities"><div role="option" id="one">Paris</div></div></div>');
+    + '<div role="listbox" id="cities" aria-label="Cities"><div role="option" id="one">Paris</div></div><button>Cancel</button></div>');
+  await page.evaluate(() => {
+    document.addEventListener("keydown", event => {
+      if (event.key !== "Escape") return;
+      document.getElementById("cities")!.remove();
+      document.querySelector("input")!.setAttribute("aria-expanded", "false");
+      document.querySelector("button")!.focus();
+    });
+  });
   await page.locator("input").focus();
   const found = await STATE_RULES["named-and-focusable"].check({ page, storyId, story, diagnostics, dialogShapes: new Map() });
+  await expect(page.getByRole("listbox")).toHaveCount(0);
   expect(found).toContain("Escape did not return focus to the popup trigger");
 });
 
@@ -109,14 +119,25 @@ test("Search activates a filter and clears and closes from the field by keyboard
   const field = page.getByRole("combobox");
   await expect(field).toBeFocused();
   const actions = page.getByRole("button", { name: "Actions", exact: true });
+  const all = page.getByRole("button", { name: "All", exact: true });
+  const runs = page.locator('[data-value^="run:"]');
+  await expect(runs.first()).toBeVisible();
   await expect(actions).toHaveAttribute("aria-pressed", "false");
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "All", exact: true })).toBeFocused();
+  await expect(all).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(actions).toBeFocused();
   await page.keyboard.press("Space");
   await expect(actions).toHaveAttribute("aria-pressed", "true");
   await expect(field).toBeFocused();
+  await expect(runs).toHaveCount(0);
+  await expect(page.locator('[data-value^="action:"]').first()).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(all).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  await expect(field).toBeFocused();
+  await expect(runs.first()).toBeVisible();
   await page.keyboard.type("start");
   await expect(field).toHaveValue("start");
   await page.keyboard.press("Escape");
@@ -127,17 +148,37 @@ test("Search activates a filter and clears and closes from the field by keyboard
   await expect(search).toBeFocused();
 });
 
-test("a new Search shortcut from the background forgets the previous opener", async ({ page }) => {
+async function openFromShortcut(page: Page) {
   await mount(page, "shell/search/results");
   await page.evaluate(() => {
     const button = document.createElement("button");
+    button.id = "shortcut-source";
     button.textContent = "Workflows";
     document.body.append(button);
     button.focus();
   });
   const previous = page.getByRole("button", { name: "Workflows", exact: true });
+  await expect(previous).toBeFocused();
   await page.keyboard.press("/");
   await expect(page.getByRole("combobox")).toBeFocused();
+  return previous;
+}
+
+for (const state of ["removed", "disabled", "hidden"]) {
+  test(`Search restores focus when the shortcut opener is ${state}`, async ({ page }) => {
+    await openFromShortcut(page);
+    await page.locator("#shortcut-source").evaluate((button, change) => {
+      if (change === "removed") button.remove();
+      else button.setAttribute(change, "");
+    }, state);
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toBeFocused();
+  });
+}
+
+test("a new Search shortcut from the background forgets the previous opener", async ({ page }) => {
+  const previous = await openFromShortcut(page);
   await page.keyboard.press("Escape");
   await expect(previous).toBeFocused();
   await previous.blur();

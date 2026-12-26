@@ -9,6 +9,12 @@ import { visibleFocusTarget } from "../mac-window-model.js";
 import { SearchPalette } from "./search-palette.js";
 import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
 
+function restoreSearchFocus(opener: HTMLElement | null, search: HTMLElement | null) {
+  if (document.activeElement?.closest('[role="dialog"], [role="alertdialog"]')) return;
+  if (opener) visibleFocusTarget(opener).focus();
+  if (search && (!document.activeElement || document.activeElement === document.body)) visibleFocusTarget(search).focus();
+}
+
 export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, onResult }: {
   data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string;
   onAction: (action: PaletteAction, spreadsheet?: string, close?: () => void) => void; onWorkflow: (id: string) => void;
@@ -48,9 +54,9 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
       handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
       onCloseAutoFocus={event => {
         event.preventDefault();
-        const target = trigger.current?.isConnected ? trigger.current : search.current;
+        const target = trigger.current;
         trigger.current = null;
-        if (target) visibleFocusTarget(target).focus();
+        restoreSearchFocus(target, search.current);
       }} />
   </div>;
 }
