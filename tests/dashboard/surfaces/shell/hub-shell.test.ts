@@ -38,7 +38,8 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(launcher.getAttribute("aria-expanded"), "false");
     await act(async () => launcher.focus());
     await act(async () => launcher.click());
-    await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+    assert.ok(host.querySelector("#hub-shell-assistant")?.contains(document.activeElement));
+    await act(async () => vi.dynamicImportSettled());
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
     assert.equal(document.activeElement?.textContent, "Sign in");
