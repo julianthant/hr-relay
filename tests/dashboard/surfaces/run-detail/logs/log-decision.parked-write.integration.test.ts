@@ -172,7 +172,7 @@ describe("a termination whose Submit did not confirm", () => {
     const relay = await runWithLostSubmit("landed");
     await relay.press(saveCard, /^Cancel run$/u);
     await relay.ends(relay.runId, "cancelled");
-    await relay.show(relay.runId);
+    await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run in Logs");
     const before = await relay.queueRow(relay.runId);
     const parked = relay.stored.parkedWrites();
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
