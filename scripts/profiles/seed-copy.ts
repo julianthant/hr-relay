@@ -8,6 +8,7 @@ import { canonicalInputSamples } from "../../src/models/workflow/canonical-input
 import { CompensationCanonicalInput } from "../../src/models/workflows/comp-update/input.js";
 import { I9_CHECK_START_EXAMPLE } from "../../src/models/workflows/i9-check/start.js";
 import { PayRuleCanonicalInput } from "../../src/models/workflows/kronos-pay-rule/input.js";
+import { OnbaseImportCanonicalInput } from "../../src/models/workflows/onbase-import/input.js";
 import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload/input.js";
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
@@ -156,6 +157,7 @@ const seedInputs = new Map<string, unknown>([
   ["kronos-pay-rule", canonicalInputSamples(PayRuleCanonicalInput)[0]],
   ["i9-check-start", I9_CHECK_START_EXAMPLE],
   ["crm-doc-download", { people: "fixture@example.test" }],
+  ["onbase-import", canonicalInputSamples(OnbaseImportCanonicalInput)[0]],
   ["oath-upload", canonicalInputSamples(OathUploadCanonicalInput)[0]],
   ["emergency-contact", {
     document: OCR_INPUT_EXAMPLE.document, readingId: OCR_INPUT_EXAMPLE.readingId, reading: OCR_INPUT_EXAMPLE.reading,

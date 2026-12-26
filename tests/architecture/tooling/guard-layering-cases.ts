@@ -148,7 +148,6 @@ export function approvedDelegations(): void {
     ["models/dashboard/bootstrap.ts", "workflow-kit/validation/module-role.ts"],
     ["models/dashboard/explorer-workflow.ts", "workflow-kit/validation/module-role.ts"],
     ["workflows/emergency-contact/workflow.ts", "workflows/emergency-contact-member/workflow.ts"],
-    ["workflows/emergency-contact-member/steps/onbase-filing/step.ts", "workflows/onbase/steps/import-document/step.ts"],
     ["workflows/onboarding/steps/i9-search/step.ts", "workflows/i9-lookup/workflow.ts"],
   ]);
 }

@@ -30,6 +30,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Search Smart HR Transactions | Lists one employee's Smart HR transactions in UCPath | In review |
 | Kronos Pay Rules | Checks a July 2026 overtime election and updates the matching employee's pay rule | In review |
 | Separations | Processes a separation request end to end across Kuali, Kronos and UCPath | Running |
+| OnBase Import | Files reviewed Emergency Contact PDF pages without updating UCPath contacts | Development only |
 | OnBase Document Lookup | Checks whether an employee has Emergency Contact documents in OnBase | In review |
 | Emergency Contact | Reads scanned forms, waits for my review, then updates each record | In review |
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |

@@ -414,6 +414,11 @@ graph, including its gates and nested delegation. It returns the normal typed ob
 and receipt for its parent to consume. A child with an unsupported transaction still refuses; child
 and parent dry-run flags must match. This exception does not offer standalone read-only previews.
 
+OnBase Import awaits the OCR release, reads the current approved snapshot and delegates one
+OnBase child per selected Emergency Contact page. The parent retains the approval reference and
+ordered child outcomes, including failures. No contact transaction runs. A dry run stops after
+OnBase prepares each page. An unclear import stays parked for operator review.
+
 An awaited delegate may follow a transaction in node order without depending on it: a refused,
 UNKNOWN or parked write stops the run before the delegate, and in a dry run the delegate still runs
 and the run stores a delegated preview. The Emergency Contact member files this way. After its Save

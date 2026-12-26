@@ -9,7 +9,7 @@ import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema, ONBASE_EXAMPLE_TARGET, ONBASE_
 import { OnbaseCommitImport } from "../../../src/models/systems/onbase/upload-import.js";
 import { planStepOmissions } from "../../../src/models/workflow/step-omission.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
-import { OnbaseResultSchema } from "../../../src/workflows/onbase/steps/import-document/step.js";
+import { OnbaseResultSchema } from "../../../src/models/workflows/onbase/result.js";
 import { expectedReferenceNodes } from "../../support/fixtures/reference-check-graph.js";
 
 describe("OnBase child-only workflow registration", () => {

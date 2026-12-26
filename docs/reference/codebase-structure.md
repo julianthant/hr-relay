@@ -175,7 +175,7 @@ src/
 │          comp-update,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-import,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
 │              comp-update,work-study}/
 └── cli.ts
@@ -473,6 +473,10 @@ SS Smart HR transaction findings in `src/rules/work-study/transaction-verdict.ts
 owns the PayPath read, staging, Save driver surface and refusals; the four Save contracts live in
 `src/models/systems/ucpath/{stage,submit,match,verify}-paypath-work-study.ts`.
 `backend/systems/ucpath/driver/paypath-operation.ts` and `paypath-ui-registry.ts` own the PayPath browser family.
+
+`src/workflows/onbase-import/` starts PDF review and delegates each approved page to the OnBase child.
+`src/models/workflows/onbase-import/` binds the approved selection to the PDF and accounts for page outcomes.
+Both filing parents use the child result in `src/models/workflows/onbase/result.ts`.
 
 `src/workflows/onbase/` registers a child-only per-person Emergency Contact PDF import with source-page and import-document step proofs. Its system store and semantic driver live in `src/backend/systems/onbase/`; `src/backend/storage/sqlite/exclusive-session-leases.ts` owns the durable identity-session lease and its migration. The browser factory holds that lease through proven browser closure; uncertainty and process loss do not expire it.
 Its task implementations live in `tasks/read-source-page.ts`, `stage-import.ts`, `match-import.ts`, `upload-import.ts` and `verify-import.ts`, matching each contract's task ID for implementation fingerprints.

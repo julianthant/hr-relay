@@ -219,6 +219,15 @@ A skipped, missing or unverified signer stops the inquiry. A dry run stops at th
 because the inquiry needs the completed signer results. Live starts and resumes are blocked before
 the first signer Save until ServiceNow can verify the ticket and saved attachment together.
 
+#### OnBase Import
+
+OnBase Import uses the Emergency Contact review and its existing required fields. Each selected
+record needs a name, an asserted employee ID consistent with the reviewed ID, and one original
+page in the uploaded PDF. No other active record may claim that page. Before release, Relay
+checks pending approvals and retained OnBase imports for the same PDF digest and page.
+A confirmed or unresolved import for another employee blocks release, even after run deletion
+or when Emergency Contact filed the page. Previews and proven absence leave no filing claim.
+
 #### Approved Emergency Contact consumption
 
 The Emergency Contact PDF operation awaits OCR release before reading or acquiring contacts.

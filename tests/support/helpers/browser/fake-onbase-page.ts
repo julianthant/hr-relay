@@ -8,7 +8,7 @@ interface SavedOnbaseFixture { id: string; eid: string; bytes: Uint8Array; href?
 
 type OnbaseOptions = { eid?: string; noMatch?: boolean; stalled?: boolean; blankDepartment?: boolean;
   saved?: SavedOnbaseFixture[]; incomplete?: boolean; lostClick?: boolean; queue?: number; foreignRoute?: boolean;
-  ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean;
+  filterSavedByEid?: boolean; ignoredFilter?: string; staleResults?: boolean; changeDuringDownload?: boolean; unreadablePdf?: boolean;
   partialPdf?: boolean; shortPdf?: boolean; truncatedPdf?: boolean; omitContentLength?: boolean; encodedPdf?: boolean };
 
 function onbaseState(options: OnbaseOptions, getPage: () => Page) {
@@ -30,7 +30,8 @@ function onbaseState(options: OnbaseOptions, getPage: () => Page) {
   }
   const visibleSaved = () => {
     const name = fields.get("form:Document Name")?.trim() ?? "";
-    return saved.filter(row => name === "" || (row.name ?? ONBASE_DOCUMENT_NAME) === name);
+    return saved.filter(row => (name === "" || (row.name ?? ONBASE_DOCUMENT_NAME) === name)
+      && (!options.filterSavedByEid || row.eid === fields.get("form:UCPath ID")));
   };
   return { getPage, options, actions, fields, queued, saved, headers, visibleSaved,
     get mode() { return mode; },

@@ -376,6 +376,7 @@ describe("served start rows", () => {
       ["check-signers", "locked", "approval"], ["save-oath-dates", "locked", "form-action"], ["file-inquiry", "locked", "form-action"]],
     "ucpath-transaction-lookup": [["search", "locked", null]],
     "oath-signature": [["reference-check", "switch", null], ["crm-witness", "locked", null], ["employment", "locked", null], ["signature-save", "switch", null]],
+    "onbase-import": [["read-document", "locked", "approval"], ["members", "locked", null]],
     "onbase-lookup": [["reference-check", "locked", "approval"], ["lookup", "locked", null]],
     "comp-update": [["eligibility", "locked", null], ["work-history", "locked", null], ["transaction", "locked", "form-action"]],
     "kronos-pay-rule": [["election", "locked", null], ["update", "locked", "form-action"]],

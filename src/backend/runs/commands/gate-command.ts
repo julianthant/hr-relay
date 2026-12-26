@@ -16,6 +16,7 @@ import type { CommandKernelDependencies } from "./command-kernel.js";
 import { conflict, reject } from "./command-refusal.js";
 import { lifecycleRun, requireDescriptorMatchesEnvelope, requireOcrReviewDescriptor, requireRun, resolveDescriptorOrReject } from "./run-command-context.js";
 import { gateEvidenceScope, verifyGateEvidenceCurrent } from "./gate-evidence.js";
+import { assertOnbaseApproval } from "./onbase-approval.js";
 
 type GateRequest = Extract<CommandRequest, { family: "gate" }>;
 type GateSource = "operator" | "workbook-reference";
@@ -112,9 +113,11 @@ function approveReview(dependencies: CommandKernelDependencies, repositories: Au
   assertOcrSelectionCurrent(review.revision.seed, snapshot.records);
   const parent = review.run.envelope.parent;
   const host = parent === undefined ? undefined : repositories.runs.get(parent.runId);
-  const refusal = host === undefined ? undefined
-    : resolveDescriptorOrReject(dependencies, request, host.envelope.workflow).approvedOcrRecordsRefusal?.(snapshot.records);
-  if (refusal !== undefined) reject(request, "invalid-state", ERROR_CATALOG[refusal].text);
+  if (host !== undefined) {
+    const refusal = resolveDescriptorOrReject(dependencies, request, host.envelope.workflow).approvedOcrRecordsRefusal?.(snapshot.records);
+    if (refusal !== undefined) reject(request, "invalid-state", ERROR_CATALOG[refusal].text);
+    assertOnbaseApproval(repositories, host, review.revision, snapshot);
+  }
   if (canonicalJsonStringify(parsedValue.data) !== canonicalJsonStringify({ snapshotId: snapshot.snapshotId,
     sourceRunId: snapshot.sourceRunId, revision: snapshot.revision, digest: ocrSnapshotDigest(snapshot) })) reject(request, "schema-mismatch", ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   repositories.ocrReviews.approve(snapshot);

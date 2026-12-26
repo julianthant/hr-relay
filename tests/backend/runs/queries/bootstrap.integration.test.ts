@@ -114,6 +114,7 @@ describe("bootstrap start-surface block", () => {
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
+        "onbase-import": { "read-document": [], members: [] },
         "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
         "kronos-pay-rule": { election: [], update: ["new-kronos"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
@@ -141,7 +142,8 @@ describe("bootstrap start-surface block", () => {
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
           requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
-          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "oath-upload", "onbase-lookup"]
+          ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member",
+            "oath-signature", "oath-upload", "onbase-import", "onbase-lookup"]
             .includes(String(descriptor.id))
             ? { workbookCheck: { id: "reference-check", keyFieldId: String(descriptor.id) === "onboarding" ? "email" : "eid" } }
             : {}),
@@ -255,6 +257,7 @@ it('serves implemented saved-row and CRM starts without stale implementation ref
         documentField: 'document', fileNameField: 'fileName', readingIdField: 'readingId', fixed: { roster: null, reading: { kind: 'subscription' } },
       });
       const uploadDryRun = (id: string) => wire.workflows.map(value => WorkflowBootstrapPrimitiveSchema.parse(value)).find(workflow => workflow.id === id)?.start?.uploadRun?.supportsDryRun;
+      expect(uploadDryRun('onbase-import')).toBe(true);
       expect([uploadDryRun('emergency-contact'), uploadDryRun('i9-check-start')]).toEqual([true, true]);
     }
     assertPdfStarts();
