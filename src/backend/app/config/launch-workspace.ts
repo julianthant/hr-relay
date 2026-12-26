@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { closeSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, posix, relative, sep, win32 } from "node:path";
+import { canonicalWindowsFolder, existingWindowsLocalFolder } from "./windows-local-data.js";
 import { BranchProfileRefusedError, registeredBranch } from "./branch-registry.js";
 import { readBranchLaunch, readDisposableProfileWorkspace, readSeededLaunch, windowsLocalApplicationData } from "../../../models/config/secrets.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
@@ -22,9 +23,10 @@ class ApplicationDataWorkspaceRefusedError extends Error {
 
 export function currentApplicationDataHostFacts(): ApplicationDataHostFacts {
   const platform = process.platform;
-  return platform === "win32"
-    ? { platform, localAppData: windowsLocalApplicationData() }
-    : { platform, homeDirectory: userInfo().homedir };
+  if (platform !== "win32") return { platform, homeDirectory: userInfo().homedir };
+  const localAppData = windowsLocalApplicationData();
+  if (localAppData !== undefined && !existingWindowsLocalFolder(localAppData)) throw new ApplicationDataWorkspaceRefusedError("invalid-local-appdata");
+  return { platform, localAppData };
 }
 
 export function installedApplicationDataWorkspace(host: ApplicationDataHostFacts, profile: RuntimeProfile): string {
@@ -35,13 +37,7 @@ export function installedApplicationDataWorkspace(host: ApplicationDataHostFacts
   }
   const local = host.localAppData;
   if (local === undefined) throw new ApplicationDataWorkspaceRefusedError("missing-local-appdata");
-  const parts = local.slice(3).split("\\");
-  if (!/^[a-z]:\\/iu.test(local) || win32.resolve(local) !== local || parts.some(part => {
-    const base = part.split(".")[0].replace(/ +$/u, "");
-    return part === "" || part.startsWith(" ") || /[. ]$/u.test(part) || /[<>:"/|?*]/u.test(part)
-      || [...part].some(character => character.charCodeAt(0) < 32)
-      || /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])$/iu.test(base);
-  })) throw new ApplicationDataWorkspaceRefusedError("invalid-local-appdata");
+  if (!canonicalWindowsFolder(local)) throw new ApplicationDataWorkspaceRefusedError("invalid-local-appdata");
   return win32.join(local, namespace);
 }
 
