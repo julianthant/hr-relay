@@ -58,12 +58,19 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.match((await relay.waitFor(confirmDialog, "the approval to be confirmed")).textContent ?? "", /Using the Employee ID you entered\./u);
     assert.deepEqual(relay.stored.gateAnswers(relay.runId), [], "nothing is stored before the operator confirms");
     await relay.press(confirmDialog, /^Approve$/u);
-    await relay.ends(relay.runId, "done");
+    try {
+      await relay.ends(relay.runId, "done");
+    } catch (cause) {
+      const failures = relay.stored.failures().filter(row => row.runId === relay.runId).map(({ nodeId, code }) => ({ nodeId, code }));
+      throw new Error(`Approved separation failed at ${JSON.stringify(failures)}`, { cause });
+    }
     assert.match((await relay.waitFor(answeredCard("done"), "the approved card")).textContent ?? "", /Match approved/u);
     const [stored, ...others] = relay.stored.gateAnswers(relay.runId);
     assert.deepEqual(others, []);
     assert.equal(stored?.gateId, "identity-approval");
     assert.partialDeepStrictEqual(stored.answer, { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" });
+    assert.deepEqual(relay.ucpath.clicks(), []);
+    assert.deepEqual(relay.ucpath.transactions(), []);
     assert.equal(relay.stored.writeIntents(), 0);
   }, 180_000);
 
