@@ -8,6 +8,12 @@ export { NATIVE_BRIDGE_VERSION, parseWindowsAcl, parseWindowsSid, WindowsPrivate
 
 let native: ReturnType<typeof loadNative> | undefined;
 function bridge() { return native ??= loadNative(); }
+export function windowsLocalDrive(root: string): boolean {
+  const driveType = bridge().kernel.func("uint32 __stdcall GetDriveTypeW(str16)");
+  const type: unknown = driveType(root);
+  return type === 2 || type === 3 || type === 6;
+}
+
 export function windowsPrivatePathRejects(path: string, expected: PathStat, rule: PrivacyRule): boolean {
   if (expected.isSymbolicLink()) return true;
   return bridge().inspect(path, expected, rule);

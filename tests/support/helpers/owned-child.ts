@@ -9,8 +9,16 @@ export function mockedChildProcesses(vi: Pick<typeof import("vitest").vi, "isMoc
   return { spawn: vi.mocked(spawn), spawnSync: vi.mocked(spawnSync) };
 }
 
-export function captureNode(args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number }) {
-  return promisify(execFile)(process.execPath, args, { env: options.env, timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024 });
+export function captureNode(args: readonly string[], options: { env: NodeJS.ProcessEnv; timeoutMs: number; executable?: string; cwd?: string; signal?: AbortSignal }) {
+  return promisify(execFile)(options.executable ?? process.execPath, args, {
+    cwd: options.cwd, env: options.env, signal: options.signal, timeout: options.timeoutMs, maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+export function spawnIpcNode(args: string[], options: { executable: string; cwd: string; env: NodeJS.ProcessEnv; timeoutMs: number; deadline: AbortSignal }) {
+  return spawn(options.executable, args, {
+    cwd: options.cwd, env: options.env, timeout: options.timeoutMs, signal: options.deadline, stdio: ["pipe", "pipe", "pipe", "ipc"],
+  });
 }
 
 interface StartOptions {

@@ -705,7 +705,9 @@ Removal marks the row pending and deletes the marker last. If cleanup fails, ret
 `applicationDataWorkspace()` selects `%LOCALAPPDATA%\Relay` on Windows and the OS user's
 `~/Library/Application Support/Relay` on macOS and other POSIX hosts, independently of cwd and `HOME`.
 Its discriminated host facts admit only the authority for that platform. Windows requires a canonical
-drive-letter path: missing values, relative/UNC/device paths and Win32 normalization aliases refuse with
+drive-letter path to an existing folder below a local drive root. The shell and backend use
+`windows-local-data.ts` to reject mapped drives and check the resolved folder. Missing values,
+drive roots, relative paths, UNC paths, device paths and Win32 normalization aliases refuse with
 `APPLICATION_DATA_WORKSPACE_REFUSED` before application state I/O. There is no home fallback, old-state
 migration, copy or deletion. Native SID/DACL, NTFS identity and reparse checks still govern actual
 Windows storage admission. Source and bundled entrypoints
