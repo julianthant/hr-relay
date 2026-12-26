@@ -40,6 +40,17 @@ describe("hire person", () => {
     assert.equal(hireBlocksAnother(hire, evidence(other({ email: hire.employee.email }), false, [])), true);
   });
 
+  it("uses the name digest when a matching write plan has an invalid birth date", () => {
+    const earlier = other({ ssn: null });
+    const damaged = { ...earlier, employee: { ...earlier.employee, dob: "" } };
+    assert.equal(hireBlocksAnother(hire, evidence(earlier, true, [{ hire: damaged }])), true);
+  });
+
+  it("uses the key email even when the saved proof and name differ without a checkpoint", () => {
+    const saved = { proof: { ...finding, displayedName: "Other Person", email: "other@example.test" } };
+    assert.equal(hireBlocksAnother(hire, { ...evidence(hire, false, []), saved }), true);
+  });
+
   it("blocks on an equal birth date alone while the earlier hire is unresolved", () => {
     const jon = other({ firstName: "Jon", lastName: "Sample", ssn: null });
     const john = { ...hire, expectedName: "John Sample", employee: { ...hire.employee, firstName: "John", lastName: "Sample", ssn: "123456789" } };
