@@ -10,9 +10,9 @@ export const readJobSummaryTask = defineTask(ucpathDriver, UcpathReadJobSummary,
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   retry: { attempts: 2, backoffMs: 2_000, retryOn: "transient" },
   async run({ input, ctx }) {
-    const read = await ctx.driver.readJobSummary(input).catch(() => {
+    const read = await ctx.driver.readJobSummary(input).catch((privateCause: unknown) => {
       ctx.signal.throwIfAborted();
-      return ctx.fail("unexpected-page-state", "Job Summary lookup failed. UCPath could not verify the employment records.");
+      return ctx.fail("unexpected-page-state", "Job Summary lookup failed. UCPath could not verify the employment records.", { privateCause });
     });
 
     if (read.state === "employee-not-found") {

@@ -277,7 +277,10 @@ Its byte-serving and disposal contract belongs to [operator trust](operator-trus
 The executor wraps a non-`TaskError` escaping a read with `wrapUnhandledTaskError`.
 The wrapper produces `code: "unhandled"`, preserves the cause, and preserves an Error's message.
 A non-Error throw produces `task threw a non-Error value`.
-Runtime `ctx.fail` constructs `TaskError`; it does not recheck membership in `errorCodes`.
+Runtime `ctx.fail` constructs `TaskError` without rechecking membership in `errorCodes`.
+For a lookup whose error text may identify a person, pass the rejected value as `privateCause`.
+The runtime rethrows task, sign-in, screenshot, log-channel and run-control failures unchanged.
+For other errors it stores only the declared code and fixed message, without the cause.
 
 Distinct negatives use distinct codes when their meaning matters downstream.
 A timeout is a failure, never a proved no-match result.

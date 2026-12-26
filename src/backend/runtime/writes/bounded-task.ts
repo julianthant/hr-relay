@@ -2,7 +2,7 @@ import { z } from "zod";
 import { IsoInstantSchema, type TaskId } from "../../../rules/identity/ids.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import { DataPointSchema, type DataPoint } from "../../../rules/workflow/task-provenance.js";
-import { TaskError } from "../../../workflow-kit/errors.js";
+import { runtimeTaskFailer } from "../execution/task-failure.js";
 import type { AnyTask, TaskLogger } from "../../../workflow-kit/task.js";
 import type { TaskStoreRegistry } from "../../../workflow-kit/task-registry.js";
 import type { MonotonicDeadlineScheduler } from "../scheduling/deadline-scheduler.js";
@@ -165,11 +165,7 @@ export function taskCtx(
   return {
     signal,
     log,
-    fail: (code: string, message: string, options?: Readonly<{
-      subject?: string; transient?: boolean; cause?: unknown;
-    }>): never => {
-      throw new TaskError(taskId, code, message, options);
-    },
+    fail: runtimeTaskFailer(taskId),
     recordData,
   } as const;
 }

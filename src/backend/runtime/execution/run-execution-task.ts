@@ -1,14 +1,12 @@
-import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
+import { recognizedTaskFailure, runtimeTaskFailer } from "./task-failure.js";
 import { shouldRetryTaskFailure } from "../policies/task-retry.js";
-import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import type { Attempt, AttemptSteps } from "./task-attempts.js";
 import { OcrApprovalReadResultSchema } from "../../../models/processing/ocr/approved-snapshot.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import type { ContentAddressedArtifactWriter } from "../../../workflow-kit/artifacts.js";
-import { TaskError, taskErrorCause, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
+import { TaskError, wrapUnhandledTaskError } from "../../../workflow-kit/errors.js";
 import type { ProviderClient } from "../../../workflow-kit/providers.js";
 import type { AnyTask, TaskLogger } from "../../../workflow-kit/task.js";
 import { JsonValueSchema } from "../../../rules/validation/canonical-json.js";
@@ -241,11 +239,7 @@ function prepareInvocation(env: TaskEnvironment, details: Invocation, controller
   const ctxCommon = {
     signal: controller.signal,
     log: taskLogger,
-    fail: (code: string, message: string, options?: Readonly<{
-      subject?: string; transient?: boolean; cause?: unknown;
-    }>): never => {
-      throw new TaskError(contract.id, code, message, options);
-    },
+    fail: runtimeTaskFailer(contract.id),
     recordData: collector.recordData,
   } as const;
   const providerClients = clientsFor(env, details, controller, taskLogger);
@@ -359,15 +353,7 @@ async function handleFailure(env: TaskEnvironment, attempt: Attempt, error: unkn
   if (input.signal.aborted) {
     throw abortReason(`run ${runId} was aborted during ${contract.id}`);
   }
-  if (error instanceof WorkerLogChannelError) throw error;
-  if (error instanceof RunAbandonedError || error instanceof RunContinuationRefusedError) throw error;
-  const loginFailure = browserLoginFailure(error);
-  const nestedTaskError = taskErrorCause(error);
-  const taskError = error instanceof TaskError ? error : nestedTaskError?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED"
-    ? new TaskError(contract.id, nestedTaskError.code, "The browser screenshot could not be captured or saved.", { cause: error })
-    : loginFailure !== undefined
-    ? new TaskError(contract.id, loginFailure.code, loginFailure.message, { cause: error })
-    : wrapUnhandledTaskError(contract.id, error);
+  const taskError = recognizedTaskFailure(contract.id, error) ?? wrapUnhandledTaskError(contract.id, error);
   if (!shouldRetryTaskFailure(taskError.transient, taskAttempt, attempts)) {
     return await failNode(node, contract.id, taskError, failureCauses);
   }
