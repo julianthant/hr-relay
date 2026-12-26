@@ -213,6 +213,7 @@ it.each<{ change: (f: Fixture) => void; message: string }>([
 
 it.each([
   ["RENE\u0301 Example", "UCPath shows this contact with a different phone"],
+  ["Example, René.", "UCPath shows this contact with a different phone"],
   ["Rene Example", "UCPath does not show this contact, and the contact list changed since the save"],
 ] as const)("compares the accent in %s when explaining a different contact read", (name, reason) => {
   const input = { ...contactExample, contact: { ...contactExample.contact, name: "René Example" } };
@@ -307,6 +308,18 @@ it.each(["Saved", "resolve-write-absent"] as const)("releases the contact after 
   assert.equal(f.persistence.submissions.length, 1);
   replaceRows(f, rows => rows.filter(row => !row.primary).map(row => ({ ...row, primary: true })));
   expectSingleSave(f, await approveAgain(f, options), 2);
+});
+
+it("links a corrected phone to the answerable save on a cancelled run", async () => {
+  const { f, options, runId, original } = await unclearSave("save-before");
+  const owner = f.database.authority.runs.get(runId);
+  assert.ok(owner?.lifecycle.state === "parked-write");
+  const now = f.clock.now().toISOString();
+  assert.equal(f.database.authority.runs.transition({ runId, expectedVersion: owner.version, now,
+    lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state, "applied");
+  assert.ok((await parkedDecision(f, runId)).options.some(option => option.id === "saved"));
+  assert.equal(await expectRefusal(f, await approveAgain(f, options), original), "Answer the earlier contact save before trying again");
+  assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
 });
 
 it("keeps the contact blocked after Mark as failed ends the earlier run", async () => {

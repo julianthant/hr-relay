@@ -349,7 +349,7 @@ async function approveContacts(relay: ContactRelay, name: string, phone = "20255
   return parent;
 }
 
-async function linkedContactRefusal(relay: ContactRelay, status: string) {
+async function linkedContactRefusal(relay: ContactRelay, status: string, markedFailed = false) {
   const refusal = await relay.waitFor(() => relay.stored.contactRefusals()[0], "the linked contact refusal");
   const saves = relay.stored.contacts();
   assert.equal(saves.length, 1);
@@ -362,6 +362,39 @@ async function linkedContactRefusal(relay: ContactRelay, status: string) {
   const section = await relay.client.runSection(refusal.runId, "failure");
   assert.ok(section.section === "failure" && section.payload.state === "available");
   assert.equal(section.payload.value.decision?.earlierRun?.runId, first.runId);
+  const sentence = markedFailed ? "Ask support to check the earlier contact save"
+    : status === "attempting" ? "Wait for the earlier contact save to finish" : "Answer the earlier contact save before trying again";
+  assert.equal(section.payload.value.decision?.context, sentence);
+  if (markedFailed || status === "attempting") return;
+  await relay.show(refusal.runId);
+  const link = await relay.waitFor(() => [...document.querySelectorAll("form a")].find(node => node.textContent === "Open the earlier run"), "the earlier save link");
+  assert.ok(link instanceof HTMLAnchorElement);
+  assert.equal(link.closest("form")?.querySelector("p")?.textContent, sentence);
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    window.history.pushState(window.history.state, "", link.href);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  }, { once: true });
+  await act(async () => { link.click(); });
+  await relay.waitFor(() => document.querySelector('[data-decision-state="parked"] form[aria-label="Did the emergency contact save in UCPath?"] input:not([disabled])'),
+    "the earlier contact save to accept an answer");
+  assert.equal(new URLSearchParams(window.location.search).get("run"), first.runId);
+}
+
+async function raceContacts(first: string, second: string) {
+  const relay = await world.open();
+  relay.contact.race();
+  try {
+    await approveContacts(relay, first);
+    await relay.waitFor(() => relay.contact.staged()[0], "the first worker to stage");
+    await approveContacts(relay, second, "2025550123");
+    await linkedContactRefusal(relay, "attempting");
+    assert.equal(relay.contact.staged().length, 2);
+  } finally {
+    relay.contact.release();
+  }
+  await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "committed"), "the first Save to finish");
+  assert.equal(relay.contact.submissions().length, 1);
 }
 
 describe("Emergency Contact approvals", () => {
@@ -376,23 +409,15 @@ describe("Emergency Contact approvals", () => {
       await relay.ends(first.runId, "failed");
     }
     await approveContacts(relay, "ROBIN   Example", "2025550123");
-    await linkedContactRefusal(relay, "parked");
+    await linkedContactRefusal(relay, "parked", state === "marked failed");
   }, 180_000);
 
   it("holds one Save after both workers stage canonically equivalent contact names", async () => {
-    const relay = await world.open();
-    relay.contact.race();
-    try {
-      await approveContacts(relay, "René Example");
-      await relay.waitFor(() => relay.contact.staged()[0], "the first worker to stage");
-      await approveContacts(relay, "RENE\u0301 Example", "2025550123");
-      await linkedContactRefusal(relay, "attempting");
-      assert.equal(relay.contact.staged().length, 2);
-    } finally {
-      relay.contact.release();
-    }
-    await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "committed"), "the first Save to finish");
-    assert.equal(relay.contact.submissions().length, 1);
+    await raceContacts("René Example", "RENE\u0301 Example");
+  }, 180_000);
+
+  it("holds one Save when comma order and initial punctuation change", async () => {
+    await raceContacts("Robin M. Example", "Example, Robin M");
   }, 180_000);
 
   it("saves two different names for one employee once each", async () => {
