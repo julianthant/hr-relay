@@ -20,22 +20,27 @@ export function answerParkedSave(
   runId: string,
   answer: ParkedSaveAnswer,
 ) {
+  return kernel.execute(parkedSaveCommand(database, clock, runId, answer));
+}
+
+export function parkedSaveCommand(database: AuthorityDatabase, clock: Clock, runId: string, answer: ParkedSaveAnswer) {
   const { run, intent } = parkedSaveOf(database, runId);
-  return kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
+  return { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
     source: "dashboard", family: "run", type: answer === "Saved" ? "recheck-write" : answer,
     target: { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
     payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(answer === "Saved" ? { operatorConfirmedSaved: true } : {}) },
-  });
+  } as const;
 }
 
-export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> }, runId: string) {
+export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> },
+  runId: string, rootWorkflow?: string) {
   const run = database.authority.runs.get(runId);
   if (run?.lifecycle.state !== "queued") throw new Error("Expected an answered run in the queue");
   const active = database.authority.runtimeConfig.get();
   if (active === undefined) throw new Error("Expected an active runtime configuration");
   const { generation, settingsRevision, settingsFingerprint, configFingerprint } = active;
-  const { workflow } = run.envelope;
+  const workflow = rootWorkflow ?? run.envelope.workflow;
   return lifecycle.claimNext({ commandId: randomUUID(), workflow, workerId: testWorkerLifetime(database, workflow, 1).workerId,
     runtimeConfig: { generation, settingsRevision, settingsFingerprint, configFingerprint } });
 }
