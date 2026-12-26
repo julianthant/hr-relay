@@ -15,12 +15,14 @@ export function runtimeCycles(): void {
   const root=join(tmpdir(),`hrauto-runtime-cycles-${process.pid}-${Date.now()}`);
   const target=join(root,"src/domain");mkdirSync(target,{recursive:true});
   try {
-    for(const declaration of ['import type {B} from "./b.js";', 'import {type B} from "./b.js";', 'export type {B} from "./b.js";', 'export {type B} from "./b.js";']) {
+    for(const declaration of ['type B = import("./b.js").B;', 'type B = typeof import("./b.js");',
+      'import type {B} from "./b.js";', 'import {type B} from "./b.js";', 'export type {B} from "./b.js";', 'export {type B} from "./b.js";']) {
       writeFileSync(join(target,"a.ts"),declaration+' export const A=1;');
       writeFileSync(join(target,"b.ts"),'import {A} from "./a.js"; export const B=A;');
       assert.deepEqual(auditRebuildRatchetArm("import-cycles",root).violations,[]);
     }
-    for(const declaration of ['import {B} from "./b.js";', 'import "./b.js";', 'export {B} from "./b.js";', 'export * from "./b.js";']) {
+    for(const declaration of ['const load = () => import("./b.js");', 'async function load() { return import(`./b.js`); }',
+      'import {B} from "./b.js";', 'import "./b.js";', 'export {B} from "./b.js";', 'export * from "./b.js";']) {
       writeFileSync(join(target,"a.ts"),declaration+' export const A=1;');
       assert.ok(auditRebuildRatchetArm("import-cycles",root).violations.length>0);
     }

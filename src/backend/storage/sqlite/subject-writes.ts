@@ -1,9 +1,12 @@
+import { ContactPlanOutputSchema } from "../../../models/workflows/emergency-contact-member/contact-plan.js";
+import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
+import { emergencyContactIdempotencyKey } from "../../../models/systems/ucpath/contact-contract.js";
 import { z } from "zod";
 import { EarlierWriteEvidenceSchema, type EarlierWriteEvidence } from "../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../models/task/task-contract.js";
 import { RunIdSchema, WriteIntentIdSchema } from "../../../rules/identity/ids.js";
 import { normalizeSubjectIdentifier, readInputPath, subjectBindingDigest } from "../../../rules/write-safety/subject-binding.js";
-import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
+import { deriveIdempotencyKeyDigest, type WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import type { AuthorityRepositories } from "./authority-repositories.js";
 
 export class UnreadableWrite extends Error {
@@ -56,4 +59,18 @@ export function subjectMatches(repositories: OpenWriteRepositories, write: Subje
   const evidence = EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
     subjectNameMatches: subjectNameMatches(repositories, write, other), saved: savedEffect(other) });
   return z.boolean().parse(Reflect.apply(policy.blocks, undefined, [commitInput, evidence]));
+}
+
+export function earlierContact({ runCheckpoints }: OpenWriteRepositories, other: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>) {
+  const digest = other.occurrence?.businessKeyDigest ?? other.idempotencyKeyDigest;
+  const plans = runCheckpoints.listByRunNodeAttempt({ workflowId: other.workflowId, itemId: other.itemId,
+    runId: other.runId, nodeId: "contact-plan", attempt: other.runAttempt });
+  for (const { writtenAt, output } of plans) {
+    if (Date.parse(writtenAt) > Date.parse(other.fencedAt) || output.schemaHash !== deriveSchemaHash(ContactPlanOutputSchema, "output")) continue;
+    const parsed = ContactPlanOutputSchema.safeParse(output.value);
+    if (!parsed.success) continue;
+    const { target } = parsed.data;
+    if (deriveIdempotencyKeyDigest(other.system, emergencyContactIdempotencyKey(target)) === digest) return target;
+  }
+  return undefined;
 }

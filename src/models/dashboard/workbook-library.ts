@@ -5,7 +5,7 @@ import {
   WorkbookIdSchema, WorkbookRevisionSchema, WorkbookMetadataSchema, WorkbookTypeSchema, EditableWorkbookWireSchema,
   WorkbookLinkSchema, WorkbookImportRequestSchema,
 } from "./workbooks.js";
-import { WorkbookRowSubjectSchema } from "../processing/workbooks/read-result.js";
+import { WorkbookRowSubjectSchema } from "./workbook-vocabulary.js";
 import {
   WorkbookSourceSelectionSchema, WorkflowWorkbookSelectionRecordSchema, WorkflowWorkbookRequirementSchema,
   WorkbookMappedFieldSchema, sheetCoverage, WorkbookCompatibilitySchema,

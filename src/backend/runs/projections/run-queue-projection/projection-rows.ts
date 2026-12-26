@@ -19,7 +19,7 @@ import {
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import { notStarting } from "./projection-row-startup.js";
-import type { QueueRowRead } from "./projection-row-reads.js";
+import { queueReview, type QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
@@ -157,19 +157,18 @@ function prepareRow(input: QueueRowInput) {
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
-  const reviewAvailable = read.reviewAvailable(queued.runId);
-  const recordMembers = deps.authority.recordMembers?.(run, children);
+  const review = queueReview(read.reviewAvailable(queued.runId), () => deps.authority.recordMembers?.(run, children));
   const members = children.filter(member => isQueueMember({ parent: read.parentFact(member), status: read.status(member) }));
-  const operation = queued.shape === "operation" || members.length > 0 || recordMembers !== undefined;
+  const operation = queued.shape === "operation" || members.length > 0 || review.recordMembers !== undefined;
   const memberChildIds = members.map(member => member.envelope.runId);
   const failedTerminalMembers = members.filter(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
   const resumeAwaitsRetries = resumeWaitsForRetries(input);
-  const pauseControl = damaged ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const pauseControl = damaged || review.recordsUnavailable ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
+  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, ...review, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
     ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
@@ -276,7 +275,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
+  const line = row.damaged ? DAMAGED_ENDING : row.recordsUnavailable ? "Could not load records" : cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,
@@ -347,7 +346,7 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
   const base = {
     ...rowIdentity(input, row),
     ...rowExecution(input, row), ...rowPresentation(input, row),
-    actions: actionsOf(input, row),
+    actions: row.recordsUnavailable ? [] : actionsOf(input, row),
     rowRevision: run.version,
   };
   const shape = run.envelope.shape;

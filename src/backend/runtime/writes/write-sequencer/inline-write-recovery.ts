@@ -1,3 +1,4 @@
+import { contactDifferenceMessage } from "../../../../rules/ucpath/contact-differences.js";
 import { z } from "zod";
 import { runClaim } from "../../../../models/run/record.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
@@ -146,7 +147,7 @@ function uncertainMessage({ context, commitContract, absenceOperator }: InlineRe
   const system = savedRecordSystem(commitContract.id);
   if (state === "ambiguous") return `Relay found results in ${system} that it cannot match to this save. Check ${system}, then answer again.`;
   if (isUnreviewedTransaction(verdict)) return otherTransactionHoldMessage(commitContract.id);
-  if (state === "unknown") return `Relay could not read the result in ${system}. Try again.`;
+  if (state === "unknown") return contactDifferenceMessage(commitContract.id, verdict.reason) ?? `Relay could not read the result in ${system}. Try again.`;
   if (absenceOperator !== undefined && context.node.onAbsence === "stay-parked") {
     return `Relay found no saved record in ${system} and will not submit it again. Check ${system}. If the record is not there, choose ${MARK_READ_BACK_FAILED.label}.`;
   }

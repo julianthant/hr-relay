@@ -141,6 +141,7 @@
   ],
   "rebuildRatchetActivation": {
     "sourceRoot": "src",
+    "lazyImportCycles": "tests/architecture/tooling/helpers/lazy-import-cycles.json",
     "requiredGuardNames": [
       "fail-loud-catch-default",
       "nullish-literal-data-fallback",

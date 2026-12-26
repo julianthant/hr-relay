@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { Worker } from "node:worker_threads";
 import { it, vi } from "vitest";
-import { inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-worker.js";
+import { inspectDoctorOffThread } from "../../../../src/backend/storage/sqlite/storage-doctor-client.js";
 import { openBoundDatabaseFixture } from "../../../support/helpers/admission-fixture.js";
 
 it("inspects storage readiness in a worker with a 24 MiB young generation", async () => {
