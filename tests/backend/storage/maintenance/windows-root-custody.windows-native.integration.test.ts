@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { linkSync, mkdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { describe, it, vi } from "vitest";
 import { z } from "zod";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
-import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
+import { isOfflineMaintenanceOperationActive, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { withWindowsRootCustody } from "../../../../src/backend/storage/maintenance/windows-root-custody.js";
+import { AuthoritySourceClosureUnprovedError, createBrowserSourceRecovery, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
+import * as windowsPath from "../../../../src/backend/storage/windows-native-path.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 import { createWindowsPrivateFixture } from "../../../support/helpers/windows-private-path-fixture.js";
 
@@ -20,8 +22,26 @@ const open = kernel.func("void * __stdcall CreateFileW(str16, uint32, uint32, vo
 const close = kernel.func("int __stdcall CloseHandle(void *)")
 const mode = process.env.HOLD_MODE
 let release = () => {}
-if (mode !== "command") {
-  const file = open(process.env.HOLD_PATH, mode === "writer" ? 0x40000000 : 0x80000000, 7, null, 3, 0x02000000, null)
+const path = process.env.HOLD_PATH
+if (mode === "wal") {
+  const db = new (require("node:sqlite").DatabaseSync)(path)
+  assert.equal(db.prepare("PRAGMA journal_mode=WAL").get().journal_mode, "wal")
+  db.exec("INSERT INTO sample VALUES(1)")
+  db.exec("BEGIN IMMEDIATE")
+  db.exec("INSERT INTO sample VALUES(2)")
+  assert.ok(db.isTransaction)
+  release = () => {
+    db.exec("ROLLBACK")
+    db.close()
+  }
+} else if (mode === "cwd") {
+  process.chdir(path)
+  assert.equal(process.cwd(), path)
+} else if (mode !== "command") {
+  const access = { reader: 0x80000000, writer: 0x40000000, directory: 0x80000000, mapping: 0x80000000,
+    read: 1, list: 1, write: 2, addFile: 2, append: 4, addDirectory: 4, execute: 32, traverse: 32, delete: 65536, attributes: 128 }
+  assert.ok(access[mode])
+  const file = open(path, access[mode], 7, null, 3, 0x02000000, null)
   assert.ok(file && file !== -1n && file !== 0xffffffffffffffffn)
   release = () => assert.equal(close(file), 1)
   if (mode === "mapping") {
@@ -34,9 +54,9 @@ if (mode !== "command") {
     assert.ok(view)
     assert.equal(close(section), 1)
     release()
-    assert.equal(koffi.decode(view, "uint8"), 83)
+    assert.equal(koffi.decode(view, "uint8"), Number(process.env.FIRST_BYTE))
     release = () => {
-      assert.equal(koffi.decode(view, "uint8"), 83)
+      assert.equal(koffi.decode(view, "uint8"), Number(process.env.FIRST_BYTE))
       assert.equal(unmap(view), 1)
     }
   }
@@ -55,7 +75,7 @@ async function hold(path: string, mode: string) {
   return startOwnedChild({
     command: process.execPath,
     args: ["-e", holder, ...(mode === "command" ? [path] : [])],
-    env: { ...process.env, HOLD_PATH: path, HOLD_MODE: mode },
+    env: { ...process.env, HOLD_PATH: path, HOLD_MODE: mode, FIRST_BYTE: mode === "mapping" && path.endsWith("-shm") ? String(readFileSync(path)[0]) : "83" },
     readyMs: 5000,
     stopMs: 3000,
     stdio: "ipc",
@@ -83,15 +103,38 @@ async function setup(resources: AsyncDisposableStack) {
     database.close();
   }
   const run = (step: Parameters<typeof withWindowsRootCustody>[2]) => withWindowsRootCustody(admission, root, step);
-  return { root, nested, file, lifetime, run };
+  return { root, nested, file, lifetime, admission, workspace: fixture.root, run };
 }
 
 describe.skipIf(process.platform !== "win32")("Windows stopped root custody", () => {
-  it.each(["reader", "writer", "directory", "mapping", "command"])("refuses a persistent %s and releases custody", async mode => {
+  it.each([
+    ["reader", "file"], ["writer", "file"], ["directory", "folder"], ["mapping", "file"], ["command", "file"],
+    ["read", "file"], ["write", "file"], ["append", "file"], ["execute", "file"], ["delete", "file"],
+    ["list", "folder"], ["addFile", "folder"], ["addDirectory", "folder"], ["traverse", "folder"], ["delete", "folder"],
+    ["cwd", "folder"], ["wal", "file"], ["mapping", "-shm"], ["reader", "-wal"],
+  ])("refuses a persistent %s on %s and releases custody", async (mode, target) => {
     await using resources = new AsyncDisposableStack();
     const { nested, file, run, lifetime } = await setup(resources);
-    const visitor = await hold(mode === "directory" ? nested : file, mode);
+    const path = target === "folder" ? nested : target === "file" ? file : file + target;
+    if (target.startsWith("-")) {
+      const db = new DatabaseSync(file);
+      let bytes: Buffer;
+      try {
+        db.exec("PRAGMA journal_mode=WAL");
+        db.exec("INSERT INTO sample VALUES(3)");
+        bytes = readFileSync(path);
+        assert.ok(bytes.length > 0);
+      } finally {
+        db.close();
+      }
+      writeFileSync(path, bytes);
+    }
+    const visitor = await hold(path, mode);
     resources.defer(visitor.stop);
+    if (mode === "wal") {
+      assert.ok(statSync(file + "-wal").size > 0);
+      assert.ok(statSync(file + "-shm").size > 0);
+    }
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
     resources.defer(() => calls.mockRestore());
     const step = vi.fn(() => undefined);
@@ -102,6 +145,107 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     await visitor.stop();
     run(step);
     assert.equal(step.mock.calls.length, 1);
+  });
+
+  it("allows a folder handle with only FILE_READ_ATTRIBUTES", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { nested, run } = await setup(resources);
+    const visitor = await hold(nested, "attributes");
+    resources.defer(visitor.stop);
+    const step = vi.fn(() => undefined);
+    run(step);
+    assert.equal(step.mock.calls.length, 1);
+  });
+
+  it.each(["file", "folder"])("refuses a named stream on a %s even after its writer leaves", async target => {
+    await using resources = new AsyncDisposableStack();
+    const { nested, file, run, lifetime } = await setup(resources);
+    const stream = target === "file" ? file + ":Zone.Identifier" : nested + ":extra";
+    writeFileSync(stream, "synthetic");
+    const visitor = await hold(stream, "writer");
+    resources.defer(visitor.stop);
+    const step = vi.fn(() => undefined);
+    assert.throws(() => run(step), { message: "windows-root-unproved" });
+    await visitor.stop();
+    assert.throws(() => run(step), { message: "windows-root-unproved" });
+    assert.equal(step.mock.calls.length, 0);
+    lifetime.assertRuntimeAvailable();
+  });
+
+  it.each(["substitution", "network", "incomplete streams"])("refuses a native answer showing %s", async fault => {
+    await using resources = new AsyncDisposableStack();
+    const { run, lifetime } = await setup(resources);
+    const native = windowsPath.loadNative();
+    let injected = false;
+    const func = new Proxy(native.kernel.func.bind(native.kernel), {
+      apply(_target, _receiver, args: unknown[]) {
+        const signature = z.string().parse(args[0]);
+        if (fault !== "incomplete streams" && signature.includes("QueryDosDeviceW")) {
+          return (_drive: string, buffer: Buffer) => {
+            injected = true;
+            const target = fault === "substitution" ? "\\??\\C:\\folder" : "\\Device\\Mup\\server\\share";
+            return buffer.write(target + "\0\0", "utf16le") / 2;
+          };
+        }
+        const real = native.kernel.func(signature);
+        if (signature.includes("FindNextStreamW")) return (handle: bigint, data: Buffer) => {
+          injected = true;
+          const status: unknown = real(handle, data);
+          return status;
+        };
+        if (signature.includes("GetLastError")) return () => {
+          const status: unknown = real();
+          return injected ? 5 : status;
+        };
+        return real;
+      },
+    });
+    const load = vi.spyOn(windowsPath, "loadNative").mockReturnValue({ ...native, kernel: { ...native.kernel, func } });
+    resources.defer(() => load.mockRestore());
+    const step = vi.fn(() => undefined);
+    assert.throws(() => run(step), { message: "windows-root-unproved" });
+    assert.equal(injected, true);
+    assert.equal(step.mock.calls.length, 0);
+    lifetime.assertRuntimeAvailable();
+  });
+
+  it.each(["clear", "changed"])("retains an unproved callback close with a %s final census", async final => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run, lifetime, admission, workspace } = await setup(resources);
+    const failure = new AuthoritySourceClosureUnprovedError([new Error("synthetic close")]);
+    const recovery = createBrowserSourceRecovery();
+    recovery.retain(failure);
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    let before = 0;
+    let retained: unknown;
+    assert.throws(() => run(() => {
+      const operation = admission.machine.maintenanceOperation();
+      resources.defer(() => recovery.prove(async () => {
+        assert.ok(isOfflineMaintenanceOperationActive(operation));
+        operation.release();
+      }));
+      before = calls.mock.calls.length;
+      if (final === "changed") writeFileSync(file + "-wal", "synthetic");
+      throw failure;
+    }), (error: unknown) => {
+      assert.ok(hasUnprovedSourceClosure(error));
+      retained = error;
+      if (final === "clear") assert.equal(error, failure);
+      else {
+        assert.ok(error instanceof AggregateError);
+        const errors: readonly unknown[] = error.errors;
+        assert.equal(errors[0], failure);
+        assert.ok(errors[1] instanceof Error);
+        assert.equal(errors[1].message, "windows-root-changed");
+      }
+      return true;
+    });
+    if (final === "clear") assert.ok(calls.mock.calls.length >= before + 2);
+    assert.throws(() => lifetime.assertRuntimeAvailable(), error => error === retained);
+    assert.throws(() => lifetime.beginOfflineMaintenance(workspace), error => error === retained);
+    assert.throws(() => admission.machine.beginOfflineMaintenance(), { reason: "offline-maintenance-busy" });
+    assert.throws(() => admission.release(), error => error === retained);
   });
 
   it("rechecks a visitor who leaves after the first probe", async () => {
