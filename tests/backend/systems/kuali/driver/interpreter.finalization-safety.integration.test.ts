@@ -408,6 +408,29 @@ describe("Kuali finalization safety", () => {
     await assert.rejects(driver.stageSeparationFinalization(TARGET), /Action|checklist/iu);
     assert.equal(await page.locator("body").getAttribute("data-edited"), null);
   });
+  it.each(["nested", "replacement"])("refuses edits in a %s dialog", async variant => {
+    const { driver } = await setupActionList();
+    const body = variant === "nested"
+      ? documentForm().replace("<label>Payroll Title Code*<input></label>", '<div role="dialog" aria-label="Foreign"><label>Payroll Title Code*<input></label></div>')
+      : documentForm() + `<script>
+        const field = document.querySelectorAll("input")[3];
+        field.disabled = true;
+        Object.defineProperty(field, "__hrautoStagedProps", { set() {
+          setTimeout(() => {
+            const action = document.querySelector("[role=dialog]");
+            const copy = action.cloneNode(true);
+            copy.querySelector("[disabled]").disabled = false;
+            copy.querySelector("p").textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+            action.replaceWith(copy);
+          }, 300);
+        } });
+      </script>`;
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET));
+    assert.equal(await page.getByRole("textbox", { name: "Payroll Title Code*" }).inputValue(), "");
+    if (variant === "nested") assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+    else assert.match(await page.locator("p").innerText(), /Task 2/u);
+  });
 
   it("stops filling when the checklist advances during the first edit", async () => {
     const { driver } = await setupActionList();
@@ -425,16 +448,21 @@ describe("Kuali finalization safety", () => {
     await assert.rejects(fixture.commit(), /checklist/iu);
     assert.deepEqual(fixture.forwarded, []);
   });
-
-  it("aborts a Save request when the action changes on click", async () => {
+  it.each([true, false])("blocks the Save handler after pointerdown with transient change %s", async transient => {
     const fixture = await stageSave(saveVariables());
-    await page.getByRole("button", { name: "Save" }).evaluate(button => {
+    await page.getByRole("button", { name: "Save" }).evaluate((button, restore) => {
+      button.addEventListener("click", () => {
+        document.body.dataset.wrongTask = "clicked";
+        const instruction = document.querySelector("p");
+        if (instruction && restore) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1";
+      }, true);
       button.addEventListener("pointerdown", () => {
         const instruction = document.querySelector("p");
         if (instruction) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
       });
-    });
+    }, transient);
     await assert.rejects(fixture.commit(), /checklist/iu);
+    assert.equal(await page.locator("body").getAttribute("data-wrong-task"), null);
     assert.deepEqual(fixture.forwarded, []);
   });
 

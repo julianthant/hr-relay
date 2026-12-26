@@ -140,7 +140,7 @@ async function commit(visit: KualiVisit, state: SaveRoute, id: ElementId, capabi
   await expectation.verifyAction();
   const settled = observeSave(visit, state, expectation);
   try {
-    await clickWithMutationCapability(capability, save, FIELD_TIMEOUT_MS);
+    await clickWithMutationCapability(capability, save, FIELD_TIMEOUT_MS, expectation.owner);
     assertCurrent();
     recordBrowserAction("clicked", KUALI_RRSS_SAVE_BUTTON);
     const response = await settled;

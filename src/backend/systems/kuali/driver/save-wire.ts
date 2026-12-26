@@ -1,3 +1,4 @@
+import type { ChecklistOwner } from "./separation-checklist.js";
 import type { Request, Response } from "playwright";
 import { z } from "zod";
 import { JsonValueSchema } from "../../../../rules/validation/canonical-json.js";
@@ -85,6 +86,7 @@ const SubmitResponseSchema = z.object({
 
 export type StagedExpectation = Readonly<{
   kind: "finalization";
+  owner: ChecklistOwner;
   verifyAction: () => Promise<void>;
   actionId: string;
   documentId: string;

@@ -1,11 +1,14 @@
-import type { ElementHandle, Locator } from "playwright";
+import type { ElementHandle, JSHandle, Locator } from "playwright";
 import type { MutationCapability } from "../../../models/ui/driver.js";
 import { remainingMutationProbeMs } from "../../../workflow-kit/mutation-capability.js";
 
 type Control = ElementHandle<HTMLElement | SVGElement>;
-type Dispatch = "accepted" | "expired" | "unobserved";
+type Dispatch = "accepted" | "expired" | "unobserved" | "refused";
+type Owner = { accepts: (control: Element) => boolean };
+type ClickOptions = { timeout?: number | undefined; actionSignal?: AbortSignal; owner?: JSHandle<Owner> | undefined };
 
-function guardCommit(control: Element, expiresAt: number) {
+function guardCommit(control: Element, binding: number | { expiresAt: number; owner: Owner }) {
+  const { expiresAt, owner } = typeof binding === "number" ? { expiresAt: binding, owner: undefined } : binding;
   const view = control.ownerDocument.defaultView;
   if (!view) throw new Error("commit control has no active window");
   const verdict = Promise.withResolvers<Dispatch>();
@@ -15,6 +18,11 @@ function guardCommit(control: Element, expiresAt: number) {
     now() {
       return new Event("click").timeStamp;
     },
+    refuse(event: Event) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      verdict.resolve("refused");
+    },
     expire() {
       pending = false;
       verdict.resolve("expired");
@@ -22,7 +30,16 @@ function guardCommit(control: Element, expiresAt: number) {
   };
   const timer = view.setTimeout(() => commit.expire(), Math.max(0, expiresAt - commit.now()));
   view.addEventListener("click", event => {
-    if (!event.composedPath().includes(control)) return;
+    const targeted = event.composedPath().includes(control);
+    if (!targeted && !owner) return;
+    if (pending && owner) {
+      try {
+        pending = false;
+        pending = targeted && owner.accepts(control);
+      } finally {
+        if (!pending) commit.refuse(event);
+      }
+    }
     if (pending && !(commit.now() < expiresAt)) commit.expire();
     if (pending && event.isTrusted) {
       pending = false;
@@ -40,14 +57,14 @@ function guardCommit(control: Element, expiresAt: number) {
 }
 
 async function guardedClick(
-  capability: MutationCapability, control: Control, timeout?: number, actionSignal?: AbortSignal,
+  capability: MutationCapability, control: Control, { timeout, actionSignal, owner }: ClickOptions,
 ): Promise<void> {
   actionSignal?.throwIfAborted();
   const sampledAt = await control.evaluate(() => new Event("click").timeStamp);
   if (!Number.isFinite(sampledAt)) throw new Error("commit control has no valid browser timestamp");
   const expiresAt = Math.floor(sampledAt) + remainingMutationProbeMs(capability) - 1;
   actionSignal?.throwIfAborted();
-  const guard = await control.evaluateHandle(guardCommit, expiresAt);
+  const guard = await control.evaluateHandle(guardCommit, owner ? { expiresAt, owner } : expiresAt);
   const cancel = new AbortController();
   let dispatch: Dispatch | undefined;
   const verdict = guard.evaluate(state => state.verdict).then(result => {
@@ -75,6 +92,7 @@ async function guardedClick(
   try {
     const [action, observation] = await Promise.allSettled([click(), verdict]);
     if (observation.status === "rejected") throw observation.reason;
+    if (dispatch === "refused") throw new Error("Review the active checklist before saving.");
     if (dispatch === "expired") throw new Error("probe deadline expired before the commit click was dispatched");
     if (action.status === "rejected") throw action.reason;
     if (dispatch !== "accepted") throw new Error("commit click dispatch was not observed");
@@ -87,9 +105,10 @@ export async function clickWithMutationCapability(
   capability: MutationCapability,
   target: Locator | Control,
   timeout?: number,
+  owner?: JSHandle<Owner>,
 ): Promise<void> {
   const remaining = remainingMutationProbeMs(capability);
-  if (!("elementHandle" in target)) return guardedClick(capability, target, timeout);
+  if (!("elementHandle" in target)) return guardedClick(capability, target, { timeout, owner });
   const finished = new AbortController();
   const lifetime = target.page().waitForEvent("close", { timeout, signal: finished.signal }).then(() => {
     throw new Error("page closed during the commit click");
@@ -98,7 +117,7 @@ export async function clickWithMutationCapability(
     const signal = AbortSignal.any([finished.signal, AbortSignal.timeout(remaining)]);
     const control = await target.elementHandle({ timeout: 0, signal });
     try {
-      await guardedClick(capability, control, 0, finished.signal);
+      await guardedClick(capability, control, { timeout: 0, actionSignal: finished.signal, owner });
     } finally {
       await control.dispose();
     }
