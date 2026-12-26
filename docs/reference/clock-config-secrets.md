@@ -562,6 +562,20 @@ reported. Any closure failure, mixed aggregate or unproved source custody retain
 uncertain-runtime handling and lifetime. Authenticated account deletion refuses before logout,
 leaving the current session and credentials intact.
 
+The Windows check in `storage/maintenance/windows-root-custody.ts` runs only in native tests.
+No maintenance operation uses it. Both platforms take snapshots. Neither detects every open and
+close between snapshots.
+
+| Observation | Mac | Windows |
+| --- | --- | --- |
+| Relay ownership | The installation lease and root maintenance operation stay held. | An exclusive admission owns the operation through a synchronous step, its extra checks and the final check, including on failure. |
+| Programs | `ps` reports command lines. A root match refuses. | A match in any visible `Win32_Process` command line refuses, ignoring case and slash direction. The query receives the root on standard input. |
+| Other accounts and elevated programs | Relay checks what `ps` and `lsof` expose. Missing arguments alone do not invalidate a named process. | A named process can hide its arguments. In the current session, missing arguments from a known same-user process refuse. Other sessions and protected owners can expose only a name. Sharing checks still apply. |
+| Open files and folders | `lsof` names open files and directories under the root. | A zero-share read probes each file and directory. Restart Manager also checks files. Metadata-only handles can escape the sharing check. Restart Manager cannot check directories. |
+| Mapped files | A mapped name reported by `lsof` refuses. | The native test requires refusal with only a read-only view left. A successful sharing probe alone cannot prove that the view is gone. |
+| Links and changes | The root must be canonical. Linked descendants refuse. Maintenance also checks its planned membership. | Each pass compares names, NTFS volume and file IDs, including ancestors. Reparse points, extra file links, duplicate identities, replacements and membership changes refuse. |
+| Repeated checks | Relay repeats the census at operation boundaries and gives unresolved descriptor owners up to five reads. | Before and after the step and at each requested check, two consecutive clear passes must agree within five tries. A sharing conflict or listed holder breaks the streak. Other query failures refuse. |
+
 Windows path flushing opens the exact object for writing with reparse-point handling, verifies its
 identity, calls `FlushFileBuffers` and checks handle closure. Failed native handles or security
 allocations remain retained through the existing source-closure error. A successful native flush

@@ -59,7 +59,7 @@ async function hold(path: string, mode: string) {
     stopMs: 3000,
     stdio: "ipc",
     async ready(child, signal) {
-      const [message] = await once(child, "message", { signal });
+      const [message]: unknown[] = await once(child, "message", { signal });
       assert.equal(message, "ready");
     },
   });
@@ -82,7 +82,7 @@ async function setup(resources: AsyncDisposableStack) {
   } finally {
     database.close();
   }
-  const run = (step: (check: () => void) => void) => withWindowsRootCustody(admission, root, step);
+  const run = (step: Parameters<typeof withWindowsRootCustody>[2]) => withWindowsRootCustody(admission, root, step);
   return { root, nested, file, lifetime, run };
 }
 
@@ -92,9 +92,12 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     const { nested, file, run, lifetime } = await setup(resources);
     const visitor = await hold(mode === "directory" ? nested : file, mode);
     resources.defer(visitor.stop);
-    const step = vi.fn();
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    const step = vi.fn(() => undefined);
     assert.throws(() => run(step), { message: mode === "command" ? "windows-root-command" : "windows-root-busy" });
     assert.equal(step.mock.calls.length, 0);
+    assert.equal(calls.mock.calls.length, mode === "command" ? 1 : 5);
     lifetime.assertRuntimeAvailable();
     await visitor.stop();
     run(step);
@@ -113,7 +116,32 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       visitor.child.send("release");
       return query(...args);
     });
-    run(() => assert.ok(calls.mock.calls.length >= 3 && calls.mock.calls.length <= 5));
+    run(() => {
+      assert.ok(calls.mock.calls.length >= 3 && calls.mock.calls.length <= 5);
+    });
+  });
+
+  it("rejects a sidecar created between the first two inventories", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run } = await setup(resources);
+    const query = profileProcessQuery.spawnSync;
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    calls.mockImplementationOnce((...args) => {
+      writeFileSync(file + "-shm", "synthetic");
+      return query(...args);
+    });
+    assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
+  });
+
+  it("refuses incomplete process output without disclosing the root", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run, lifetime } = await setup(resources);
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    calls.mockReturnValueOnce({ pid: 1, output: [], status: 0, signal: null, stdout: file, stderr: "" });
+    assert.throws(() => run(() => assert.fail()), { message: "windows-root-unproved" });
+    lifetime.assertRuntimeAvailable();
   });
 
   it.each(["sidecar", "replacement", "junction", "hardlink"])("refuses a %s across the step", async change => {
@@ -137,6 +165,8 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
   it("holds Relay locks across SQLite, repeats the census and releases after an exception", async () => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
     run(check => {
       assert.throws(() => lifetime.assertRuntimeAvailable(), { reason: "offline-maintenance-busy" });
       const db = new DatabaseSync(file);
@@ -145,11 +175,17 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       } finally {
         db.close();
       }
+      const before = calls.mock.calls.length;
       check();
+      assert.ok(calls.mock.calls.length >= before + 2);
       assert.throws(() => run(() => assert.fail()), /windows-root-unproved/u);
     });
     lifetime.assertRuntimeAvailable();
-    assert.throws(() => run(() => { throw new Error("step failed"); }), /step failed/u);
+    const beforeFailure = calls.mock.calls.length;
+    assert.throws(() => run(() => {
+      throw new Error("step failed");
+    }), /step failed/u);
+    assert.ok(calls.mock.calls.length >= beforeFailure + 4);
     lifetime.assertRuntimeAvailable();
     const db = new DatabaseSync(file);
     try {
