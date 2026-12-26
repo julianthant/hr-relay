@@ -56,6 +56,7 @@ type LogoutSeedDatabase = ReturnType<typeof composeSelectedProfileStorage>["data
 async function claimLogoutRun(database: LogoutSeedDatabase, { wall, path, fields }: Pick<LogoutRetentionContext, "wall" | "path" | "fields">) {
   const { testAdmittedWorker } = await import("../fixtures/run-lifecycle-fixtures.js");
   const { QUEUED_RUN } = await import("../fixtures/phase1f-run-fixtures.js");
+  const { seedHistoricalRun } = await import("../fixtures/historical-run.js");
   const { RunEnvelopeSchema } = await import("../../../src/models/run/envelope.js");
   const { personLookupDescriptor } = await import("../helpers/registered-workflows.js");
   const { RunRecordService, requireLifecycleApplied } = await import("../../../src/backend/runs/lifecycle/run-record-service.js");
@@ -69,14 +70,14 @@ async function claimLogoutRun(database: LogoutSeedDatabase, { wall, path, fields
   const runtimeConfig = { generation: activeConfig.generation, settingsRevision: activeConfig.settingsRevision,
     settingsFingerprint: activeConfig.settingsFingerprint, configFingerprint: activeConfig.configFingerprint };
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock: wall });
-  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID }, publishQueued: run => {
-    emitter.emit(runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID,
-      ...protectedSubjectDisplay(retainedRunProtectedBindings(run), () => ({ title: "Synthetic logout run" })) }));
-  } });
-  const created = requireLifecycleApplied(lifecycle.create({ commandId: randomUUID(), code: "pl", matchKey: "logout-source-child",
+  const lifecycle = new RunRecordService({ database, clock: wall, ids: { uuid: randomUUID }, publishQueued: () => assert.fail("unexpected creation") });
+  const created = seedHistoricalRun(database, wall, { commandId: randomUUID(), code: "pl", matchKey: "logout-source-child",
     workflow: personLookupDescriptor.id, descriptorVersion: personLookupDescriptor.version, contractFingerprint: personLookupDescriptor.contractFingerprint,
     configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, resolvedInstance: RunEnvelopeSchema.parse(QUEUED_RUN.envelope).resolvedInstance,
-    priority: "bulk", shape: "single", dryRun: true, input: QUEUED_RUN.input, runtimeConfig }));
+    priority: "bulk", shape: "single", dryRun: true, input: QUEUED_RUN.input, runtimeConfig });
+  emitter.emit(runQueuedSpanEvent({ run: created, actorId: LOCAL_OPERATOR_ACTOR_ID,
+    ...protectedSubjectDisplay(retainedRunProtectedBindings(created), () => ({ title: "Synthetic logout run" })) }));
+
   const claimed = requireLifecycleApplied(lifecycle.claimNext({ commandId: randomUUID(), workflow: personLookupDescriptor.id,
     workerId: worker.workerId, runtimeConfig }));
   assert.equal(claimed.envelope.runId, created.envelope.runId);

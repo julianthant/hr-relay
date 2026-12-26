@@ -62,8 +62,9 @@ The bootstrap response includes `workflows[].start.launchModes` for each served 
 | `preview-only` | Show the reason and stop point. Only a matching `liveInputMode` on every entry permits a live start. |
 | `unverified` | Neither mode is available. |
 
-When every input requires a dry run, `start.liveHold` carries the reason for the Start and Rerun
-switch. Send the requested `dryRun` value unchanged. Sample access, workbook readiness and
+Reject missing or unknown launch modes at decode. Start and Rerun use the selected or retained
+inputs to evaluate `launchModes`. For unconditional holds, `start.liveHold` also carries the
+reason. Send the requested `dryRun` value unchanged. Sample access, workbook readiness and
 environment checks remain separate. See [Launch availability](write-safety.md#launch-availability).
 
 ## Assistant setup and preference transport

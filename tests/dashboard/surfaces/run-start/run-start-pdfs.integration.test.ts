@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { SavedWorkbookSchema } from "../../../../src/models/dashboard/workbooks.js";
 import { emergencyContactModule, i9CheckStartModule } from "../../../support/helpers/registered-workflows.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, expect, it, vi } from "vitest";
@@ -25,7 +26,7 @@ const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
 const descriptor = i9CheckStartModule.descriptor;
 const plannedOutputs = descriptor.plannedOutputs; assert.ok(plannedOutputs);
-const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
+const workflow: RunStartWorkflow = { ...h.WORKFLOWS[0], launchModes: launchModes(descriptor), workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
   steps: projectStartSteps(descriptor), inputRun: { state: "absent", reason: "PDF input" }, uploadRun: descriptor.surfaces.uploadRun,
   requiredWorkbookFields: descriptor.requiredWorkbookFields, workbookReference: descriptor.workbookReference };
 const reference = WorkbookLibraryEntrySchema.parse({ libraryId: "action-history-file", version: 3, name: "Action History.xlsx", updatedAt: "2026-11-01T00:00:00Z", rowCount: 2,
@@ -63,7 +64,7 @@ it.each([
   { parent: emergencyContactModule.descriptor, row: "Read emergency contact", start: "Start run" },
 ])("starts $parent.label with manual OCR values from the picker while subscription OCR is unavailable", async ({ parent, row, start }) => {
   const plans: unknown[] = [], commands: unknown[] = [];
-  const flow: RunStartWorkflow = { ...workflow, workflowId: parent.id, label: parent.label, version: parent.version,
+  const flow: RunStartWorkflow = { ...workflow, launchModes: launchModes(parent), workflowId: parent.id, label: parent.label, version: parent.version,
     steps: projectStartSteps(parent), rows: projectStartRows(parent).map(startRowWire), uploadRun: parent.surfaces.uploadRun,
     requiredWorkbookFields: parent.requiredWorkbookFields, workbookReference: parent.workbookReference };
   const dialog = await h.openDialog(client({
@@ -323,7 +324,9 @@ it("plans one Emergency Contact run per uploaded PDF", async () => {
       return { ...plan, dryRun: true, workflowId: contact.id, planned: ["first.pdf", "second.pdf"].map(title => ({ ...plan.planned[0], title,
         workbookReferences: [{ libraryId: reference.libraryId, version: reference.version, worksheets: [{ sheetId: "history", name: "Action History" }], type: reference.type }] })) }; } }, [...contact.requiredWorkbookFields], contact);
   const flow: RunStartWorkflow = { ...h.WORKFLOWS[0], workflowId: contact.id, label: contact.label, version: contact.version, steps: projectStartSteps(contact),
-    inputRun: { state: "absent", reason: "PDF input" }, uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true }, requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
+    inputRun: { state: "absent", reason: "PDF input" }, launchModes: { state: "live", supportsDryRun: true },
+    uploadRun: contact.surfaces.uploadRun && { ...contact.surfaces.uploadRun, supportsDryRun: true },
+    requiredWorkbookFields: contact.requiredWorkbookFields, workbookReference: contact.workbookReference };
   const dialog = await h.openDialog(served, { workflows: [flow], panelWorkflowId: flow.workflowId });
   await attach([pdf("first.pdf", "%PDF first"), pdf("second.pdf", "%PDF second")]);
   await h.chooseReference('Action History.xlsx', 'Action History');

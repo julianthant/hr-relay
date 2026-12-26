@@ -103,7 +103,8 @@ export function runDetails(input: ServiceInput) {
 }
 
 function runServices({ database, clock, spans, scripting, descriptors, workbookSync }: ServiceInput) {
-  const lifecycle = new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), ...(scripting === undefined ? {} : { resolveDescriptor: descriptors.resolve }), publishQueued: (run, publication) => {
+  const lifecycle = new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), resolveDescriptor: descriptors.resolve,
+    publishQueued: (run, publication) => {
       if (publication === undefined) throw new Error("command-created run lacks queue presentation");
       spans.emit(runQueuedSpanEvent({ run, ...publication, actorId: PublicationActorIdSchema.parse(publication.actorId) }));
     } });

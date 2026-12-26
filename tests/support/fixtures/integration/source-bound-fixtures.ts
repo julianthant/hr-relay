@@ -140,7 +140,7 @@ async function executionContext(context: HarnessContext, customStores: ((world: 
       resolveTarget: id => { const target = descriptors.resolve(id); if (target === undefined) throw new Error("fixture-child-descriptor-missing"); return target; } }),
     clock, ids, scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };
   const sequencer = createWriteSequencer({ ...common, operator: "local-operator"  });
-  return { world, stores, manager, executionOwners, common, sequencer };
+  return { world, browserOpens: sessions.opens, stores, manager, executionOwners, common, sequencer };
 }
 
 type ExecutionContext = Awaited<ReturnType<typeof executionContext>>;
@@ -172,7 +172,7 @@ function harnessCommands(context: HarnessContext, execution: ExecutionContext) {
     return readTimelineRecords(database.authority.timelineEvents).records.flatMap((record) =>
       record.payload.kind === "span" && record.payload.event.t === "run.queued" ? [record.payload.event] : []);
   }, lifecycle, kernel, planner, world, stores, manager, descriptors,
-    proposal, command, start, execute: (run: RunRecord) => executeRun(context, execution, run), fresh, resolution,
+    proposal, command, start, browserOpens: execution.browserOpens, execute: (run: RunRecord) => executeRun(context, execution, run), fresh, resolution,
     dispose: async () => {
       if (disposeAttempted) { if (disposeFailure !== undefined) throw disposeFailure; return; }
       disposeAttempted = true;

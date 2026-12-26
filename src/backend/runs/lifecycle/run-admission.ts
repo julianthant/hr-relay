@@ -15,7 +15,7 @@ import { hasStoppedCascadeAncestor } from "./run-claim-admission.js";
 import { journalRun, refused, refuseStoppedRun, requireLifecycleApplied } from "./run-lifecycle-outcome.js";
 import { approvalBuildId, recordAdmission } from "./run-recovery.js";
 import { RunInterrupts } from "./run-interrupts.js";
-import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecordServiceDependencies, RunRecoveryOutcome } from "./run-record-service.js";
+import type { CreateRunRequest, RunMutationOutcome, RunRecordOperationPort, RunQueuedPublication, RunRecoveryOutcome } from "./run-record-service.js";
 
 function creationMetadata(
   { sessionId, appVersion }: Pick<z.infer<typeof CanonicalCreateRunRequestSchema>, "sessionId" | "appVersion">,
@@ -27,12 +27,6 @@ function creationMetadata(
 }
 
 export abstract class RunAdmission extends RunInterrupts {
-  static readonly #fixtureDatabases = new WeakSet<RunRecordServiceDependencies["database"]>();
-
-  static registerRunFixture(database: RunRecordServiceDependencies["database"]): void {
-    RunAdmission.#fixtureDatabases.add(database);
-  }
-
   readonly #enqueue: RunRecordOperationPort["enqueue"];
 
   constructor(...args: ConstructorParameters<typeof RunInterrupts>) {
@@ -141,7 +135,6 @@ export abstract class RunAdmission extends RunInterrupts {
   }
 
   #launchRefusal(request: z.infer<typeof CanonicalCreateRunRequestSchema>) {
-    if (this.dependencies.resolveDescriptor === undefined && RunAdmission.#fixtureDatabases.has(this.dependencies.database)) return undefined;
     const descriptor = this.dependencies.resolveDescriptor?.(request.workflow);
     if (descriptor === undefined) return "Cannot verify how this workflow can start";
     return launchRefusal(descriptor, request.dryRun, { reader: this.dependencies.inquiryReceipt, delegated: request.parent !== undefined, inputs: [request.input.parsed.value] });

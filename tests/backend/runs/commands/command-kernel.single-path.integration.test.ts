@@ -112,14 +112,15 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
   const database = AuthorityDatabase.open(fixture.admission,
     { path: fixture.path, busyTimeoutMs: 250, migrationOwner: "command-guard" }, { clock, credentials: boundProfileCredentials(fixture.admission) });
 
-  RunRecordService.registerRunFixture(database);
   seedSyntheticRuntimeConfig(database);
   openDatabases.push(database);
   const seamFailure = (seam: string) => () => {
     throw new Error(`${seam} process seam was reached before authority validation`);
   };
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({
+      resolveDescriptor: id => [fixtureDescriptor, personLookupDescriptor].find(descriptor => descriptor.id === id),
+      database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: database.authority.runtimeConfig.get()!,
 

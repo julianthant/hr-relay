@@ -1,3 +1,4 @@
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach,it } from "vitest";
@@ -10,7 +11,7 @@ afterEach(async () => { for (const close of cleanups.splice(0).reverse()) await 
 async function fixture() { const f = await settingsFixture(); cleanups.push(f.close); return f; }
 async function cancelledLookup(dryRun: boolean) {
   const f = await fixture();
-  const source = f.create({ dryRun });
+  const source = dryRun ? seedHistoricalRun(f.database, f.clock, f.request({ dryRun })) : f.create({ dryRun });
   const terminal = requireLifecycleApplied(f.service.transition({ commandId: randomUUID(), runId: source.envelope.runId,
     expectedVersion: source.version, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: f.clock.now().toISOString() } }));
   return { f, source, terminal };

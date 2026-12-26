@@ -15,7 +15,7 @@ import { DatabaseSync } from "node:sqlite";
 import ts from "typescript";
 import { afterEach, describe, it } from "vitest";
 import {
-  RunRecordService, RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort,
+  RunLifecycleRefusedError, isOwnerLost, lifecycleCommandId, requireLifecycleApplied, runContinuationPort, workerRunLifecyclePort,
 } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { deriveWriteBindingProofDigest } from "../../../../src/rules/write-safety/write-safety.js";
@@ -123,7 +123,6 @@ describe("canonical run-record service", () => {
       return result;
     };
 
-    measure("registerRunFixture", 0, () => RunRecordService.registerRunFixture(database));
     const historyCommand = { commandId: commandId() };
     assert.deepEqual(measure("clearHistoryResult", 0, () => service.clearHistoryResult(historyCommand)),
       { state: "not-recorded", commandId: historyCommand.commandId });

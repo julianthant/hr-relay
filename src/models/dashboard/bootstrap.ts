@@ -63,7 +63,7 @@ export type LaunchModes = z.infer<typeof LaunchModesSchema>;
 
 export const WorkflowStartWireSchema = z.strictObject({
   readiness: WorkflowStartReadinessSchema,
-  launchModes: LaunchModesSchema.optional(),
+  launchModes: LaunchModesSchema,
   liveHold: z.string().min(1).optional(),
   summary: z.string().min(1).optional(),
   enqueue: EnqueuePolicySchema,

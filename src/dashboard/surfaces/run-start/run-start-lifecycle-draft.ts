@@ -132,7 +132,8 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const inputRun = workflow?.inputRun ?? NO_WORKFLOW_SELECTED;
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
-  const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
+  const modes = workflow?.launchModes;
+  const supportsDryRun = modes?.state !== "unverified" && modes?.supportsDryRun === true;
   return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
@@ -175,7 +176,7 @@ export function useRunStartDraft({ open, catalog, panelWorkflowId, actorId, reru
   const launchStages = useStageReconcile(isRerun, customizeSteps, setCurrentStage);
   const form = {
     ...base, ...service, ...selection, ...useLaunchSteps(base, typedValues, chosenStepKeys ?? defaultStepKeys),
-    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: workflow?.liveHold !== undefined || input.supportsDryRun && draft.dryRunRequested,
+    savedRows: useRunStartWorkbookRows(base, open, actorId), dryRun: draft.dryRunRequested,
     captureBrowserScreenshots: true,
     workflows, routed, pickerQuery, setPickerQuery, pdfInput, toast, setWorkflowId, currentStage, setCurrentStage, setCustomizeSteps,
     typedValues, defaultStepKeys, launchStages,

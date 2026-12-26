@@ -102,7 +102,9 @@ async function openControlHarness(cleanups: (() => Promise<void> | void)[], beha
   const detachedStartupFailures: Error[] = [], startupPending: boolean[] = [];
   const changes: WorkerMemberView[] = [];
   const spawnChild = scriptedWorkerSpawner(children, behavior);
-  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
+  const lifecycle = new RunRecordService({
+    resolveDescriptor: id => DESCRIPTORS.find(descriptor => descriptor.id === id),
+    database, clock, ids: sequentialIdFactory("e"), publishQueued: () => {} });
   const lock = profile.lifetime;
   assert.ok(lock instanceof RuntimeLifetimeLock);
   const realProcess = real?.(lock);

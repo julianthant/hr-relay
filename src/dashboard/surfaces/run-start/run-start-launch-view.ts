@@ -2,7 +2,7 @@ import type { RefObject } from "react";
 import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
 import type { useRunChecks } from "./run-checks-model.js";
 import { runDialogView, type RunDialogPrimaryInput } from "./run-dialog-view.js";
-import { DRY_RUN_GONE, previewSubjectCount } from "./run-start-model.js";
+import { previewSubjectCount } from "./run-start-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
 import { RERUN_INPUT_GONE, type useRunStartLifecycle } from "./run-start-lifecycle-model.js";
 import { runStartGates } from "./run-start-gates.js";
@@ -20,10 +20,9 @@ function pdfNotice({ currentStage, pdfSurface, pdfInput, sending }: Lifecycle): 
   return { sentence: pdfInput.error, ...(pdfInput.retryable && !sending ? { action: { label: "Retry", onClick: pdfInput.retry } } : {}) };
 }
 
-function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gates, spreadsheetsError: boolean): RunStartNoticeText | null {
+function launchNotice(lifecycle: Lifecycle, { rerunInputGone }: Gates, spreadsheetsError: boolean): RunStartNoticeText | null {
   const { sending, spreadsheets: { library } } = lifecycle;
   if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
-  if (dryRunGone) return { sentence: DRY_RUN_GONE };
   if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }

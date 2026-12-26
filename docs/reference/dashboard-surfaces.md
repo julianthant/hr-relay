@@ -461,10 +461,11 @@ again. Even a one-click rerun now waits for an explicit launch. If setup is stil
 the failed check’s button to return to Account. Failed or unverified sign-in and key checks without
 confirmed missing setup keep Start blocked and offer Check again. They do not offer an Account fix.
 
-Bootstrap checks the same receipt reader requirement as the planner. When Relay cannot verify a
-filed inquiry and its attachment, Start and Rerun keep Dry run on for Oath Upload and show
-“Oath Upload requires a dry run” beside the switch. A dry run previews the dates without saving
-them or filing the inquiry.
+Start uses the server’s launch modes for the selected entries. New Hire starts in Dry run while Rehire
+keeps the live default. The Dry run row shows where a preview stops. Oath Upload previews dates
+without saving them or filing the inquiry. Rerun keeps the original mode, including for retained
+inputs and one-click starts. If that mode is unavailable, the row shows why and Start stays disabled
+until the operator selects an available mode. Unverified workflows cannot start.
 
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
@@ -506,7 +507,7 @@ Parsed identifier entries trim and collapse whitespace, follow the declared sepa
 
 Options show Priority as Interactive or Bulk, Browser mode as Headed or Headless, Dry run where
 declared, a required-screenshots notice, and workflow-specific fields. New/reset dashboard
-launches start with Dry run off and Headed browser mode. Workflow captures cannot be turned off. The operator explicitly
+launches use Headed browser mode and leave Dry run off when live runs are available. Workflow captures cannot be turned off. The operator explicitly
 chooses other values. Interactive work has priority over Bulk background batches; this is not a
 promise of immediate execution or preemption. Options omit the policy/version footer. A workflow with no flags has no empty flag group.
 

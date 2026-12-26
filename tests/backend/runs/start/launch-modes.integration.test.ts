@@ -1,4 +1,12 @@
 import assert from "node:assert/strict";
+import { composeRuntimePreflight } from "../../../../src/backend/app/preflight/runtime-admission.js";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { claimWithPreflight } from "../../../../src/backend/app/preflight/worker-admission.js";
+import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
+import { initialProtectedStoreRecord } from "../../../../src/models/config/protected-settings.js";
+import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
+import { healthyRuntimePreflightRunners } from "../../../support/fixtures/preflight-seams.js";
+import { testWorkerLifetime } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { taskId } from "../../../../src/rules/identity/ids.js";
 import { it } from "vitest";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
@@ -101,6 +109,39 @@ it("rechecks a reviewed live plan against a newly held commit before enqueue", a
     assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.deepEqual(h.database.authority.runs.listByWorkflow(h.descriptor.id), []);
     assert.deepEqual(h.queueRoots, []);
+  } finally { await h.dispose(); }
+});
+
+it.each([false, true])("checks queued work after a same-fingerprint preview restriction, dry run %s", async dryRun => {
+  const h = await sourceBoundHarness();
+  try {
+    const original = h.start(h.proposal(undefined, undefined, dryRun));
+    const { workflow, runId, contractFingerprint } = original.envelope;
+    h.registerDescriptor(candidate(hold));
+    assert.equal(h.descriptor.contractFingerprint, contractFingerprint);
+    const { database, clock, profile, descriptors } = h;
+    const preflight = composeRuntimePreflight({ database, clock, descriptors, descriptorSetHash: contractFingerprint,
+      admission: profile.admission, credentials: boundProfileCredentials(profile.admission), repoRoot: profile.workspace,
+      isolation: rebuildRuntimeIsolation, environment: {}, protectedSecrets: { read: () => initialProtectedStoreRecord() },
+      runnerFactory: healthyRuntimePreflightRunners });
+    const { workerId } = testWorkerLifetime(database, workflow, 1);
+    const request = { commandId: h.ids.uuid(), workflow, workerId, runtimeConfig: selectRunRuntime(database.authority) };
+    const prepared: string[] = [];
+    const result = await claimWithPreflight({ preflight, signal: new AbortController().signal, candidateCurrent: () => true,
+      claim: admit => h.lifecycle.claimNext(request, admit), prepareRun: async run => { prepared.push(run.envelope.runId); } });
+    if (dryRun) {
+      assert.ok(result.state === "applied");
+      assert.equal(result.run.envelope.runId, runId);
+      assert.equal(result.run.envelope.dryRun, true);
+      assert.deepEqual(prepared, [runId]);
+    } else {
+      assert.deepEqual(result, { state: "preflight-refused", reason: "blocked", code: "PREFLIGHT_BLOCKED", runId });
+      assert.deepEqual(h.fresh(original), original);
+      assert.equal(database.authority.lifecycleJournal.getCommand(request.commandId), undefined);
+      assert.deepEqual(prepared, []);
+    }
+    assert.equal(h.browserOpens(), 0);
+    assert.deepEqual(h.world.events, []);
   } finally { await h.dispose(); }
 });
 

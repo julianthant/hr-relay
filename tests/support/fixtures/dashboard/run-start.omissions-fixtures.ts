@@ -15,7 +15,7 @@ export const SEPARATIONS_WORKFLOWS: readonly RunStartWorkflow[] = parseWorkflows
     icon: entry.icon,
     ...(entry.code === undefined ? {} : { code: entry.code }),
     ...(start.summary === undefined ? {} : { summary: start.summary }),
-    enqueue: start.enqueue,
+    launchModes: start.launchModes, enqueue: start.enqueue,
     version: start.version,
     steps: start.steps,
     inputRun:

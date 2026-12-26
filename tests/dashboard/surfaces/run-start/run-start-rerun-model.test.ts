@@ -7,6 +7,7 @@ import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-st
 import type { RunStartWorkflow } from "../../../../src/dashboard/surfaces/run-start/run-start.js";
 
 const workflow: RunStartWorkflow = {
+  launchModes: { state: "live", supportsDryRun: false },
   workflowId: "rerun-proof", version: 1, label: "Rerun proof", categoryId: "operations", role: { kind: "standalone" }, icon: "Search",
   enqueue: "reject-active", requiredWorkbookFields: [],
   inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: {

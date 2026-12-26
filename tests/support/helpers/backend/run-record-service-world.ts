@@ -73,7 +73,9 @@ function runService(database: AuthorityDatabase, clock: ReturnType<typeof manual
   let next = 100;
   const published: RunRecord[] = [];
   const emitter = createTimelineEmitter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-  const service = new RunRecordService({ database, clock,
+  const service = new RunRecordService({
+    resolveDescriptor: id => id === personLookupDescriptor.id ? personLookupDescriptor : undefined,
+    database, clock,
     ids: { uuid: () => `10000000-0000-4000-8000-${String(next++).padStart(12, "0")}` },
     publishQueued: (run) => {
       assert.equal(database.authority.runs.get(run.envelope.runId)?.version, 1);

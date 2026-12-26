@@ -41,11 +41,12 @@ describe("canonical run-record service", () => {
     assert.equal(published.length, 5);
   });
 
-  it("refuses transaction creation without a resolved descriptor outside the fixture fallback", async () => {
+  it.each(["shared", "reopened"])("refuses creation without a resolver on the %s database", async handle => {
     const f = await fixture();
-    using database = AuthorityDatabase.open(f.admission,
+    using reopened = AuthorityDatabase.open(f.admission,
       { path: join(f.root, "state.db"), migrationOwner: "admission-proof", busyTimeoutMs: 250 },
       { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+    const database = handle === "shared" ? f.database : reopened;
     const service = new RunRecordService({ database, clock: f.clock,
       ids: { uuid: () => assert.fail("refusal must precede ID reservation") },
       publishQueued: () => assert.fail("refusal must precede publication") });

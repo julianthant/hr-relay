@@ -48,6 +48,7 @@ it("shows the Dry run switch without a helper sentence", async () => {
   assert.ok(base?.inputRun.state === "present");
   const typed = {
     ...base,
+    launchModes: { state: "live" as const, supportsDryRun: true },
     inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } },
   };
   const dialog = await openDialog(stubClient({}), {
@@ -177,7 +178,8 @@ describe("Options while a run is starting", () => {
   const dryRunnable = () => {
     const base = SEPARATIONS_WORKFLOWS.find(workflow => workflow.workflowId === "separations");
     assert.ok(base?.inputRun.state === "present");
-    const typed = { ...base, inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } } };
+    const typed = { ...base, launchModes: { state: "live" as const, supportsDryRun: true },
+    inputRun: { state: "present" as const, surface: { ...base.inputRun.surface, supportsDryRun: true } } };
     return { workflows: SEPARATIONS_WORKFLOWS.map(workflow => workflow.workflowId === typed.workflowId ? typed : workflow), panelWorkflowId: "separations" };
   };
   const optionSwitch = (name: string) => [...document.body.querySelectorAll<HTMLElement>('[role="switch"], [role="checkbox"]')]

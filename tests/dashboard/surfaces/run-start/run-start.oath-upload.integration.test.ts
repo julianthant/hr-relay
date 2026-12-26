@@ -34,7 +34,7 @@ it("locks Oath Upload to a dry run before Start and refuses direct and rerun liv
   assert.equal(toggle.checked, true);
   assert.equal(toggle.disabled, true);
   const reason = "Oath Upload requires a dry run";
-  assert.ok(toggle.closest(".ds-run-row")?.textContent?.includes(reason));
+  assert.ok(toggle.closest(".ds-run-row")?.textContent?.includes("Stops before signer Save and inquiry submission"));
   assert.ok(dialog()?.textContent?.includes("Start dry run"));
   assert.ok(!dialog()?.textContent?.includes("Start live run"));
   await relay.client.readProfileSession();

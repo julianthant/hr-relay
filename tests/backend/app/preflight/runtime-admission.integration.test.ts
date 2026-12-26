@@ -145,7 +145,12 @@ async function harness(beforeCrmEndpoint?: () => Promise<void>) {
     descriptorSetHash:personLookupDescriptor.contractFingerprint,protectedSecrets:f.input.protectedSecrets,environment:{},
     runnerFactory:input=>createRuntimePreflightRunners({...input,browserExecutablePath:()=>f.executable,dashboard:f.input.dashboard,providerAvailability:f.input.providerAvailability}).map(runner=>({...runner,run(context){probes++;return runner.check === "endpoint.crm.prod" && beforeCrmEndpoint !== undefined ? (beforeCrmEndpoint()).then(() => runner.run(context)) : runner.run(context);}}))});
   let publications = 0;
-  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("b"), publishQueued: run => { publications += 1; createTimelineEmitter({repository:database.authority.timelineEvents,clock}).emit(runQueuedSpanEvent({run,actorId:ActorIdSchema.parse("local-operator"),title:"Synthetic Setup admission proof"})); },
+  const lifecycle = new RunRecordService({ database, clock, ids: sequentialIdFactory("b"), resolveDescriptor: descriptors.resolve,
+    publishQueued: run => {
+      publications += 1;
+      createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(runQueuedSpanEvent({
+        run, actorId: ActorIdSchema.parse("local-operator"), title: "Synthetic Setup admission proof" }));
+    },
     admitQueuedRun: run => preflight.admission.assertReady(preflight.runScope(run.envelope, run.input.parsed.value)) });
   const plans = createStartPlanService({ authority: database, authorityRead: database, descriptors, clock, ids: sequentialIdFactory("a"),
     planTtlMs: 600_000, ...identity, plannedBy: "local-operator", preflight: preflight.admission });

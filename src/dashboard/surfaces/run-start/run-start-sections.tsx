@@ -106,7 +106,7 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
   const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
   const { update, setCustomizeSteps } = actions;
-  const hold = workflow?.liveHold;
+  const { hold } = view;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
     update(current => ({ ...(next ? current : launchDraft.leaveCustomization(current, workflow)),
@@ -117,7 +117,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
       {(hold !== undefined || !isRerun && supportsDryRun) && <RunSwitchRow label="Dry run" note={hold ?? (view.input.pdfSurface ? "No submission or saving" : "No submission")}
-        locked={sending || hold !== undefined} checked={dryRun}
+        locked={sending || hold !== undefined && (dryRun || !supportsDryRun)} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
