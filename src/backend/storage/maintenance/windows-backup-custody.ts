@@ -46,7 +46,7 @@ type Scope = {
   createLog?: (path: string) => void;
   verify?: () => void;
   complete?: () => void;
-  moved?: boolean;
+  moved?: true;
   published?: true;
 };
 const backup = new AsyncLocalStorage<Scope>();
@@ -130,7 +130,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     if (moved && !hasUnprovedSourceClosure(error)) {
       try {
         loadCustodyNative().removeBackup(path, moved);
-        scope.moved = false;
+        delete scope.moved;
       }
       catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: cleanup }); }
     }
@@ -151,7 +151,7 @@ function reconcileAttempts(directory: string, assertHeld: () => void) {
   try {
     const scope = backup.getStore();
     if (!scope?.active || directory !== join(scope.root, "backups", "authority")) throw new Error("windows-backup-custody-required");
-    let isolated = false;
+    let isolated: LinkedCustodyFileError | undefined;
     const held = () => {
       assertHeld();
       if (!scope.active) throw new Error("windows-backup-custody-required");
@@ -159,7 +159,7 @@ function reconcileAttempts(directory: string, assertHeld: () => void) {
       try { scope.held(); }
       catch (error) {
         if (!(error instanceof LinkedCustodyFileError) || !linkedAttempt(directory, error.path)) throw error;
-        isolated = true;
+        isolated = error;
       }
       return !isolated;
     };
