@@ -300,7 +300,7 @@ describe("a termination whose Submit did not confirm", () => {
 
 type ContactRelay = Awaited<ReturnType<typeof world.open>>;
 
-async function contactReview(relay: ContactRelay, runId: string, sourcePage: number, name: string, phone: string) {
+async function contactReview(relay: ContactRelay, runId: string, sourcePage: number, { name, phone }: { name: string; phone: string }) {
   const pages = OcrOperatorPagesSchema.parse([{ pageKind: "emergency-contact", sourcePage }]);
   const command = async (type: string, expectedRevision: number, payload: unknown) => {
     const result = await relay.client.executeCommand({ commandId: crypto.randomUUID(), requestedAt: systemClock.now().toISOString(),
@@ -342,7 +342,7 @@ async function approveContacts(relay: ContactRelay, name: string, phone = "20255
     roster: null, reading: { kind: "subscription" }, extractWithOcr: false, onbaseFiling: "skip" }, { workbookReferences: [roster] });
   const owner = await relay.waitFor(() => relay.stored.reviews().find(id => !seen.has(id)), "the new contact review");
   await relay.waitingOnAnswer(owner);
-  for (let page = 1; page <= copies; page++) await contactReview(relay, owner, page, name, phone);
+  for (let page = 1; page <= copies; page++) await contactReview(relay, owner, page, { name, phone });
   await relay.show(parent, "review");
   await relay.press(() => document, /^Approve records$/u);
   await relay.waitFor(() => relay.stored.gateAnswers(owner).find(answer => answer.gateId === "approve-records"), "the approval");

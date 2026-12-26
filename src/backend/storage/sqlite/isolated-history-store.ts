@@ -31,8 +31,8 @@ import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
 import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
 import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
+export { copySeedCheckpointRow };
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
-
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",

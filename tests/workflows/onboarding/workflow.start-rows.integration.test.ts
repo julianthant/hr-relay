@@ -49,8 +49,16 @@ describe("Onboarding Start run rows", () => {
 
   it("plans nothing new and keeps today's node list", () => {
     assert.equal(resolveStartStepOmissions(descriptor, projectStartSteps(descriptor).map(({ key }) => key), undefined), undefined);
-    const nodes = descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node.kind, node.dependsOn.map(String), "dryRun" in node ? node.dryRun ?? null : null]);
+    const nodes = descriptorRuntimeNodes(descriptor).map((node) => [String(node.id), node.kind, node.dependsOn.map(String), "dryRun" in node ? node.dryRun ?? null : null] as const);
     assert.deepEqual(nodes.find(([id]) => id === "reference-fields-crm-source")?.[2], ["crm-source", "reference-fields-start", "reference-field-review-start"]);
-    assert.equal(createHash("sha256").update(JSON.stringify(nodes)).digest("hex"), "221a5488e619b1a8644532d362fa9382640fa37533a45cd39ebd5c52077dda25");
+    assert.deepEqual(nodes.filter(([id, , dependencies]) => id === "other-hires" || dependencies.includes("other-hires"))
+      .map(([id, kind, dependencies]) => [id, kind, dependencies]), [
+      ["other-hires", "task", ["hire-plan", "ucpath-source", "hire-subject", "hire-findings"]],
+      ["hire-review", "gate", ["hire-plan", "ucpath-source", "hire-subject", "i9-lookup", "hire-findings", "other-hires"]],
+    ]);
+    const previous = nodes.filter(([id]) => id !== "other-hires").map(([id, kind, dependencies, dryRun]) =>
+      [id, kind, dependencies.filter(dependency => dependency !== "other-hires"), dryRun]);
+    assert.equal(createHash("sha256").update(JSON.stringify(previous)).digest("hex"), "221a5488e619b1a8644532d362fa9382640fa37533a45cd39ebd5c52077dda25");
+    assert.equal(createHash("sha256").update(JSON.stringify(nodes)).digest("hex"), "52c59adb009aa7a203886af65ac14f3872a5a1c13f12eba1e28b3ffa106b44a0");
   });
 });

@@ -227,7 +227,6 @@
     "src/rules/spreadsheets/spreadsheet-inflate-limit.ts": 1,
     "src/rules/time/clock.ts": 1,
     "src/rules/time/timecard-period.ts": 3,
-    "src/rules/ucpath/emergency-contact.ts": 1,
     "src/rules/validation/absence.ts": 1,
     "src/rules/work-study/plan.ts": 2,
     "src/rules/work-study/transaction-verdict.ts": 1,

@@ -80,7 +80,7 @@ function returnPath(edges: Map<string, Edge[]>, start: string, end: string) {
 const ownerCycles = z.record(z.string(), z.record(z.string(), z.number().int().positive()));
 export const cycleInventory = z.strictObject({ storage: ownerCycles, dashboard: ownerCycles, other: ownerCycles });
 
-function cycleOwner(source: string) {
+function cycleOwner(source: string): keyof z.infer<typeof cycleInventory> {
   return source.startsWith("backend/storage/") ? "storage" : source.startsWith("dashboard/") ? "dashboard" : "other";
 }
 

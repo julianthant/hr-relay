@@ -9,7 +9,8 @@ import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { cancelledAnswerAudit } from "../../../src/backend/runs/commands/command-kernel.js";
 import { resolveWriteCommandTarget } from "../../../src/backend/runs/commands/write-command-target.js";
-import { CommandRequestSchema, SavedWriteAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
+import { parseCommand } from "../../../src/rules/commands/parse-command.js";
+import { SavedWriteAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
@@ -96,8 +97,8 @@ function dashboard(f: Fixture) {
       const body: unknown = JSON.parse(init.body);
       const answer = SavedWriteAnswerRequestSchema.safeParse(body);
       const resolved = answer.success ? resolveSavedWriteAnswer(detail, answer.data, undefined) : undefined;
-      assert.ok(resolved === undefined || resolved.state === "accepted");
-      const request = resolved?.request ?? CommandRequestSchema.parse(body);
+      if (resolved !== undefined) assert.ok(resolved.state === "accepted");
+      const request = resolved === undefined ? parseCommand(body) : resolved.request;
       return Response.json(f.execution.kernel.execute(resolveWriteCommandTarget(request, database.authority)));
     }
     const path = new URL(String(input)).pathname.split("/");

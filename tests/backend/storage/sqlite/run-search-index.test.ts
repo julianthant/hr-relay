@@ -6,7 +6,7 @@ import { LATER, UUID_1, UUID_3, UUID_4 } from "../../../support/fixtures/phase1c
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { ActorIdSchema } from "../../../../src/rules/identity/ids.js";
 import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
-import { copySeedCheckpointRow } from "../../../../src/backend/storage/sqlite/copy-history-seed-checkpoints.js";
+import { copySeedCheckpointRow } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach,describe,expect,it,vi } from "vitest";
 import { z } from "zod";
