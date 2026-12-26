@@ -5,21 +5,37 @@ import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
 import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
 import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
+import { EidSchema, FingerprintSchema } from "../../../rules/identity/ids.js";
+import { sha256Hex } from "../../../rules/validation/sha256.js";
+import type { WriteIntentRecord } from "../../../rules/write-safety/write-safety.js";
 import { deriveItemId } from "../../../rules/identity/logical-item.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
 const importWorkflows = [ONBASE_IMPORT_WORKFLOW_ID, "onbase-import-members"];
 
+function recordedPage(intent: WriteIntentRecord) {
+  const [owner, , digest, page] = intent.idempotencyKey.split("|");
+  const employee = EidSchema.safeParse(owner?.slice("onbase:".length));
+  const document = FingerprintSchema.safeParse(digest);
+  const sourcePage = Number(page);
+  if (!employee.success || !document.success || !Number.isSafeInteger(sourcePage) || sourcePage < 1
+    || intent.idempotencyKey !== `${onbaseImportKeyPrefix(employee.data)}${document.data}|${sourcePage}`) throw new OcrReviewRefusedError();
+  const matchKey = `onbase:${sha256Hex(JSON.stringify([employee.data, document.data, sourcePage]))}`;
+  if (deriveItemId(intent.workflowId, matchKey) !== intent.itemId) throw new OcrReviewRefusedError();
+  return { sourcePage, ucpathId: employee.data, digest: document.data };
+}
+
 function assertRecordedClaims(repositories: AuthorityRepositories, sha256: string, selected: ReadonlyMap<number, string>) {
-  for (const intent of repositories.writeIntents.listBySystem("onbase", "recorded", OnbaseCommitImport.id)) {
+  const intents = repositories.writeIntents.listBySystem("onbase", "recorded", OnbaseCommitImport.id);
+  for (const intent of intents) {
     if (intent.status === "retryable") continue;
-    const [, , digest, page] = intent.idempotencyKey.split("|");
-    if (digest !== sha256) continue;
-    const sourcePage = Number(page);
-    if (!Number.isSafeInteger(sourcePage) || sourcePage < 1) throw new OcrReviewRefusedError();
-    const ucpathId = selected.get(sourcePage);
-    if (ucpathId !== undefined && !intent.idempotencyKey.startsWith(onbaseImportKeyPrefix(ucpathId))) throw new OcrReviewRefusedError();
+    const occurrence = intent.status === "observed-present" ? undefined : intent.occurrence;
+    const original = occurrence === undefined ? intent : intents.find(other => other.idempotencyKeyDigest === occurrence.businessKeyDigest);
+    if (original === undefined || original.itemId !== intent.itemId) throw new OcrReviewRefusedError();
+    const { sourcePage, ucpathId, digest } = recordedPage(original);
+    const employee = selected.get(sourcePage);
+    if (digest === sha256 && employee !== undefined && employee !== ucpathId) throw new OcrReviewRefusedError();
   }
 }
 

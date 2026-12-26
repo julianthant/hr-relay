@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { ERROR_CATALOG } from "../../../src/models/failures/error-catalog.js";
+import { deriveIdempotencyKeyDigest } from "../../../src/rules/write-safety/write-safety.js";
 import { afterEach, it } from "vitest";
 import { createProjectionDependencies } from "../../../src/backend/app/composition/dashboard/notification-wiring.js";
 import { notificationProjection } from "../../../src/backend/runs/projections/notification-list.js";
@@ -8,7 +11,7 @@ import { boundProfileCredentials } from "../../support/helpers/admission-fixture
 import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { NotificationRecordSchema } from "../../../src/models/notifications/notifications.js";
 import { notificationRecordOf } from "../../support/helpers/backend/dashboard-evidence-seeds.js";
-import { addedClaim, cleanup, fixture, replacement } from "../../support/helpers/backend/onbase-import-world.js";
+import { addedClaim, cleanup, fixture, reopenReview, replacement } from "../../support/helpers/backend/onbase-import-world.js";
 
 afterEach(cleanup);
 
@@ -19,6 +22,7 @@ function assertHeld(f: Pick<Fixture, "database" | "canonical">, command: ReturnT
   const { ocrReviews, gateResults, runs } = f.database.authority;
   const result = f.canonical.kernel.execute(command);
   assert.ok(result.state === "rejected" && result.code === "OCR_REVIEW_REFUSED");
+  assert.equal(result.message, ERROR_CATALOG.OCR_REVIEW_REFUSED.text);
   assert.deepEqual(ocrReviews.snapshots(runId), []);
   assert.equal(gateResults.get(`${runId}:${gateId}`), undefined);
   assert.equal(runs.get(runId)?.lifecycle.state, "parked-gate");
@@ -65,7 +69,58 @@ async function assertReplacementHeld(f: Fixture) {
   assert.equal(f.filing.imports(), 1);
 }
 
+async function deletedFiling() {
+  const f = await fixture();
+  approveFirst(f);
+  const { run } = await f.canonical.execute(f.parentRun, new AbortController().signal);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  const filing = f.children().find(child => child.envelope.workflow === "onbase");
+  assert.ok(filing);
+  const { commandId, requestedAt, requestedBy, source } = f.command("discard-ocr-record", 1);
+  const result = f.canonical.kernel.execute({ commandId, requestedAt, requestedBy, source, family: "run", type: "delete",
+    target: { runId: run.envelope.runId, expectedVersion: run.version } });
+  assert.equal(result.state, "applied");
+  const { runs, writeIntents } = f.database.authority;
+  assert.equal(runs.get(run.envelope.runId), undefined);
+  assert.equal(runs.get(filing.envelope.runId), undefined);
+  assert.deepEqual(writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"]);
+  const [intent] = writeIntents.listByRun(filing.envelope.runId);
+  assert.ok(intent?.status === "committed");
+  return { f, intent };
+}
+
+it.each(["shifted digest", "leading zero", "wrong owner", "wrong kind", "missing page", "trailing field", "invalid digest"] as const)(
+  "refuses a retained import key with %s after deletion without exposing evidence", async fault => {
+    const { f, intent } = await deletedFiling();
+    const { workflowId, itemId, taskId, system, createdAt, completionProof, idempotencyKey: key } = intent;
+    const digest = f.filing.document.sha256;
+    const idempotencyKey = {
+      "shifted digest": key.replace(digest, `extra|${digest}`), "leading zero": key.replace(/1$/u, "01"),
+      "wrong owner": key.replace("10800000", "10800001").replace(/1$/u, "2"),
+      "wrong kind": key.replace("emergency-contact", "other"), "missing page": key.slice(0, -2),
+      "trailing field": `${key}|extra`, "invalid digest": key.replace(digest, "invalid"),
+    }[fault];
+    const { writeIntents, runs } = f.database.authority;
+    const next = await reopenReview(f);
+    const first = f.review.records[0];
+    assert.ok(first);
+    const added = writeIntents.recordObservedPresent({ workflowId, itemId, taskId, system, createdAt, updatedAt: createdAt,
+      writeIntentId: randomUUID(), generation: 1, version: 1, status: "observed-present", observedProof: completionProof,
+      observedAt: createdAt, idempotencyKey, idempotencyKeyDigest: deriveIdempotencyKeyDigest(system, idempotencyKey) });
+    assert.equal(added.state, "recorded-observed-present");
+    const before = writeIntents.listBySystem("onbase", "recorded");
+    assertHeld(f, next.approval([first.recordId]));
+    assert.deepEqual(runs.listChildren(next.restart.envelope.runId).map(child => child.envelope.workflow), ["ocr"]);
+    assert.deepEqual(writeIntents.listBySystem("onbase", "recorded"), before);
+    assert.equal(f.filing.imports(), 1);
+  });
+
 it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replacement after a %s filing of the same PDF", async owner => {
+  if (owner === "deleted") {
+    const { f } = await deletedFiling();
+    await assertReplacementHeld(f);
+    return;
+  }
   const f = await fixture(false, false, owner === "emergency-contact" ? owner : undefined);
   if (owner === "emergency-contact") assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
   approveFirst(f);
@@ -77,14 +132,6 @@ it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replac
   if (owner === "emergency-contact") assert.ok(member);
   const filing = runs.listChildren((member ?? run).envelope.runId).find(child => child.envelope.workflow === "onbase");
   assert.ok(filing);
-  if (owner === "deleted") {
-    const { commandId, requestedAt, requestedBy, source } = f.command("discard-ocr-record", 1);
-    const result = f.canonical.kernel.execute({ commandId, requestedAt, requestedBy, source, family: "run", type: "delete",
-      target: { runId: run.envelope.runId, expectedVersion: run.version } });
-    assert.equal(result.state, "applied");
-    assert.equal(runs.get(run.envelope.runId), undefined);
-    assert.equal(runs.get(filing.envelope.runId), undefined);
-  }
   assert.deepEqual(writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"]);
   await assertReplacementHeld(f);
 });
