@@ -26,7 +26,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
 | `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
 | `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
-| `onboarding-journey-preload.ts` | Loads the synthetic I-9 contract in the hire journey’s dashboard and worker processes. |
+| `helpers/onboarding-journey-preload.ts` | Loads the synthetic I-9 contract in the hire journey’s dashboard and worker processes. |
 | `fixtures/onboarding-remote.ts` | Enables the remote record creation task for fake I-9 sessions. |
 | `fixtures/onboarding-module.ts` | Binds the synthetic I-9 store and contract to the Onboarding workflow. |
 | `fixtures/historical-run.ts` | Seeds a run in the authority database from a validated run request. |
@@ -40,6 +40,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `helpers/pay-rule-journey-preload.ts` | Loads the synthetic pay rule contract in the dashboard and worker processes. |
 | `fixtures/kronos-pay-rule-save.ts` | Pay rule commit contract for fake People sessions in executor and dashboard journeys. |
 | `fixtures/kronos-pay-rule-journey.ts` | People reads and a single Save across synthetic dashboard workers |
 | `fixtures/new-kronos-people.ts` | Intercepted People editor and dated pay rule rows |
@@ -113,6 +114,9 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/image-geometry.ts` | image geometry |
 | `fixtures/intake-kernel-seams.ts` | unstored configuration identity for command tests |
 | `fixtures/intake-workflow-fixture.ts` | intake workflow fixture |
+| `fixtures/integration/executor-contracts.ts` | Replaces transaction commit contracts and task stores for synthetic executor runs. |
+| `fixtures/integration/pay-rule-executor.ts` | Binds the synthetic pay rule Save to the New Kronos store and workflow. |
+| `fixtures/salary-cost-transfer/retained.ts` | Seeds retained Salary Cost Transfer and compensation runs for executor tests. |
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
 | `fixtures/integration/source-bound-fixtures.ts` | source bound fixtures |
