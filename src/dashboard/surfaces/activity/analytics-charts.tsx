@@ -11,7 +11,6 @@ export interface ChartSeries { id: string; label: string; status?: DsStatus; col
 interface Tip { title: string; rows: readonly { name: string; value: string; status?: DsStatus }[] }
 interface Hover { index: number; x: number; top: number }
 
-const sumAt = (series: readonly ChartSeries[], index: number) => series.reduce((total, line) => total + (line.values[index] ?? 0), 0);
 export function ChartHeading({ label, value }: { label: string; value: string }) {
   return <div className="mb-4"><p className="m-0 text-body text-ui-secondary">{label}</p><p className={`m-0 ${dsText.display} tabular-nums text-ui-primary`}>{value}</p></div>;
 }
@@ -75,12 +74,14 @@ function ChartFrame({ label, days, ticks, top, height, header, footer, tip, rend
 export function StackedBars({ label, days, series, unit, height = RUNS_CHART_HEIGHT, header, footer }: {
   label: string; days: readonly ChartDay[]; series: readonly ChartSeries[]; unit: readonly [string, string]; height?: number; header?: ReactNode; footer?: ReactNode;
 }) {
-  const { top, ticks } = countScale(Math.max(...days.map((_, index) => sumAt(series, index))));
-  return <ChartFrame label={label} days={days} ticks={ticks} top={top} height={height} header={header} footer={footer}
-    tip={index => ({ title: `${sumAt(series, index)} ${sumAt(series, index) === 1 ? unit[0] : unit[1]}`, rows: series.map(line => ({ name: line.label, value: String(line.values[index] ?? 0), status: line.status })) })}
+  const totals = days.map((_, index) => series.reduce((sum, line) => sum + (line.values[index] ?? 0), 0));
+  const { top, ticks } = countScale(Math.max(...totals));
+  return <ChartFrame key={days.length} label={label} days={days} ticks={ticks} top={top} height={height} header={header} footer={footer}
+    tip={index => ({ title: `${totals[index]} ${totals[index] === 1 ? unit[0] : unit[1]}`,
+      rows: series.map(line => ({ name: line.label, value: String(line.values[index] ?? 0), status: line.status })) })}
     renderPlot={active => <div className="pointer-events-none absolute inset-0 flex items-end">
       {days.map((day, index) => <div key={day.date} className="flex h-full min-w-0 flex-1 flex-col-reverse items-center">
-        <div className="flex w-3/5 max-w-12 flex-col-reverse" style={{ height: `${sumAt(series, index) / top * 100}%`, filter: active === index ? "var(--chart-lift)" : undefined }}>
+        <div className="flex w-3/5 max-w-12 flex-col-reverse" style={{ height: `${totals[index] / top * 100}%`, filter: active === index ? "var(--chart-lift)" : undefined }}>
           {series.map(line => (line.values[index] ?? 0) > 0 && <span key={line.id} aria-hidden className="block w-full last:rounded-t-[var(--ds-radius-xs)]" style={{ flexGrow: line.values[index] ?? 0, flexBasis: 0, background: line.color }} />)}
         </div>
       </div>)}
@@ -93,7 +94,7 @@ export function SmallLine({ label, name, days, values, summary, header }: {
   const { top } = countScale(Math.max(0, ...values));
   const x = (index: number) => (index + 0.5) / days.length * 100;
   const y = (value: number) => 100 - value / top * 100;
-  return <ChartFrame label={label} days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
+  return <ChartFrame key={days.length} label={label} days={days} ticks={[]} top={top} height={SMALL_LINE_HEIGHT} header={header}
     tip={index => ({ title: summary(index), rows: [{ name, value: String(values[index] ?? 0) }] })}
     renderPlot={active => {
       const mark = active ?? values.length - 1;

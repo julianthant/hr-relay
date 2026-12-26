@@ -248,13 +248,13 @@ const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
   empty: /No records yet/u,
   "no-match": /No records match these filters/u,
-  unreadable: new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
-  "unreadable-run": new RegExp(`Could not read run ${shortRun}`, "u"),
+  unreadable: /Could not read a run in Person Lookup/u,
+  "unreadable-run": /Could not read a run(?! in )/u,
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
   "export-error": /Could not download records/u,
-  "unreadable-export": new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
+  "unreadable-export": /Could not read a run in Person Lookup/u,
 };
 
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
@@ -316,6 +316,7 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
   async function verifyUnreadableState() {
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
+      assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(shortRun, 'u'));
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
       await act(async () => button('Open Logs')?.click());
       assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);

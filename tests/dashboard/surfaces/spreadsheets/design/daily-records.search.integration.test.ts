@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import * as presentation from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
 import { chooseRecordDates } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 
@@ -78,7 +79,10 @@ it("reads once after a pause, keeps the old rows until the answer and never show
     await vi.waitFor(() => expect(text(host)).toContain(all));
     const release = hold();
     const reads = exchanges.length;
+    const formatted = vi.spyOn(presentation, "recordTime");
+    onTestFinished(() => formatted.mockRestore());
     await type("m");
+    expect(formatted).not.toHaveBeenCalled();
     await type("maria");
     await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 1));
     expect(text(host)).toContain(all);

@@ -55,13 +55,22 @@ const VIEW = {
 } satisfies Record<ActivityViewState["state"], Story>;
 
 type ReportContents = Exclude<ActivitySampleState, "normal" | "loading" | "unavailable">;
+const selectLongWorkflow = then(click("All workflows"), click(/^Separations for/u, "menuitemradio"));
 const CONTENTS = {
+  "one-run": scene("One run without assistant activity", { report: { scenario: "one-run" } }),
+  "long-name": scene("A long workflow selected", { report: { scenario: "long-name" },
+    play: selectLongWorkflow, story: { ready: 'button:has-text("Separations for")' } }),
   empty: scene("A period with no runs", { report: { scenario: "empty" }, story: { ready: 'text="No runs in this period"' } }),
   incomplete: scene("A report with no times or evidence", { report: { scenario: "incomplete" }, story: { ready: 'text="Runs"' } }),
 } satisfies Record<ReportContents, Story>;
 
-type View = "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
+type View = "workflow-tooltip"
+  | "chart-hover" | "chart-focus" | "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
 const PICK = {
+  "workflow-tooltip": scene("Full workflow name on hover", { report: { scenario: "long-name" },
+    play: then(selectLongWorkflow, async page => page.getByRole("button", { name: /^Separations for/u }).locator(".truncate").hover()), story: { ready: "role=tooltip" } }),
+  "chart-hover": scene("One day under the pointer", { play: async page => page.getByRole("gridcell").last().hover(), story: { ready: ".ds-chart-tip" } }),
+  "chart-focus": scene("Last day by keyboard", { play: async page => page.getByRole("gridcell").first().press("End"), story: { ready: ".ds-chart-tip" } }),
   dates: scene("Date presets", { play: openMenu(/ Dates$/u), story: { ready: "role=menu" } }),
   custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
   workflows: scene("Workflow menu", { play: openMenu("All workflows"), story: { ready: "role=menu" } }),

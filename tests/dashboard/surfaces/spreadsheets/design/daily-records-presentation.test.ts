@@ -84,3 +84,8 @@ it("names a search without a result before the other filters", () => {
   const days = { coverage: { firstDay: "2026-10-01", lastDay: "2026-10-01" }, selection: { from: "2026-12-21", to: "2026-12-21", outcome: "failed" as const } };
   expect(emptyRecordsTitle(days, "2026-12-21", "nobody")).toBe("No records found");
 });
+
+it("labels a recorded finish time Done", () => {
+  const row = firstRow();
+  expect(recordEvidence({ ...row, finishedAt: row.queuedAt }).map(item => item.key)).toContain("Done");
+});

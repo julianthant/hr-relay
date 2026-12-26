@@ -96,7 +96,7 @@ export function recordEvidence(row: DailyRecord): { key: string; value: string }
   return [
     { key: "Job", value: recordJobLabel(row) },
     { key: "Queued", value: time(row.queuedAt) },
-    { key: "Finished", value: finishedAt ? time(finishedAt) : undefined },
+    { key: "Done", value: finishedAt ? time(finishedAt) : undefined },
     { key: "Document", value: row.identityRestricted ? "Identity restricted" : row.document ?? undefined },
     { key: "Action", value: act },
   ].flatMap(({ key, value }) => value === undefined ? [] : [{ key, value }]);

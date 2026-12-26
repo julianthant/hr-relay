@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
-import { analyticsBuckets, analyticsPeriodLabel, bucketCounts, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
+import { analyticsBuckets, analyticsPeriodLabel, bucketCounts, countScale, rowTypicalSeconds, type AnalyticsWorkflow } from "../../../../src/dashboard/surfaces/activity/analytics-model.js";
 
 const workflow: AnalyticsWorkflow = { id: "w", label: "W", done: 3, failed: 1, attention: 0, typicalSeconds: 60, failedAt: [],
   days: [{ date: "2026-09-20", done: 2, failed: 0, attention: 0, seconds: 50 }, { date: "2026-09-22", done: 1, failed: 1, attention: 0, seconds: 70 }] };
@@ -42,4 +42,8 @@ it("sums a per-day count into the same buckets the run charts draw", () => {
 it("gives a workflow with no run in the period no typical time", () => {
   assert.equal(rowTypicalSeconds({ ...workflow, done: 0, failed: 0, attention: 0, typicalSeconds: 407 }), null);
   assert.equal(rowTypicalSeconds(workflow), 60);
+});
+
+it("shows whole run counts for a single run", () => {
+  assert.deepEqual(countScale(1).ticks.map(tick => tick.label), ["3", "2", "1", "0"]);
 });

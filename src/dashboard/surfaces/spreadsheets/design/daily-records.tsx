@@ -1,5 +1,5 @@
 import { toastSentence } from "../../../ds/primitives/toast-model.js";
-import { Fragment, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { Fragment, memo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { AlertTriangle, ArrowUpRight, ChevronDown, ClipboardList } from "lucide-react";
 import {
   Button, ChoicePicker, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, EmptyState,
@@ -164,23 +164,23 @@ function RecordsTableFrame({ selection: { from, to, workflow }, label, children,
   </Table></TableScroll>;
 }
 
-function RecordsFrame({ selection, children }: { selection: RecordsSelection; children: ReactNode }) {
+const RecordsFrame = memo(function RecordsFrame({ value, stale, onOpenRun }: { value: RecordsValue; stale: boolean; onOpenRun?: OpenRun }) {
   const { scrolls, frame } = useSidewaysScroll();
+  const { selection, workflows, rows } = value;
+  const names = evidenceNames(rows);
+  const evidence = { stale, onOpenRun };
   return <RecordsTableFrame ref={frame} selection={selection} label="Daily record worksheet" region={scrolls ? "Record rows" : undefined}
-    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>{children}</RecordsTableFrame>;
-}
+    className={scrolls ? `max-h-[min(70vh,640px)] overflow-y-auto ${dsFocus}` : "overflow-visible"}>
+    {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
+      workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
+  </RecordsTableFrame>;
+});
 
 function RecordsTable({ model, value, onOpenRun }: { model: DailyRecordsViewModel; value: RecordsValue; onOpenRun?: OpenRun }) {
-  const { selection, workflows, rows } = value;
-  if (rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
+  if (value.rows.length === 0) return <div role="status"><EmptyState className="min-h-[60vh]"
     icon={<ClipboardList aria-hidden className="size-6 text-ui-muted" />} title={emptyRecordsTitle(value, model.today, model.shownSearch)} /></div>;
-  const names = evidenceNames(rows);
-  const evidence = { stale: isStale(model.snapshot), onOpenRun };
   return <>
-    <RecordsFrame key={value.offset} selection={selection}>
-      {rows.map(row => <RecordRow key={row.id} row={row} name={names.get(row.id)} time={recordTime(row, selection)} evidence={evidence}
-        workflow={selection.workflow ? undefined : workflows.find(workflow => workflow.workflowId === row.workflowId)?.label ?? UNAVAILABLE_WORKFLOW_LABEL} />)}
-    </RecordsFrame>
+    <RecordsFrame key={value.offset} value={value} stale={isStale(model.snapshot)} onOpenRun={onOpenRun} />
     <RecordsPager model={model} value={value} />
   </>;
 }
@@ -201,8 +201,8 @@ type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
 
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
-  const { run, label } = useUnreadableRun(failure, metadata);
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
+  const label = useUnreadableRun(failure, metadata);
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
     action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 
