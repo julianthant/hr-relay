@@ -310,13 +310,14 @@ describe("I-9 saved checks", () => {
   const world = createI9CheckStartWorld();
   afterEach(world.cleanup);
 
-  it.each(["waiting", "done"])("opens the original %s group under the current definition", async state => {
+  it.each(["waiting", "done", "retry", "saved miss", "invalid new miss"])("opens the original %s group under the current definition", async state => {
     const original = compileWorkflow({ ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
       [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
         ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) });
     bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
-    let descriptor = original.descriptor;
-    const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor });
+    const invalid = state === "invalid new miss";
+    let descriptor = invalid ? i9CheckStartModule.descriptor : original.descriptor;
+    const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, failOnce: state === "retry", savedMiss: invalid || state === "saved miss" });
     using logs = readFixtureTimeline(f);
     const signal = new AbortController().signal;
     const runId = f.run.envelope.runId;
@@ -328,13 +329,18 @@ describe("I-9 saved checks", () => {
       assert.ok(outcome.state === "done" || outcome.state === "yielded-delegation");
     }
     const saved = group()?.manifest;
-    expect(saved).toMatchObject({ join: "all-settled", policy: { onChildFailed: "allow-partial" } });
-    if (state === "done") await f.canonical.execute(f.run, signal);
+    expect(saved).toMatchObject(invalid ? { join: "all", policy: { onChildFailed: "block-parent" } }
+      : { join: "all-settled", policy: { onChildFailed: "allow-partial" } });
+    if (state === "done" || invalid) await f.canonical.execute(f.run, signal);
+    if (state === "saved miss" || state === "retry") {
+      await f.canonical.step(f.run, signal);
+      if (state === "retry") await f.canonical.step(f.run, signal);
+    }
     descriptor = i9CheckStartModule.descriptor;
     expect(descriptorRuntimeNodes(descriptor).find(node => node.id === "check-people")).toMatchObject({
       join: "all", policy: { onChildFailed: "block-parent" },
     });
-    expect(f.database.authority.runs.get(runId)?.lifecycle.state).toBe(state === "waiting" ? "queued" : "terminal");
+    expect(f.database.authority.runs.get(runId)?.lifecycle.state).toBe(state === "done" || invalid ? "terminal" : "queued");
     const { database, clock } = f;
     const reader = f.canonical.freshExecutor().lifecycle;
     const stateRoot = f.harness.authority.stateRoot;
@@ -350,15 +356,49 @@ describe("I-9 saved checks", () => {
       expect(projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps.length).toBeGreaterThan(0);
     };
     open();
-    if (state === "waiting") await f.canonical.freshExecutor().execute(f.run, signal);
+    if (invalid) {
+      expect(database.authority.runs.get(runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+      const ended = projection.queueSurface(runId);
+      assert.ok(ended);
+      expect(ended.actions.some(action => action.kind === "command" && action.command === "retry")).toBe(false);
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      return;
+    }
+    const retained = group()?.group.children.find(member => member.dependency.state === "satisfied")?.child;
+    const before = retained && database.authority.runResults.get(retained.envelope.runId);
+    if (state === "retry") {
+      const failed = group()?.group.children.find(member => member.dependency.state === "failed")?.child;
+      assert.ok(failed && before);
+      expect(projection.queueSurface(runId)).toMatchObject({ status: "blocked", cardLine: "Partial" });
+      const action = projection.queueSurface(failed.envelope.runId)?.actions.find(entry => entry.key === "retry-member");
+      assert.ok(action?.kind === "command" && action.command === "retry");
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+        family: "run", type: "retry", target: { runId: failed.envelope.runId, expectedVersion: action.expectedVersion } } as const;
+      const current = f.canonical.freshExecutor();
+      assert.equal(current.kernel.execute(command).state, "applied");
+      await current.execute(f.run, signal);
+      assert.equal(current.kernel.execute(command).state, "already-applied");
+      expect(f.searches.sort()).toEqual(["Avery", "Blair", "Blair"]);
+    } else if (state !== "done") await f.canonical.freshExecutor().execute(f.run, signal);
+    if (state === "saved miss") {
+      expect(before?.result.value).toMatchObject({ identity: { status: "not-found" }, row: { action: "Shred" } });
+      const result = I9CheckStartResultSchema.parse(database.authority.runResults.get(runId)?.result.value);
+      expect(result.tracker.rows.map(row => row.action)).toEqual(["", "Keep"]);
+    }
+    if (retained) expect(database.authority.runResults.get(retained.envelope.runId)).toEqual(before);
     open();
     expect(group()?.manifest).toEqual(saved);
     expect(database.authority.runs.get(runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
     expect(f.publishCalls).toHaveLength(1);
+    expect(f.projections).toHaveLength(1);
   });
 
-  it("hides a different UCPath employee from both the child facts and the approved page", async () => {
-    const f = await world.fixture({ singlePdf: true, wrongEmployee: true });
+  it.each([true, false])("shows an employee ID mismatch in child Logs and the workbook with missing roster %s", async missingRoster => {
+    const f = await world.fixture({ singlePdf: true, wrongEmployee: true, missingRoster });
+    using logs = readFixtureTimeline(f);
     const signal = new AbortController().signal;
     await f.canonical.execute(f.run, signal);
     const document = f.approveNext();
@@ -368,7 +408,27 @@ describe("I-9 saved checks", () => {
       && I9CheckCanonicalInput.parse(run.input.parsed.value).person.firstName === "Avery");
     assert.ok(child);
     const result = authority.runResults.get(child.envelope.runId);
-    expect(result?.result.value).toMatchObject({ row: { ucpathEmplId: "", notes: "Needs review", action: "" } });
+    expect(result?.result.value).toMatchObject({ row: { ucpathEmplId: "", notes: "Needs review", action: "", hireDate: "", separationDate: "", ppsEid: "" } });
+    const { database, clock } = f;
+    const reader = f.canonical.lifecycle;
+    const stateRoot = f.harness.authority.stateRoot;
+    const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
+      descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors: registeredDescriptors });
+    projection.ingestFromTimeline();
+    const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors: registeredDescriptors } });
+    const id = child.envelope.runId;
+    const detail = buildRunDetail(deps, id);
+    const section = buildRunLogsWhole(deps, id, projection.runFold(id), child);
+    const log = projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" });
+    const text = logPlainText(log.steps);
+    expect(text).toContain("Employee ID does not match");
+    expect(text).toContain("Needs review");
+    expect(text).not.toContain("Not found");
+    expect(projection.queueSurface(id)?.facts.state).toBe("absent");
+    const output = I9CheckStartResultSchema.parse(authority.runResults.get(f.run.envelope.runId)?.result.value);
+    const cells = f.library.read(output.workbook.libraryId).workbook.sheets[0].rows[1].cells.map(cell => cell.value);
+    expect(cells.slice(1, 7)).toEqual(["", "", "", "", "Employee ID does not match", ""]);
+    expect(cells[8]).toBe("Needs review");
     const facts = projectQueueFacts({ run: child, descriptor: i9CheckModule.descriptor, stored: [{ key: "employee-id", value: "10000002" }],
       lookup: id => authority.runs.get(id) });
     expect(facts.state).toBe("absent");

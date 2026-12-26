@@ -344,6 +344,26 @@ describe("approved Person Lookup scenarios", () => {
     assert.equal(actions.at(-1), "crm.onboarding.record");
     assert.equal(harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
   });
+  it("keeps the delegated OCR review unresolved when CRM discovery fails after a UCPath miss", async () => {
+    const searches: string[] = [];
+    const sessions = lookupSessions({ id: "discovery", state: "undetermined", candidates: [], crmFailure: true }, kind => { searches.push(kind); });
+    const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions });
+    const signal = new AbortController().signal;
+    const child = await f.canonical.step(f.run, signal);
+    assert.equal(child.run.envelope.workflow, "person-lookup");
+    const authority = f.database.authority;
+    const result = PersonLookupResultSchema.parse(authority.runResults.get(child.run.envelope.runId)?.result.value);
+    assert.equal(result.activeStatus.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+    assert.equal(result.activeStatus.state, "undetermined");
+    assert.equal(result.activeStatus.details.eid, null);
+    assert.equal(result.activeStatus.datesEid, null);
+    await f.canonical.execute(f.run, signal);
+    const review = authority.ocrReviews.latest(f.run.envelope.runId);
+    assert.ok(review);
+    assert.equal(review.records[0]?.assertedEid, null);
+    assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
+    assert.deepEqual(searches, ["by-name"]);
+  });
   it.each(["throw", "wrong"] as const)("keeps the delegated OCR identity unresolved after a %s CRM reopen", async reopenFailure => {
     const searches: string[] = [];
     const sessions = lookupSessions({ id: "delegated", state: "failed", candidates: [], recovered: true, reopenFailure }, kind => { searches.push(kind); });

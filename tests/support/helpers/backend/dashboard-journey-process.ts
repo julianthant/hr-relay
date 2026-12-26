@@ -38,6 +38,9 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
+    ocrFor: (parent: string, digest: string) => read(`SELECT id FROM runs WHERE parent_id=? AND workflow='ocr'
+      AND json_extract(lifecycle_json,'$.input.parsed.value.document.sha256')=?`, parent, digest).map(row => String(row.id))[0],
+    signer: (parent: string) => read("SELECT id FROM runs WHERE parent_id=? AND workflow='i9-lookup' AND outcome='failed'", parent).map(row => String(row.id))[0],
     i9People: (parent: string) => read("SELECT id, outcome FROM runs WHERE parent_id=? AND workflow='i9-check' ORDER BY rowid", parent)
       .map(row => ({ id: String(row.id), outcome: row.outcome })),
     result: (id: string): unknown => {
@@ -128,6 +131,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
           AND json_extract(payload_json,'$.writeResolution.writeIntentId')=?) WHERE id=? AND status='parked'`, [writeIntentId, writeIntentId]);
       });
     },
+    conflictWithFailedSigners() { writeFileSync(join(controls, "i9-conflict"), ""); },
     i9Searches: () => readFileSync(join(controls, "i9-searches"), "utf8").trim().split("\n"),
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };

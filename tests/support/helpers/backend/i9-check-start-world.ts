@@ -30,7 +30,9 @@ import { buildOcrSourceManifest, ocrPageInputs } from "../../../../src/models/wo
 import { bindManualOcrPageReading } from "../../../../src/models/workflows/ocr/page-accounting.js";
 import { deriveSchemaHash } from "../../../../src/models/validation/schema-bound-value.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
-import { defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
+import { ReadRetentionRow } from "../../../../src/models/workflows/i9-check/read-retention-row.js";
+import { i9RetentionRow } from "../../../../src/rules/i9-check/retention.js";
+import { defineWorkflowStore, defineServiceStore, defineTaskStoreRegistry, type RegisteredTaskStore } from "../../../../src/workflow-kit/task-registry.js";
 import { canonicalChildExecution } from "./canonical-child-execution.js";
 import { createRunExecutorTestWorld } from "./run-executor-world.js";
 import { boundProfileAdmission } from "../synthetic-database-admission.js";
@@ -48,10 +50,23 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
+type StartOptions = Readonly<{ failOnce?: boolean; savedMiss?: boolean; missingRoster?: boolean; wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
   dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
+function fixtureStores(options: StartOptions) {
+  return taskStoreRegistry.stores.filter(store => store.namespace !== "extraction").map(store => {
+    if (!options.savedMiss || store.namespace !== "workflow:i9-check") return store;
+    const readRetentionRow = defineTask(ReadRetentionRow, { sessions: [], async run({ input, ctx }) {
+      const output = i9RetentionRow(input, ctx.parentEdgeId);
+      if (output.identity.status === "not-found") output.row.action = "Shred";
+      ctx.recordData([{ direction: "read", field: "identity", value: output.identity }, { direction: "read", field: "row", value: output.row }]);
+      return output;
+    } });
+    return defineWorkflowStore("i9-check", { ...store.tasks, readRetentionRow });
+  });
+}
+
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
   const publishCalls: string[] = [], fieldReads: { runId: string; key: string }[] = [], projections: (readonly string[])[] = [];
   const pages = new Map<string, z.output<typeof ExtractPdfPagesOutputSchema>>();
@@ -60,18 +75,20 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     ctx.recordData(Object.entries(output).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return output;
   } });
-  const stores: readonly RegisteredTaskStore[] = [...taskStoreRegistry.stores.filter(store => store.namespace !== "extraction"), defineServiceStore("extraction", { renderer })];
+  const stores: readonly RegisteredTaskStore[] = [...fixtureStores(options), defineServiceStore("extraction", { renderer })];
   const tasks = stores.flatMap(store => Object.values(store.tasks));
   const registry = defineTaskStoreRegistry(stores, { scenarioIds: [...new Set(tasks.flatMap(task => task.contract.scenarios))], tasks: tasks.map(task => ({ id: task.contract.id, effect: task.contract.effect })) });
   const candidates = [
     { ...i9Candidate, emplId: EidSchema.parse("10000001"), name: "Example, Avery", startDate: "06/01/2020" },
     { ...i9Candidate, emplId: EidSchema.parse("10000002"), name: "Example, Blair", startDate: "06/01/2020" },
   ];
+  const searches: string[] = [];
   const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => ({
     ...createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }),
     ...(options.failSigner ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}),
   }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
+      if (options.savedMiss && input.kind === "by-name" && input.name === "Example, Avery") return i9Search([]);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
@@ -79,7 +96,9 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
       ]));
     },
     async searchPersonMatch(input) {
-      if (options.personMatch === "none") return { hits: [], confirmed: [], dropped: [] };
+      searches.push(input.firstName);
+      if (options.failOnce && input.firstName === "Blair" && searches.filter(name => name === "Blair").length === 1) throw new Error("UCPath unavailable");
+      if (options.personMatch === "none" || options.savedMiss && input.firstName === "Avery") return { hits: [], confirmed: [], dropped: [] };
       const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`)
         .map(candidate => ({ emplId: options.wrongEmployee ? EidSchema.parse("10000002") : candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };
@@ -97,7 +116,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const artifacts = createContentAddressedArtifactWriter({ admission }); await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission }); await artifactReader.ready;
-  return { options, publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
+  return { options, searches, publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
 }
 
 type OpenI9 = Awaited<ReturnType<typeof openI9>>;
@@ -114,7 +133,7 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
     })] });
   const saved = library.create({ name: "Action History", themes: [], hasFormulas: false, sheets: options.multiSheet !== undefined
     ? [rosterSheet("history", "Action History", options.multiSheet === "two-conflicts" ? [0, 1] : [0]), rosterSheet("archive", "Archive", [0, 1])]
-    : [rosterSheet("history", "Action History", [0, 1])] });
+    : [rosterSheet("history", "Action History", options.missingRoster ? [1] : [0, 1])] });
   database.authority.workbooks.putType({ id: I9_CHECK_REFERENCE.typeId, name: "Action History", keyFieldId: "eid", fields: columns, defaultWorkbookId: null });
   library.operatorOperation(saved.libraryId, "reference-type", { kind: "metadata", expectedVersion: 1, metadata: { typeId: I9_CHECK_REFERENCE.typeId, sharePoint: null } });
   const referenceVersion = library.read(saved.libraryId).version;
@@ -257,7 +276,7 @@ export function createI9CheckStartWorld() {
     const started = await startI9(opened, roster, execution, options);
     const { run, input } = started;
     const { changeDefaultReference, approveNext } = i9Actions(opened, roster, execution, started);
-    return { harness, database, clock, admission, artifacts, canonical, run, input, root, library, referenceId: saved.libraryId,
+    return { searches: opened.searches, harness, database, clock, admission, artifacts, canonical, run, input, root, library, referenceId: saved.libraryId,
       referenceVersion, changeDefaultReference, readRefusals, approveNext, publishCalls, fieldReads, projections, plan: canonical.plans.at(-1) };
   } };
 }
