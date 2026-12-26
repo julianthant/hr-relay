@@ -11,6 +11,7 @@ import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.j
 import { startOwnedChild } from "../owned-child.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 import { journeyWorkerControls } from "./journey-worker-controls.js";
+import { editStoredProof } from "./stored-proof-edit.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
 const LISTENING = /dashboard BFF listening on (127\.0\.0\.1:\d+)/u;
@@ -51,6 +52,7 @@ function storedRows(path: string) {
     parkedWrites: () => read(`SELECT id, json_extract(payload_json, '$.taskId') AS task, json_extract(payload_json, '$.message') AS message,
       json_extract(payload_json, '$.authorityReason') AS reason FROM write_intents WHERE status = 'parked' ORDER BY rowid`)
       .map(row => ({ writeIntentId: String(row.id), task: String(row.task), message: String(row.message), reason: String(row.reason) })),
+    writeAttempts: () => read("SELECT id, payload_json FROM write_attempts ORDER BY rowid"),
     writeIntents: () => read("SELECT id FROM write_intents").length,
     writes: () => read("SELECT json_extract(payload_json, '$.taskId') AS task, status, generation FROM write_intents ORDER BY rowid")
       .map(row => ({ task: String(row.task), status: String(row.status), tries: Number(row.generation) })),
@@ -83,6 +85,26 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   });
   const failure = join(controls, "fail-ucpath");
   return { origin, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+    async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
+      using raw = new DatabaseSync(profile.path, { timeout: 5000 });
+      raw.exec(`CREATE TRIGGER lose_ending_link AFTER UPDATE OF authority_generation ON database_states
+        BEGIN
+          UPDATE write_intents SET payload_json=json_remove(payload_json,'$.recheck')
+          WHERE status='parked' AND json_extract(payload_json,'$.recheck.commandId') IN
+            (SELECT command_id FROM command_audits WHERE json_extract(payload_json,'$.request.type')='fail-read-back');
+        END`);
+      try {
+        await markFailed();
+      } finally {
+        raw.exec("DROP TRIGGER lose_ending_link");
+      }
+      cleanups.push(() => {
+        using store = new DatabaseSync(profile.path, { timeout: 5000 });
+        editStoredProof(store, undefined, `UPDATE write_intents SET payload_json=(SELECT json_extract(payload_json,'$.writeResolution')
+          FROM command_audits WHERE json_extract(payload_json,'$.request.type')='fail-read-back'
+          AND json_extract(payload_json,'$.writeResolution.writeIntentId')=?) WHERE id=? AND status='parked'`, [writeIntentId, writeIntentId]);
+      });
+    },
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }
