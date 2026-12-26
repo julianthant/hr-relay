@@ -8,11 +8,53 @@ for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 
     await mount("run-panel/review-notice/refresh-failed");
     const review = page.getByRole("dialog", { name: "Review records" });
     const check = review.getByRole("button", { name: "Check result" });
-    await expect(review.getByText("Could not refresh review")).toBeVisible();
+    await expect(review.getByText("Save unclear · Could not refresh review", { exact: true })).toBeVisible();
     await check.hover();
     const checkTop = await watchListTop(review);
     await check.click();
     await expect(check).toHaveCount(0);
+    await checkTop();
+  });
+}
+
+for (const story of ["conflict", "refreshing", "unlisted"] as const) {
+  test(`review keeps Discard visible during an address conflict: ${story}`, async ({ mount, page }) => {
+    await page.setViewportSize({ width: 512, height: 420 });
+    await mount(`run-panel/review-notice/${story}`);
+    const review = page.getByRole("dialog", { name: "Review records" });
+    const checkTop = await watchListTop(review);
+    const action = review.getByRole("button", { name: "Discard local changes" });
+    const alert = review.getByRole("alert");
+    const instruction = "Make Reviewed contact address match the address under Emergency Information or Employee";
+    const before = await action.boundingBox();
+    if (story === "unlisted") {
+      const message = alert.getByText(`Record 1: ${instruction}`, { exact: true });
+      await action.focus();
+      await page.keyboard.press("Shift+Tab");
+      await expect(message).toBeFocused();
+      await page.keyboard.press("End");
+      await expect.poll(() => message.evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+      await page.keyboard.press("Tab");
+    } else {
+      const summary = alert.getByText("Fix address", { exact: true });
+      await expect(review.getByRole("region", { name: "Record 1" }).getByText(instruction)).toBeVisible();
+      expect(await summary.evaluate(node => node.getBoundingClientRect().height)).toBeLessThanOrEqual(20);
+      await review.getByRole("button", { name: "Close", exact: true }).focus();
+      await page.keyboard.press("Tab");
+    }
+    await expect(action).toBeFocused();
+    await action.press("ArrowDown");
+    await expect(action).toBeFocused();
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect(await action.boundingBox()).toEqual(before);
+    expect(await action.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      const row = node.closest("[role=alert]")?.getBoundingClientRect();
+      return row && node.matches(":focus-visible") && getComputedStyle(node).outlineWidth === "2px"
+        && box.top >= row.top + 3 && box.bottom <= row.bottom - 3 && box.right <= row.right - 3;
+    })).toBe(true);
+    await action.click();
+    await expect(action).toHaveCount(0);
     await checkTop();
   });
 }
