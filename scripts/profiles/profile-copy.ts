@@ -55,7 +55,9 @@ export async function importProfileLibrary(options: ImportOptions, lock: Runtime
   assertDestination(targetWorkspace, sourceWorkspace, production, lock);
   const { importIsolatedProfileData, parseIsolatedImportBackupManifest } = await import("../../src/backend/storage/maintenance/isolated-library-import.js");
   const directory = join(sourceWorkspace, rebuildRuntimeIsolation.stateRoot, "profiles", sourceProfile, "backups", "authority");
-  const backups = (existsSync(directory) ? readdirSync(directory) : []).filter(name => name.endsWith(".sqlite.manifest.json"))
+  const { backupCounts } = await import("../../src/backend/storage/sqlite/backup-manifests.js");
+  const backups = (existsSync(directory) ? readdirSync(directory) : [])
+    .filter(name => name.endsWith(".sqlite.manifest.json") && backupCounts(join(directory, name)))
     .map(name => ({ name, manifest: parseIsolatedImportBackupManifest(join(directory, name)) }))
     .sort((a, b) => Date.parse(b.manifest.createdAt) - Date.parse(a.manifest.createdAt)
       || b.manifest.authorityGeneration - a.manifest.authorityGeneration || b.name.localeCompare(a.name));

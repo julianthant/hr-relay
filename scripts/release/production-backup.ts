@@ -4,7 +4,7 @@ import { z } from "zod";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { noSymlinkAncestry, readPrivateFile } from "../../src/backend/storage/configuration/credential-safe-file.js";
 import { privatePathRejects } from "../../src/backend/storage/private-path.js";
-import { parseCurrentBackupManifest } from "../../src/backend/storage/sqlite/backup-manifests.js";
+import { backupCounts, parseCurrentBackupManifest } from "../../src/backend/storage/sqlite/backup-manifests.js";
 import { verifyBackupBytesAtPath, verifyBackupLogFiles } from "../../src/backend/storage/sqlite/backup-service.js";
 import { authoritySourceDatabaseIdentity } from "../../src/backend/storage/sqlite/database-identity.js";
 import { systemClock } from "../../src/rules/time/clock.js";
@@ -32,7 +32,7 @@ function installationIdAt(workspace: string) {
 function manifests(directory: string) {
   if (!noSymlinkAncestry(directory, new Map())) return [];
   if (privatePathRejects(directory, lstatSync(directory), "group-write")) throw new Error("Unsafe shutdown backup directory.");
-  return readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"));
+  return readdirSync(directory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json") && backupCounts(join(directory, name)));
 }
 
 export function assertNoOutstandingShutdownQuit() {
