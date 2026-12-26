@@ -370,3 +370,29 @@ it("keeps the CRM writer lock when async claim restoration collides", async () =
     assert.equal(readFileSync(f.lock, "utf8"), `${String(process.pid)}\n${f.row.createdAt}\n${f.row.outboxId}\n`);
   } finally { f.close(); }
 });
+
+it("restarts after a dead reclaimer moved a ZIP but never unlinked it", async () => {
+  const f = await fixture();
+  try {
+    const record = f.dead(), unrelated = join(f.directory, ".relay-other-0.tmp");
+    writeFileSync(unrelated, "unrelated");
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    let claimed = "";
+    vi.mocked(mkdtempSync).mockImplementation(prefix => fs.mkdtempSync(
+      String(prefix).startsWith(`${f.stage}.claim-`) ? `${f.stage}.claim-2147483647-` : prefix));
+    vi.mocked(renameSync).mockImplementationOnce((source, target) => {
+      fs.renameSync(source, target);
+      claimed = String(target);
+      throw new Error("interrupted after rename");
+    });
+    assert.throws(f.reclaim, /interrupted after rename/u);
+    assert.equal(existsSync(f.stage), false);
+    assert.equal(readFileSync(claimed, "utf8"), "owned");
+    assert.equal(readFileSync(f.lock, "utf8"), record);
+    vi.mocked(mkdtempSync).mockReset();
+    f.reclaim();
+    assert.equal(existsSync(dirname(claimed)), false);
+    assert.equal(existsSync(f.lock), false);
+    assert.equal(readFileSync(unrelated, "utf8"), "unrelated");
+  } finally { f.close(); }
+});
