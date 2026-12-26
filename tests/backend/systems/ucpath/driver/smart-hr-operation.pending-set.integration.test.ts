@@ -184,6 +184,13 @@ it.each(["exact", "missing", "foreign", "ambiguous", "position", "comments", "di
       const page = await browser.newPage();
       await routeSweepFixture(page, false, detail);
       const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID }, OBSERVED_AT);
+      if (["missing", "ambiguous", "different receipt"].includes(detail)) {
+        assert.equal(scan.state, "unreadable");
+      } else {
+        assert.ok(scan.state === "read");
+        assert.equal(scan.employmentRecords?.length, 1);
+        assert.equal(scan.employmentRecords?.[0]?.transactionId, transactionRow().transactionId);
+      }
       const verdict = ucpathTerminationVerdict({
         emplId: EID, expectedName: "Deterministic Person", emplRecord: "0", positionNumber: detail === "position" ? "40012346" : "40012345",
         effectiveDate: transactionRow().startDate, initiatorComments: "Synthetic request", template: "UC_VOL_TERM",

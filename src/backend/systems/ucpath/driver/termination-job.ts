@@ -39,8 +39,9 @@ async function continueReceipt(assertCurrent: () => void, page: Page) {
 export async function readTerminationJob(assertCurrent: () => void, page: Page, row: UcpathTransactionFinding) {
   assertCurrent();
   const person = page.locator('[id="NAME$0"]');
-  if (await person.count() === 0) return undefined;
-  if (await person.count() !== 1 || !await person.isVisible() || (await person.innerText()).trim() !== row.displayedName) {
+  const links = await person.count();
+  if (links === 0) return undefined;
+  if (links !== 1 || !await person.isVisible() || (await person.innerText()).trim() !== row.displayedName) {
     throw new Error("UCPath termination detail has no unique employee link for the displayed subject");
   }
   await assertReceipt(assertCurrent, page, row.transactionId);
@@ -49,6 +50,7 @@ export async function readTerminationJob(assertCurrent: () => void, page: Page, 
   assertCurrent();
   await continueReceipt(assertCurrent, page);
   await assertReceipt(assertCurrent, page, row.transactionId);
+  assertCurrent();
   const body = await page.locator("body").innerText();
   const emplId = uniqueValue(body, /Employee ID:\s*(\d+)/gu);
   const emplRecord = uniqueValue(body, /Employee Record:\s*(\d+)\s*\(/gu);

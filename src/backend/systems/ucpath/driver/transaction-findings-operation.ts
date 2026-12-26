@@ -252,12 +252,12 @@ function unreadableFindings(
 async function leaveFindingDetail(
   assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, records?: UcpathTerminationEmploymentRecordObservation[],
 ) {
-  const job = records !== undefined && isUcpathTerminationAction(row.action)
-    ? await readTerminationJob(assertCurrent, page, row) : undefined;
+  if (records === undefined || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page);
+  const job = await readTerminationJob(assertCurrent, page, row);
   if (job === undefined) {
     await returnToFindingList(assertCurrent, page);
   } else {
-    records?.push(job);
+    records.push(job);
     const refreshed = await searchFindings(assertCurrent, page, row.emplId);
     if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page);
     else if (refreshed.state !== "rows") throw new Error("UCPath could not return to the same transaction list after reading the job");

@@ -208,6 +208,7 @@ describe("Separations composition with a reference spreadsheet", () => {
       assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
       assert.deepEqual(c.writeIntents(run), []);
       assert.deepEqual(c.commits(), []);
+      assert.equal(c.database.authority.failures.listByRun(run.envelope.runId)[0]?.nodeId, "clear-pending");
       assert.deepEqual(c.ucpath.events.filter(event => /^(select|stage):/u.test(event)), []);
       assert.deepEqual(c.kuali.events.filter(event => event.startsWith("stage-finalization:")), []);
     },
