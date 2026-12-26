@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { createDeterministicUcpathPersonOrgDriver } from "../../../src/backend/systems/ucpath/driver/fake.js";
+import { matchPayPathWorkStudyTask } from "../../../src/backend/systems/ucpath/tasks/match-paypath-work-study.js";
 import { workStudyPrewriteVerdict, workStudySavedVerdict } from "../../../src/rules/work-study/transaction-verdict.js";
 import { UcpathPayPathWorkStudyTargetSchema } from "../../../src/models/ui/ucpath-paypath.js";
 import { UcpathTransactionFindingsSchema, type UcpathTransactionFindings } from "../../../src/models/ui/ucpath-transaction-findings.js";
@@ -26,15 +28,63 @@ function cappedFindings(firstDate: string) {
     completeness: { state: "incomplete", reason: "search-cap", reportedRowCount: 300 }, observedAt: "2026-08-03T18:00:00.000Z", source: "ss-smart-hr-list-and-detail" });
 }
 
-it("refuses a transaction on the original date when probing a corrected filing", () => {
-  const corrected = { ...target, originalDate: "08/01/2026" };
-  expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: corrected.originalDate })])).state).toBe("unknown");
-  expect(workStudyPrewriteVerdict(corrected, findings([])).state).toBe("absent");
-  expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: "07/01/2026" })])).state).toBe("absent");
-  for (const date of [corrected.originalDate, corrected.effectiveDate]) {
-    expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: date, action: "Hire" })])).state).toBe("unknown");
-    expect(workStudyPrewriteVerdict(corrected, findings([row({ startDate: date, approvalStatus: "Denied" })])).state).toBe("unknown");
+const corrected = { ...target, originalDate: "08/01/2026" };
+
+function correctionReads() {
+  return [
+    ...[corrected.originalDate, corrected.effectiveDate].flatMap(startDate => [
+      findings([row({ startDate })]), findings([row({ startDate, action: "Hire" })]), findings([row({ startDate, approvalStatus: "Denied" })]),
+    ]),
+    unreadable, cappedFindings("07/01/2026"),
+  ];
+}
+
+function context(read: UcpathTransactionFindings, driver = createDeterministicUcpathPersonOrgDriver()) {
+  return {
+    driver: { ...driver, readTransactionFindings: vi.fn(async () => read) },
+    signal: new AbortController().signal, captureScreenshot: async () => undefined, recordData: () => undefined,
+    log: { debug: () => undefined, info: () => undefined, warn: () => undefined },
+    fail: (code: string): never => { throw new Error(code); },
+  };
+}
+
+const clearReads = [findings([]), findings([row({ startDate: "07/01/2026" })])];
+const wrongSubject = findings([row({ displayedName: "Other, Person", startDate: corrected.originalDate })]);
+
+it("refuses a transaction on the original date when probing a corrected filing", async () => {
+  for (const read of correctionReads()) {
+    const ctx = context(read);
+    await expect(matchPayPathWorkStudyTask.impl.run({ input: corrected, ctx })).resolves.toMatchObject({ state: "unknown" });
+    expect(ctx.driver.readTransactionFindings).toHaveBeenCalledTimes(1);
   }
+  for (const read of clearReads) {
+    const ctx = context(read);
+    const verdict = await matchPayPathWorkStudyTask.impl.run({ input: corrected, ctx });
+    expect(verdict.state).toBe("absent");
+    expect(verdict).toEqual(workStudyPrewriteVerdict(target, read));
+    expect(verdict).not.toEqual(workStudyPrewriteVerdict({ ...target, effectiveDate: corrected.originalDate }, read));
+    expect(ctx.driver.readTransactionFindings).toHaveBeenCalledTimes(1);
+  }
+  await expect(matchPayPathWorkStudyTask.impl.run({ input: corrected, ctx: context(wrongSubject) })).rejects.toThrow("subject-mismatch");
+});
+
+it("checks both dates before offering a corrected assignment for review", async () => {
+  const { readWorkStudyAssignmentTask } = await import("../../../src/backend/systems/ucpath/tasks/read-work-study-assignment.js");
+  const { workStudyJourneyDrivers } = await import("../../support/fixtures/work-study-drivers.js");
+  const input = { ...target, effectiveDate: corrected.originalDate, preview: true };
+  const run = async (read: UcpathTransactionFindings) => {
+    const ctx = context(read, workStudyJourneyDrivers(false).ucpath());
+    try {
+      return await readWorkStudyAssignmentTask.impl.run({ input, ctx });
+    } finally {
+      expect(ctx.driver.readTransactionFindings).toHaveBeenCalledTimes(1);
+    }
+  };
+  for (const read of correctionReads()) await expect(run(read)).rejects.toThrow("work-study-date");
+  for (const read of clearReads) {
+    expect(await run(read)).toMatchObject({ requestedDate: corrected.originalDate, hireDate: target.effectiveDate, correction: true });
+  }
+  await expect(run(wrongSubject)).rejects.toThrow("subject-mismatch");
 });
 
 it("after the Save, proves the filed transaction from the one work-study row on the effective date", () => {

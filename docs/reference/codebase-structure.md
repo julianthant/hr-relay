@@ -471,6 +471,7 @@ live in the adjacent oath files.
 and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
 
 `src/rules/work-study/eligibility.ts` checks active employment, date evidence and New Kronos In punches.
+`src/rules/work-study/prewrite.ts` checks the original date before the single-date verdict can prove absence for the effective date.
 The UCPath and New Kronos tasks are `read-work-study-assignment.ts` and `read-work-study-clock-in.ts`.
 `src/backend/systems/ucpath/driver/work-study-history.ts` matches Hire rows by employment record.
 `src/backend/runs/queries/run-detail/work-study-date-review.ts` binds the dry-run decision to the assignment and both dates.
