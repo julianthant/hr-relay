@@ -36,8 +36,10 @@ export async function failMappingReadback(page: Page, allow: (pattern: RegExp, r
 export async function selectFilteredRows(page: Page) {
   const search = page.getByRole("searchbox", { name: "Search this sheet" });
   const grid = page.getByRole("region", { name: "Worksheet cells" });
+  const rows = mappingFocusCsv(true).split("\n");
+  const source = (row: number) => rows[row].split(",")[0];
   await search.fill("2 x");
-  await expect(grid.locator('[data-cell="0:0"]')).toHaveText("10000002");
+  await expect(grid.locator('[data-cell="0:0"]')).toHaveText(source(2));
   await search.press("Tab");
   await expect(grid).toBeFocused();
   await page.keyboard.press("ArrowDown");
@@ -45,7 +47,7 @@ export async function selectFilteredRows(page: Page) {
   const active = grid.locator('[data-cell="1:0"]');
   await expect(active).toBeFocused();
   await expect(active).toBeInViewport();
-  await expect(grid.locator("td[data-selected]")).toHaveText(["10000002", "10000012"]);
+  await expect(grid.locator("td[data-selected]")).toHaveText([source(2), source(12)]);
   await expect(page.locator('section[aria-label="Preview"] [aria-live="polite"]')).toHaveText("A2 to A12 selected");
   await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
   await search.clear();
