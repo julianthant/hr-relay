@@ -9,7 +9,7 @@ function isStringKeyedPlainObject(value: object): value is Record<string, unknow
   return Object.getPrototypeOf(value) === Object.prototype && Object.getOwnPropertySymbols(value).length === 0;
 }
 
-export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRef>): (value: unknown) => ReadonlySet<string> {
+export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRef>, observeId?: (id: string) => void): (value: unknown) => ReadonlySet<string> {
   const byId = new Map<string, string[]>(), byDigest = new Set<string>();
   for (const ref of candidates) { byId.set(ref.id, [...byId.get(ref.id) ?? [], ref.sha256]); byDigest.add(ref.sha256); }
   return value => {
@@ -18,7 +18,10 @@ export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRe
       if (node === null || typeof node !== "object") return;
       if (Array.isArray(node)) { for (const item of node) visit(item); return; }
       const artifactId: unknown = Reflect.get(node, "artifactId");
-      if (typeof artifactId === "string") for (const digest of byId.get(artifactId) ?? []) found.add(digest);
+      if (typeof artifactId === "string" && byId.has(artifactId)) {
+        observeId?.(artifactId);
+        for (const digest of byId.get(artifactId) ?? []) found.add(digest);
+      }
       for (const key of ["sha256", "digest", "sourceSha256"]) {
         const digest: unknown = Reflect.get(node, key);
         if (typeof digest === "string" && byDigest.has(digest)) found.add(digest);
@@ -34,6 +37,7 @@ export function deletionArtifactReferenceMatcher(candidates: Iterable<ArtifactRe
 
 export type ReclaimEvidence = {
   stages: readonly ArtifactRef[];
+  observeId?: (id: string) => void;
   observe: (ref: ArtifactRef, source: "deletion" | "stored") => void;
 };
 

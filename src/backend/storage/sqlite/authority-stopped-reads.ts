@@ -369,7 +369,7 @@ export function readManagedArtifactReferencesFromDatabase(database: DatabaseSync
           references.set(file.ref.sha256, file.ref);
         }
       }
-      const retainedBy = new Map<string, ArtifactRef>(retainedCandidates.map(ref => [ref.sha256, ref])), retainedIn = deletionArtifactReferenceMatcher(retainedCandidates);
+      const retainedBy = new Map<string, ArtifactRef>(retainedCandidates.map(ref => [ref.sha256, ref])), retainedIn = deletionArtifactReferenceMatcher(retainedCandidates, evidence?.observeId);
       const visit = (value: unknown): void => {
         for (const digest of retainedIn(value)) { const ref = retainedBy.get(digest); if (ref !== undefined) references.set(digest, ref); }
         for (const ref of artifactReferencesIn(value, evidence)) references.set(ref.sha256, ref);

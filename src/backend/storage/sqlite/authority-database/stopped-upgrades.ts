@@ -96,6 +96,9 @@ function publicationReference(database: DatabaseSync, root: string, candidate: A
   let conflict = false;
   const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
     stages,
+    observeId(id) {
+      if (id !== candidate.id && ids.has(id)) conflict = true;
+    },
     observe(ref, source) {
       if (!related(ref)) return;
       if (ref.sha256 !== candidate.sha256 || ref.id !== candidate.id || ref.bytes !== candidate.bytes || ref.mediaType !== candidate.mediaType) conflict = true;
