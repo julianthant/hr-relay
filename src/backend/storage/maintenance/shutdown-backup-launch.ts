@@ -85,7 +85,13 @@ const registeredPeople = (machine: RuntimeAdmission): ReadonlySet<string> => new
 
 export class AutomaticShutdownBackupError extends Error {
   readonly code = "STORAGE_AUTOMATIC_BACKUP_FAILED";
-  constructor(cause: unknown) { super(ERROR_CATALOG.STORAGE_AUTOMATIC_BACKUP_FAILED.text, { cause }); this.name = "AutomaticShutdownBackupError"; }
+  constructor(cause: unknown) {
+    super(ERROR_CATALOG.STORAGE_AUTOMATIC_BACKUP_FAILED.text, { cause });
+    this.name = "AutomaticShutdownBackupError";
+  }
+  reportWindowsFailure() {
+    process.stderr.write(`[dashboard] ${backupRefusalMessage(this.cause)}\n`);
+  }
 }
 
 type StartupReceiptIssuer = Readonly<{ machine: RuntimeAdmission; profileId: string; build: string }>;
@@ -192,7 +198,7 @@ function notedBackup(run: (workspace: string, lifetime: RuntimeLifetimeLock, clo
     } catch (error) {
       if (process.platform !== "win32" || !(error instanceof AutomaticShutdownBackupError) || hasUnprovedSourceClosure(error)) throw error;
       lifetime.assertHeld();
-      process.stderr.write(`[dashboard] ${backupRefusalMessage(error.cause)}\n`);
+      error.reportWindowsFailure();
     }
   };
 }

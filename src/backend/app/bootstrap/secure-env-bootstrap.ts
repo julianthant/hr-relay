@@ -11,7 +11,9 @@ import { acquireExclusiveRuntimeAdmission,RuntimeAdmission } from "../../storage
 import { acquireDashboardEntrypointAdmission, acquireEntrypointAdmission } from "../../storage/admission/bootstrap-admission.js";
 import type { DashboardComposeInput } from "../composition/dashboard/runtime-contracts.js";
 import { processShutdownSignals, registerDashboardStopSignal } from "../composition/runtime-composition.js";
-import { FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup } from "../../storage/maintenance/shutdown-backup-launch.js";
+import {
+  AutomaticShutdownBackupError, FINISH_SHUTDOWN_BACKUP, hasPendingShutdownBackup, readPendingShutdownBackup, removePendingShutdownBackup, writePendingShutdownBackup,
+} from "../../storage/maintenance/shutdown-backup-launch.js";
 import { RuntimeCustodyUncertainError } from "../../storage/maintenance/startup-person-stores.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation, runtimeProfile } from "../config/runtime-isolation.js";
 import { probePrimaryDisplayAsync } from "../host/primary-display.js";
@@ -256,7 +258,10 @@ export async function initializeDashboard(workspace: string, rootLifetime: () =>
   await completePendingShutdownBackup({ read: () => readPendingShutdownBackup(workspace), remove: () => { removePendingShutdownBackup(workspace); },
     write: remaining => { writePendingShutdownBackup(workspace, remaining); },
     backup: people => { process.stderr.write("[dashboard] finishing the last quit-time backup.\n"); return backupRegisteredPeopleAtCleanShutdown(workspace, rootLifetime(), systemClock, people); },
-    warn: error => { process.stderr.write(`[dashboard] the last quit-time backup is unfinished: ${error instanceof Error ? error.message : String(error)}\n`); } });
+    warn: error => {
+      if (process.platform === "win32" && error instanceof AutomaticShutdownBackupError) return error.reportWindowsFailure();
+      process.stderr.write(`[dashboard] the last quit-time backup is unfinished: ${error instanceof Error ? error.message : String(error)}\n`);
+    } });
 }
 
 function writeStorageOutcome({ output, exitCode }: Readonly<{ output: string; exitCode: number }>): void {

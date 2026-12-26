@@ -1,9 +1,11 @@
 import { constants, closeSync, fstatSync, fsyncSync, lstatSync, openSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects, writePrivateStage } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
+import { shutdownManifestToken } from "../sqlite/backup-manifests.js";
+import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 
 const entry = z.strictObject({
@@ -77,12 +79,36 @@ function readAttempt(path: string) {
   return { note, ids };
 }
 
-function recover(prefix: string, held: () => void, outside: boolean) {
+function setAsideManifest(prefix: string, ids: Map<Kind, string>, outside: boolean) {
+  const directory = dirname(prefix);
+  const token = basename(prefix).slice(".authority-".length);
+  const matches = readdirSync(directory).filter(name => shutdownManifestToken(name) === token);
+  const stage = prefix + ".manifest.json.tmp";
+  const expected = ids.get("manifest.json.tmp");
+  if (matches.length === 0 && !outside) return;
+  if (!expected || matches.length > 1) throw changed();
+  if (matches.length === 1) {
+    const final = join(directory, matches[0]);
+    if (backupIdentity(final) !== expected) throw changed();
+    publishWindowsPrivateFile(final, stage);
+    fsyncPath(directory);
+  }
+  if (backupIdentity(stage) !== expected) throw changed();
+}
+
+export function linkedAttempt(directory: string, path: string) {
+  const parent = dirname(path);
+  if (parent === directory) return attemptName.test(basename(path));
+  return dirname(parent) === directory && attemptName.test(basename(parent)) && parent.endsWith(".logs.tmp");
+}
+
+function recover(prefix: string, held: () => void, outside: boolean, checkFolder: (folder: string) => void) {
   const path = prefix + ".attempt";
   const { note, ids } = readAttempt(path);
   const root = prefix + ".logs.tmp";
   const native = loadCustodyNative();
   if (lstatSync(root, { throwIfNoEntry: false })) {
+    checkFolder(root);
     const folder = ids.get("logs.tmp");
     if (!folder || backupIdentity(root) !== folder) throw changed();
     for (const name of readdirSync(root)) {
@@ -96,7 +122,8 @@ function recover(prefix: string, held: () => void, outside: boolean) {
     held();
     native.removeBackup(root, folder, true);
   }
-  if (outside) throw changed();
+  held();
+  setAsideManifest(prefix, ids, outside);
   held();
   native.removeBackup(path, note);
   fsyncPath(dirname(path));
@@ -111,7 +138,7 @@ function interrupted(names: string[]) {
       const outside = !name.endsWith(".attempt") && !name.endsWith(".logs.tmp");
       attempts.set(stage, outside || attempts.get(stage) === true);
     }
-    const member = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db|manifest\.json\.pending))?$/u.exec(name);
+    const member = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db))?$/u.exec(name);
     if (member && !present.has(member[1] + ".manifest.json") && !present.has(member[1] + ".manifest.json.retiring")) attempts.set(member[2], true);
   }
   return attempts;
@@ -126,7 +153,7 @@ function reportAttempt(prefix: string, failures: unknown[]) {
   process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
 }
 
-export function recoverWindowsAttempts(directory: string, held: () => void) {
+export function recoverWindowsAttempts(directory: string, held: () => void, checkFolder: (folder: string) => void) {
   if (!noSymlinkAncestry(directory, new Map())) return 0;
   statDirectory(directory, "authority backup", 0o700);
   let count = 0;
@@ -137,7 +164,7 @@ export function recoverWindowsAttempts(directory: string, held: () => void) {
     const prefix = join(directory, ".authority-" + token);
     try {
       z.uuidv4().parse(token);
-      recover(prefix, held, outside);
+      recover(prefix, held, outside, checkFolder);
       count++;
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
