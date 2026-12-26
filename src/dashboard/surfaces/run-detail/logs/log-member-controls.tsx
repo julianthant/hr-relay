@@ -25,7 +25,7 @@ export function MemberRunControls({ selection, onAction, filingAttempts, control
     return <LogHeaderButton label="Stop OnBase filing" disabled={disabled || !controlsReady} icon={<Square aria-hidden className="size-4" />} onClick={() => run(stop)} />;
   }
   if (row.status !== "running") return null;
-  const title = queueRowTitle(row);
+  const title = row.logTitle ?? queueRowTitle(row);
   const pause = row.actions.find(action => action.kind === "command" && action.command === "pause");
   return <>
     {pause !== undefined && <LogHeaderButton disabled={disabled} label={`Pause ${title}`} icon={<Pause aria-hidden className="size-4" />} onClick={() => run(pause)} />}

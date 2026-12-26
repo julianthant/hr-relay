@@ -48,8 +48,10 @@ it.each([
   assert.ok(settlementCommand && "kind" in settlementCommand && settlementCommand.kind === "run-lifecycle");
   const settlement = DelegationSettlementRequestSchema.parse(settlementCommand.request);
   assert.deepEqual(dependencies.settle(settlement), settled);
+  assert.throws(() => dependencies.settle({ ...settlement, resultDigest: "0".repeat(64) }), /delegation-settlement-evidence-mismatch/u);
   assert.throws(() => dependencies.settle({ ...settlement, expectedVersion: settled.version }), /delegation-settlement-replay-divergent/u);
 
+  assert.deepEqual(dependencies.get(active.dependencyId), settled);
   if (!replace) {
     assert.throws(() => command("retry", ended.version), /delegation-retry-terminal-proof-unavailable/u);
     assert.deepEqual(dependencies.get(active.dependencyId), settled);

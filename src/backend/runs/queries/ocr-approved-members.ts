@@ -1,3 +1,4 @@
+import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../storage/sqlite/delegation-authority.js";
 import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
@@ -16,6 +17,16 @@ import { runLink, runStatus, isStoppedMember, stoppedMemberLabels } from "./ocr-
 import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
+export function displayMembers(repositories: AuthorityRepositories, parent: RunRecord): AuthorityRepositories {
+  if (!parent.envelope.dryRun) return repositories;
+  const { dependencies } = repositories;
+  const memo = newDelegationAuthenticationMemo(true);
+  const authenticateGroup: typeof dependencies.authenticateGroup = manifest => manifest.parentRunId === parent.envelope.runId
+    ? authenticateDelegationGroup(repositories, manifest, new Set(), memo) : dependencies.authenticateGroup(manifest);
+  return { ...repositories, dependencies: { ...dependencies, authenticateGroup,
+    groups: (id, selection) => dependencies.groups(id, selection, id === parent.envelope.runId ? memo : undefined) } };
+}
+
 function heldMemberChild(repositories: AuthorityRepositories, member: RunRecord) {
   if (member.lifecycle.state === "terminal") return undefined;
   for (const { group } of repositories.dependencies.groups(member.envelope.runId)) for (const child of group.children) {
@@ -139,11 +150,12 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
   return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running",
-    statusLabel, ...memberPreview(repositories, descriptor, member.terminal),
+    statusLabel, ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
 }
 
 function memberPreview(repositories: AuthorityRepositories, descriptor: ReturnType<WorkflowResolver>, terminal: Member["terminal"]) {
+  if (terminal === undefined && descriptor?.presentation?.savePreview) return { previewState: "unavailable" };
   if (terminal?.state !== "satisfied" || terminal.kind !== "preview") return {};
   const save = savePreviewOf(repositories, descriptor, terminal);
   if (save?.state === "skipped") return { previewState: save.state, statusLabel: "Skipped", skipReason: save.reason };
@@ -156,13 +168,16 @@ function memberPresentation(repositories: AuthorityRepositories, member: Member,
   const exactDescriptor = descriptor?.version === child.envelope.descriptorVersion
     && descriptor.contractFingerprint === child.envelope.contractFingerprint;
   const support = exactDescriptor ? workflowDryRunSupport(descriptor) : undefined;
-  const readOnly = support?.state === "unsupported" && support.reason === "no-transaction-node";
   const status = runStatus(repositories, child);
   const terminal = member.terminal;
-  if (status === "done" && terminal?.state !== "satisfied") throw new OcrReviewRefusedError();
+  if (status === "done" && terminal?.state !== "satisfied") {
+    if (!child.envelope.dryRun || !descriptor?.presentation?.savePreview) throw new OcrReviewRefusedError();
+    return { child, descriptor, status, statusLabel: "Save preview unavailable" };
+  }
   const omittedWrite = terminal?.state === "satisfied" && terminal.kind === "ordinary" && exactDescriptor
     && omittedMemberWrite(child, descriptor, resolve);
   const statusLabel = () => {
+    const readOnly = support?.state === "unsupported" && support.reason === "no-transaction-node";
     if (cancelledUnresolvedSave(repositories, child)) return "Save unclear";
     if (isStoppedMember(status)) return stoppedMemberLabels[status];
     if (terminal?.state === "satisfied") {

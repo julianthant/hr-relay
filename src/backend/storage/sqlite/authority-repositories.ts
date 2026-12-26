@@ -154,7 +154,7 @@ type DependencyRepository = Readonly<{
   settle(input: unknown): z.infer<typeof DependencyRecordSchema>;
   reconcile(parentRunId: string, now: string): void;
   members(manifestId: string): ReturnType<typeof authenticateDelegationGroup>["children"];
-  groups(parentRunId: string, selection?: "current" | "retained"): ReturnType<typeof continuationDelegationGroups>;
+  groups(parentRunId: string, selection?: "current" | "retained", display?: DelegationAuthenticationMemo): ReturnType<typeof continuationDelegationGroups>;
   childHistory(dependencyId: string): readonly string[];
   lifecycleEdgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema> | undefined;
   edgeForChild(parentRunId: string, childRunId: string): z.infer<typeof DependencyRecordSchema>;

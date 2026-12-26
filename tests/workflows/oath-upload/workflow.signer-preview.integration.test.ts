@@ -351,6 +351,7 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
     expect(queue).toContain("Save preview unavailable");
     expect(queue).toContain(">Previewed<");
     expect(rollup.skipped).toBe(0);
+    expect(rollup.unavailable).toBe(1);
   }
   expect(() => previewScreen(f, changed("storage"))).toThrow("database unavailable");
 });

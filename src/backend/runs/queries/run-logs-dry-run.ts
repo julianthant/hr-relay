@@ -5,6 +5,7 @@ import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { SKIP_DETAILS } from "../../../models/dashboard/status-vocabulary.js";
 import { DryRunPreviewWireSchema } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { displayPreview, displayResult } from "../../storage/sqlite/preview-result.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { RunFoldRecord } from "../projections/run-queue-projection.js";
@@ -97,7 +98,7 @@ function stageDetail(step: PreviewStep, node: RuntimeNode | undefined, stopped: 
     case "not-run": return stopped.has(step.nodeId) ? "Required evidence unavailable" : SKIP_DETAILS[step.reason];
     case "unavailable": return "Needs a result from a live run";
     case "transaction-preview": return step.preview.outcome.state === "would-prepare"
-      ? "Filled, verified and captured without submitting." : alreadyPresentDetail(node);
+      ? "Filled, verified and captured without submitting" : alreadyPresentDetail(node);
     default: return "Completed from recorded workflow evidence.";
   }
 }
@@ -125,12 +126,21 @@ function stageSave(step: PreviewStep, save: ReturnType<typeof savePreviewOf>, pr
     ...(step.state === "transaction-preview" && step.preview.outcome.state === "would-prepare" ? { submitNotClicked: true } : {}) };
 }
 
+function logResult(run: RunRecord, descriptor: AnyWorkflowDescriptor, repositories: Repositories) {
+  if (!runResultCurrent(run)) return {};
+  const read = () => repositories.runResults.get(run.envelope.runId);
+  const saveOnly = descriptor.presentation?.savePreview !== undefined && run.lifecycle.outcome === "done";
+  const result = saveOnly ? displayResult(read) : read();
+  const preview = result === undefined ? undefined : saveOnly ? displayPreview(result) : readRunPreviewResult(result);
+  return { result, preview, saveOnly };
+}
+
 export function dryRunPreviewForLogs(deps: DryRunLogDeps, authority: RunRecord, row: RunFoldRecord | undefined) {
   if (!authority.envelope.dryRun) return undefined;
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
   if (deps.canonical === undefined || descriptor === undefined) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "preview-authority-unavailable" });
-  const result = runResultCurrent(authority) ? deps.canonical.database.authority.runResults.get(authority.envelope.runId) : undefined;
-  const preview = result === undefined ? undefined : readRunPreviewResult(result);
+  const { result, preview, saveOnly } = logResult(authority, descriptor, deps.canonical.database.authority);
+  if (saveOnly && !preview) return DryRunPreviewWireSchema.parse({ state: "unavailable", reason: "save-preview-unavailable" });
   if (result === undefined || preview === undefined) return pendingOrUnavailable(deps, authority);
   const save = savePreviewOf(deps.canonical.database.authority, descriptor, { run: authority, preview, result });
   const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));

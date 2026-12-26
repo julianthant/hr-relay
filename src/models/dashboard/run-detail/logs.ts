@@ -104,7 +104,7 @@ export const LogPageCursorSchema = z.string()
 
 export const DryRunPreviewWireSchema = z.discriminatedUnion("state", [
   z.strictObject({ state: z.literal("pending") }),
-  z.strictObject({ state: z.literal("unavailable"), reason: z.enum(["preview-authority-unavailable", "preview-not-completed", "preview-result-unreadable"]) }),
+  z.strictObject({ state: z.literal("unavailable"), reason: z.enum(["preview-authority-unavailable", "preview-not-completed", "preview-result-unreadable", "save-preview-unavailable"]) }),
   z.strictObject({ state: z.literal("available"), coverage: z.enum(["full", "partial"]), stages: z.array(z.strictObject({
     id: NodeIdSchema, label: z.string().min(1), state: z.enum(["exercised", "unavailable", "skipped"]), detail: z.string().min(1),
     proposedDate: z.strictObject({ label: z.string().min(1), value: DateOnlySchema }).optional(),

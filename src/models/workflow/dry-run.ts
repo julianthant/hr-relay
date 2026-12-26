@@ -10,7 +10,8 @@ type SavePreview = Readonly<{ nodeId: string; state: "previewed"; date?: { label
 
 export type PreviewPresentation = (preview: RunPreviewResult, result: RunResultRecord, read: (nodeId: string) => unknown) => SavePreview | undefined;
 
-export const delegationPreviews = new WeakMap<z.ZodType, (preview: RunPreviewResult, result: RunResultRecord) => boolean>();
+export const delegationPreview = Symbol("delegationPreview");
+export type PreviewTarget = z.ZodType & { readonly [delegationPreview]?: (preview: RunPreviewResult, result: RunResultRecord) => boolean };
 
 export const DRY_RUN_TRANSACTION_NUMBER = "T000000000000";
 export const DRY_RUN_I9_PROFILE_ID = "9999999";

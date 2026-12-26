@@ -1,5 +1,5 @@
 import type { RunPreviewResult, RunResultRecord } from "../../run/result.js";
-import { delegationPreviews } from "../../workflow/dry-run.js";
+import { delegationPreview } from "../../workflow/dry-run.js";
 import { z } from "zod";
 import { EidSchema, DateOnlySchema } from "../../../rules/identity/ids.js";
 import { UcpathStageOathSignature } from "../../systems/ucpath/stage-oath-signature.js";
@@ -8,14 +8,14 @@ import { VerifiedWriteDispositionSchema } from "../../write-safety/write-resolut
 
 export const OathSkipReasonSchema = z.enum(["no-crm-record", "oath-not-signed"]);
 
-export const OathSignatureResultSchema = z.discriminatedUnion("disposition", [
+export const OathSignatureResultSchema = Object.defineProperty(z.discriminatedUnion("disposition", [
   z.strictObject({ disposition: VerifiedWriteDispositionSchema, emplId: EidSchema, signatureDate: DateOnlySchema, proof: OathProofSchema }),
   z.strictObject({ disposition: z.literal("skipped"), emplId: EidSchema, reason: OathSkipReasonSchema }),
   z.strictObject({ disposition: z.literal("preview"), emplId: EidSchema, signatureDate: DateOnlySchema }),
   z.strictObject({ disposition: z.literal("omitted"), emplId: EidSchema, step: z.literal("signature-save") }),
-]);
-
-delegationPreviews.set(OathSignatureResultSchema, (preview, result) => signatureBranch(preview, result) !== undefined);
+]), delegationPreview, {
+  value: (preview: RunPreviewResult, result: RunResultRecord) => signatureBranch(preview, result) !== undefined,
+});
 
 function signatureEvidence(result: RunResultRecord, id: string) {
   const dependency = result.dependencies.find(entry => entry.nodeId === id);

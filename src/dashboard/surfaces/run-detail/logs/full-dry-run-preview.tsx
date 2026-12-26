@@ -34,6 +34,9 @@ export function DryRunPreviewRegion({ preview }: { preview: DryRunPreview }) {
   if (preview.state === "available") return <FullDryRunPreview stages={preview.stages.map(stage => ({ ...stage, state: previewStageState(stage) }))}
     facts={preview.stages.flatMap<{ label: string; value: string; sample?: boolean }>(stage => stage.proposedDate ? [stage.proposedDate]
       : stage.sample === undefined ? [] : [{ label: stage.label, value: stage.sample.value, sample: true }])} />;
+  if (preview.state === "unavailable" && preview.reason === "save-preview-unavailable") {
+    return <div className="rounded-md border border-ui-stroke px-3 py-2 text-body text-ui-muted">Save preview unavailable</div>;
+  }
   if (preview.state === "unavailable" && preview.reason !== "preview-not-completed") return <Banner tone="warning" title="Dry-run preview unavailable">{preview.reason === "preview-result-unreadable" ? "The result could not be read." : "Preview is unavailable."}</Banner>;
   return null;
 }

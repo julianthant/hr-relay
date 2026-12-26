@@ -20,7 +20,7 @@ import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, readingMember, pageFailureMembers, recordRows } from "./ocr-record-rows.js";
-import { approvedParentMembers } from "./ocr-approved-members.js";
+import { approvedParentMembers, displayMembers } from "./ocr-approved-members.js";
 import { dailyOcrFacts, type DailyOcrFacts } from "./ocr-record-facts.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
@@ -195,7 +195,7 @@ export function readOcrQueueMembers(repositories: AuthorityRepositories, reader:
 
 export function hostedOcrRun(repositories: AuthorityRepositories, host: RunRecord): RunRecord | undefined {
   if (host.envelope.workflow === "ocr" || !repositories.runs.listChildren(host.envelope.runId).some(child => child.envelope.workflow === "ocr")) return undefined;
-  const hosted = repositories.dependencies.groups(host.envelope.runId).filter(({ manifest }) => manifest.policy.visibility !== "inline")
+  const hosted = displayMembers(repositories, host).dependencies.groups(host.envelope.runId).filter(({ manifest }) => manifest.policy.visibility !== "inline")
     .flatMap(({ group }) => group.children.filter(member => member.child.envelope.workflow === "ocr"));
   return hosted.length === 1 ? hosted[0]?.child : undefined;
 }
@@ -210,7 +210,7 @@ type QueueInput = { repositories: AuthorityRepositories; reader: Pick<RunRecordS
 type QueueContext = QueueInput & { resolve: WorkflowResolver; run: RunRecord; descriptor: AnyWorkflowDescriptor };
 
 function hostedPresentation(input: QueueInput, run: RunRecord, children: readonly RunRecord[], resolve: WorkflowResolver) {
-  const { repositories } = input;
+  const repositories = displayMembers(input.repositories, run);
   const descriptor = resolve(run.envelope.workflow);
   if (descriptor === undefined) return undefined;
   if (run.envelope.workflow === "ocr") {
@@ -224,7 +224,7 @@ function hostedPresentation(input: QueueInput, run: RunRecord, children: readonl
   const sources = repositories.dependencies.groups(run.envelope.runId)
     .filter(({ manifest }) => manifest.policy.visibility !== "inline")
     .flatMap(({ group }) => group.children.filter(member => member.child.envelope.workflow === "ocr")
-      .flatMap(member => hostedMembers({ ...input, resolve, run, descriptor }, member)));
+      .flatMap(member => hostedMembers({ ...input, repositories, resolve, run, descriptor }, member)));
   if (sources.length === 0) return undefined;
   return {
     presentation: QueueRecordMembersSchema.parse({

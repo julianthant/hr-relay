@@ -2,7 +2,9 @@ import { RunSpreadsheets } from "../../../../../../src/dashboard/surfaces/run-st
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import { queueItemKey } from "../../../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
-import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
+import { MemberRunControls } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js";
+import { queueParentFixture } from "../../queue-parent-fixture.js";
+import { DryRunPreviewRegion, FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { LogDecision } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-decision-model.js";
 import { RecordReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import { ReviewDialog } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-dialog.js";
@@ -51,19 +53,21 @@ function referenceSteps(source: string, excluded: boolean) {
   ];
 }
 
-function Preview({ skipped = true }: { skipped?: boolean }) {
+function Preview({ skipped = true, unavailable = false, solo = false }: { skipped?: boolean; unavailable?: boolean; solo?: boolean }) {
+  const names = solo ? signers.slice(0, 1) : signers;
   const owner = queueStoryRow("done", 71).runId;
-  const runIds = signers.map((_, index) => queueStoryRow("done", 72 + index).runId);
-  const members = signers.map((title, index) => ({
+  const runIds = names.map((_, index) => queueStoryRow("done", 72 + index).runId);
+  const members = names.map((title, index) => ({
     kind: "record", title, status: "done", childRunIds: [runIds[index]],
     record: { runId: owner, recordId: `${"a".repeat(64)}#oath#${index + 1}` },
-    ...(index === 0 ? { statusLabel: "Previewed", previewState: "previewed" } : { statusLabel: "Skipped", previewState: "skipped", skipReason: reason }),
+    ...(unavailable && index === names.length - 1 ? { statusLabel: "Save preview unavailable", previewState: "unavailable" }
+      : index === 0 ? { statusLabel: "Previewed", previewState: "previewed" } : { statusLabel: "Skipped", previewState: "skipped", skipReason: reason }),
     target: { section: "logs", runId: runIds[index], partitionDay: QUEUE_STORY_DAY, panelKind: "member", status: "done", workflowId: "oath-signature", label: "Oath Signature" },
   }));
   const row = queueStoryRow("done", 71, {
     workflowId: "oath-upload", surfaceKind: "operation", panelKind: "group", dryRun: true, title: "August oaths.pdf",
     subtitle: { state: "present", value: "Oath Upload" }, keepGroup: true,
-    memberRunIds: runIds, memberRollup: { total: 2, terminal: 2, failed: 0 }, memberPreview: { state: "present", value: signers.join(", ") },
+    memberRunIds: runIds, memberRollup: { total: names.length, terminal: names.length, failed: 0 }, memberPreview: { state: "present", value: names.join(", ") },
     recordMembers: { members, runIds }, actions: [], pipeline: [],
   });
   return <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
@@ -73,7 +77,8 @@ function Preview({ skipped = true }: { skipped?: boolean }) {
         handlers={{ onSelect: noop, onOpenMember: noop }} actionsOf={surface => surface.actions} workflowLabelOf={() => "Oath Upload"} />
     </div>
     <div className="dashboard-log-column">
-      <LogPanel title={skipped ? "Oath Signature 2" : "Oath Signature 1"} timeline={[]} steps={[]} body={{ trailingContent: <div className="p-4">
+      <LogPanel title={skipped && !solo ? "Oath Signature 2" : "Oath Signature 1"} timeline={[]} steps={[]} body={{ trailingContent: <div className="p-4">
+        {unavailable ? <DryRunPreviewRegion preview={{ state: "unavailable", reason: "save-preview-unavailable" }} /> :
         <FullDryRunPreview facts={skipped ? [] : [{ label: "Proposed oath date", value: "2026-08-14" }]} stages={[
           ...referenceSteps("start", false),
           exercised("approved-signer", "Verify approved OCR member"),
@@ -86,11 +91,23 @@ function Preview({ skipped = true }: { skipped?: boolean }) {
           branch("signature-profile", "Read Oath Signature dates", skipped),
           ...referenceSteps("signature-profile", skipped),
           { id: "signature-save", label: "Save Oath Signature date", state: skipped ? "skipped" : "not-clicked",
-            detail: skipped ? reason : "Filled, verified and captured without submitting." },
-        ]} />
+            detail: skipped ? reason : "Filled, verified and captured without submitting" },
+        ]} />}
       </div> }} />
     </div>
   </div></main></StoryFrame>;
+}
+
+function Running({ renamed }: { renamed: boolean }) {
+  const workflowLabel = "Oath Signature 2";
+  const base = queueStoryRow("running", 72);
+  const row = queueStoryRow("running", 72, { workflowId: "oath-signature", title: "10000002", logTitle: workflowLabel,
+    displayName: renamed ? { state: "present", value: "Jamie Lane" } : base.displayName,
+    parent: queueParentFixture(queueStoryRow("running", 71).runId),
+    actions: [{ key: "pause", kind: "command", command: "pause", expectedVersion: base.rowRevision,
+      label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] }, ...base.actions] });
+  return <StoryFrame><LogPanel title={workflowLabel} header={{ toolbar: <MemberRunControls selection={{ row, workflowLabel }} onAction={noop} /> }}
+    timeline={[]} steps={[{ id: "profile", title: "Read Oath Signature dates", time: "09:32:39", entries: [] }]} /></StoryFrame>;
 }
 
 const title = "Did the HR inquiry save in ServiceNow?";
@@ -112,6 +129,10 @@ export const OATH_STORIES = defineSurface("run-panel", { oath: {
   </div></StoryFrame> },
   release: { title: "Approve two signed oaths", ready: "section[aria-label='OCR records']", render: () => <Release /> },
   preview: { title: "One previewed signer and one unsigned oath", ready: "[data-queue-member-word]", render: () => <Preview /> },
+  unavailable: { title: "One unavailable signer beside a preview", render: () => <Preview unavailable /> },
+  solo: { title: "Only signer unavailable", render: () => <Preview unavailable solo /> },
+  running: { title: "Running signer", render: () => <Running renamed={false} /> },
+  renamed: { title: "Renamed running signer", render: () => <Running renamed /> },
   date: { title: "Proposed oath date", ready: "[data-queue-member-word]", render: () => <Preview skipped={false} /> },
   parked: panel("An inquiry without a confirmed result", { name: "Oath Upload", timeline: [],
     steps: [{ id: "inquiry", title: "File the HR inquiry", system: "ServiceNow", time: "09:32:39",
