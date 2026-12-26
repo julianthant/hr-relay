@@ -35,7 +35,7 @@ it.each(["queued", "terminal"] as const)("delivers a committed worker note for a
   child.attach(message => receiver.receive(message));
   const unbind = database.bindLogPublisher(child.publish);
   try {
-    const queued = fixture.create(824);
+    const queued = fixture.create(824, { dryRun: true });
     createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
       runQueuedSpanEvent({ run: queued, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Fixture run" }));
     const run = state === "terminal" ? fixture.cancel(queued, 825) : queued;

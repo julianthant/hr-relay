@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
@@ -15,7 +16,7 @@ afterEach(h.cleanup);
 
 const descriptor = DESCRIPTORS.find(workflow => workflow.id === "work-study"); assert.ok(descriptor);
 const surface = descriptor.surfaces.inputRun; assert.ok(surface?.typedInput);
-const workStudy: RunStartWorkflow = { ...h.WORKFLOWS[0], label: descriptor.label, workflowId: descriptor.id, version: descriptor.version,
+const workStudy: RunStartWorkflow = { ...h.WORKFLOWS[0], launchModes: launchModes(descriptor), label: descriptor.label, workflowId: descriptor.id, version: descriptor.version,
   steps: projectStartSteps(descriptor), rows: projectStartRows(descriptor).map(startRowWire), inputRun: { state: "present", surface } };
 
 async function typeEffectiveDate() {

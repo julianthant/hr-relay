@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
@@ -19,7 +20,7 @@ type Served = NonNullable<RunStartWorkflow["rows"]>;
 function served(id: string, rows?: (served: Served) => Served): RunStartWorkflow {
   const descriptor = DESCRIPTORS.find(entry => entry.id === id); assert.ok(descriptor?.surfaces.inputRun);
   const projected = projectStartRows(descriptor).map(startRowWire);
-  return { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, steps: projectStartSteps(descriptor),
+  return { ...h.WORKFLOWS[0], launchModes: launchModes(descriptor), workflowId: descriptor.id, label: descriptor.label, version: descriptor.version, steps: projectStartSteps(descriptor),
     rows: rows === undefined ? projected : rows(projected), inputRun: { state: "present", surface: descriptor.surfaces.inputRun } };
 }
 const planOmitting = (steps: readonly string[]) => StartPlanWireSchema.parse({ ...h.planResponse("5a000000-0000-4000-8000-000000000001"), ...(steps.length === 0 ? {} : { omittedSteps: steps }) });

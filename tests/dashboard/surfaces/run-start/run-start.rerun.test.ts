@@ -263,6 +263,34 @@ describe("a one-click rerun", () => {
   });
 });
 
+it.each([true, false])("requires an explicit dry run for a held live rerun with one click %s", async rerunInOneClick => {
+  const launchModes = { state: "preview-only", supportsDryRun: true, reason: "Cannot verify a saved transfer", stopPoint: "Stops before Save" } as const;
+  const { dialog, plans, commands, previews } = await openOneClick({}, { rerunInOneClick, workflow: { ...typed, launchModes } });
+  await settleLong();
+  if (!rerunInOneClick) await dialog.press("Next");
+  assert.equal(dialog.stage(), "Start");
+  assert.equal(dialog.disabled("Start live run"), true);
+  assert.match(dialog.text(), /Cannot verify a saved transfer/u);
+  assert.deepEqual([plans.length, commands.length, previews.length], [0, 0, 0]);
+  const toggle = [...document.querySelectorAll<HTMLInputElement>('[role="switch"]')].find(node => node.closest("label")?.textContent === "Dry run");
+  assert.ok(toggle && !toggle.checked && !toggle.disabled);
+  await act(async () => toggle.click());
+  assert.match(dialog.text(), /Stops before Save/u);
+  await dialog.press("Start dry run");
+  await settleLong();
+  assert.deepEqual(plans.map(plan => plan.dryRun), [true]);
+  assert.equal(commands.length, 1);
+});
+
+it("blocks an unverified one-click rerun before warning or plan requests", async () => {
+  const launchModes = { state: "unverified", supportsDryRun: true, reason: "Cannot verify how this workflow can start" } as const;
+  const { dialog, plans, commands, previews } = await openOneClick({}, { workflow: { ...typed, launchModes } });
+  await settleLong();
+  assert.match(dialog.text(), /Cannot verify how this workflow can start/u);
+  assert.equal(dialog.disabled("Start run"), true);
+  assert.deepEqual([plans.length, commands.length, previews.length], [0, 0, 0]);
+});
+
 describe("what a rerun keeps of its source", () => {
   const dry = RerunValuesSnapshotSchema.parse({ ...finished, source: { ...finished.source, dryRun: true } });
   it("stays a dry run, with no switch to change it", async () => {
@@ -273,11 +301,13 @@ describe("what a rerun keeps of its source", () => {
 
   it("never runs live when the workflow has no dry run any more", async () => {
     assert.ok(descriptor?.surfaces.inputRun);
-    const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
+    const { dialog, plans, commands, previews } = await openOneClick({}, { source: dry, workflow: { ...typed, launchModes: { state: "live" as const, supportsDryRun: false },
+      inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: true } } } });
     await settleLong();
     assert.match(dialog.text(), /Dry run is unavailable, use Start run for a live run/u);
     assert.equal(dialog.disabled("Start run"), true);
     assert.deepEqual(plans, []);
+    assert.deepEqual([commands, previews], [[], []]);
   });
 
   it("offers no Dry run switch", async () => {

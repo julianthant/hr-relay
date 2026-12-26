@@ -23,7 +23,7 @@ import { ActorIdSchema, WorkerIdSchema } from "../../../../src/rules/identity/id
 import type { StartPlanWire } from "../../../../src/models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../../src/models/run/record.js";
 import { AuthorityDatabase } from "../../helpers/synthetic-database-admission.js";
-import { createStartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
+import { createStartPlanService, type StartPlanServiceDeps } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { runQueuedSpanEvent } from "../../../../src/backend/runs/commands/run-queued-span.js";
 import { UNSTORED_CONFIG_IDENTITY } from "../intake-kernel-seams.js";
 import { NOW } from "../phase1c-contract-fixtures.js";
@@ -37,6 +37,7 @@ import { WRITE_FIXTURE_EID } from "../write-sequencer-contracts.js";
 const retainedSourceBoundFixtureOwners = new Set<object>();
 
 type HarnessOptions = {
+  admitTestSubject?: StartPlanServiceDeps["admitTestSubject"];
   protectedSecrets?: ProtectedSecretSource;
   profileFixture?: () => Promise<BoundProfileStorageFixture>;
   childDescriptors?: readonly AnyWorkflowDescriptor[];
@@ -104,7 +105,8 @@ function openHarness({ descriptor, childDescriptors, profile, held, initializeRu
     ...(preflight === undefined ? {} : { preflight }),
     ...(commandNotices === undefined ? {} : { commandNotices }),
   });
-  const planner = createStartPlanService({ ...(preflight === undefined ? {} : { preflight }), authority: database, authorityRead: database, descriptors, clock,
+  const planner = createStartPlanService({ ...(options.admitTestSubject === undefined ? {} : { admitTestSubject: options.admitTestSubject }),
+    ...(preflight === undefined ? {} : { preflight }), authority: database, authorityRead: database, descriptors, clock,
     ...(protectedSecrets === undefined ? {} : { protectedSecrets }),
     ids: planIds, planTtlMs: 600_000, configFingerprint: activeConfig.configFingerprint, configSnapshotId: activeConfig.configSnapshotId, plannedBy: "local-operator" });
   return { descriptor, childDescriptors, profile, held, clock, database, descriptors, ids, planIds, lifecycleIds, slot, timeline, lifecycle, resolution, kernel, planner,
@@ -138,7 +140,7 @@ async function executionContext(context: HarnessContext, customStores: ((world: 
       resolveTarget: id => { const target = descriptors.resolve(id); if (target === undefined) throw new Error("fixture-child-descriptor-missing"); return target; } }),
     clock, ids, scheduler: new ManualScheduler(clock), taskDeadlineMs: 60_000, log: recordingLogger().log };
   const sequencer = createWriteSequencer({ ...common, operator: "local-operator"  });
-  return { world, stores, manager, executionOwners, common, sequencer };
+  return { world, browserOpens: sessions.opens, stores, manager, executionOwners, common, sequencer };
 }
 
 type ExecutionContext = Awaited<ReturnType<typeof executionContext>>;
@@ -170,7 +172,7 @@ function harnessCommands(context: HarnessContext, execution: ExecutionContext) {
     return readTimelineRecords(database.authority.timelineEvents).records.flatMap((record) =>
       record.payload.kind === "span" && record.payload.event.t === "run.queued" ? [record.payload.event] : []);
   }, lifecycle, kernel, planner, world, stores, manager, descriptors,
-    proposal, command, start, execute: (run: RunRecord) => executeRun(context, execution, run), fresh, resolution,
+    proposal, command, start, browserOpens: execution.browserOpens, execute: (run: RunRecord) => executeRun(context, execution, run), fresh, resolution,
     dispose: async () => {
       if (disposeAttempted) { if (disposeFailure !== undefined) throw disposeFailure; return; }
       disposeAttempted = true;

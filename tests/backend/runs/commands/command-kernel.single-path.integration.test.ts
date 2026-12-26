@@ -118,7 +118,9 @@ async function createHarness(wrap?: RepositoryWrap): Promise<GuardHarness> {
     throw new Error(`${seam} process seam was reached before authority validation`);
   };
   const kernel = createCommandKernel({
-    lifecycle: new RunRecordService({ database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
+    lifecycle: new RunRecordService({
+      resolveDescriptor: id => [fixtureDescriptor, personLookupDescriptor].find(descriptor => descriptor.id === id),
+      database: database, clock: clock, ids: sequentialIdFactory("e"), publishQueued: () => {} }),
     appVersion: "0.1.0",
     configIdentity: database.authority.runtimeConfig.get()!,
 

@@ -2,6 +2,22 @@
 
 Relay refuses uncertain writes and reports completion only from validated external proof and durable settlement. The permanent key and compare-and-swap fence allow one unattended commit attempt per intent generation. They do not guarantee exactly-once behavior in an external browser system.
 
+## Launch availability
+
+[Launch modes](../../src/backend/runs/start/launch-modes.ts) checks each transaction and its
+delegated workflows. A missing commit declaration blocks both modes unless a known preview
+restriction already covers that task. A preview requires dry-run support throughout the graph.
+
+- Salary Cost Transfer checks payroll rows and stops before saving a draft.
+- Compensation Update stops before PayPath submission. Relay cannot verify a saved transaction.
+- Without a reader for a filed inquiry and its attachment, Oath Upload stops before signer Save.
+- New Hire stops before saving a new I-9 profile or submitting a hire. Rehire can run live only
+  when every input selects Rehire and the skipped node and commit match the workflow declaration.
+
+The server checks the requested mode at planning, confirmation, run creation, retry and worker
+admission. A refused start creates no run. A launch decision grants no write authority.
+The existing approval, fence, receipt and uncertain-save rules still apply.
+
 ## Owners
 
 | Protection | Enforcing module |

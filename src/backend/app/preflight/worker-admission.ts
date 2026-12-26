@@ -51,7 +51,7 @@ type Prepared = Readonly<{ runId: string; version: number }>;
 
 function assertPrepared(input: ClaimInput, run: RunRecord, prepared: Prepared | undefined) {
   if (run.pause !== undefined) throw new PreflightAdmissionRefusal("stale", "Paused work cannot prepare or acquire a claim.");
-  const scope = input.preflight.runScope(run.envelope);
+  const scope = input.preflight.runScope(run.envelope, run.input.parsed.value);
   try { input.preflight.admission.assertReady(scope); }
   catch (error) {
     if (error instanceof PreflightAdmissionRefusal && (error.reason === "unavailable" || error.reason === "stale")) throw new PreparationRequired(scope, run);

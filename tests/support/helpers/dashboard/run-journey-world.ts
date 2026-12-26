@@ -108,7 +108,7 @@ export function createRunJourneyWorld() {
   Element.prototype.scrollTo = () => undefined;
   Element.prototype.scrollIntoView = () => undefined;
 
-  async function open(fault?: "fail-run-insert", capturedAt?: string) {
+  async function open(fault?: "hire-journey" | "fail-run-insert", capturedAt?: string) {
     vi.stubGlobal("IntersectionObserver", class {
       observe() {}
       disconnect() {}

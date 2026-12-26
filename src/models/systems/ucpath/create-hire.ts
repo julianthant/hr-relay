@@ -11,7 +11,7 @@ function identifyHire({ email, transactionId }: UcpathHireFinding): SavedRecordI
 }
 
 const Output = z.strictObject({ receipt: UcpathHireProofSchema });
-export const UcpathCreateHire = defineTaskContract({ id: taskId("ucpath/create-hire"), title: "Submit UCPath hire", effect: "commit",
+export const UcpathCreateHire = defineTaskContract({ id: taskId("ucpath/create-hire"), title: "Submit UCPath hire", effect: "commit", launch: { state: "live" },
   input: UcpathHireTargetSchema, output: Output, subject: UCPATH_HIRE_SUBJECT_CONTRACT, errorCodes: ["UCPATH_HIRE_REFUSED"], scenarios: ["onboarding/write-transactions"],
   writeSafety: {
     savedRecovery: { membership: "complete-and-stable", identify: identifyHire, observations: [

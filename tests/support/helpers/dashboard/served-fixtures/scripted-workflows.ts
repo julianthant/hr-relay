@@ -1,3 +1,4 @@
+import { syntheticI9Store, syntheticOnboarding } from "../../../fixtures/onboarding-module.js";
 import { createDeterministicI9Driver } from "../../../../../src/backend/systems/i9/driver/fake.js";
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../../src/backend/systems/ucpath/driver/fake.js";
@@ -119,7 +120,8 @@ export const CRM_DOC_DOWNLOAD_SCRIPT: ScriptedWorkflow = {
 export const ONBOARDING_EMAIL = "hire@example.test";
 
 export const ONBOARDING_SCRIPT: ScriptedWorkflow = {
-  module: catalogModule("onboarding"),
+  module: syntheticOnboarding,
+  stores: () => [syntheticI9Store],
   children: [childModule("i9-lookup")],
   writeNode: "hire-create",
   submission: email => ({ email, mode: "new-hire", configuredJobEndDate: "06/30/2027" }),

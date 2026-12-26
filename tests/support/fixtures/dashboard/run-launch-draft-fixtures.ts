@@ -4,6 +4,7 @@ import { WORK_STUDY_TYPED_INPUT } from "../../../../src/models/workflows/work-st
 
 export const OMIT_FORM = { fields: [{ key: "reason", label: "Reason", kind: "text" }, { key: "confirmed", label: "Confirmed", kind: "boolean" }] } as unknown as Extract<RunStartWorkflow["steps"][number]["control"], { state: "omittable" }>["form"];
 export const plain: RunStartWorkflow = {
+  launchModes: { state: "live", supportsDryRun: false },
   workflowId: "plain", version: 1, label: "Plain", categoryId: "operations", role: { kind: "standalone" }, icon: "Search",
   enqueue: "reject-active", requiredWorkbookFields: [],
   inputRun: { state: "present", surface: { placeholder: "Employee ID", parser: {

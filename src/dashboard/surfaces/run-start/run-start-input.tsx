@@ -26,6 +26,7 @@ export type RunStartInputView = {
   pdfInput: ReturnType<typeof usePdfRunInput>;
   draft: launchDraft.LaunchDraft;
   typedValues: TypedInputDraft;
+  errorId?: string | undefined;
   typedInputRef: RefObject<HTMLTextAreaElement | null>;
   preview: RunInputPreview;
   busy: boolean;
@@ -36,15 +37,25 @@ export type RunStartInputView = {
 type InputUpdate = (change: (current: launchDraft.LaunchDraft) => launchDraft.LaunchDraft) => void;
 type InputScope = Readonly<{ view: RunStartInputView; update: InputUpdate; referencesOnly: boolean; locked: boolean }>;
 
-function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly WorkbookRowChoice[]; preview: RunInputPreview; worksheetName: string }) {
-  if (rows.length === 0) return null;
-  const runCount = workbookRowsRunCount(rows, preview), skipped = rows.length - runCount;
-  return <>
-    <p role="status">{`${runCount} ${runCount === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}`}</p>
-    <Table label="Saved spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
-      <TD>{choice.sourceLabel}</TD>
-      <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
+export function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly WorkbookRowChoice[]; preview: RunInputPreview; worksheetName?: string }) {
+  const count = workbookRowsRunCount(rows, preview);
+  const skipped = rows.length - count;
+  const saved = worksheetName !== undefined;
+  if (!saved && skipped === 0) return null;
+  const shown = saved ? rows : rows.filter(choice => workbookRowLookupText(choice, preview).startsWith("Skipped:"));
+  if (shown.length === 0) return null;
+  const label = saved ? "Saved spreadsheet rows" : "Skipped spreadsheet rows";
+  const content = <>
+    <p role="status">{saved ? `${count} ${count === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}` : `${skipped} skipped`}</p>
+    <Table label={label} on="panel" density="tight">
+      <THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead>
+      <TBody>{shown.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+        <TD>{choice.sourceLabel}</TD>
+        <TD className="[overflow-wrap:anywhere]">{workbookRowLookupText(choice, preview)}</TD>
+      </TR>)}</TBody>
+    </Table>
   </>;
+  return saved ? content : <section aria-label={label} className="launch-section">{content}</section>;
 }
 
 function ReferenceLoading({ optional }: { optional?: boolean }) {
@@ -157,10 +168,11 @@ function InputSource({ scope }: { scope: InputScope }) {
   }
   return <TypedInput
     surface={inputRun.surface}
-    workflowId={view.workflowId}
+    key={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}
+    footerErrorId={view.errorId}
     inputRef={view.typedInputRef}
     draft={view.typedValues}
     locked={sending}

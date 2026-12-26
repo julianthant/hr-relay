@@ -1,3 +1,4 @@
+import { seedHistoricalRun } from "../../../support/fixtures/historical-run.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
@@ -34,7 +35,7 @@ it("persists queued pause, excludes claims, replays exactly, and resumes only by
 
 it.each(["shutdown", "sign-out", "operator"] as const)("applies the startup Resume policy once for a %s pause", async origin => {
   const f = await world.fixture();
-  const run = world.created(f.service, { ...f.request, dryRun: true });
+  const run = seedHistoricalRun(f.database, f.clock, { ...f.request, dryRun: true });
   const { runId } = run.envelope;
   const paused = requireLifecycleApplied(f.service.pause({ commandId: randomUUID(), runId, expectedVersion: run.version, origin }));
   resumeSystemPausedRuns(f.database, f.service);

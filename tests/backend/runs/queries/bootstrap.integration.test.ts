@@ -32,8 +32,8 @@ import { PROTECTED_SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/pr
 import { StorageAuthoritySummarySchema } from "../../../../src/models/storage/storage-status.js";
 import { PreflightReportSchema } from "../../../../src/models/preflight/preflight.js";
 
-import { fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
-import { workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
+import { fixtureChildDescriptor, fixtureDescriptor } from "../../../support/fixtures/descriptor-fixtures.js";
+import { bindWorkflowDelegationTargets, workflowDryRunSupport } from '../../../../src/workflow-kit/workflow.js';
 
 {
 
@@ -121,9 +121,17 @@ describe("bootstrap start-surface block", () => {
       for (const descriptor of DESCRIPTORS) {
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
+          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
+          launchModes: descriptor.id === "oath-upload" ? {
+            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run", stopPoint: "Stops before signer Save and inquiry submission",
+          } : descriptor.id === "onboarding" ? {
+            state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
+            reason: "Cannot verify remote I-9 creation",
+            stopPoint: "Stops before saving a new I-9 profile or submitting an existing person’s hire",
+          } : { state: "live", supportsDryRun: workflowDryRunSupport(descriptor).state === "supported" },
           readiness: descriptor.requiredWorkbookFields.length === 0
             ? { scope: "workbook-sources", state: "ready" }
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
@@ -164,6 +172,10 @@ describe("bootstrap start-surface block", () => {
           ...(descriptor.surfaces.uploadRun === undefined ? {} : { uploadRun: { ...descriptor.surfaces.uploadRun, supportsDryRun: workflowDryRunSupport(descriptor).state === 'supported' } }),
         });
       }
+      const installed = await buildBootstrap({ ...depsOf(world), inquiryReceipt: { async readAttachment() { return null; } } });
+      const upload = installed.workflows.find(workflow => workflow.id === "oath-upload");
+      assert.ok(upload);
+      expect(upload.start.liveHold).toBeUndefined();
       const doors = [...served.values()].map((start) => start?.inputRun !== undefined);
       expect(doors).toContain(true);
     } finally {
@@ -272,6 +284,7 @@ function depsOf(
   world: DashboardWorld,
   storage: Readonly<{ authorityReachable: boolean }>,
 ): BootstrapQueryDeps {
+  bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
   return {
     appVersion: "0.1.0",
     clock: manualClock(AT),

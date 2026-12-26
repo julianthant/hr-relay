@@ -32,7 +32,7 @@ function workflows() {
         icon: entry.icon,
         ...(entry.code === undefined ? {} : { code: entry.code }),
         ...(start.summary === undefined ? {} : { summary: start.summary }),
-        enqueue: start.enqueue,
+        launchModes: start.launchModes, enqueue: start.enqueue,
         version: start.version,
         steps: start.steps,
         ...(start.rows === undefined ? {} : { rows: start.rows }),

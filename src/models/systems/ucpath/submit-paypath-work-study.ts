@@ -1,4 +1,3 @@
-/** The COMMIT arm for the reviewed person, effective date and position. */
 import { z } from "zod";
 import { ContractFieldPathSchema, defineTaskContract } from "../../task/task-contract.js";
 import { TaskIdSchema, taskId } from "../../../rules/identity/ids.js";
@@ -7,13 +6,12 @@ import {
   UcpathWorkStudyTransactionProofSchema, ucpathWorkStudyIdempotencyKey, workStudyProofExample, type UcpathWorkStudyTransactionProof,
 } from "./match-paypath-work-study.js";
 
-/** The commit's own read-back of the transaction it filed: a claim the mandatory verifier re-reads independently. */
 export const UcpathSubmitPayPathWorkStudyOutputSchema = z.strictObject({ receipt: UcpathWorkStudyTransactionProofSchema });
 
 export const UcpathSubmitPayPathWorkStudy = defineTaskContract({
   id: taskId("ucpath/submit-paypath-work-study"),
   title: "Submit PayPath work-study transaction",
-  effect: "commit",
+  effect: "commit", launch: { state: "live" },
   input: UcpathPayPathWorkStudyTargetSchema,
   output: UcpathSubmitPayPathWorkStudyOutputSchema,
   errorCodes: ["paypath-position-mismatch", "paypath-submit-refused"],

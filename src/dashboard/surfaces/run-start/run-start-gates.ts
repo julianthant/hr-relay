@@ -6,7 +6,7 @@ import type { LaunchGates } from "./run-dialog-model.js";
 import type * as launchDraft from "./run-launch-draft-model.js";
 import { MISSING_REFERENCE_REASON } from "./run-start-references.js";
 import { type RunInputPreview } from "./run-start-input-preview.js";
-import { previewSubjectCount } from "./run-start-model.js";
+import { DRY_RUN_GONE, previewSubjectCount } from "./run-start-model.js";
 import { pdfRunOfferedFields, unpickedPdfRunField, type usePdfRunInput } from "./run-start-pdfs.js";
 import type { runStartSpreadsheetReadiness, useRunStartSpreadsheets, useRunStartWorkbookRows } from "./run-start-spreadsheets-model.js";
 import { adjacentRunStartStage, type RunStartStage, type runStartStages } from "./run-start-timeline.js";
@@ -19,6 +19,7 @@ type GateFacts = Readonly<{
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
   readiness: ReturnType<typeof runStartSpreadsheetReadiness>;
   workflowId: string;
+  workflow: RunStartWorkflow | undefined;
   inputRun: RunStartWorkflow["inputRun"];
   pdfSurface: UploadRunSurface | undefined;
   pdfInput: ReturnType<typeof usePdfRunInput>;
@@ -101,32 +102,48 @@ function pdfLaunchFields({ pdfSurface, pdfInput }: GateFacts) {
   return { launchFields: pdfRunOfferedFields(pdfSurface, pdfInput.draft), optionsBlockedReason: unpickedField === null ? null : `Pick ${unpickedField.label}.` };
 }
 
-function rerunGatesOf({ snapshot, supportsDryRun, readiness }: GateFacts, inputRefused: boolean) {
-  const dryRunGone = snapshot?.source.dryRun === true && !supportsDryRun;
+function allInputsMatch({ snapshot, preview }: GateFacts, mode: string | undefined) {
+  const input = snapshot?.sourceInput;
+  const values = snapshot?.retainedSteps === undefined ? preview.submissions : [input?.state === "unavailable" ? null : input?.value];
+  return mode !== undefined && values.length > 0
+    && values.every(value => typeof value === "object" && value !== null && "mode" in value && value.mode === mode);
+}
+
+function launchHold(facts: GateFacts) {
+  const { workflow, dryRun } = facts;
+  const modes = workflow?.launchModes;
+  if (modes?.state === "unverified") return modes.reason;
+  if (modes?.state !== "preview-only") return dryRun && !modes?.supportsDryRun ? DRY_RUN_GONE : undefined;
+  return allInputsMatch(facts, modes.liveInputMode) ? undefined : dryRun ? modes.stopPoint : modes.reason;
+}
+
+function rerunGatesOf({ snapshot, readiness }: GateFacts, inputRefused: boolean) {
   const interrupted = snapshot?.retainedSteps !== undefined;
   const refused = inputRefused || readiness.spreadsheetsError || readiness.spreadsheetsReading;
-  return { dryRunGone, rerunInputBlocked: dryRunGone || !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
+  return { rerunInputBlocked: !interrupted && refused, referencesUnavailable: !interrupted && readiness.referencesUnavailable };
 }
 
 export function runStartGates(facts: GateFacts) {
   const { spreadsheets, plan, supportsDryRun, dryRun, checks, launchStages, currentStage } = facts;
   const blockedReason = inputBlockedReason(facts);
   const pdfFields = pdfLaunchFields(facts);
+  const hold = launchHold(facts);
+  const modeBlocked = dryRun ? !supportsDryRun : hold !== undefined;
   const inputRefused = rerunInputBlockedOf(facts, blockedReason);
   const stepsFailure = stepsFailureOf(facts);
   const stepsBlockedReason = stepsFailure?.text ?? null;
   const { omissionMismatch, ...omitted } = omittedStepsOf(facts);
   const rerunInputGone = rerunInputGoneOf(facts, inputRefused);
-  const { dryRunGone, ...rerunGates } = rerunGatesOf(facts, inputRefused || rerunInputGone);
+  const rerunGates = rerunGatesOf(facts, inputRefused || rerunInputGone);
   const next = adjacentRunStartStage(launchStages, currentStage, "next");
   const gates: LaunchGates = {
     next, inputBlocked: blockedReason !== null || spreadsheets.checkPending,
-    stepsBlocked: stepsBlockedReason !== null, optionsBlocked: pdfFields.optionsBlockedReason !== null,
+    stepsBlocked: stepsBlockedReason !== null, optionsBlocked: modeBlocked || pdfFields.optionsBlockedReason !== null,
     ...rerunGates,
     checksBlocked: checks.readOnlyReason === undefined ? !facts.installed || runChecksBlocked(checks.state) : next === null,
     path: launchStages.map(stage => stage.label),
     omissionMismatch, plannedCount: plan?.planned.length ?? 0, ...(supportsDryRun ? { dryRun } : {}),
   };
-  return { gates, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
-    ...omitted, rerunInputGone, dryRunGone };
+  return { gates, hold, blockedReason, ...pdfFields, multiSubject: previewSubjectCount(facts.preview) > 1, stepsFailure, stepsBlockedReason,
+    ...omitted, rerunInputGone };
 }

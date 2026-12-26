@@ -135,14 +135,21 @@ describe("a task that throws", () => {
         return { check, kind: spec.runner, async run() { return { check, state: "healthy", summary: "Fixture check passed" }; } };
       }),
     });
-    const service = new RunRecordService({ database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
+    const service = new RunRecordService({
+      resolveDescriptor: id => id === h.deps.descriptor.id ? h.deps.descriptor : undefined,
+      database, clock, ids: sequentialIdFactory("a"), publishQueued: publish,
       admitQueuedRun: () => preflight.assertReady(scope) });
     await preflight.prepare(scope, SIGNAL);
-    const next = service.create(CreateRunRequestSchema.parse({
-      ...start, configSnapshotId, configFingerprint, contractFingerprint,
+    const request = CreateRunRequestSchema.parse({
+      ...start, dryRun: false, configSnapshotId, configFingerprint, contractFingerprint,
       commandId: "99999999-9999-4999-8999-999999999999", code: "pl", matchKey: "next-fixture",
       runtimeConfig: selectRunRuntime(database.authority), input: claimed.run.input,
-    }));
+    });
+    const denied = service.create({ ...request, dryRun: true });
+    assert.equal(denied.state, "refused");
+    assert.equal(denied.refusal.reason, "policy-refused");
+    assert.match(denied.refusal.message ?? "", /has no transaction node/u);
+    const next = service.create(request);
     assert.equal(next.state, "applied");
     const ends = h.emitter.events().flatMap(event => event.t === "span.ended" && "runId" in event
       && event.runId === runId && event.outcome === "failed" ? [event.kind] : []);
