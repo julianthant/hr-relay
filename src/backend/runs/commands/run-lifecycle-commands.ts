@@ -148,6 +148,7 @@ function refuseCancelOverUnresolvedWrite(
 ): void {
   for (const target of targets) {
     const runId = target.run.envelope.runId;
+    if (hasUnreadableEnding(repositories, target.run)) reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
     for (const intent of repositories.writeIntents.listByRun(runId)) {
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;

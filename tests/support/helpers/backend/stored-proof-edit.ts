@@ -21,13 +21,13 @@ export function shiftAuditedVersion(raw: DatabaseSync, commandId: string, by: 1 
     [String(by), commandId]);
 }
 
-export function shiftOpenAudit(Database: typeof DatabaseSync, { database, profile }: { database: AuthorityDatabase; profile: { path: string } }, commandId: string) {
+export function editOpenStore(Database: typeof DatabaseSync, { database, profile }: { database: AuthorityDatabase; profile: { path: string } }, edit: (raw: DatabaseSync) => void) {
   const exec = vi.spyOn(Database.prototype, "exec");
   try {
     assert.equal(database.authority.runs.listPage({ offset: 0, limit: 1 }).length, 1);
     const connection = exec.mock.contexts.find((db): db is DatabaseSync => db instanceof Database && db.location() === profile.path);
     assert.ok(connection);
-    shiftAuditedVersion(connection, commandId, -1);
+    edit(connection);
   } finally {
     exec.mockRestore();
   }

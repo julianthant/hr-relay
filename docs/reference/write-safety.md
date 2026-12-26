@@ -589,7 +589,8 @@ and account deletion name the run if the audit still reads as an applied Mark as
 Other damage to the audit refuses the close without a run name. Quit anyway stops Relay, but the close is still
 refused, nothing is recorded as clean and the save stays as it is.
 A worker skips a queued run if the Mark as failed audit fails authentication, the transition is missing or the
-stored save differs from the audit. The Queue shows the damaged record under Needs you. The run stays queued
+stored save differs from the audit. If the link is missing or points elsewhere, Relay checks the applied command
+for that run, write attempt and generation. The Queue shows the damaged record under Needs you. The run stays queued
 without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
 resuming its batch leaves it paused.
 Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its

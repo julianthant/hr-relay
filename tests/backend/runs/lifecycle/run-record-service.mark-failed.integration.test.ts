@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
-import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint, CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
@@ -11,9 +11,7 @@ import { authenticateDescendantHome } from "../../../../src/backend/storage/sqli
 import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/unreadable-write-run.js";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
-import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
-import { createOperatorQueueProjection, operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
@@ -23,8 +21,8 @@ import {
   unprovableWriteFixture, writeFixtureQueuedRun, writeFixtureDescriptor, writeFixtureDescriptorAfterUnrelatedEdit, writeFixtureSaveDescriptor,
   writeFixtureSaveDescriptorAfterUnrelatedEdit,
 } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { editStoredProof, shiftAuditedVersion, shiftOpenAudit } from "../../../support/helpers/backend/stored-proof-edit.js";
-import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
+import { editStoredProof, shiftAuditedVersion, editOpenStore } from "../../../support/helpers/backend/stored-proof-edit.js";
+import { assertDamagedBatch, assertStopRefused, parkedSection, queueFor } from "../../../support/helpers/backend/parked-write-section.js";
 import { lifecycleModel } from "../../../support/helpers/backend/lifecycle-model.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
@@ -269,9 +267,13 @@ function editStore({ profile }: Harness, edit: (raw: DatabaseSync) => void) {
   using raw = new DatabaseSync(profile.path);
   edit(raw);
 }
-
-const damageOpenAudit = (harness: Harness, commandId: string) => shiftOpenAudit(DatabaseSync, harness, commandId);
-
+const damageOpenAudit = (harness: Harness, commandId: string) => editOpenStore(DatabaseSync, harness, raw => shiftAuditedVersion(raw, commandId, -1));
+const brokenLink = (missing: boolean) => (harness: Harness) => editOpenStore(DatabaseSync, harness, raw => {
+  const value = missing ? "json_remove(payload_json,'$.recheck')" : "json_set(payload_json,'$.recheck.commandId',?)";
+  const id = parkedIntent(harness.database).writeIntentId;
+  editStoredProof(raw, undefined, `UPDATE write_intents SET payload_json=${value} WHERE id=?`, missing ? [id] : [randomUUID(), id]);
+});
+const LINK_DAMAGE = [["missing link", brokenLink(true)], ["misdirected link", brokenLink(false)]] as const;
 const BROKEN_PROOFS = [
   ["a command audit that names another version", (harness: Harness, commandId: string) => {
     editStore(harness, raw => { shiftAuditedVersion(raw, commandId, -1); });
@@ -317,7 +319,7 @@ async function damagedEnding(paused = false, damage: (harness: Harness, commandI
   const intent = parkedIntent(database);
   assert.ok(intent.status === "parked" && intent.recheck !== undefined);
   damage(harness, intent.recheck.commandId);
-  const damaged = parkedIntent(database);
+  const damaged = damage === BROKEN_PROOFS[2][1] || LINK_DAMAGE.some(([, edit]) => edit === damage) ? parkedIntent(database) : intent;
   const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const unchanged = () => {
     assert.deepEqual(queuedRun(database), run);
@@ -329,55 +331,31 @@ async function damagedEnding(paused = false, damage: (harness: Harness, commandI
   return { harness, run, unchanged };
 }
 
-function queueFor({ database, clock, profile }: Harness) {
-  const queue = createOperatorQueueProjection({ database, clock, stateRoot: profile.stateRoot, appVersion: "0.1.0", reader: sqliteRunReader(database, clock),
-    descriptors: { resolve: () => writeFixtureDescriptor }, descriptorSetHash: writeFixtureDescriptor.contractFingerprint, ledger: createTransactionHistory(database.authority) });
-  queue.rebuildFromAuthority();
-  return queue;
-}
-
 describe("claiming past a damaged Mark as failed record", () => {
-  it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => {
-    const sessionId = randomUUID();
-    const { harness, run, unchanged } = await damagedEnding(false, damageOpenAudit, sessionId);
+  function claimNext({ harness, run, unchanged }: Awaited<ReturnType<typeof damagedEnding>>, sessionId?: string) {
     const { database, clock, profile } = harness;
     const runId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
     const { workflow, configFingerprint, configSnapshotId, contractFingerprint } = run.envelope;
     const eid = "10812346";
     const input = { ...next.input, raw: { eid }, parsed: { ...next.input.parsed, value: { eid } } };
-    assert.equal(database.authority.runs.enqueue({ ...next, sessionId, input, envelope: { ...next.envelope,
+    assert.equal(database.authority.runs.enqueue({ ...next, ...(sessionId === undefined ? {} : { sessionId }), input, envelope: { ...next.envelope,
       traceId: "wf-090000-3333", configFingerprint, configSnapshotId, contractFingerprint } }).state, "inserted");
-    const projection = queueFor(harness);
-    const rows = projection.buildDashboardDayWire(clock.todayLocal()).queueSurfaces;
-    assert.equal(rows.filter(row => row.session.state === "present" && row.session.sessionId === sessionId).length, 2);
-    assert.equal(rows.find(row => row.runId === WRITE_FIXTURE_RUN_ID)?.status, "blocked");
-    assert.equal(rows.find(row => row.runId === runId)?.status, "queued");
+    if (sessionId !== undefined) assertDamagedBatch(harness, sessionId, runId);
     const worker = testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 });
     const result = worker.claimNext({ commandId: randomUUID(), workflow, workerId: WRITE_FIXTURE_WORKER_ID });
     assert.ok(result.state === "applied" && "run" in result);
     assert.equal(result.run.envelope.runId, runId);
     unchanged();
     recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
+  }
+  it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => claimNext(await damagedEnding()));
+  it.each([["open audit", damageOpenAudit], ...LINK_DAMAGE] as const)("claims the next batch member after %s", async (_name, damage) => {
+    const sessionId = randomUUID();
+    claimNext(await damagedEnding(false, damage, sessionId), sessionId);
   });
 
-  it.each([[BROKEN_PROOFS[0][0], damageOpenAudit], BROKEN_PROOFS[1], BROKEN_PROOFS[2]] as const)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
-    const { harness, run, unchanged } = await damagedEnding(false, damage);
-    const projection = queueFor(harness);
-    const day = projection.buildDashboardDayWire(harness.clock.todayLocal());
-    assert.equal(day.queueSurfaces[0]?.status, "blocked");
-    assert.equal(day.queueSurfaces[0]?.cardLine, "Mark as failed record is damaged");
-    assert.deepEqual(day.statusCounts, [{ status: "blocked", count: 1 }]);
-    const cancel = runCommand(harness, "cancel");
-    assert.ok(cancel.state === "rejected");
-    assert.equal(cancel.message, "Relay cannot stop this run while its save is unresolved.");
-    const bulkCommandId = randomUUID();
-    const request = BulkRunCommandRequestSchema.parse({ commandId: bulkCommandId, bulkCommandId, source: "dashboard", family: "run", type: "cancel",
-      requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", mode: "best-effort", targets: [{ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version }] });
-    harness.database.authority.commands.acceptBulk({ bulkCommandId, request, requestFingerprint: deriveBulkRunCommandFingerprint(request) });
-    const stop = await createDashboardCommandService({ kernel: harness.kernel, projection }).executeBulk(request);
-    assert.ok(stop.state === "vector" && stop.results[0]?.outcome === "refused");
-    assert.equal(stop.results[0].detail, cancel.message);
+  async function assertIdle({ harness, run, unchanged }: Awaited<ReturnType<typeof damagedEnding>>) {
     const { database } = harness;
     assert.equal(database.withAuthorityReadSnapshot(() => authenticateDescendantHome(database.authority, run, run.envelope.workflow)), false,
       "the damaged run must not ask for a worker");
@@ -390,6 +368,29 @@ describe("claiming past a damaged Mark as failed record", () => {
     assert.equal(facts.recordedEndingWriteAttempts, undefined);
     assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
     assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  }
+
+  it("returns idle with only the damaged run and still refuses close and sign-out", async () => assertIdle(await damagedEnding()));
+
+  it.each([[BROKEN_PROOFS[0][0], damageOpenAudit], BROKEN_PROOFS[1], BROKEN_PROOFS[2], ...LINK_DAMAGE] as const)(
+    "shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
+    const { harness, run, unchanged } = await damagedEnding(false, damage);
+    const projection = queueFor(harness);
+    const day = projection.buildDashboardDayWire(harness.clock.todayLocal());
+    assert.equal(day.queueSurfaces[0]?.status, "blocked");
+    assert.equal(day.queueSurfaces[0]?.cardLine, "Mark as failed record is damaged");
+    assert.deepEqual(day.queueSurfaces[0]?.actions.map(action => action.key), ["rename"]);
+    assert.deepEqual(day.statusCounts, [{ status: "blocked", count: 1 }]);
+    const cancel = runCommand(harness, "cancel");
+    assert.ok(cancel.state === "rejected");
+    assert.equal(cancel.message, "Relay cannot stop this run while its save is unresolved.");
+    await assertStopRefused(harness, projection, run.version, cancel.message);
+    const { writeIntentId, generation: intentGeneration } = parkedIntent(harness.database);
+    const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId, intentGeneration };
+    for (const answer of ["recheck-write", "resolve-write-absent", "fail-read-back"] as const) {
+      assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "rejected");
+    }
+    await assertIdle({ harness, run, unchanged });
   });
 
   it("keeps the worker running without repeating a save for the same person", async () => {

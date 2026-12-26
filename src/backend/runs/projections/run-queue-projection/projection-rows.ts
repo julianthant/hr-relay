@@ -335,7 +335,7 @@ function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): b
   return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
 }
 
-function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked }: PreparedRow) {
+function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged }: PreparedRow) {
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
@@ -346,7 +346,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    parkedWrite: run.lifecycle.state === "parked-write",
+    parkedWrite: damaged || run.lifecycle.state === "parked-write",
     unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
     writeInFlight: hasWriteInFlight({ run, deps }),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
