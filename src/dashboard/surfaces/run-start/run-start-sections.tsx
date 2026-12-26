@@ -35,12 +35,13 @@ function typedDateFacts({ input: { draft, typedValues }, typedDeclaration }: Run
   });
 }
 
-function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes } } }: RunDialogView): Fact[] {
+function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, spreadsheets: { library, requiredTypes, rosterChoice } } }: RunDialogView): Fact[] {
   return (pdfSurface === undefined ? [] : requiredTypes).flatMap(typeId => {
     const selection = referenceSelections[typeId];
     const chosen = library.catalog.find(entry => entry.libraryId === selection?.libraryId);
     if (selection === undefined || chosen === undefined) return [];
-    return [{ key: "Reference spreadsheet", value: chosen.name }];
+    const names = rosterChoice ? chosen.worksheets.filter(sheet => selection.sheetIds.includes(sheet.id)).map(sheet => sheet.name) : [];
+    return [{ key: "Reference spreadsheet", value: [chosen.name, ...names].join(" · ") }];
   });
 }
 
@@ -181,12 +182,18 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
   </div>;
 }
 
+function confirmationFacts(view: RunDialogView) {
+  if (!view.onLastStage) return null;
+  const items = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  return items.length > 0 && <KeyValueList items={items} />;
+}
+
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
   const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, warning, plan, showInput, showSteps, showChecks } = view;
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
-  const lastStageFacts = [...typedDateFacts(view), ...referenceFacts(view), ...launchFieldFacts(view)];
+  const facts = confirmationFacts(view);
   return (
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
@@ -194,10 +201,11 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
         {showInput && <InputSection view={view} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
+        {input.spreadsheets.rosterChoice && facts}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}
-        {onLastStage && lastStageFacts.length > 0 && <KeyValueList items={lastStageFacts} />}
+        {!input.spreadsheets.rosterChoice && facts}
         {onLastStage && plan !== null && <PlanSection view={view} />}
         {onLastStage && <SkippedWorkbookRows view={view} />}
       </div>

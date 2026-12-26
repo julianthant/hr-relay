@@ -510,6 +510,7 @@ it.each(["saved", "none"])("reviews the %s roster choice before planning standal
   if (mode === "none") await act(async () => radio("none").click());
   await dialog.press("Next");
   expect(dialog.text()).toContain(mode === "none" ? "No roster" : "Saved roster");
+  expect(dialog.text().includes("Action History.xlsx · Action History")).toBe(mode === "saved");
   expect(plans).toEqual([]);
   await dialog.press("Start run");
   expect(plans).toHaveLength(1);
