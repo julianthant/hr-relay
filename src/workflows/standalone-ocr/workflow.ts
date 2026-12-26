@@ -37,7 +37,7 @@ export const standaloneOcrWorkflow = defineWorkflow({
     "standalone-ocr/cancel",
   ],
   identity: { matchKey: input => `${input.document.sha256}:${input.formType}:${input.readingId}` },
-  presentation: { title: input => input.fileName, subtitle: () => "OCR document review" },
+  presentation: { hideSubject: true, title: input => input.fileName, subtitle: () => "OCR document review" },
   nodePurposes: [
     { nodeId: WORKSHEET_ROW_CHOICE_GATE, purpose: "Wait for the operator to choose one roster row for each employee with conflicting rows." },
     { nodeId: "read-roster-choice", purpose: "Pass any recorded roster row choices to the PDF reading step." },

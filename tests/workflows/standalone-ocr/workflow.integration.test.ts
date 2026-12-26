@@ -21,7 +21,8 @@ import { hostConfigFacts } from "../../../src/models/config/host-display.js";
 import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../src/models/config/settings.js";
 import type { RunRecord } from "../../../src/models/run/record.js";
 import { FailureRecordSchema } from "../../../src/models/trust/failure.js";
-import { OcrPageReadingSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
+import { OcrPageWorkflowInputSchema } from "../../../src/models/workflows/ocr-page/input.js";
+import { bindOcrPageReading, OcrPageReadingSchema } from "../../../src/models/workflows/ocr/page-accounting.js";
 import { OcrCanonicalInputSchema } from "../../../src/models/workflows/ocr/input.js";
 import { StandaloneOcrCanonicalValue, StandaloneOcrInput } from "../../../src/models/workflows/standalone-ocr/input.js";
 import { CommandRequestSchema, RunCommandRequestSchema } from "../../../src/rules/commands/commands.js";
@@ -57,7 +58,6 @@ async function fixture(record: boolean | readonly number[], partial = false, sav
   assert.ok(submission && typeof submission === "object" && !Array.isArray(submission));
   return { ...context, input: { ...submission, rosterMode: "none" }, submission, image, parent };
 }
-
 type Standalone = Awaited<ReturnType<typeof fixture>>;
 function operatorDetail({ database, harness, clock, canonical, resolve, parent }: Standalone) {
   const reader = canonical.lifecycle, { stateRoot } = harness.authority;
@@ -70,7 +70,6 @@ function operatorDetail({ database, harness, clock, canonical, resolve, parent }
       ensureReceipt: () => { throw new Error("Unexpected receipt read"); } },
     canonical: { reader, database, descriptors: { resolve } } });
 }
-
 function publicRecords(context: Standalone, run: RunRecord) {
   const deps = operatorDetail(context);
   return () => {
@@ -517,11 +516,11 @@ it("standalone-ocr/cancel — cascades a dashboard cancellation to the private O
   assert.equal(ocrCalls(), 0);
   assert.deepEqual(authority.ocrReviews.snapshots(child.envelope.runId), []);
 });
-it("retries a cancelled Standalone OCR from its committed page reading without another provider read", async () => {
+it.each(["extract", "read-page-reading"] as const)("retries a cancelled Standalone OCR after %s without another provider read", async nodeId => {
   const publicationHook: { onPublication?: (runId: string) => void } = {};
   const context = await fixture(true, false, false, event => {
     if (event.t === "span.ended" && event.kind === "task" && event.workflow === "ocr-page"
-      && event.outcome === "done" && event.spanPath.includes("/read-page-reading#")) publicationHook.onPublication?.(event.runId);
+      && event.outcome === "done" && event.spanPath.includes(`/${nodeId}#`)) publicationHook.onPublication?.(event.runId);
   });
   const { canonical, database: { authority }, input, parent, clock, ocrCalls, resolve } = context;
   const run = canonical.start(parent.descriptor, input, { dryRun: false });
@@ -529,11 +528,12 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
   publicationHook.onPublication = pageId => {
     const page = authority.runs.get(pageId), root = authority.runs.get(run.envelope.runId);
     if (page?.lifecycle.state !== "running" || root === undefined || authority.runResults.get(pageId) !== undefined) return;
-    const checkpoint = authority.runCheckpoints.listByAttempt("ocr-page", page.envelope.itemId, "read-page-reading", page.envelope.attempt)
+    const checkpoint = authority.runCheckpoints.listByAttempt("ocr-page", page.envelope.itemId, nodeId, page.envelope.attempt)
       .find(row => row.runId === pageId && Number(row.claimGeneration) === Number(page.claimGeneration));
     if (checkpoint === undefined) return;
-    const { extractionId } = OcrPageReadingSchema.parse(checkpoint.output.value);
-    if (authority.ocrExtractions.get(extractionId) === undefined) return;
+    const { extractionId } = nodeId === "extract" ? bindOcrPageReading(OcrPageWorkflowInputSchema.parse(page.input.parsed.value).page, checkpoint.output.value)
+      : OcrPageReadingSchema.parse(checkpoint.output.value);
+    assert.equal(authority.ocrExtractions.get(extractionId) === undefined, nodeId === "extract");
     const result = canonical.kernel.execute({ commandId: randomUUID(), family: "run", type: "cancel", source: "dashboard",
       requestedBy: "local-operator", requestedAt: clock.now().toISOString(),
       target: { runId: root.envelope.runId, expectedVersion: root.version } });
@@ -559,11 +559,11 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
   assert.equal(ocrCalls(), 1);
   const missingCompletion = { ...authority, runStateFacts: { ...authority.runStateFacts, list: (id: string) =>
     authority.runStateFacts.list(id).filter(({ fact }) => id !== pageId || fact.kind !== "step-finished"
-      || !fact.execution.includes("/read-page-reading#")) } };
+      || !fact.execution.includes(`/${nodeId}#`)) } };
   const staleClaim = { ...authority, runStateFacts: { ...authority.runStateFacts, list: (id: string) =>
     authority.runStateFacts.list(id).filter(({ fact }) => id !== pageId || fact.kind !== "claimed") } };
   const missingArtifact = { ...authority, ocrExtractions: { ...authority.ocrExtractions, get: () => undefined } };
-  for (const repositories of [missingCompletion, staleClaim, missingArtifact]) {
+  for (const repositories of [missingCompletion, staleClaim, ...nodeId === "extract" ? [] : [missingArtifact]]) {
     assert.deepEqual(standaloneOcrRetryRefusal(repositories, cancelled, resolve), { reason: "policy-refused" });
   }
   const { projection } = operatorDetail(context);
@@ -589,7 +589,7 @@ it("retries a cancelled Standalone OCR from its committed page reading without a
   assert.ok(result);
   assert.equal(OcrPageReadingSchema.parse(result.result.value).extractionId, publication.extractionId);
   assert.ok(authority.timelineEvents.page({ runId: replayed.envelope.runId, after: 0, limit: 1000 }).some(({ payload }) =>
-    payload.kind === "checkpoint-replayed" && payload.checkpoint.nodeId === "read-page-reading" && payload.checkpoint.runId === pageId));
+    payload.kind === "checkpoint-replayed" && payload.checkpoint.nodeId === nodeId && payload.checkpoint.runId === pageId));
   assert.equal(ocrCalls(), 1);
   assert.deepEqual(authority.runs.get(cancelled.envelope.runId), cancelled);
   assert.equal(action(), undefined);

@@ -8,9 +8,10 @@ import { checkpointLookupKey, type RunCheckpointRecord } from "../../../models/w
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
 import { ReadOcrPageReading } from "../../../models/workflows/ocr-page/read-page-reading.js";
 import { OcrInputSchema } from "../../../models/workflows/ocr/input.js";
+import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-accounting.js";
 import { ocrExtractionId } from "../../../models/workflows/ocr/source-manifest.js";
-import { deriveStableUuid } from "../../../rules/identity/identifiers.js";
+import { deriveStableUuid, lifecycleCommandId } from "../../../rules/identity/identifiers.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -123,26 +124,84 @@ function assertReadingBeforeFailure(repositories: AuthorityRepositories, child: 
   if (failure === undefined || Date.parse(finishedAt) > Date.parse(failure.occurredAt)) throw refuse();
 }
 
-function publishedReading(repositories: AuthorityRepositories, child: RunRecord, readingCheckpoint: RunCheckpointRecord, stored: StoredReading | undefined) {
+function previousPage(repositories: AuthorityRepositories, root: RunRecord, page: RunRecord) {
+  return documentPages(repositories, root)?.group.children.find(({ child }) => child.envelope.itemId === page.envelope.itemId);
+}
+
+function verifiedExtraction(repositories: AuthorityRepositories, child: RunRecord, page: RunRecord, extract: RunCheckpointRecord) {
+  assertPageIdentity(child, page);
+  const input = OcrPageWorkflowInputSchema.parse(child.input.parsed.value);
+  const reading = OcrPageReadingSchema.safeParse({ input: input.page, extractionId: ocrExtractionId(input.page), extraction: extract.output.value });
+  if (input.reading.kind !== "subscription" || !reading.success || reading.data.extraction.source.kind !== "provider"
+    || !authenticateDescendantHome(repositories, child, "standalone-ocr")) throw refuse();
+  const publication = checkpointPublication(repositories, child, extract);
+  assertReadingBeforeFailure(repositories, child, publication.step.finishedAt);
+  return extract;
+}
+
+export function replayedStandaloneExtraction(repositories: AuthorityRepositories, page: RunRecord, reading: RunCheckpointRecord) {
+  const root = standaloneOcrPageRetryRoot(repositories.runs, page);
+  if (root === undefined) return;
+  const { runId, attempt } = page.envelope;
+  const eventId = lifecycleCommandId("timeline-checkpoint-replayed", { runId, nodeId: "extract", claimGeneration: reading.claimGeneration });
+  const event = repositories.timelineEvents.get(eventId, runId);
+  if (event?.source.kind !== "native" || event.payload.kind !== "checkpoint-replayed" || event.payload.attempt !== attempt
+    || event.payload.runId !== runId || event.payload.claimGeneration !== reading.claimGeneration
+    || Date.parse(event.occurredAt) > Date.parse(reading.writtenAt) || !authenticateDescendantHome(repositories, page, "standalone-ocr")) throw refuse();
+  const extract = findReplayedExtraction(repositories, page, root);
+  if (!same(event.payload.checkpoint, timelineCheckpointReference(extract))) throw refuse();
+  return { extract, event: event.cursor, step: undefined };
+}
+
+function findReplayedExtraction(repositories: AuthorityRepositories, page: RunRecord, root: RunRecord) {
+  let previous = root.envelope.retryOf;
+  for (let depth = 0; previous !== undefined && depth < 32; depth++) {
+    const source = retrySource(repositories, previous);
+    const member = previousPage(repositories, source, page);
+    if (member !== undefined) {
+      const extract = sourceCheckpoint(repositories, member.child, "extract");
+      if (extract !== undefined) return verifiedExtraction(repositories, member.child, page, extract);
+    }
+    previous = source.envelope.retryOf;
+  }
+  throw refuse();
+}
+
+function readingExtraction(repositories: AuthorityRepositories, child: RunRecord, reading: RunCheckpointRecord) {
   const extract = sourceCheckpoint(repositories, child, "extract");
+  if (extract === undefined) return replayedStandaloneExtraction(repositories, child, reading);
+  const publication = checkpointPublication(repositories, child, extract);
+  if (extract.claimGeneration > reading.claimGeneration || Date.parse(publication.step.finishedAt) > Date.parse(reading.writtenAt)) throw refuse();
+  return { extract, event: publication.event, step: publication.step };
+}
+
+function publishedReading(repositories: AuthorityRepositories, child: RunRecord, readingCheckpoint: RunCheckpointRecord, stored: StoredReading | undefined) {
+  const origin = readingExtraction(repositories, child, readingCheckpoint);
+  if (origin === undefined) throw refuse();
+  const { extract } = origin;
   const input = OcrPageWorkflowInputSchema.parse(child.input.parsed.value);
   const reading = OcrPageReadingSchema.parse(readingCheckpoint.output.value);
-  if (extract === undefined || input.reading.kind !== "subscription" || !same(input.page, reading.input)
+  if (input.reading.kind !== "subscription" || !same(input.page, reading.input)
     || stored === undefined || !same(stored, { ...reading, binding: "source-bound" }) || !same(extract.output.value, reading.extraction)
     || reading.extraction.source.kind !== "provider" || reading.extraction.source.providerId !== "chatgpt-subscription") throw refuse();
-  const extractionPublication = checkpointPublication(repositories, child, extract);
   const readingPublication = checkpointPublication(repositories, child, readingCheckpoint);
-  if (extractionPublication.event >= readingPublication.event || extractionPublication.step.finished >= readingPublication.step.started
-    || extract.claimGeneration > readingCheckpoint.claimGeneration
-    || Date.parse(extractionPublication.step.finishedAt) > Date.parse(readingCheckpoint.writtenAt)) throw refuse();
+  if (origin.event >= readingPublication.event
+    || origin.step !== undefined && origin.step.finished >= readingPublication.step.started) throw refuse();
   assertReadingBeforeFailure(repositories, child, readingPublication.step.finishedAt);
   return { extract, "read-page-reading": readingCheckpoint, reading };
 }
 
-function publishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember,
-  page: RunRecord, stored: StoredReading | undefined) {
+function unfinishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember, page: RunRecord, stored: StoredReading | undefined) {
+  const extract = sourceCheckpoint(repositories, child, "extract");
+  if (extract === undefined) return;
+  if (stored !== undefined || child.lifecycle.state !== "terminal" || terminal?.state === "satisfied") throw refuse();
+  return { extract: verifiedExtraction(repositories, child, page, extract), "read-page-reading": undefined, reading: undefined };
+}
+
+function publishedPage(repositories: AuthorityRepositories, member: PageMember, page: RunRecord, stored: StoredReading | undefined) {
+  const { child, terminal } = member;
   const checkpoint = sourceCheckpoint(repositories, child, "read-page-reading");
-  if (checkpoint === undefined) return;
+  if (checkpoint === undefined) return unfinishedPage(repositories, member, page, stored);
   assertPageIdentity(child, page);
   if (terminal?.state === "satisfied" && terminal.kind === "ordinary") {
     if (terminal.result.resultSchemaHash !== deriveSchemaHash(OcrPageReadingSchema, "output")
@@ -171,7 +230,7 @@ function retainedPageReading(repositories: AuthorityRepositories, previous: stri
   const stored = repositories.ocrExtractions.get(ocrExtractionId(input.page));
   for (let depth = 0; previous !== undefined && depth < 32; depth++) {
     const source = retrySource(repositories, previous);
-    const member = documentPages(repositories, source)?.group.children.find(({ child }) => child.envelope.itemId === page.envelope.itemId);
+    const member = previousPage(repositories, source, page);
     const reading = member === undefined ? undefined : publishedPage(repositories, member, page, stored);
     if (reading !== undefined) {
       if (!authenticateDescendantHome(repositories, page, "standalone-ocr")) throw refuse();
@@ -216,7 +275,7 @@ function hasSettledRecordlessPages(repositories: AuthorityRepositories, run: Run
       allPagesWithoutRecords = false;
       continue;
     }
-    if (replay === undefined || !same(terminal.result.result.value, replay.reading)) throw refuse();
+    if (replay?.reading === undefined || !same(terminal.result.result.value, replay.reading)) throw refuse();
     if (replay.reading.extraction.record !== null) allPagesWithoutRecords = false;
   }
   return allPagesWithoutRecords;

@@ -77,11 +77,11 @@ function sourceEntry(repositories: AuthorityRepositories, run: RunRecord, descri
   return StandaloneOcrCanonicalValue.parse(run.input.parsed.value);
 }
 
-function verifyPdf(repositories: AuthorityRepositories, { document }: CanonicalInput, verify: VerifyOcrRerunPdf | undefined,
+function verifyPdf(repositories: AuthorityRepositories, { document, fileName }: CanonicalInput, verify: VerifyOcrRerunPdf | undefined,
   retained: boolean) {
   const upload = repositories.ocrReviews.source(document.id);
   if (verify === undefined || upload === undefined) return unavailable();
-  if (upload.uploadedBy !== LOCAL_OPERATOR_ACTOR_ID || !same(upload.artifact, document)) {
+  if (upload.uploadedBy !== LOCAL_OPERATOR_ACTOR_ID || upload.fileName !== fileName || !same(upload.artifact, document)) {
     if (retained) throw new Error("Standalone OCR retained PDF upload binding is inconsistent.");
     return unavailable();
   }

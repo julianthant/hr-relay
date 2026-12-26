@@ -4,6 +4,7 @@ import { unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, it } from "vitest";
 import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { standaloneOcrStartPdfRefusal } from "../../../../src/backend/runs/start/standalone-ocr-rerun.js";
 import { ProfileSessionRefusedError } from "../../../../src/backend/profiles/profile-errors.js";
 import { createOcrSourceService } from "../../../../src/backend/runs/commands/ocr-source-service.js";
 import { createStartPlanService, type StartPlanWire } from "../../../../src/backend/runs/commands/start-plan-service.js";
@@ -61,8 +62,8 @@ async function plannerFixture(assertCurrent?: () => void) {
     mediaType: "application/pdf", bytes: new TextEncoder().encode(STANDALONE_START_PDF) });
   const input = { document: upload.artifact, fileName: upload.fileName, readingId: READING_ID,
     formType: "oath", reading: { kind: "subscription" } };
-  const plan = (rosterMode?: "saved" | "none", workbookReferences?: readonly unknown[], document: ArtifactRef = upload.artifact) => service.plan({
-    workflowId: descriptor.id, submissions: [{ ...input, document, ...(rosterMode === undefined ? {} : { rosterMode }) }],
+  const plan = (rosterMode?: "saved" | "none", workbookReferences?: readonly unknown[], document: ArtifactRef = upload.artifact, fileName = upload.fileName) => service.plan({
+    workflowId: descriptor.id, submissions: [{ ...input, fileName, document, ...(rosterMode === undefined ? {} : { rosterMode }) }],
     dryRun: false, selectedStepKeys: descriptor.timeline.map(step => step.key),
     ...(workbookReferences === undefined ? {} : { workbookReferences }),
   });
@@ -118,6 +119,18 @@ it.each(["unknown", "mismatched"] as const)("refuses Start planning for a PDF re
   assert.throws(() => plan("none", undefined, document), { code: "invalid-value", message: /uploaded PDF could not be verified/u });
   assert.equal(plannedIds.length, 1);
   assert.deepEqual(plannedIds.map(id => authority.startPlans.get(id)), [undefined]);
+  assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
+});
+
+it("refuses a swapped PDF name during planning and confirmation", async () => {
+  const { authority, descriptor, plan, upload } = await plannerFixture();
+  assert.throws(() => plan("none", undefined, upload.artifact, "other.pdf"), { code: "invalid-value", message: /uploaded PDF could not be verified/u });
+  const reviewed = plan("none");
+  const stored = authority.startPlans.get(reviewed.startPlanId);
+  assert.ok(stored);
+  const swapped = { ...authority, ocrReviews: { ...authority.ocrReviews, source: () => ({ ...upload, fileName: "other.pdf" }) } };
+  assert.match(standaloneOcrStartPdfRefusal(swapped, descriptor, stored, () => undefined) ?? "", /uploaded PDF could not be verified/u);
+  assert.equal(authority.startPlans.get(reviewed.startPlanId)?.consumedBy, undefined);
   assert.deepEqual(authority.runs.listByWorkflow(descriptor.id), []);
 });
 

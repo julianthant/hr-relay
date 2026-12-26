@@ -1,3 +1,4 @@
+import { replayedStandaloneExtraction } from "./standalone-ocr-page-replay.js";
 import type { RunRecordService } from "./run-record-service.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
@@ -148,7 +149,8 @@ function publishPage(repositories: AuthorityRepositories, run: RunRecord, checkp
   assertReadingSource(input, request, reading, { manual, actor: authenticateOcrOperator(repositories, reader, run) });
   if (input.reading.kind === "subscription") {
     const extracted = repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
-      "extract", run.envelope.attempt).filter(row => row.runId === run.envelope.runId).at(-1);
+      "extract", run.envelope.attempt).filter(row => row.runId === run.envelope.runId).at(-1)
+      ?? replayedStandaloneExtraction(repositories, run, checkpoint)?.extract;
     if (extracted === undefined || extracted.contractFingerprint !== run.envelope.contractFingerprint
       || extracted.output.schemaHash !== deriveSchemaHash(AdmittedExtractionSchema, "output")
       || extracted.implFingerprint !== declaredImplFingerprint(resolve, run, "extract", ExtractFormPage)
