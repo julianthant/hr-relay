@@ -14,7 +14,7 @@ const shutdownErrorTypes = new Set([...errorTypes,
   "ArtifactReadClosureUnprovedError", "AuthoritySourceClosureUnprovedError", "AuthorityWriterBusyError", "BrowserLaunchUncertainError",
   "BrowserSessionClosureUnprovedError", "ChatGptDeliveryUncertainError", "ChatGptResourceClosureUnprovedError", "CloseProofDeadline",
   "CommandBrowserClosureError", "CredentialKeyCustodyError", "CredentialStoreCommitUncertainError", "NativeBrowserClosureUnprovedError",
-  "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileRestoreBrowserCustodyUnprovedError",
+  "ProfileBrowserClosureUnprovedError", "ProfileCustodyUnavailableError", "ProfileInventoryRefused", "ProfileRestoreBrowserCustodyUnprovedError",
   "RuntimeCustodyUncertainError", "StorageBackupClosureUnprovedError", "StorageMaintenanceCustodyUnavailableError", "StoreWitnessRefused",
   "UncertainHostedBrowserLaunch", "UnprovedRetiredTargetError", "WorkerLaunchUncertainError", "WorkerLoginReleaseError",
   "WorkerPoolError", "WorkerSessionClosureUnprovedError",
@@ -48,6 +48,8 @@ const shutdownReasons = new Set([
   "witness-write-admission-exited", "witness-write-admission-release-unproved",
   "witness-write-outcome-unknown", "witness-write-startup-timeout",
 ]);
+const inventoryReasons = new Set(["symlink", "type", "link-count", "owner", "mode"].flatMap(check =>
+  ["evidence", "credential", "database", "browser", "other"].map(kind => `unsafe-${check}-${kind}`)));
 const numberedReason = /^(?:witness-write-exit-code-\d{1,3}|witness-write-exit-signal-sig[a-z]+|sqlite-errcode-\d{1,4})$/u;
 
 function shutdownReason(reason: string): boolean {
@@ -79,13 +81,19 @@ export function workerExitCauses(error: unknown) {
   return serializeErrorCauses(error).map(({ name, code }) => ({ name, code }));
 }
 
+function inventoryReason(name: string, code: string) {
+  if (name !== "ProfileInventoryRefused") return undefined;
+  const reason = code.toLowerCase().replaceAll("_", "-");
+  return inventoryReasons.has(reason) ? reason : undefined;
+}
+
 export function dashboardStopCauses(error: unknown) {
   try {
     return serializeTokenedErrorCauses(error).map(({ name, code, reason, stack, token }) => ({
       name: shutdownErrorTypes.has(name) ? name : "Error",
       code: shutdownCode(code) ? code : "INTERNAL_FAILURE",
-      origin: shutdownReason(reason) ? reason : token !== undefined && shutdownReason(token) ? token
-        : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable",
+      origin: inventoryReason(name, code) ?? (shutdownReason(reason) ? reason : token !== undefined && shutdownReason(token) ? token
+        : stack.split("\n").slice(1).map(checkedSourceFrame).find(frame => frame !== undefined) ?? "cause-unavailable"),
     }));
   } catch {
     return [{ name: "Error", code: "INTERNAL_FAILURE", origin: "cause-unavailable" }];

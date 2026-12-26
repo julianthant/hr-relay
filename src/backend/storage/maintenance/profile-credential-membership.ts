@@ -17,16 +17,30 @@ import { registryMembership, type ProfileBrowserClosure } from "./profile-browse
 const CredentialLockRecordSchema = z.strictObject({ schemaVersion: z.literal(1), kind: z.enum(["writer", "reaper"]), pid: PositiveIntSchema, processIdentity: ProcessStartIdentitySchema, acquisitionId: z.uuid() });
 
 type CredentialMembershipCustody = Pick<ReturnType<AuthorityDatabase["custody"]["readProfileResourceCustody"]>, "slots" | "configSnapshots" | "artifactReferences" | "upgrades">;
-function unsafePath(reason: "symlink" | "type" | "link-count" | "owner" | "mode"): never {
-  throw new Error("profile-inventory-path-unsafe", { cause: new Error(`profile-inventory-${reason}`) });
+
+type FileKind = "evidence" | "credential" | "database" | "browser" | "other";
+type UnsafeCheck = "symlink" | "type" | "link-count" | "owner" | "mode";
+
+class ProfileInventoryRefused extends Error {
+  readonly code: string;
+
+  constructor(check: UnsafeCheck, kind: FileKind, message: "profile-inventory-path-unsafe" | "profile-inventory-log-database-unsafe" = "profile-inventory-path-unsafe") {
+    super(message, { cause: new Error(`profile-inventory-${check}`) });
+    this.name = "ProfileInventoryRefused";
+    this.code = `unsafe-${check}-${kind}`.toUpperCase().replaceAll("-", "_");
+  }
 }
 
 export function inventoryFileIdentity(path: string) {
+  return inspectEntry(path, "other");
+}
+
+function inspectEntry(path: string, kind: FileKind) {
   const info = fileStatus(path);
-  if (info.isSymbolicLink()) unsafePath("symlink");
-  if (!info.isFile() && !info.isDirectory()) unsafePath("type");
-  if (info.isFile() && privateFileNumber(info.nlink) !== 1) unsafePath("link-count");
-  if (privatePathRejects(path, info, "group-write")) unsafePath(privatePathRejects(path, info, "owner") ? "owner" : "mode");
+  if (info.isSymbolicLink()) throw new ProfileInventoryRefused("symlink", kind);
+  if (!info.isFile() && !info.isDirectory()) throw new ProfileInventoryRefused("type", kind);
+  if (info.isFile() && privateFileNumber(info.nlink) !== 1) throw new ProfileInventoryRefused("link-count", kind);
+  if (privatePathRejects(path, info, "group-write")) throw new ProfileInventoryRefused(privatePathRejects(path, info, "owner") ? "owner" : "mode", kind);
   return { path, directory: info.isDirectory(), ...fileIdentityObservation({ device: info.dev, inode: info.ino }), size: privateFileNumber(info.size),
     mode: privateFileNumber(info.mode), modified: "mtimeNs" in info ? info.mtimeNs.toString() : info.mtimeMs, changed: "ctimeNs" in info ? info.ctimeNs.toString() : info.ctimeMs };
 }
@@ -49,7 +63,8 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
   const directory = join(root, "backups", "suspects");
   const suspects = !existsSync(directory) ? [] : readdirSync(directory).sort().map(name => {
     if (!/^suspect-\d+-[0-9a-f-]{36}\.sqlite(?:-(?:wal|shm))?$/u.test(name)) throw new Error("profile-inventory-suspect-unowned");
-    const path = join(directory, name); inventoryFileIdentity(path);
+    const path = join(directory, name);
+    inspectEntry(path, "database");
     return { path, sha256: createHash("sha256").update(readFileSync(path)).digest("hex"), companion: /-(?:wal|shm)$/u.test(name) };
   });
   const registry = registryMembership(admission);
@@ -147,14 +162,23 @@ function checkDirectory(top: string, parts: string[]) {
 }
 
 function skipLocalFile({ flat, local }: { flat: boolean; local: string }, path: string, entry: ReturnType<typeof inventoryFileIdentity>, startupReceipt: boolean) {
-  if (startupReceipt && (entry.directory || privatePathRejects(path, fileStatus(path), "file-0600"))) throw new Error("profile-inventory-path-unsafe");
+  if (startupReceipt && entry.directory) throw new ProfileInventoryRefused("type", "other");
+  if (startupReceipt && privatePathRejects(path, fileStatus(path), "file-0600")) throw new ProfileInventoryRefused("mode", "other");
   if (startupReceipt) return true;
   if (!flat && PROFILE_LOG_FILES.includes(local)) {
-    if (entry.directory) throw new Error("profile-inventory-log-database-unsafe");
+    if (entry.directory) throw new ProfileInventoryRefused("type", "database", "profile-inventory-log-database-unsafe");
     return true;
   }
   if (flat && (local === ".runtime-owner.json" || local === "artifacts/.runtime-owner.json" || local === "locks")) return true;
   return false;
+}
+
+function fileKind(walk: Walk, path: string, top: string | undefined): FileKind {
+  if (top === "artifacts") return "evidence";
+  if (top === "credentials") return "credential";
+  if (top === "backups" || top === "state.db" || top === "state.db-wal" || top === "state.db-shm" || PROFILE_LOG_FILES.includes(top ?? "")) return "database";
+  if (top === "browsers" || walk.browserRootPaths.some(root => path === root || path.startsWith(`${root}${sep}`))) return "browser";
+  return "other";
 }
 
 function visit(walk: Walk, path: string, insideBrowserProfile = false): void {
@@ -163,7 +187,7 @@ function visit(walk: Walk, path: string, insideBrowserProfile = false): void {
   if (staleChromeVersionLink(path, browserRoots)) return;
   const local = relative(root, path), parts = local.split(sep), top = parts[0];
   const startupReceipt = !flat && isStartupReceiptFile(local);
-  const entry = inventoryFileIdentity(path);
+  const entry = inspectEntry(path, fileKind(walk, path, top));
   identities.push(entry);
   if (skipLocalFile({ flat, local }, path, entry, startupReceipt)) return;
   if (top === "files") {
