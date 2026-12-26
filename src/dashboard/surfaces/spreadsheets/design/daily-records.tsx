@@ -18,12 +18,9 @@ import { useDashboardCommandBinding } from "../../../state/client-context-model.
 import { READ_ONLY_REASONS } from "../../../state/dashboard-access-model.js";
 import { canExportRecords, failureText } from "./daily-records-read.js";
 import { useDailyRecords, useSidewaysScroll, useUnreadableRun, type DailyRecordsViewModel } from "./daily-records-model.js";
-import {
-  emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
-  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates,
-} from "./daily-records-presentation.js";
+import { emptyRecordsTitle, evidenceNames, exportGroups, identityExceptions, NOTHING_KEPT,
+  recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
-
 const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
 type OpenRun = (runId: string, day?: string) => void;
 type RecordDates = ReturnType<typeof useRecordDates>;
@@ -56,9 +53,9 @@ function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates:
 }
 
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot, query, metadata, change, download } = model;
+  const { snapshot, query, change, download } = model;
   if (!query.workflow) return <DropdownMenuGroup><DropdownMenuLabel>Export which workflow?</DropdownMenuLabel>
-    {metadata?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
+    {snapshot.value?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
   </DropdownMenuGroup>;
   return exportGroups(query, snapshot.value).map(({ scope, label }) => {
     const disabled = !canExportRecords(snapshot, scope);
@@ -69,17 +66,20 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
   });
 }
 
+function exportUnavailable({ query, snapshot }: DailyRecordsViewModel) {
+  return !query.workflow && (snapshot.loading || !!snapshot.failure || !snapshot.value?.workflows.length);
+}
+
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot: { exporting, failure, value }, readOnly } = model;
-  const nothingKept = !failure && value?.coverage.firstDay === null;
-  const trigger = <DropdownMenuTrigger asChild>
-    <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined || nothingKept}
-      iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
-  </DropdownMenuTrigger>;
-  return <DropdownMenu>
-    {nothingKept
-      ? <Tooltip content={NOTHING_KEPT}><span role="group" aria-label={NOTHING_KEPT} className="inline-flex">{trigger}</span></Tooltip>
-      : <Tooltip content={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly} variant="wrap"><span className="inline-flex">{trigger}</span></Tooltip>}
+  const { snapshot: { exporting, failure, loading, value }, readOnly } = model;
+  const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
+  const unavailable = exportUnavailable(model);
+  const reason = nothingKept ? NOTHING_KEPT : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
+  const trigger = <DropdownMenuTrigger asChild><Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
+      iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button></DropdownMenuTrigger>;
+  return <DropdownMenu key={String(unavailable)}>
+    <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
+      <span role={reason ? "group" : undefined} aria-label={reason} className="inline-flex">{trigger}</span></Tooltip>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }

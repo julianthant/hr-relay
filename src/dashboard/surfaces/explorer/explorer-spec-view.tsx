@@ -50,11 +50,17 @@ function Decision({ decision, values, onChoose }: { decision: SpecDecision; valu
   </div>;
 }
 
+function example(value: string) {
+  if (value === "UC_FULL_HIRE") return "New hire";
+  if (value === "UC_CONC_HIRE") return "Concurrent hire";
+  return value;
+}
+
 function Card({ card, values, onSource }: { card: SpecCard; values: SpecValues; onSource: (row: SpecRow, trigger: HTMLButtonElement) => void }) {
   const rows = visible(card.rows, values);
   if (rows.length === 0) return null;
   return <PageCard title={card.title} mode={card.mode === "fill" ? "Fill" : "Read"}>
-    <FieldRows padded>{rows.map(row => <FieldRow key={row.id} kind={card.mode} label={row.label} value={rowValue(row, values)}
+    <FieldRows padded>{rows.map(row => <FieldRow key={row.id} kind={card.mode} label={row.label} value={example(rowValue(row, values))}
       onSource={card.mode === "fill" ? trigger => onSource(row, trigger) : undefined} />)}</FieldRows>
   </PageCard>;
 }
