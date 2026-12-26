@@ -7,7 +7,6 @@ import { createRunTerminalEvidenceResult, deriveTerminalFailureDigest, type RunR
 import { FailureTerminalAuthorizationRecordSchema, type TerminalAuthorizationRecord } from "../../../../models/run/terminal-authorization.js";
 import { CanonicalCrashRecoveryRequestSchema } from "../../../../models/run/worker.js";
 import { FailureRecordSchema, settledWriteState, type FailureRecord } from "../../../../models/trust/failure.js";
-import { RunIdSchema, WorkerIdSchema } from "../../../../rules/identity/ids.js";
 import { lifecycleCommandId } from "../../../../rules/identity/identifiers.js";
 import { DuoCeremonyLeaseRecordSchema, type DuoCeremonyLeaseRecord } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import { sha256Hex } from "../../../../rules/validation/sha256.js";
@@ -15,6 +14,7 @@ import { deriveWriteAuthorityReason } from "../../../../rules/write-safety/write
 import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import { RunLifecycleCommandAuditRecordSchema } from "../../../../rules/commands/commands.js";
 import { crashRecoveryReads } from "../migrations.js";
+import { isNativeRecordIntegrityFailure } from "../native-record-row.js";
 import { commandFromRow } from "../command-record-row.js";
 import { RunContinuationRefusedError } from "../run-continuation.js";
 import { WriteFenceRecordsSchema } from "../write-commit-contracts.js";
@@ -50,7 +50,7 @@ export type CrashRecoveryConnection = Readonly<{
 export function assertPristineQueuedRun(
   connection: Pick<CrashRecoveryConnection, "readRun" | "prepare" | "authenticatePristineRetry">, runId: string, expectedVersion: number,
 ): void {
-  const run = connection.readRun(RunIdSchema.parse(runId));
+  const run = connection.readRun(CanonicalCrashRecoveryRequestSchema.shape.runId.parse(runId));
   if (run === undefined || run.version !== expectedVersion || run.lifecycle.state !== "queued" || run.claimGeneration !== 0
     || connection.prepare("SELECT 1 FROM write_intents WHERE run_id=? LIMIT 1").get(runId) !== undefined
     || connection.prepare("SELECT 1 FROM run_checkpoints WHERE run_id=? LIMIT 1").get(runId) !== undefined) throw new Error("startup-stale-queue-custody-unproved");
@@ -86,7 +86,7 @@ function releaseSessionLeases(connection: LeaseReleaseConnection, lock: RuntimeL
 }
 
 export function settleInterruptedWorker(connection: LeaseReleaseConnection, lock: RuntimeLifetimeLock, workerId: string, now: string) {
-  return releaseSessionLeases(connection, lock, WorkerIdSchema.parse(workerId), now);
+  return releaseSessionLeases(connection, lock, CanonicalCrashRecoveryRequestSchema.shape.claim.shape.workerId.parse(workerId), now);
 }
 
 export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, lock: RuntimeLifetimeLock, now: string) {
@@ -94,7 +94,6 @@ export function releaseHeldSessionLeases(connection: LeaseReleaseConnection, loc
 }
 
 type RecoveryRequest = z.infer<typeof CanonicalCrashRecoveryRequestSchema>;
-
 const crashMessage = (code: "RUN_CRASH_WRITE_UNRESOLVED" | "RUN_CRASH_BEFORE_SAVE") => `${code}: ${ERROR_CATALOG[code].text}`;
 
 type OpenIntent = ReturnType<RecoveryRepository["listIntents"]>[number];
@@ -189,7 +188,12 @@ function earlierAttempt(repositories: AuthorityRepositories, run: RunRecord, lif
   const intent = open[0];
   if (open.length !== 1 || intent?.status !== "attempting") return "open-save-unproved";
   if (intent.writeIntentId !== lifecycle.writeIntentId || intent.generation !== lifecycle.intentGeneration) return "park-intent-mismatch";
-  return fenceMismatch({ getWriteAttempt: repositories.writeAttempts.get }, intent, run) ?? intent;
+  try {
+    return fenceMismatch({ getWriteAttempt: repositories.writeAttempts.get }, intent, run) ?? intent;
+  } catch (error) {
+    if (error instanceof Error && isNativeRecordIntegrityFailure(error)) return "attempt-fence-unproved";
+    throw error;
+  }
 }
 
 function proveEarlierPark(connection: CrashRecoveryConnection, repositories: AuthorityRepositories, run: RunRecord) {
