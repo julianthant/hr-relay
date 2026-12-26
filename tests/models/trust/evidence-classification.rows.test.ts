@@ -55,6 +55,7 @@ it("allows field states without disclosing identities", () => {
 });
 
 it("protects each person value leaf", () => {
+  assert.deepEqual(classification("task-output:workflow:separations/match-active-employment", "positionNumber"), identifier);
   for (const path of ["employee.name", "employee.eid", "timekeeper.name"]) {
     assert.deepEqual(classification(documentScope, path + ".value"), identifier);
   }
