@@ -1,4 +1,7 @@
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
+import { RunRecordSchema } from "../../../../src/models/run/record.js";
+import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
+import { editStoredProof } from "../../../support/helpers/backend/stored-proof-edit.js";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
@@ -10,7 +13,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it, vi } from "vitest";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKFLOW_ID } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { unprovableWriteFixture, writeFixtureDescriptor, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
+import { unprovableWriteFixture, writeFixtureDescriptor, writeFixtureQueuedRun, writeFixtureSaveDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
 
 const { cleanup, roundTrip, parkedIntent, resolutionCommand } = createParkedWriteRoundTripTestWorld();
 
@@ -360,4 +363,115 @@ it.each(["recheck-write", "resolve-write-absent"] as const)("closes after %s and
   assert.ok(saved?.status === "committed");
   assert.equal(saved.resolution?.writeAttemptId, intent.currentAttemptId);
   assert.equal(restarted.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
+});
+
+type Harness = Awaited<ReturnType<typeof roundTrip>>;
+
+function answerAndPause({ database, clock, kernel }: Harness, runId: string, answer: "saved" | "check" | "failed" | "absent") {
+  const run = database.authority.runs.get(runId);
+  assert.ok(run?.lifecycle.state === "parked-write");
+  const { writeIntentId, intentGeneration } = run.lifecycle;
+  const type = answer === "failed" ? "fail-read-back" : answer === "absent" ? "resolve-write-absent" : "recheck-write";
+  const command = resolutionCommand(type, { runId, expectedVersion: run.version, writeIntentId, intentGeneration }, {});
+  const request = answer === "check" ? { ...command, payload: { occurrenceKeyDigest: command.payload.occurrenceKeyDigest } } : command;
+  assert.equal(kernel.execute(request).state, "applied");
+  const queued = database.authority.runs.get(runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  const intent = database.authority.writeIntents.get(writeIntentId);
+  assert.ok(intent?.status === "parked" && intent.recheck?.commandId === command.commandId);
+  return intent;
+}
+
+async function secondAnswer(answer: "saved" | "check") {
+  const harness = await roundTrip();
+  const { database, clock, world } = harness;
+  await harness.park();
+  const first = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, "absent");
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  world.probeResults.push({ state: "unknown", reason: "Read unavailable", observedAt: WRITE_FIXTURE_NOW });
+  assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+  clock.advanceWall(1000);
+  const second = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, answer);
+  assert.equal(second.currentAttemptId, first.currentAttemptId);
+  assert.notEqual(second.recheck?.commandId, first.recheck?.commandId);
+  return { harness, first, second };
+}
+
+it.each(["saved", "check"] as const)("refuses an older Not saved answer restored over %s", async answer => {
+  const { harness, first } = await secondAnswer(answer);
+  const { database, clock, world } = harness;
+  const events = [...world.events];
+  {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=?, updated_at=? WHERE id=?", [JSON.stringify(first), first.updatedAt, first.writeIntentId]);
+  }
+  assert.deepEqual(parkedIntent(database), first);
+  assert.throws(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()), /profile-shutdown-custody-unproved/u);
+  const restarted = harness.restart();
+  resumeSystemPausedRuns(restarted.database, testRunService(restarted.database, clock));
+  assert.equal(restarted.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
+  assert.deepEqual(world.events, events);
+});
+
+it("resumes the later Saved answer after an unclear Not saved read", async () => {
+  const { harness, second } = await secondAnswer("saved");
+  const { database, clock, world } = harness;
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(database.custody.readProfileResourceCustody()));
+  const restarted = harness.restart();
+  resumeSystemPausedRuns(restarted.database, testRunService(restarted.database, clock));
+  assert.equal(restarted.database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause, undefined);
+  assert.deepEqual(parkedIntent(restarted.database), second);
+  world.events.length = 0;
+  world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+  assert.equal((await restarted.resume()).outcomes[0]?.state, "done");
+  assert.deepEqual(world.events, ["probe"]);
+  const saved = parkedIntent(restarted.database);
+  assert.ok(saved.status === "committed");
+  assert.equal(saved.resolution?.writeAttemptId, second.currentAttemptId);
+  assert.equal(restarted.database.authority.writeAttempts.listByIntent(second.writeIntentId).length, 1);
+});
+
+async function parkBatch() {
+  const harness = await roundTrip();
+  const { database, world } = harness;
+  const sessionId = randomUUID();
+  database.authority.runSessions.insert({ sessionId, workflow: writeFixtureDescriptor.id, origin: { kind: "start-plan", startPlanId: randomUUID(), actorId: "local-operator" },
+    startedAt: WRITE_FIXTURE_NOW, createdAt: WRITE_FIXTURE_NOW, groupInQueue: true });
+  await harness.park(true, sessionId);
+  const first = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(first?.lifecycle.state === "parked-write");
+  const runId = randomUUID();
+  const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
+  const { configFingerprint, configSnapshotId, contractFingerprint } = first.envelope;
+  const eid = "10812346";
+  const input = { ...next.input, raw: { eid }, parsed: { ...next.input.parsed, value: { eid } } };
+  assert.equal(database.authority.runs.enqueue({ ...next, sessionId, input, envelope: { ...next.envelope,
+    traceId: "wf-090000-3333", configFingerprint, configSnapshotId, contractFingerprint } }).state, "inserted");
+  world.subjectEid = eid;
+  const absent = absentProbeEvidence(WRITE_FIXTURE_NOW);
+  world.probeResults.push({ ...absent, evidence: { ...absent.evidence, idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", `${eid}|fixture-termination`) } });
+  assert.equal((await harness.resume()).outcomes[0]?.state, "parked-write");
+  return { harness, runId };
+}
+
+it.each(["saved", "failed"] as const)("refuses a batch member borrowing the attempt of a %s answer", async answer => {
+  const { harness, runId } = await parkBatch();
+  const first = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, answer);
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(harness.database.custody.readProfileResourceCustody()));
+  const other = answerAndPause(harness, runId, "check");
+  assert.notEqual(first.currentAttemptId, other.currentAttemptId);
+  const { database, clock, world } = harness;
+  const events = [...world.events];
+  {
+    using raw = new DatabaseSync(harness.profile.path);
+    editStoredProof(raw, undefined, "UPDATE write_intents SET payload_json=json_set(payload_json,'$.currentAttemptId',?) WHERE id=?", [first.currentAttemptId, other.writeIntentId]);
+  }
+  const facts = database.custody.readProfileResourceCustody();
+  assert.throws(() => assertShutdownResourcesClosed(facts), /profile-shutdown-custody-unproved/u);
+  assert.equal(facts.recordedEndingWriteAttempts, undefined);
+  resumeSystemPausedRuns(database, testRunService(database, clock));
+  for (const id of [WRITE_FIXTURE_RUN_ID, runId]) assert.equal(database.authority.runs.get(id)?.pause?.state, "paused");
+  assert.deepEqual(world.events, events);
 });
