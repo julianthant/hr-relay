@@ -49,6 +49,7 @@ test("an open run survives Reload and closes on Back", async ({ dashboard, page 
   await expect(dashboard.runPanel.getByRole("region", { name: "Run logs" })).toBeVisible();
   await page.goBack();
   await expect(page.getByText("Select a run", { exact: true })).toBeVisible();
+  await expect(page.locator(".dashboard-log-column").getByRole("alert")).toHaveCount(0);
 });
 
 test("switching runs replaces the panel with the newly chosen run", async ({ dashboard }) => {
@@ -99,7 +100,9 @@ for (const outcome of ["deleted", "missing", "failed"] as const) {
       await route.fulfill({ json: { ...result, results } });
     });
     await page.goto(link.href);
-    await expect(page.getByText(outcome === "failed" ? "Could not load logs" : "Run unavailable", { exact: true })).toBeVisible();
+    const message = outcome === "failed" ? "Could not load logs" : "Run unavailable";
+    await expect(page.getByText(message, { exact: true })).toBeVisible();
+    await expect(page.locator(".dashboard-log-column").getByRole("alert")).toHaveText(message);
     expect(new URL(page.url()).searchParams.get("day")).toBe(outcome === "deleted" ? "2025-01-03" : "2025-01-02");
     expect(searches).toBe(1);
   });

@@ -1,7 +1,7 @@
 import { useCallback, useState } from "react";
 import { RunIdSchema } from "../../rules/identity/ids.js";
 import { PanelRight } from "lucide-react";
-import { EmptyState, Panel, PanelBody } from "../ds/ui.js";
+import { EmptyState, FailureNotice, Panel, PanelBody } from "../ds/ui.js";
 import { dsIcon } from "../ds/theme/tokens.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { LogSample } from "../surfaces/run-detail/logs/log-sample.js";
@@ -20,9 +20,9 @@ function WorkspaceRunLogs({ workspace, row }: { workspace: Workspace; row: Queue
     initialStepId={failure !== undefined && failure.runId === route.run ? failure.failureId : undefined} selection={selection} />;
 }
 
-function EmptyLogs({ title }: { title: string }) {
+function EmptyLogs({ title, failed }: { title: string; failed?: boolean }) {
   return <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
-    <EmptyState icon={<PanelRight aria-hidden className={dsIcon.lg} />} title={title} />
+    {failed ? <FailureNotice empty sentence={title} /> : <EmptyState icon={<PanelRight aria-hidden className={dsIcon.lg} />} title={title} />}
   </PanelBody></Panel>;
 }
 
@@ -50,7 +50,7 @@ function LocateRun({ workspace, run, correct }: { workspace: Workspace; run: str
     });
     return () => controller.abort();
   }, [client, correct, day, run, setRoute]);
-  return problem ? <EmptyLogs title={problem} /> : <div className="contents" ref={locate}><RunPanelSkeleton /></div>;
+  return problem ? <EmptyLogs failed title={problem} /> : <div className="contents" ref={locate}><RunPanelSkeleton /></div>;
 }
 
 function WorkspaceRun({ workspace }: { workspace: Workspace }) {
@@ -60,7 +60,7 @@ function WorkspaceRun({ workspace }: { workspace: Workspace }) {
   if (logRow && dayView.valid) return <WorkspaceRunLogs workspace={workspace} row={logRow} />;
   if (dayView.failed || dayView.problem) return <EmptyLogs title="No run open" />;
   if (!dayView.served) return <RunPanelSkeleton />;
-  if (dayView.day === corrected || !RunIdSchema.safeParse(run).success) return <EmptyLogs title="Run unavailable" />;
+  if (dayView.day === corrected || !RunIdSchema.safeParse(run).success) return <EmptyLogs failed title="Run unavailable" />;
   return <LocateRun key={dayView.day} workspace={workspace} run={run} correct={correct} />;
 }
 
