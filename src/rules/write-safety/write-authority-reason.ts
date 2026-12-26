@@ -2,8 +2,8 @@ import { z } from "zod";
 import { FingerprintSchema } from "../identity/ids.js";
 import { sha256Hex } from "../validation/sha256.js";
 
-/** Authority-only classification for a refused or indeterminate write path. */
 export const WriteAuthorityReasonCodeSchema = z.enum([
+  "interrupted-write",
   "recovery-probe-exception",
   "recovery-probe-ambiguous",
   "recovery-probe-unknown",
@@ -56,7 +56,6 @@ export const WriteAuthorityReasonSchema = z.strictObject({
 });
 export type WriteAuthorityReason = z.infer<typeof WriteAuthorityReasonSchema>;
 
-/** The source detail contributes to the digest and is never stored or replayed. */
 export function deriveWriteAuthorityReason(
   codeInput: unknown,
   kindInput: unknown,
@@ -70,7 +69,6 @@ export function deriveWriteAuthorityReason(
   return WriteAuthorityReasonSchema.parse({ version: 1, code, evidence: { kind, digest } });
 }
 
-/** A safe refusal carrying source detail only as a strict authority digest. */
 export class WriteSafetyAuthorityError extends Error {
   readonly authorityReason: WriteAuthorityReason;
 

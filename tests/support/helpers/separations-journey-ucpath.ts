@@ -7,7 +7,7 @@ import type { Clock } from "../../../src/rules/time/clock.js";
 import { COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "./separations-composition-data.js";
 import { createSeparationsSessionDrivers } from "./separations-session-drivers.js";
 
-const LostSubmitSchema = z.enum(["landed", "not-landed"]);
+const LostSubmitSchema = z.enum(["landed", "not-landed", "crash"]);
 export type LostSubmit = z.infer<typeof LostSubmitSchema>;
 const TransactionsSchema = z.strictObject({ rows: z.array(UcpathTransactionRowSchema), employmentRecords: z.array(UcpathTerminationEmploymentRecordObservationSchema) });
 type Transactions = z.infer<typeof TransactionsSchema>;
@@ -34,6 +34,7 @@ function takeLostSubmit(controls: string): LostSubmit | undefined {
 export function journeyUcpathControls(controls: string) {
   return {
     loseNextSubmit(lost: LostSubmit) { writeFileSync(lostSubmitFile(controls), lost); },
+    awaitingReceipt: () => existsSync(join(controls, "awaiting-receipt")),
     clicks: () => existsSync(clicksFile(controls)) ? readFileSync(clicksFile(controls), "utf8").trimEnd().split("\n") : [],
     transactions: () => readTransactions(controls).rows.map(row => row.transactionId),
   };
@@ -59,7 +60,11 @@ export function journeySeparationsUcpath(controls: string, clock: Clock) {
       appendFileSync(clicksFile(controls), `${String(id)}\n`);
       const lost = id === UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON ? takeLostSubmit(controls) : undefined;
       if (lost === undefined) return submit(id, capability);
-      if (lost === "landed") await submit(id, capability);
+      if (lost !== "not-landed") await submit(id, capability);
+      if (lost === "crash") {
+        writeFileSync(join(controls, "awaiting-receipt"), "");
+        return new Promise<never>(() => {});
+      }
       throw new Error("Synthetic lost UCPath submission");
     } };
 }

@@ -169,10 +169,18 @@ hold duplicated handles until exit. `src/backend/runs/lifecycle/startup-crash-re
 The separate path for one exited worker uses the same recovery.
 
 The `recover-crash` lifecycle operation checks run version, worker and claim generation under
-controller custody. A crashed run with an unresolved submission retains its intent and attempt
-and surfaces as parked with `RUN_CRASH_WRITE_UNRESOLVED`. A run interrupted while
+controller custody. When a worker exits during a submission, Relay parks the run, intent and
+attempt together with `RUN_CRASH_WRITE_UNRESOLVED`. Logs asks what happened to the save.
+Even when startup accepts the inspection receipt for an identical database, a parked run with an
+`attempting` intent requires recovery. Relay checks the original `recover-crash` command and audit,
+the run versions and park time, the running worker and claim generation, and the matching save
+attempt. A later rename preserves this proof. If proof fails, Relay leaves those records unchanged,
+warns once with a link to the run and continues recovering other runs and leases. A matching parked
+intent needs no repair. Neither recovery path submits again.
+
+A run interrupted while
 Relay worked on an answer to a waiting save, before a new save started, surfaces as parked with
-`RUN_CRASH_BEFORE_SAVE`. Startup refuses a run that holds more than one save neither committed nor
+`RUN_CRASH_BEFORE_SAVE`. Startup refuses a claimed run that holds more than one save neither committed nor
 observed present. Other interrupted runs record a structured crash failure, or settle an admitted
 cancellation when write state permits it.
 

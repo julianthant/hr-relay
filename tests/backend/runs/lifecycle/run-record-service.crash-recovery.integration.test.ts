@@ -1,3 +1,4 @@
+import { interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
 import { RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
@@ -39,29 +40,53 @@ it("refuses a stale claim or version before any recovery effect", async () => {
   assert.deepEqual(f.database.authority.failures.listByRun(f.run.envelope.runId), []);
 });
 
-it("parks an unfinished attempt unchanged without a terminal result or a retry", async () => {
+it("parks an unfinished attempt as unknown without a terminal result or a retry", async () => {
   const f = await world.interruptedFixture();
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   const result = f.service.recoverCrash(f.recoveryRequest, f.lock);
   assert.equal(result.state, "applied"); if (result.state !== "applied") throw new Error("recovery-refused");
   assert.equal(result.run.lifecycle.state, "parked-write");
-  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, f.recoveryRequest.now));
   assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
   assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied-already");
 });
 
-it("records a crash after the run's own committed write as a failure after that write", async () => {
+async function fencedCommit() {
   const f = await world.interruptedFixture({ dryRun: false });
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
-  const owned = f.database.authority.runs.get(f.run.envelope.runId); assert.ok(owned);
+  const owned = f.database.authority.runs.get(f.run.envelope.runId);
+  assert.ok(owned);
   const owner = { writeIntentId: intent.writeIntentId, workflowId: intent.workflowId, itemId: intent.itemId, runId: owned.envelope.runId,
     traceId: owned.envelope.traceId, attempt: intent.runAttempt, bindingProofDigest: intent.bindingProofDigest };
   const commit = { ...ATOMIC_WRITE_COMMIT, writeIntentId: intent.writeIntentId, generation: intent.generation,
     transaction: { ...LEDGER_PAYLOAD, ...owner, configFingerprint: owned.envelope.configFingerprint, fencedAt: intent.fencedAt,
       instance: owned.envelope.resolvedInstance.ucpath },
     committedSpan: { ...SPAN_OUTBOX_PAYLOAD, ...owner } };
-  f.database.writes.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
+  const submitReceipt = () => f.database.writes.commitWriteAttempt(commit, { ...atomicWriteCheckpoint(commit), claimGeneration: owned.claimGeneration,
     descriptorVersion: owned.envelope.descriptorVersion, contractFingerprint: owned.envelope.contractFingerprint });
+  return { ...f, intent, submitReceipt };
+}
+
+it("refuses a late receipt after the interrupted attempt parks and rolls back an incomplete recovery", async () => {
+  const f = await fencedCommit();
+  const read = () => ({ run: f.database.authority.runs.get(f.run.envelope.runId),
+    intent: f.database.authority.writeIntents.get(f.intent.writeIntentId), attempt: f.database.authority.writeAttempts.get(f.intent.currentAttemptId) });
+  const before = read();
+  assert.throws(() => f.database.withAuthorityTransaction(() => {
+    requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+    assert.equal(read().attempt?.outcome.state, "parked");
+    throw new Error("interrupt recovery");
+  }), /interrupt recovery/u);
+  assert.deepEqual(read(), before);
+  requireLifecycleApplied(f.service.recoverCrash(f.recoveryRequest, f.lock));
+  const parked = read();
+  assert.throws(f.submitReceipt, /operator-resolution-required/u);
+  assert.deepEqual(read(), parked);
+});
+
+it("records a crash after the run's own committed write as a failure after that write", async () => {
+  const f = await fencedCommit();
+  f.submitReceipt();
   const committed = f.database.authority.writeIntents.listByRun(f.run.envelope.runId);
   assert.deepEqual(committed.map(({ status }) => status), ["committed"]);
   assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied");

@@ -42,6 +42,11 @@ function storedRows(path: string) {
       json_extract(payload_json,'$.result.state') AS state, json_extract(payload_json,'$.result.code') AS code
       FROM command_audits WHERE json_extract(payload_json,'$.request.family')='start'`)
       .map(({ workflow, state, code }) => ({ workflow, state, code })),
+    runDay(runId: string) {
+      const [row] = read("SELECT local_day FROM runs WHERE id = ?", runId);
+      assert.ok(typeof row?.local_day === "string");
+      return row.local_day;
+    },
     runs: () => read("SELECT id, state, outcome FROM runs ORDER BY rowid")
       .map(row => ({ runId: String(row.id), state: String(row.state), outcome: row.outcome === null ? null : String(row.outcome) })),
     failures: () => read("SELECT run_id, code, json_extract(payload_json, '$.nodeId') AS node, json_extract(payload_json, '$.summary') AS summary FROM run_failures ORDER BY rowid")
@@ -73,22 +78,13 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const worker = journeyWorkerControls(controls);
   worker.releaseSearch();
   const output: string[] = [];
-  const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
-  let origin = "";
-  const { child, stop } = await startOwnedChild({
-    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, fault],
-    env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
-    async ready(started) {
-      started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
-      origin = await listeningOrigin(started, output);
-    },
-  }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
-  cleanups.push(stop, async () => {
-    child.kill("SIGINT");
-    assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
-  });
+  const launch = () => launchJourney(cleanups, { workspace: profile.workspace, controls, fault, output });
+  const running = await launch();
   const failure = join(controls, "fail-ucpath");
-  return { origin, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+  return { origin: running.origin, async crashAndRestart() {
+      await running.crash();
+      return (await launch()).origin;
+    }, output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);
@@ -106,6 +102,31 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
     },
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
+}
+
+async function launchJourney(cleanups: (() => Promise<void> | void)[],
+  { workspace, controls, fault, output }: { workspace: string; controls: string; fault: string; output: string[] }) {
+  const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
+  let origin = "";
+  output.length = 0;
+  const { child, stop } = await startOwnedChild({
+    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, workspace, controls, fault],
+    env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
+    async ready(started) {
+      started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
+      origin = await listeningOrigin(started, output);
+    },
+  }).catch((cause: unknown) => { throw new Error(`the dashboard did not start\n${output.join("")}`, { cause }); });
+  let crashed = false;
+  cleanups.push(stop, async () => {
+    if (crashed) return;
+    child.kill("SIGINT");
+    assert.deepEqual(await exited.promise, { code: 0, signal: null }, output.join(""));
+  });
+  return { origin, async crash() {
+    crashed = true;
+    await stop();
+  } };
 }
 
 function claimed(turn: DatabaseSync): boolean {
