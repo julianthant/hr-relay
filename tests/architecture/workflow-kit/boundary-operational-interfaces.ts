@@ -104,9 +104,6 @@ export const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/fields/registry.ts:CanonicalField",
   "src/models/fields/cell-coercion.ts:CellLocation",
   "src/models/intake/projection.ts:IntakeProjection",
-  "src/models/intake/validate.ts:IntakeValidationInput",
-  "src/models/intake/validate.ts:ValidatedRow",
-  "src/models/intake/validate.ts:IntakeValidationResult",
 
   "src/models/workflow/step-omission.ts:StepOmissionProduceContext",
   "src/models/workflow/step-omission.ts:StepManualDeclaration",

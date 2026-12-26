@@ -73,8 +73,8 @@ aside while keeping my run and opens the Assistant; closing the Assistant or cho
 restores the dialog and focus. Changing screens never stops or cancels work in progress; instead,
 each question and its answer show a local origin label (such as Asked from Logs, including the
 run reference when another run is now selected) whenever it differs from the current view. A view
-outside the six above is labeled Records, Intake, the Run dialog or another view, and that name stays
-in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
+outside the six above can show Records, the Run dialog or another local label. Intake is an
+older label for a screen that has closed. These labels stay in the browser. Reloaded history without a recorded origin shows no screen claim. Only a fixed
 screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send. If the earlier message was received and the text,

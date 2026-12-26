@@ -5,7 +5,7 @@ This reference describes spreadsheet preparation, OCR admission, artifact record
 | Concern | Owner |
 | --- | --- |
 | Canonical fields and cell coercion | `src/models/fields/` |
-| Intake projections, mappings, validation and manifests | `src/models/intake/` |
+| Projection metadata, roster mappings and stored manifests | `src/models/intake/` |
 | CSV and XLSX parsing | `src/backend/processing/spreadsheet/` |
 | OCR form vocabulary, instructions, and admission | `src/models/ocr/` |
 | Processing tasks | `src/backend/processing/{extraction,ocr,roster,normalization}/` |
@@ -25,43 +25,35 @@ This reference describes spreadsheet preparation, OCR admission, artifact record
 
 The projection fingerprint includes target id, canonical id, requiredness, and schema hash. `intakeProjectionRegistry` in `src/workflow-kit/validation/workflow-module-audit.ts` checks factory provenance and descriptor input-schema identity.
 
-`src/workflows/person-lookup/workflow.ts` declares the current registered projection: `emplId → eid` and `name → fullName`. Neither target is individually required because `PersonLookupInput` accepts either identifier shape. The assembled row must still pass that whole input schema. Run options retain their workflow defaults and are not mapped columns. Separations has no intake projection.
+Person Lookup maps `emplId` to `eid` and `name` to `fullName`. OnBase Lookup also declares a projection. Explorer shows projection metadata. The Run dialog reads the workflow's start capabilities separately.
 
 ## 2. Operator column mapping
 
+Import a file or sync a SharePoint workbook in Settings → Spreadsheets. Check the header and
+map the fields for each worksheet. For a workflow that supports saved rows, choose the saved
+spreadsheet, worksheet and rows in the Run dialog. The start plan captures the selection and
+checks its revision on confirmation. See [Saved workbook reference data](#saved-workbook-reference-data).
+
 ### 2.1 Column identity and mapping shape
 
-`src/models/intake/mapping.ts` defines `DetectedColumnSchema`, `ColumnBindingSchema` and `ColumnMappingSchema`. Its `resolveSavedMapping` passes saved bindings to `resolveBindings` in `src/models/intake/binding-resolution.ts`.
+`src/models/intake/mapping.ts` defines `DetectedColumnSchema`, `ColumnBindingSchema` and `ColumnMappingSchema`. Roster matching uses these schemas to locate mapped columns.
 
 A column has its original header, normalized header, duplicate occurrence, current index, samples, and `sourceColumnId`. The id is base64url canonical JSON of `{normalizedHeader, occurrence}`. Duplicate headers remain distinct. The index locates a cell only after column identity resolves.
 
 A binding records `targetFieldId`, `canonicalFieldId`, `sourceColumnId`, and `confirmedAt`. Bindings key on target paths, so two paths may share one canonical concept. A mapping also records workflow, projection fingerprint, layout fingerprint, header row, columns, and `savedAt`.
 
-In `src/models/intake/mapping-snapshot.ts`, `headerFingerprint` hashes sorted normalized-header/occurrence pairs. It ignores column order while preserving duplicate counts. `deriveMappingSnapshotHash` separately hashes workflow, sheet, header row, layout, bindings, and constants. It excludes confirmation times, corrections, and exclusions. The manifest records corrections and exclusions separately.
+In `src/models/intake/mapping-snapshot.ts`, `headerFingerprint` hashes sorted normalized-header/occurrence pairs. It ignores column order while preserving duplicate counts. Stored manifests also retain a separate mapping snapshot hash.
 
 ### 2.2 Retained imports
 
 `src/backend/storage/sqlite/imported-artifacts.ts` keeps preparation and submitted JSON on one `artifacts` row. The session and manifest schemas validate these records. The dashboard does not open intake sessions. Importing a library spreadsheet and starting a run from saved rows use the workbook and start-plan paths.
 
-### 2.3 Saved-mapping reuse
+### 2.3 Library mappings
 
-`resolveSavedMapping` is a pure offer resolver. It refuses `workflow-mismatch`, `projection-changed`, and `layout-mismatch` before resolving individual bindings. Resolutions are `held`, `confirmation-required`, or `unbound`. Duplicate headers and moved columns require confirmation. Missing targets, canonical changes, and absent columns unbind with a reason. The stored index never substitutes for column identity.
-
-`heldBindings` returns only held target ids. These helpers have no application caller or durable saved-mapping writer. Current uploads start with empty mappings or join their existing active preparation.
-
-### 2.4 Per-cell coercion
-
-`validateIntakeRows` in `src/models/intake/validate.ts` uses `src/models/intake/row-cells.ts` to apply constants, confirmed bindings and row corrections. A mapped value passes through the canonical field's coercer and schema, then the assembled object passes through the full projection input schema.
-
-Only `CellCoercionError` becomes a located `cell-coercion` rejection. Other coercer faults propagate. Blank optional cells omit the target. Required blank cells reject. A missing bound column throws instead of validating a shorter row.
-
-Local rejection raw values and correction originals use `retainLocalEvidenceValue` in `src/rules/redaction/redaction.ts`. Values remain complete locally even where the diagnostic transform is restrictive. That local retention does not authorize provider egress.
-
-### 2.5 Suggestions and confirmation
-
-`suggestBindings` in `src/models/intake/suggestions.ts` ranks aliases, labels, token overlap, and real sample coercion. Samples that all fail produce score zero. `SUGGESTION_FLOOR` suppresses candidates scoring below 0.35. `AMBIGUITY_EPSILON` marks the top candidate ambiguous when its lead over the runner-up is at most 0.05. Scores are ranks.
-
-Suggestions contain no `confirmedAt` and do not create bindings. `confirmBinding` is the binding factory. The kernel first checks the submitted `headerFingerprint`, declared target, and present source column. A stale layout refuses with `schema-mismatch`.
+`src/rules/spreadsheets/column-mapping.ts` prepares library column bindings. The dashboard checks
+mapped values with `spreadsheetValueMatches` in `spreadsheet-fields-model.ts`. For a nonblank
+canonical value it runs the field coercer and schema. Worksheet mappings determine which
+saved spreadsheets a workflow can use.
 
 ## 3. Spreadsheet and PDF extraction
 
@@ -70,8 +62,6 @@ Suggestions contain no `confirmedAt` and do not create bindings. `confirmBinding
 At this edge, date-formatted XLSX cells use UTC calendar components, numbers become decimal text, booleans become `true`/`false`, and nullish cells become blank text. Non-finite numbers also become blank text. Unexpected cell objects throw. XLSX rows are padded to the widest row. CSV inconsistent field counts fail in its parser.
 
 `rankHeaderRows` in `src/rules/intake/header-discovery.ts` considers the first 20 rows. Structure determines candidates; aliases provide a capped bonus. Preselection requires confidence 0.7 and margin 0.1. Ambiguity yields `headerRowIndex: null`, not an inferred mapping.
-
-`createIntakeParser` splits async `prepare` from synchronous `parse`. It retains at most eight grids. A kernel read without the exact prepared artifact/sheet throws. `deriveIntakeParse` honors the selected header or returns `header-row-absent`. Under a settled header it removes wholly blank rows and samples at most five nonblank values per column. Intake `sourceRow` is one-based within that filtered data-row list, not the physical worksheet row.
 
 The registered `extraction/extract-spreadsheet` task uses the same grid edge. It returns columns, rows, header candidates, sheets, and `skippedRows`, with at most three samples per column. Its explicit header selection additionally refuses blank rows and rows without data beneath them as `invalid-header-selection`.
 
@@ -87,7 +77,7 @@ The registered `extraction/extract-spreadsheet` task uses the same grid edge. It
 
 On a data page, every declared path has a raw reading or a typed absence: `not-on-form`, `blank`, or `illegible`. Missing and extra paths refuse. An off-section field accepts only `not-on-form`. A wrong-form or dataless page is admitted with `record: null`, not fabricated answers.
 
-Canonical fields use the same coercers and schemas as intake. Invalid readings remain `unreadable` with raw text and a reason. Missing or unreadable mandatory fields populate `blockingPaths`. Empty `blockingPaths` means ready for review, not approved.
+OCR admission uses the canonical field coercers and schemas. Invalid readings remain `unreadable` with raw text and a reason. Missing or unreadable mandatory fields populate `blockingPaths`. Empty `blockingPaths` means ready for review, not approved.
 
 `answersFingerprint` hashes canonical reading facts, excluding producer, time, and confidence. `pageFingerprint` includes classification. `extractionsAgree` also checks form, source digest, and source page. Answer fingerprints alone do not identify a page.
 
@@ -302,11 +292,13 @@ Publication verifies content-addressed readback, prepares the publication identi
 
 ### 5.1 Row dispositions and manifest evidence
 
-`RowRejectSchema` has `unmapped-required`, `cell-coercion`, `field-schema`, `workflow-schema`, `duplicate-identity`, and `cross-field` arms. Reject ids derive from source digest, row, kind, and subject. Whole-input root errors become `cross-field` only when at least two bound paths exist; otherwise they remain `workflow-schema`. Identity collisions reject every colliding row.
+`RowRejectSchema` has `unmapped-required`, `cell-coercion`, `field-schema`, `workflow-schema`, `duplicate-identity`, and `cross-field` arms. Each current rejection must refer to a rejection entry for the same source row.
 
-`buildIntakeManifest` in `src/rules/intake/manifest-build.ts` builds the plan validated by `IntakePlanManifestSchema` in `src/models/intake/manifest.ts`. The plan retains source identity, original filename, five plan fingerprints, parsed input/hash/item ids, corrections, exclusions, rejection entries, and current row dispositions. Shared refinements check total row coverage, unique valid item ids, disposition/reject consistency, and derived totals.
-
-Current dispositions are `valid`, `rejected`, or `excluded`. Rejection entries and current rejected counts are separate. The builder accepts earlier rejection history. Enqueue supplies only current re-derived rejections, not every validation pass.
+`IntakePlanManifestSchema` in `src/models/intake/manifest.ts` decodes the stored manifest.
+It retains the original source, fingerprints, valid inputs and item IDs, corrections, exclusions
+and rejection history. Each source row has one disposition of `valid`, `rejected` or `excluded`.
+The decoder checks row coverage, unique valid item IDs, exclusion confirmations and totals.
+Earlier rejection entries can remain after a correction.
 
 ### 5.2 Historical command and run records
 
@@ -344,27 +336,22 @@ Omitted-step assertions are unfinished facts, not observed completion. The respo
 
 ## 7. Intake boundary protections
 
-These rules identify the enforcing seam rather than relying on presentation alone.
-
-1. `suggestions.ts` proposes a binding. Only `confirmBinding` in `mapping.ts` confirms it.
-2. `mapping.ts` checks the saved layout. `binding-resolution.ts` resolves each column by identity before using its index.
-3. `row-cells.ts` converts only typed coercion refusals. `validate.ts` rejects every row with a colliding identity.
-4. `manifest.ts` uses `manifest-row-issues.ts` to check row coverage and totals. `enqueueReadiness` in `manifest-build.ts` blocks unresolved and empty plans.
-5. `defineIntakeProjection` requires the canonical schema object at every mapped leaf; `intakeProjectionRegistry` requires the descriptor's input schema object.
-6. `admitOcrExtraction` checks every declared field and typed absence without granting weaker admission to a producer.
-7. `groupStack` matches exact name keys across the supplied stack and keeps unidentified, duplicate, incomplete, and wrong-form pages visible.
-8. `imported-artifacts.ts` and native triggers hold submitted import content immutable; OCR insertion refuses a different whole reading at an existing extraction ID.
-9. `artifact-sink-projector.ts` and `xlsx-retention-sink.ts` serialize publication and refuse unowned or changed workbook bytes.
-10. `rerunDiff` compares stable-item membership separately from changed input hashes.
-11. `data.ts` serves checkpoint values for reading; the start planner admits new Rerun values without mutating the source.
+1. `mapping.ts` distinguishes duplicate headers by occurrence.
+2. `manifest.ts` uses `manifest-row-issues.ts` to check row coverage and totals.
+3. `defineIntakeProjection` requires the canonical schema object at every mapped leaf; `intakeProjectionRegistry` requires the descriptor's input schema object.
+4. `admitOcrExtraction` checks every declared field and typed absence without granting weaker admission to a producer.
+5. `groupStack` matches exact name keys across the supplied stack and keeps unidentified, duplicate, incomplete, and wrong-form pages visible.
+6. `imported-artifacts.ts` and native triggers hold submitted import content immutable; OCR insertion refuses a different whole reading at an existing extraction ID.
+7. `artifact-sink-projector.ts` and `xlsx-retention-sink.ts` serialize publication and refuse unowned or changed workbook bytes.
+8. `data.ts` serves checkpoint values for reading. The start planner admits new Rerun values without mutating the source.
 
 Tests mirror the model, rule, command, query, start, and artifact owners. `tests/architecture/processing/` contains `intake-canonical-field-registry.test.ts` and `intake-mapping-boundary.test.ts`. Declared scenario ids do not establish live results.
 
-## 8. Validation example
+## 8. Stored import example
 
-`tests/models/intake/validate.test.ts` uses `createWorkStudyIntakeFixtures` from `tests/support/helpers/intake/work-study-fixtures.ts`. This is a model fixture, not a registered Work-Study workflow or a live run.
-
-Its 42 rows bind EID and department, with a supplied effective-date constant. The name column is unbound. Row 17 carries `10-4567` and row 31 carries `TBD`. Validation returns 40 valid rows and two located `cell-coercion` rejections. `enqueueReadiness` returns `unresolved-rejections`, naming rows 17 and 31. Corrected or explicitly excluded rows are revalidated; the source artifact remains unchanged.
+`tests/support/fixtures/dashboard/fixture-intake-authority.integration.test.ts` loads two runs
+from one manifest. It checks the shared origin after reopening the store, then deletes one
+member and reopens the store again to check the surviving run, session, manifest and source.
 
 ## Saved workbook reference data
 
@@ -480,7 +467,7 @@ can match that column by the original header type and value.
 Runs owns start snapshot retention, run-bound writer composition and Logs row resolution.
 
 `rules/spreadsheets/workbook-io.ts` owns library XLSX/CSV import/export, using browser-safe
-`@shbernal/ts-xlsx` for XLSX and the existing CSV parser/writer. Downloads omit selected hidden columns; the intake export retains and marks
+`@shbernal/ts-xlsx` for XLSX and the existing CSV parser/writer. Downloads omit selected hidden columns; the all-column writer retains and marks
 them, using saved document and ZIP timestamps. Formula inputs retain cached values and the formula
 presence flag; exported copies contain values. Theme/fill, rich text, links, number formats, typed dates,
 worksheet dimensions and named structural refusals remain part of this boundary. The shared rules admit

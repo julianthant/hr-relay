@@ -4,7 +4,7 @@ import { describe,expect,it,vi } from "vitest";
 import { createComposedDashboardReadHost } from "../../../../src/backend/app/composition/dashboard/runtime-resources.js";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { z } from "zod";
-import { DESCRIPTORS, descriptorSetHash as descriptorSetHash_m0,INTAKE_PROJECTIONS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { DESCRIPTORS, descriptorSetHash as descriptorSetHash_m0 } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectWorkbookCompatibilityFromRepository } from "../../../../src/backend/workbooks/workbook-library-service.js";
 import { buildBootstrap,type BootstrapQueryDeps } from "../../../../src/backend/runs/queries/bootstrap.js";
 import { randomUUID } from "node:crypto";
@@ -79,10 +79,6 @@ function depsOf(world: DashboardWorld): BootstrapQueryDeps {
     modules: DESCRIPTORS.map((descriptor) => ({
       descriptor,
       role: defineWorkflowRole({ kind: "standalone" }),
-
-      ...(INTAKE_PROJECTIONS[String(descriptor.id)] === undefined
-        ? {}
-        : { intake: INTAKE_PROJECTIONS[String(descriptor.id)] }),
     })),
     descriptorSetHash: descriptorSetHash_m0(DESCRIPTORS.map((d) => d.contractFingerprint)),
     settingsSchemaHash: descriptorSetHash_m0(["settings-schema"]),
@@ -132,7 +128,7 @@ describe("bootstrap start-surface block", () => {
             : { scope: "workbook-sources", state: "unavailable", reasonCode: "WORKBOOK_LIBRARY_EMPTY",
               reason: "Import a Library spreadsheet before choosing a source.",
               fixAction: { kind: "import-workbook", workflowId: descriptor.id } },
-          spreadsheetIntake: INTAKE_PROJECTIONS[String(descriptor.id)] !== undefined, requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
+          requiredWorkbookFields: [...descriptor.requiredWorkbookFields],
           ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
           ...(["person-lookup", "separations", "onboarding", "work-study", "i9-check-start", "emergency-contact", "emergency-contact-member", "oath-signature", "onbase-lookup"]
             .includes(String(descriptor.id))

@@ -93,6 +93,9 @@ function installCommandAuditInsertFault(database: AuthorityDatabase, fault: Comm
 }
 
 export type RouteOptions = {
+  readonly ids?: ReturnType<typeof sequentialIdFactory>;
+  readonly reopen?: boolean;
+  readonly observeArtifactOpen?: () => void;
   readonly workbookWorkflows?: readonly import("../../../../src/backend/workbooks/workbook-library-service.js").WorkbookReferenceWorkflow[];
   readonly workbookSync?: WorkbookSyncDownload;
   readonly profileFixture?: () => Promise<BoundProfileStorageFixture>;
@@ -128,20 +131,25 @@ export async function openRouteStorage(options: RouteOptions) {
   const root = profile.workspace, stateRoot = profile.stateRoot;
   const settingsPath = join(root, ".tracker", "settings", "settings.json");
   const clock = manualClock(AT);
-  const ids = sequentialIdFactory("c");
+  const ids = options.ids ?? sequentialIdFactory("c");
   const database = AuthorityDatabase.open(
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "bff-flow-test" },
     { clock },
   );
   const { timelineLog, close: closeLogs } = openHarnessLogs(database, stateRoot);
-  database.withAuthorityTransaction(repositories => {
+  if (!options.reopen) database.withAuthorityTransaction(repositories => {
     seedInitialSettingsRuntimeConfig(database, clock);
     repositories.configSnapshots.insert(CONFIG_SNAPSHOT);
   });
   assert.equal("projections" in database, false, "the retired projection repositories have no database capability");
-  const artifacts = createContentAddressedArtifactWriter({
-    admission: profile.admission,
-  });
+  const writer = createContentAddressedArtifactWriter({ admission: profile.admission });
+  const artifacts: typeof writer = options.observeArtifactOpen === undefined ? writer : {
+    ...writer,
+    open(ref) {
+      options.observeArtifactOpen?.();
+      return writer.open(ref);
+    },
+  };
   const artifactSourceReads: number[] = [];
   const artifactReader = createServerVerifiedArtifactReader({
     admission: profile.admission,

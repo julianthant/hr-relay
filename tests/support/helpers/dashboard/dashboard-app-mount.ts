@@ -34,7 +34,7 @@ export const APP_BOOTSTRAP = FrontendBootstrapWireSchema.parse({
       enqueue: "reject-active",
       version: 1,
 
-      readiness: { scope: "workbook-sources", state: "ready" }, spreadsheetIntake: false, requiredWorkbookFields: [],
+      readiness: { scope: "workbook-sources", state: "ready" }, requiredWorkbookFields: [],
       steps: [{
         key: "fixture-step",
         label: "Fixture step",

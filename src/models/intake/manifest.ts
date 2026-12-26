@@ -8,10 +8,14 @@ import {
 } from "../../rules/identity/ids.js";
 import { RedactedValueSchema } from "../../rules/redaction/redaction.js";
 
-import { ValidRowSchema } from "./manifest-rerun.js";
-export { ValidRowSchema, RerunDiffSchema, EnqueueReadinessSchema, type RerunDiff, type EnqueueReadiness } from "./manifest-rerun.js";
+export const ValidRowSchema = z.strictObject({
+  sourceRow: z.number().int().positive(),
+  itemId: ItemIdSchema,
+  inputHash: FingerprintSchema,
+  parsedInput: JsonValueSchema,
+});
 
-export const IntakeErrorCodeSchema = z.enum([
+const IntakeErrorCodeSchema = z.enum([
   "unmapped-required",
   "cell-coercion",
   "field-schema",
@@ -19,7 +23,6 @@ export const IntakeErrorCodeSchema = z.enum([
   "duplicate-identity",
   "cross-field",
 ]);
-export type IntakeErrorCode = z.infer<typeof IntakeErrorCodeSchema>;
 
 const SourceColumnRefSchema = z.strictObject({
   sourceColumnId: SourceColumnIdSchema,
@@ -104,7 +107,6 @@ export const IntakeManifestTotalsSchema = z.strictObject({
   excluded: z.number().int().nonnegative(),
   corrected: z.number().int().nonnegative(),
 });
-export type IntakeManifestTotals = z.infer<typeof IntakeManifestTotalsSchema>;
 
 const IntakeManifestTerminalFields = {
   manifestId: IntakeManifestIdSchema,

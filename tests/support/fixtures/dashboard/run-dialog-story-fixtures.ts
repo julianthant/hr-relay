@@ -38,7 +38,7 @@ const startWorkflows = (workflows: readonly unknown[]): readonly RunStartWorkflo
     enqueue: start.enqueue, version: start.version, steps: start.steps,
     ...(start.rows === undefined ? {} : { rows: start.rows }),
     inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
-    spreadsheetIntake: start.spreadsheetIntake, requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference,
+    requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference,
   };
 });
 export const RUN_DIALOG_WORKFLOWS = startWorkflows(FIXTURE_BOOTSTRAP.workflows);
