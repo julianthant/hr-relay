@@ -91,7 +91,7 @@ function originalAttemptForRebuild(descriptor: AnyWorkflowDescriptor, run: RunRe
     }
     return intent;
   }
-  return intent.status === "parked" && originalAttempt ? intent : undefined;
+  return intent.status === "parked" && (originalAttempt || intent.taskId === "ucpath/create-termination") ? intent : undefined;
 }
 
 export function rebuildCommitInput(
@@ -285,7 +285,7 @@ function taskCheckpoint(context: RebuildContext, dependency: Extract<RuntimeFlow
   const latest = conditionSource ? originalCheckpoint(repositories, run, id, run.claimGeneration)
     : readRunCheckpoint(repositories, run.envelope, id, true);
   const readAgain = dependency.replay === "always-rerun" || latest?.runId === run.envelope.runId && Number(latest.claimGeneration) === Number(run.claimGeneration);
-  if (attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain)) {
+  if (attempt?.taskId === "ucpath/create-termination" || attempt?.status === "parked" && (context.arm === "operator-confirmed-saved" || readAgain)) {
     const original = context.history(attempt).get(id)?.at(-1);
     return original === undefined ? undefined : repositories.runCheckpoints.get(original.checkpoint);
   }
@@ -296,6 +296,10 @@ function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
   const { descriptor } = context;
   const checkpoint = taskCheckpoint(context, dependency, id, conditionSource);
   if (checkpoint === undefined) {
+    if (context.intent.taskId === "ucpath/create-termination" && id === "filing-job") {
+      if (dependency.when && skippedBeforeFence(context, id) && !conditionHolds(context, dependency.when)) return undefined;
+      throw new WriteCommitInputRebuildError("missing-evidence", "original-filing-job");
+    }
     if ((conditionSource || context.attempt?.status === "parked") && dependency.when !== undefined && !conditionHolds(context, dependency.when)) return undefined;
     throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
   }
@@ -325,20 +329,19 @@ function gateOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
   }
 
   if (dependency.resolvedBy === "operator" && dependency.when !== undefined
-    && (originalGraph || skippedBeforeFence(context, id))
+    && (originalGraph || context.intent.status === "parked" && skippedBeforeFence(context, id) && neverOpened(repositories, run.envelope, id))
     && !conditionHolds(context, dependency.when)) return undefined;
   throw new WriteCommitInputRebuildError("missing-evidence", `gate-result:${id}`, undefined, id);
 }
 
-function skippedBeforeFence({ repositories, descriptor, run: { envelope }, intent }: RebuildContext, gateId: string): boolean {
-  if (intent.status !== "parked" || descriptor.contractFingerprint !== envelope.contractFingerprint
+function skippedBeforeFence({ repositories, descriptor, run: { envelope }, intent }: RebuildContext, nodeId: string): boolean {
+  if ((intent.status !== "parked" && intent.status !== "attempting") || descriptor.contractFingerprint !== envelope.contractFingerprint
     || intent.runId !== envelope.runId || intent.runAttempt !== envelope.attempt) return false;
-  const execution = `${envelope.traceId}/${gateId}#`;
+  const execution = `${envelope.traceId}/${nodeId}#`;
   const last = repositories.runStateFacts.list(envelope.runId).filter(({ runId, fact }) => runId === envelope.runId
     && fact.kind === "step-finished" && fact.attempt === envelope.attempt && fact.execution.startsWith(execution)
     && Date.parse(fact.at) <= Date.parse(intent.fencedAt)).at(-1)?.fact;
-  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false"
-    && neverOpened(repositories, envelope, gateId);
+  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false";
 }
 
 function neverOpened(repositories: RebuildRepositories, envelope: RunRecord["envelope"], gateId: string): boolean {

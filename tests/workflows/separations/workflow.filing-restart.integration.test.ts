@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { rebuildCommitInput } from "../../../src/backend/runtime/writes/write-resolution-binding.js";
+import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { manualClock } from "../../../src/rules/time/clock.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
@@ -39,11 +41,16 @@ async function filing(typed: boolean) {
   assert.equal(staged.typedJob !== undefined, typed);
   const submits = () => ucpath.events.filter(event => event === `commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`).length;
   assert.equal(submits(), 1);
+  const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
+  const node = descriptorRuntimeNodes(separationsDescriptor).find(entry => entry.id === "file-termination");
+  assert.ok(intent?.status === "parked" && node?.kind === "transaction");
+  assert.deepEqual(rebuildCommitInput(f.database.authority, separationsDescriptor, node, { run: parked, intent }), staged);
   return { f, parked, staged: { ...staged, positionNumber: staged.positionNumber }, submits, ucpath, kuali };
 }
 
-it.each([true, false])("recovers typed identity after restart with Saved and position changed %s", async changed => {
-  const { f, parked, staged, submits, ucpath, kuali } = await filing(true);
+it.each([[true, true], [true, false], [false, true], [false, false]] as const)(
+  "recovers typed identity %s after restart with Saved and position changed %s", async (typed, changed) => {
+  const { f, parked, staged, submits, ucpath, kuali } = await filing(typed);
   ucpath.rows.push({ transactionId: COMPOSITION_RECEIPT, emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Pending",
     startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
   ucpath.employmentRecords.push({ transactionId: COMPOSITION_RECEIPT, emplRecord: staged.emplRecord, positionNumber: staged.positionNumber,
@@ -56,8 +63,9 @@ it.each([true, false])("recovers typed identity after restart with Saved and pos
   assert.ok(kuali.persistedFinalization);
 });
 
-it.each([true, false])("rechecks typed identity after restart with Not saved and position changed %s", async changed => {
-  const { f, parked, submits, ucpath, kuali } = await filing(true);
+it.each([[true, true], [true, false], [false, true], [false, false]] as const)(
+  "rechecks typed identity %s after restart with Not saved and position changed %s", async (typed, changed) => {
+  const { f, parked, submits, ucpath, kuali } = await filing(typed);
   if (changed) ucpath.effectivePosition = "40012346";
   assert.equal(f.answerNotSaved(parked).state, "applied");
   const ended = await f.restart(parked);
