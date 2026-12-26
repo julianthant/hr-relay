@@ -11,7 +11,8 @@ export async function createCrmIdocsFixturePage(options: {
   await page.goto("https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=fixture-record");
   const frameUrls = options.frameUrls === undefined ? ["https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=9"] : options.frameUrls;
   const requests: Array<{ url: string; maxRedirects: number; disposed: boolean }> = [];
-  const frames = frameUrls.map(url => ({ url: () => url, locator: () => ({ count: async () => 1, textContent: async () => options.countText === undefined ? " of 9" : options.countText }) }) as unknown as Frame);
+  const frames = frameUrls.map(url => ({ isDetached: () => false, url: () => url,
+    locator: () => ({ count: async () => 1, textContent: async () => options.countText === undefined ? " of 9" : options.countText }) }) as unknown as Frame);
   Object.assign(page, {
     frames: () => frames,
     async waitForEvent() { throw new Error("fixture viewer missing"); },

@@ -149,7 +149,7 @@ it("requires a fresh choice when the failed person's only remaining match belong
   const prior = rowsOf(source);
   const selected = CrmDocumentRowsSchema.parse({ state: "resolved", referenceDigest: digest, sourceDigests: [digest],
     people: prior.map(person => person.subject.value === second.subject.value ? { ...person, identity: shared.identity } : person) });
-  const bindings = crmRowBindings(selected);
+  const bindings = crmRowBindings(selected, new Map([[digest, source.snapshot.libraryId]]));
   const [one, two] = source.snapshot.rows;
   assert.ok(one && two);
   source.request.keys = [two.key, one.key];

@@ -136,7 +136,8 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
   const total = await documentCount(frame, url, count, assertRecord);
   const assertViewer = () => {
     assertRecord();
-    if (frame.url() !== url.href) throw new Error("CRM iDocs viewer changed");
+    const current = page.frames().filter(viewer);
+    if (frame.isDetached() || current.length !== 1 || current[0] !== frame || frame.url() !== url.href) throw new Error("CRM iDocs viewer changed");
   };
   assertViewer();
   if (total === 0 && input.docIndices === undefined) return CrmIdocsBytesSchema.parse({ identity, totalDocuments: 0, documents: [] });
@@ -153,6 +154,9 @@ export async function readCrmIdocsOnPage(assertCurrent: () => void, page: Page,
       assertViewer();
       const body = await readPdf(response, target);
       assertViewer();
+      const displayed = await readIdentity(assertCurrent, page, input.recordId);
+      assertViewer();
+      if (JSON.stringify(displayed) !== JSON.stringify(identity)) throw new CrmDownloadIssue("identity", "CRM document identity mismatch");
       const fileName = crmDocumentFileName(index, response.headers()["content-disposition"]), key = fileName.normalize("NFC").toLowerCase();
       if (names.has(key)) throw new CrmDownloadIssue("pdf", "CRM iDocs document filenames collide");
       names.add(key);

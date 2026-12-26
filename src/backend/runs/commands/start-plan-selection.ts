@@ -1,3 +1,4 @@
+import { crmRerunSubmissions } from "../start/crm-rerun.js";
 import { parseRunWorkbookReference } from "../../../models/dashboard/workbooks.js";
 import { z } from "zod";
 import { sourceBrowserMode } from "../start/rerun-values.js";
@@ -67,6 +68,7 @@ function rerunInput(deps: StartPlanServiceDeps, ingress: StartPlanIngress, descr
       return { ...retained, stepOmissions: run.envelope.stepOmissions, interruptedRun: run };
     }
     if (ingress.submissions.length === 0) throw new RerunRefusedError("invalid-value", "Provide the input for this rerun.");
+    if (descriptor.id === "crm-doc-download") return { ...retained, submissions: crmRerunSubmissions(repositories, run, ingress.submissions) };
     const correction = rerunSource.failureCorrection;
     if (correction === undefined) return retained;
     const submission = failureCorrectionSubmission(descriptor, run, repositories.failures.get(correction.failureId), { request: ingress, sourceBrowserMode: sourceBrowserMode(repositories, run) });

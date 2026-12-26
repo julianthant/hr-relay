@@ -1,4 +1,6 @@
 import { CatalogedError } from "../../models/failures/cataloged-error.js";
+import type { CrmSourceRowsSchema } from "../../models/workflows/crm-doc-download/input.js";
+import { sha256Hex } from "../validation/sha256.js";
 import type { z } from "zod";
 import { RunWorkbookReferenceSchema } from "../../models/dashboard/workbooks.js";
 import { CrmDocumentSearchSchema, CrmDocumentRecordsSchema, CrmDownloadedPeopleSchema } from "../../models/systems/crm/documents.js";
@@ -58,7 +60,31 @@ function collectMatches(source: Source & { referenceDigest: CapturedRow["referen
   }
 }
 
-export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsSchema>, sourcesValue: readonly Source[]) {
+type Bindings = z.input<typeof CrmSourceRowsSchema>;
+type Selected = z.output<typeof CrmWorksheetPersonSchema>["reference"];
+
+function bindingOf(record: Records["records"][number], key: string, row: Selected, libraryId: string) {
+  const { worksheetId, worksheetName, rowId, names } = row;
+  return { subject: sha256Hex(canonicalJsonStringify(record.subject)), identity: sha256Hex(canonicalJsonStringify(record.identity)),
+    key: sha256Hex(key), binding: sha256Hex(canonicalJsonStringify({ libraryId, worksheetId, worksheetName, rowId, names })) };
+}
+
+export function crmRowBindings(rows: z.output<typeof CrmDocumentRowsSchema>, libraries: ReadonlyMap<string, string>): Bindings {
+  return rows.people.map(person => {
+    if (person.resolution.state !== "resolved") throw new Error("CRM source row is unresolved");
+    const { key, row, referenceDigest } = person.resolution.selected;
+    const library = libraries.get(referenceDigest);
+    if (library === undefined) throw new Error("CRM source workbook is missing");
+    return bindingOf(person, key, row, library);
+  });
+}
+
+function needsChoice(prior: Bindings, next: Bindings[number]) {
+  return !prior.some(row => canonicalJsonStringify(row) === canonicalJsonStringify(next))
+    || prior.some(row => row.subject !== next.subject && (row.key === next.key || row.binding === next.binding || row.identity === next.identity));
+}
+
+export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsSchema>, sourcesValue: readonly Source[], prior?: Bindings) {
   const records = CrmDocumentRecordsSchema.parse(value).records;
   const sources = sourcesValue.map(source => ({
     referenceDigest: FingerprintSchema.parse(source.referenceDigest),
@@ -84,6 +110,15 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
     }
     const matches = [...candidates.values()];
     const resolved = resolveWorksheetRows(matches, ({ candidate, values }) => ({ key: candidate.key, values }));
+    if (prior && resolved.state === "resolved") {
+      const { key, row, referenceDigest } = resolved.row.candidate;
+      const source = sources.find(entry => entry.referenceDigest === referenceDigest);
+      if (!source) throw new Error("CRM selected workbook is missing");
+      const next = bindingOf(record, key, CrmWorksheetPersonSchema.shape.reference.parse(row), source.reference.snapshot.libraryId);
+      if (needsChoice(prior, next)) return { ...record, resolution: {
+        state: "resolve-required" as const, reason: "row-ambiguous" as const, changed: true as const, candidates: matches.map(({ candidate }) => candidate),
+      } };
+    }
     const resolution = resolved.state === "resolved"
       ? { state: "resolved" as const, selected: { ...resolved.row.candidate, row: CrmWorksheetPersonSchema.shape.reference.parse(resolved.row.candidate.row) } }
       : { state: "resolve-required" as const, reason: resolved.state === "missing" ? "row-missing" as const : "row-ambiguous" as const,

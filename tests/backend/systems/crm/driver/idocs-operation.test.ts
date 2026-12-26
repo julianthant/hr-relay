@@ -80,7 +80,7 @@ it("refuses a partly out-of-range explicit selection before downloading its firs
 it("refuses the batch and disposes the response when the viewer navigates during the final response", async () => {
   const f = await createCrmIdocsFixturePage();
   let viewerUrl = "https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=9";
-  const frame = { url: () => viewerUrl } as unknown as Frame;
+  const frame = { isDetached: () => false, url: () => viewerUrl } as unknown as Frame;
   const { request } = f.page.context();
   Object.assign(f.page, { frames: () => [frame], context: () => ({ request: { async get(url: string, config: { timeout: number; maxRedirects: number }) {
     const response = await request.get(url, config);

@@ -153,7 +153,9 @@ function documentInput({ run, checkpoints, lifecycle, descriptor }: ProtectedSou
     const failed = people.flatMap(person => "problem" in person && person.problem !== "empty" ? [person.subject.value] : []);
     if (failed.length > 0) return { sourceInput: { state: "available", value: { people: failed.join("; ") } }, failedDownloads: failed.length };
   }
-  return { sourceInput: { state: "available", value: raw } };
+  const people = atPath(raw, "people");
+  if (typeof people !== "string") refuse("source-invalid");
+  return { sourceInput: { state: "available", value: { people } } };
 }
 
 export function projectedInput(source: ProtectedSource): ProjectedInput {
