@@ -145,7 +145,12 @@ async function submitQuery(visit: KronosVisit, input: SearchInput) {
   assertCurrent();
   const queryField = await exactlyOne(assertCurrent, clock, root, NEW_KRONOS_SEARCH_QUERY_FIELD);
   assertCurrent();
-  await queryField.fill(input.employeeId, { timeout: CONTROL_TIMEOUT_MS });
+  try {
+    await queryField.fill(input.employeeId, { timeout: CONTROL_TIMEOUT_MS });
+  } catch {
+    assertCurrent();
+    throw new NewKronosDriverError("Could not fill the Employee Search field");
+  }
   assertCurrent();
   recordBrowserAction("typed", NEW_KRONOS_SEARCH_QUERY_FIELD);
   assertCurrent();
