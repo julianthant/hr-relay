@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "617f12dbbec80d72036e2d0c14d8f53cc65f1cc927e6fe861d035738c780ac5f";
+const EXPECTED_DIGEST = "4e5a06f52ec53a528332954278a9c643bff6a0a952639dcecadc6db262280eb5";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4195);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4320);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -172,4 +172,10 @@ it.each([
   for (const path of ["attachment.bytes", "attachment.mediaType"]) {
     assert.deepEqual(classification(scope, prefix + path), diagnostic);
   }
+});
+
+it("protects the original New Kronos pay rule history fingerprints", () => {
+  const digest = ["direct-identifier", "digest"];
+  assert.deepEqual(classification("task-output:new-kronos/read-pay-rule-history", "historyDigest"), digest);
+  assert.deepEqual(classification("task-output:new-kronos/stage-pay-rule", "staged.historyDigest"), digest);
 });

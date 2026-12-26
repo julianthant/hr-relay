@@ -6,6 +6,7 @@ import { registration as emergencyContactMember } from "./emergency-contact-memb
 import { registration as i9Check } from "./i9-check/index.js";
 import { registration as i9CheckStart } from "./i9-check-start/index.js";
 import { registration as i9Lookup } from "./i9-lookup/index.js";
+import { registration as kronosPayRule } from "./kronos-pay-rule/index.js";
 import { registration as ocr } from "./ocr/index.js";
 import { registration as ocrPage } from "./ocr-page/index.js";
 import { registration as onbaseLookup } from "./onbase-lookup/index.js";
@@ -32,6 +33,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   oathSignature,
   oathUpload,
   onbaseLookup,
+  kronosPayRule,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);

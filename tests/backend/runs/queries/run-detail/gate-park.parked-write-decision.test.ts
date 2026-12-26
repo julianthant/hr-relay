@@ -50,6 +50,13 @@ describe("parkedWriteDecision", () => {
     assert.deepEqual(active.options.map(({ id }) => id), ["check-again", "saved", "mark-as-failed"]);
   });
 
+  it("names the parked pay rule without serving an absence answer", () => {
+    const decision = parkedWriteDecision({ ...KUALI, taskId: "new-kronos/save-pay-rule" }, [RECHECK, HELD]);
+    assert.equal(decision.title, "Did the pay rule save in New Kronos?");
+    assert.equal(decision.context, "Check the pay rule in New Kronos People");
+    assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
+  });
+
   it("asks a Kuali save without a number, and serves no Check again that would repeat Saved", () => {
     const decision = parkedWriteDecision(KUALI, [RECHECK, ABSENT]);
     assert.equal(decision.type, "write-unknown");

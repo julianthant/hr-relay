@@ -116,6 +116,7 @@ describe("bootstrap start-surface block", () => {
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
         "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
+        "kronos-pay-rule": { election: [], update: ["new-kronos"] },
         "ucpath-check": { "job-row": ["ucpath"], transaction: ["ucpath"], "emergency-contacts": ["ucpath"] },
       };
       for (const descriptor of DESCRIPTORS) {

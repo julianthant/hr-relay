@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { it } from "vitest";
+import { refusePayRuleOperations } from "../../support/fixtures/new-kronos.js";
 import {
   NewKronosSearchReadSchema, NEW_KRONOS_NO_RESULTS_SENTINEL, NewKronosTimecardReadSchema,
 } from "../../../src/models/ui/new-kronos-timecard.js";
@@ -44,7 +45,7 @@ it.each(["observedStart", "observedEnd"])("rejects a mismatched %s before record
   const result = impl.run({
     input: contract.input.parse({ emplId: subject.expectedEid, rangeStart: range.requestedStart, rangeEnd: range.requestedEnd }),
     ctx: {
-      driver: { system: "new-kronos", searchEmployee: async () => assert.fail("unexpected search"), readSeparationTimecard: async () => read },
+      driver: { system: "new-kronos", ...refusePayRuleOperations, searchEmployee: async () => assert.fail("unexpected search"), readSeparationTimecard: async () => read },
       signal: new AbortController().signal,
       log: { info() {}, warn() {}, debug() {} },
       fail: (code): never => { throw new Error(code); },

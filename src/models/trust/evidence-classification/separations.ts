@@ -75,6 +75,8 @@ const approvedSubjectLeaves = section([person, "emplId", "ucpathName"], [open, "
 const identityGate = section([person, "eid"], [open, "decision", "chosenFrom", "evidenceDigest", "reason"]);
 
 export const separationsRows: readonly unknown[] = deepFreeze([
+  ...person(workflowInput("separations-reference-check"), "emplId", "employeeName"),
+  ...person(workflowResult("separations-reference-check"), "emplId"),
   ...rows(workflowInput("separations-kronos-timecard"), [person, "emplId", "expectedName"], [open, "rangeStart", "rangeEnd",
     "searchTimeoutMs"]),
   ...rows(taskOutput("new-kronos/search-employee"), [person, "query", "matched.displayName", "matched.employeeId"],

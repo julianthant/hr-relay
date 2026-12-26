@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PayRuleDriverSchema } from "./new-kronos-pay-rule.js";
 import {
   EidSchema,
   IsoInstantSchema,
@@ -173,6 +174,7 @@ const ReadSeparationTimecardOperationSchema = z.custom<(
 
 export const NewKronosTimecardDriverSchema = z.strictObject({
   system: z.literal("new-kronos"),
+  ...PayRuleDriverSchema.shape,
   searchEmployee: SearchEmployeeOperationSchema,
   readSeparationTimecard: ReadSeparationTimecardOperationSchema,
 });

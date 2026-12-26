@@ -32,7 +32,7 @@ const LANDING_TIMEOUT_MS = 20_000;
 const SSO_FORM_SELECTOR =
   'input#ssousername, input#ssopassword, button[name="_eventId_proceed"], form[name="loginForm"]';
 
-function isAuthenticatedNewKronosUrl(rawUrl: string): boolean {
+export function isAuthenticatedNewKronosUrl(rawUrl: string): boolean {
   const url = URL.parse(rawUrl);
   if (url === null) return false;
   const path = url.pathname;

@@ -175,7 +175,7 @@ src/
 │          storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
-│              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
+│              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
 │              work-study}/
 └── cli.ts
@@ -299,6 +299,7 @@ Paths in this table are relative to `src/backend/`.
 | `systems/kuali/` | Import `task-registry.ts` for Kuali tasks or `session-provider.ts` for its authenticated session. |
 | `systems/kuali/driver/` | Import `interpreter.ts` for the Kuali browser driver and `ui-registry.ts` for semantic UI entries. The registry composes RRSS identity, read, finalization, and Action List rows. The interpreter keeps the Save route and staging proof per driver. Private modules handle Action List lookup, document controls and reads, finalization, field staging, and Save payload and response validation.The deterministic driver in `fake.ts` reads separation forms through `fake-separation.ts`. |
 | `systems/new-kronos/` | Import `task-registry.ts` for New Kronos tasks or `session-provider.ts` for its authenticated session. |
+| `systems/new-kronos/driver/pay-rule-operation.ts` | The interpreter binds People operations here. `people-visit.ts` opens the selected record, `pay-rule-grid.ts` checks the dated rows and `pay-rule-ui-registry.ts` owns the controls. |
 | `systems/new-kronos/driver/` | Import `interpreter.ts` for the driver. It uses `employee-panel.ts` for search and selection, `timecard-visit.ts` for subject and range proof, and `driver-controls.ts` for locators and polling. `ui-registry.ts` combines the schemas in `registry-schema.ts` with the controls in `timecard-elements.ts`. The driver’s private `timecard-grid-reader.ts` pairs the panes by row UID, validates headers and cells, and reads the virtualized grid. |
 | `systems/ucpath/` | Import `task-registry.ts` for UCPath tasks or `session-provider.ts` for its authenticated session. The registry groups contact, hire, person match, and PayPath tasks in `personnel-tasks.ts`. |
 | `systems/ucpath/driver/` | Import `interpreter.ts` for the UCPath browser driver and the operation-specific UI registry for semantic lookup. `ui-registry.ts` composes the Person Org, Smart HR template, Smart HR search and Smart HR receipt rows. `ui-registry-schema.ts` validates the registry and evidence bindings. `subject-reader.ts` reads displayed subjects for the driver. `person-org-operation.ts` owns search policy, identity checks, and assignment selection. It uses `person-org-names.ts` for name variants and `person-org-assignments.ts` to parse and rank employment rows. Its private `person-org-page.ts` adapter implements search, drill, and Return to Search through the existing page port. `person-org-detail.ts` reads dates and rows from employment instances using the detail recipe exported by `ui-registry.ts` from `ui-person-org-detail.ts`. |
@@ -438,6 +439,11 @@ Paths in this table are relative to `src/backend/`.
 
 `src/models/systems/crm/documents.ts` owns CRM document shapes; the matching `search-document-records.ts`
 and `read-idocs.ts` files own their task contracts and Explorer source links.
+`src/workflows/kronos-pay-rule/` pairs the election roster with New Kronos People.
+`src/rules/kronos/` owns eligibility and dated rule checks. The pay rule evidence rows live in
+`src/models/trust/evidence-classification/kronos-pay-rule.ts`. Separations reference fields live in
+`src/models/trust/evidence-classification/separations.ts`.
+
 `src/workflows/crm-doc-download/` owns CRM document batches, retained worksheet row resolution and one ZIP per worksheet.
 Its `tasks/read-worksheet-archives.ts` verifies retained PDFs and creates the archive collection;
 `steps/package-worksheets/step.ts` binds that task and owns its proof. The workflow publishes

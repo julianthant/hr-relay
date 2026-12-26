@@ -99,7 +99,7 @@ const candidatesFrom = (slats: readonly SlatRenderFact[]): NewKronosSearchCandid
 
 export const selectEmployeeInPanel = async (visit: KronosVisit,
   employeeId: string,
-): Promise<{ root: PanelRoot; context: PanelContext }> => {
+) => {
   const { assertCurrent } = visit;
   assertCurrent();
   const read = await searchEmployee(visit, { employeeId, searchTimeoutMs: PANEL_SEARCH_TIMEOUT_MS });
@@ -111,7 +111,7 @@ export const selectEmployeeInPanel = async (visit: KronosVisit,
   }
   const result = await resolvePanelRoot(visit, NEW_KRONOS_SEARCH_GO_TO_BUTTON);
   assertCurrent();
-  return result;
+  return { ...result, selection: read };
 };
 
 export const closeSearchPanel = async (visit: KronosVisit): Promise<void> => {

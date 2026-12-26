@@ -57,6 +57,8 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     context: "Check the inquiry and its PDF in ServiceNow", again: "submit it again" },
   "i9/create-profile": { record: "I-9 profile", system: "I-9", act: "Save", check: "the employee's I-9 profile", again: "save it again" },
   "i9/create-remote-record": { record: "remote I-9 record", system: "I-9", act: "Submit", check: "the employee's I-9 records", again: "submit it again" },
+  "new-kronos/save-pay-rule": { record: "pay rule", system: "New Kronos", act: "Save", check: "the employee's dated pay rules", again: "save it again",
+    context: "Check the pay rule in New Kronos People" },
   "onbase/upload-import": { record: "document", system: "OnBase", act: "Import", check: "the employee's documents", again: "import it again" },
 });
 

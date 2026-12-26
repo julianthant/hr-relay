@@ -36,8 +36,13 @@ describe("Person Lookup task implementations", () => {
         "kuali/stage-separation-finalization",
         "kuali/verify-separation-finalization",
 
+        "new-kronos/match-pay-rule",
+        "new-kronos/read-pay-rule-history",
         "new-kronos/read-separation-timecard",
+        "new-kronos/save-pay-rule",
         "new-kronos/search-employee",
+        "new-kronos/stage-pay-rule",
+        "new-kronos/verify-pay-rule",
 
         "normalization/read-contact-advice",
 
@@ -116,6 +121,8 @@ describe("Person Lookup task implementations", () => {
         "workflow:i9-check/read-match-outcome",
         "workflow:i9-check/read-retention-row",
         "workflow:i9-lookup/read-result",
+        "workflow:kronos-pay-rule/read-election",
+        "workflow:kronos-pay-rule/read-no-change",
         "workflow:oath-signature/read-employment",
         "workflow:oath-signature/read-signature-plan",
         "workflow:oath-signature/read-skipped-signature",
