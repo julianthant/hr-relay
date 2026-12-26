@@ -20,7 +20,7 @@ import { systemClock } from "../../../src/rules/time/clock.js";
 import { admitFixtureSlot } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../support/helpers/admission-fixture.js";
 import { FakeKeyringEntry } from "../../support/helpers/credential-keychain-fake.js";
-import { captureWindowsTree, runWindowsIpc, type WindowsRun } from "../../support/helpers/windows-runtime-job.js";
+import { captureWindowsTree, ipcFailure, runWindowsIpc, type WindowsRun } from "../../support/helpers/windows-runtime-job.js";
 import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
 
 it.each([
@@ -37,6 +37,16 @@ it.each([
   const drift = line.replace("npm run web:build", "another command");
   expect(() => patchWindowsDashboard(url, source.replace(line, drift))).toThrow("windows-repair-message-layout-changed");
   expect(() => patchWindowsDashboard(url, source + line)).toThrow("windows-repair-message-layout-changed");
+});
+
+it("reports the packaged worker step and code without its private diagnostics", () => {
+  const stderr = [
+    "private text",
+    "worker-step:openWorker:124:8",
+    JSON.stringify({ code: "WORKER_EXIT_FAILED", causes: [{ name: "Error", code: "INTERNAL_FAILURE" }] }),
+  ].join("\n");
+  expect(ipcFailure(stderr, "before-ready")).toBe("before-ready openWorker:124:8 WORKER_EXIT_FAILED INTERNAL_FAILURE");
+  expect(ipcFailure("worker-step:private:12:34\n/private/folder", "after-ready")).toBe("after-ready IPC_EXIT");
 });
 
 type Profile = Awaited<ReturnType<typeof createBoundProfileFixture>>;
