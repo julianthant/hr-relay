@@ -159,4 +159,15 @@ it("requires a fresh choice when the failed person's only remaining match belong
   const choice = result.people[0]?.resolution;
   assert.ok(choice?.state === "resolve-required");
   assert.deepEqual(choice.candidates.map(candidate => candidate.key), [one.key]);
+  const match = one.matches[0];
+  assert.ok(match);
+  match.values.firstName = null;
+  const [changed] = CrmDocumentRowsSchema.parse({ ...result,
+    people: resolveCrmDocumentRows({ records: [shared] }, [{ referenceDigest: "b".repeat(64), reference: source }], bindings) }).people;
+  assert.ok(changed?.resolution.state === "resolve-required");
+  const [candidate] = changed.resolution.candidates;
+  assert.ok(candidate);
+  assert.deepEqual(candidate.row.names.legalName, { firstName: null, lastName: "Fixture", middleName: "" });
+  assert.throws(() => CrmDocumentRowChoiceSchema.parse({ ...result, state: "resolved", decision: "selected",
+    people: [{ ...shared, resolution: { state: "resolved", selected: candidate } }] }));
 });

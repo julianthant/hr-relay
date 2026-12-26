@@ -61,9 +61,8 @@ function collectMatches(source: Source & { referenceDigest: CapturedRow["referen
 }
 
 type Bindings = z.input<typeof CrmSourceRowsSchema>;
-type Selected = z.output<typeof CrmWorksheetPersonSchema>["reference"];
 
-function bindingOf(record: Records["records"][number], key: string, row: Selected, libraryId: string) {
+function bindingOf(record: Records["records"][number], key: string, row: CapturedRow, libraryId: string) {
   const { worksheetId, worksheetName, rowId, names } = row;
   return { subject: sha256Hex(canonicalJsonStringify(record.subject)), identity: sha256Hex(canonicalJsonStringify(record.identity)),
     key: sha256Hex(key), binding: sha256Hex(canonicalJsonStringify({ libraryId, worksheetId, worksheetName, rowId, names })) };
@@ -114,7 +113,7 @@ export function resolveCrmDocumentRows(value: z.input<typeof CrmDocumentRecordsS
       const { key, row, referenceDigest } = resolved.row.candidate;
       const source = sources.find(entry => entry.referenceDigest === referenceDigest);
       if (!source) throw new Error("CRM selected workbook is missing");
-      const next = bindingOf(record, key, CrmWorksheetPersonSchema.shape.reference.parse(row), source.reference.snapshot.libraryId);
+      const next = bindingOf(record, key, row, source.reference.snapshot.libraryId);
       if (needsChoice(prior, next)) return { ...record, resolution: {
         state: "resolve-required" as const, reason: "row-ambiguous" as const, changed: true as const, candidates: matches.map(({ candidate }) => candidate),
       } };
