@@ -6,6 +6,7 @@
   "ucpath-transaction-lookup": "served",
   "i9-lookup": "hidden",
   "work-study": "served",
+  "comp-update": "served",
   "ocr": "hidden",
   "emergency-contact": "served",
   "oath-signature": "served",

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -97,6 +97,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   });
   const failure = join(controls, "fail-ucpath");
   return { origin, contact: contactControls(controls), output: () => output.join(""), stored: storedRows(profile.path), worker, ucpath: journeyUcpathControls(controls),
+    compensationSubmissions: () => readdirSync(controls).filter(name => name.startsWith("submitted-compensation-")),
     async damageQueuedEnding(writeIntentId: string, markFailed: () => Promise<void>) {
       const damage = join(controls, "damage-ending");
       writeFileSync(damage, writeIntentId);

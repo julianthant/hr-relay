@@ -1,3 +1,4 @@
+import { listedWorkflow } from "../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { assertInquiryStart } from "../../../src/backend/runs/start/preflight-scope.js";
 import { compensationTasks } from "../../../src/backend/systems/ucpath/compensation-tasks.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
@@ -34,6 +35,9 @@ it("preserves observed compensation proof names without normalization", () => {
 
 it("refuses live Compensation Update before planning while admitting dry runs", () => {
   const { descriptor } = compileWorkflow(compensationWorkflow);
+  assert.equal(listedWorkflow(descriptor, "development"), true);
+  assert.equal(listedWorkflow(descriptor, "staging"), false);
+  assert.equal(listedWorkflow(descriptor, "production"), false);
   assert.throws(() => assertInquiryStart(descriptor, false, undefined), /Compensation Update requires a dry run/u);
   assert.doesNotThrow(() => assertInquiryStart(descriptor, true, undefined));
 });

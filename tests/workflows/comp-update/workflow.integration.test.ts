@@ -86,7 +86,8 @@ it.each(["date", "position"] as const)("refuses a different %s after a settled r
   const f = await setup();
   const first = await f.run();
   assert.deepEqual(first.failures, []);
-  if (change === "date") f.changeDate(); else f.changePosition();
+  if (change === "date") f.changeDate();
+  else f.changePosition();
   const next = await f.run();
   assert.equal(next.lifecycle?.state, "terminal");
   assert.ok(next.failures.some(failure => failure.summary.includes("Reconcile")));

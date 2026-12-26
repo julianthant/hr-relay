@@ -20,7 +20,8 @@ describe("shared run catalog", () => {
     expect(launchWorkflows([required!]).map(entry => entry.workflowId)).toEqual([String(required!.id)]);
   });
   it("keeps hidden children and removed workflows out of the picker and catalog", () => {
-    const visible = ["comp-update", "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup", "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"];
+    const visible = ["comp-update", "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup",
+      "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"];
     expect(ids().sort()).toEqual(visible);
     expect(catalog.map(flow => flow.id).sort()).toEqual(visible);
     expect(ids()).not.toContain("i9-lookup"); expect(ids()).not.toContain("sharepoint-download");

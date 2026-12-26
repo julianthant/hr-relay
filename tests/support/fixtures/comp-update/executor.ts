@@ -14,7 +14,7 @@ import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
 type CompensationFixtureOptions = {
   noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail";
-  cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean;
+  preview?: boolean; cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean;
 };
 
 export function compensationExecutorFixture(options: CompensationFixtureOptions = {}) {
@@ -32,7 +32,8 @@ export function compensationExecutorFixture(options: CompensationFixtureOptions 
     async probeCompensation() {
       events.push("probe");
       if (options.recoverPositive === true && saved !== undefined) return { state: "filed" as const, proof: CompensationProofSchema.parse({ ...saved,
-        kind: "ucpath-paypath-compensation", transactionId: "P1234567", workflowStatus: "Submitted", requestStatus: "Pending Approval", source: "paypath-linked-saved-detail-read" }), observedAt: now };
+        kind: "ucpath-paypath-compensation", transactionId: "P1234567", workflowStatus: "Submitted", requestStatus: "Pending Approval",
+        source: "paypath-linked-saved-detail-read" }), observedAt: now };
       return { state: "new" as const, observedAt: now };
     },
     async stageCompensation(target: CompensationTarget) {
@@ -57,7 +58,7 @@ export function compensationExecutorFixture(options: CompensationFixtureOptions 
         source: "paypath-linked-saved-detail-read" }), observedAt: now };
     },
   };
-  return { ucpath, kronos: compensationKronosFixture(options, events, now), events, stores: compensationSyntheticStore(options.initialAbsence !== false, events, now, options.staleAbsence === true),
+  return { ucpath, kronos: compensationKronosFixture(options, events, now), events, stores: compensationSyntheticStore(options, events, now),
     changeDate: () => { historyStart = "04/02/2026"; }, changePosition: () => { positionNumber = "40012346"; },
   };
 }
@@ -73,12 +74,13 @@ function compensationKronosFixture(options: { noHours?: boolean; oldClockIn?: bo
   };
 }
 
-function compensationSyntheticStore(firstAbsence: boolean, events: string[], observedAt: string, staleAbsence: boolean) {
+function compensationSyntheticStore(options: CompensationFixtureOptions, events: string[], observedAt: string) {
+  let firstAbsence = options.initialAbsence !== false;
   const match = defineTask(ucpathDriver, matchCompensationTask.contract, {
     sessions: matchCompensationTask.impl.sessions,
     async run({ input, ctx }) {
-      if (!firstAbsence && !(staleAbsence && events.includes("submit"))) return matchCompensationTask.impl.run({ input, ctx });
-      firstAbsence = false;
+      if (!firstAbsence && !(options.staleAbsence && events.includes("submit"))) return matchCompensationTask.impl.run({ input, ctx });
+      firstAbsence = options.preview === true;
       events.push("synthetic-independent-absence");
       return CompensationVerdictSchema.parse({ state: "absent", evidence: {
         idempotencyKeyDigest: deriveIdempotencyKeyDigest("ucpath", compensationKey(input)), source: "ucpath.compensation.synthetic-history",

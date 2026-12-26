@@ -72,11 +72,15 @@ try {
         ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
         : driver.readJobSummary(input) };
     };
-    const sessions = args[0] === "separations"
+    const compensation = args[0] === "comp-update" && barrier !== "-"
+      ? (await import("../fixtures/comp-update/journey.js")).compensationJourney(held, () => mark("submitted-compensation"))
+      : undefined;
+    const sessions = compensation?.sessions ?? (args[0] === "separations"
       ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
       : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
-      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
-    const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() }));
+    const report = await composeWorkerRuntime({ ...(compensation && { executionRegistry: compensation.executionRegistry }),
+      lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
       createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;

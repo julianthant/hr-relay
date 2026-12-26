@@ -111,6 +111,7 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
+| `ucpath/submit-compensation` | `ucpath:paypath-compensation\|<emplId>\|<emplRecord>` | `ucpath/match-compensation` | `ucpath/verify-compensation` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -121,11 +122,20 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,submit-compensation,save-oath-signature,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`,
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Compensation Update reserves the employee and record once across effective dates. A reused receipt
+must match the original date, position, employee, record, displayed name, rates, action, reason and
+comments. A changed target requires reconciliation. An uncertain submission stays parked until
+independent matching evidence confirms the original transaction. Relay never retries it automatically.
+
+Live starts and the submit control are disabled. A NEW form cannot establish absence. Real previews
+stop at that check until a complete independent pending and filed search is available. Synthetic
+absence evidence lets the dry run check both PayPath tabs without creating an intent or submitting.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any
@@ -413,6 +423,7 @@ recovery probe therefore parks for:
 | `servicenow/submit-inquiry` | Stays parked because no complete list of filed tickets is proved. |
 | `ucpath/create-termination` | Exact transaction-number confirmation with matching subject and employment-record evidence. |
 | `ucpath/create-hire` | Complete stable hire findings, subject email and transaction ID. |
+| `ucpath/submit-compensation` | Stays parked without an exact linked PayPath receipt. |
 | `ucpath/submit-paypath-work-study` | Stays parked because the read does not identify the reviewed position. |
 | `ucpath/delete-pending-terminations` | Stays parked because absence of selected rows is set evidence. |
 | `ucpath/save-emergency-contact` | Complete persisted contact set, employee and matching contact effect. An indistinguishable prior effect keeps it parked. |

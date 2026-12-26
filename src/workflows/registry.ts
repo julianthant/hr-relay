@@ -1,4 +1,5 @@
 import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
+import { registration as compensation } from "./comp-update/index.js";
 import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
@@ -32,6 +33,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   oathSignature,
   oathUpload,
   onbaseLookup,
+  compensation,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);

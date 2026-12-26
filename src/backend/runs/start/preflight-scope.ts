@@ -50,6 +50,7 @@ export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: bo
 }
 
 export function inquiryHold(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined, delegated = false) {
+  if (!dryRun && descriptor.surfaces.inputRun?.dryRunOnly) return `${descriptor.label} requires a dry run`;
   const requirement = descriptor.capabilities?.requiresInquiryReceipt;
   if (!dryRun && reader === undefined && (requirement === "always" || (requirement === "delegated" && delegated))) {
     return "Oath Upload requires a dry run";

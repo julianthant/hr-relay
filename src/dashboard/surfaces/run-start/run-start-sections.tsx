@@ -119,7 +119,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
       {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
-        locked={sending} checked={dryRun}
+        locked={sending || (workflow?.inputRun.state === "present" && workflow.inputRun.surface.dryRunOnly === true)} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;

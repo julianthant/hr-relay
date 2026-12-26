@@ -134,7 +134,8 @@ describe("workflow descriptor registry", () => {
       "oath-signature",
       "oath-upload",
       "onbase-lookup",
-      "comp-update", "ucpath-check",
+      "comp-update",
+      "ucpath-check",
     ]);
     expect(Object.keys(SERVER_REGISTRY)).toEqual([
       "person-lookup", "ucpath-transaction-lookup", "separations", "onboarding",

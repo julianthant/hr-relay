@@ -329,6 +329,29 @@ export async function searchPersonOrgOnPage(
   return result;
 }
 
+export async function readPersonOrgDetailForEid(assertCurrent: () => void, page: Page, eid: Eid) {
+  const port = createPlaywrightPersonOrgPage(assertCurrent, page, classifyPersonOrgSearchOutcome);
+  const found = await port.search({ kind: "by-eid", eid });
+  if (found.kind === "not-found") throw new Error("Person Org employee was not found");
+  if (found.kind === "detail") {
+    if (found.detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+    return found.detail;
+  }
+  const rows = found.rows.filter(row => row.emplId === eid);
+  const drillRow = rows.find(row => row.businessUnit === SAN_DIEGO_BUSINESS_UNIT);
+  if (drillRow === undefined) throw new Error("Person Org has no exact employee result");
+  const detail = await port.drill(drillRow.rowIndex);
+  assertCurrent();
+  if (detail.observedEid !== eid) throw new Error("Person Org displayed subject differs");
+  const detailRecords = new Set(detail.instances.flatMap(({ cells }) =>
+    cells.map(row => deriveAssignmentDetailsFromCells(row).emplRecord)));
+  const missing = rows.find(row => /^(?:A|Active)$/iu.test(row.hrStatus) && !detailRecords.has(row.emplRecord));
+  if (missing !== undefined) {
+    throw new Error(`Person Org assignment coverage is incomplete: details are missing active record ${JSON.stringify(missing.emplRecord)}`);
+  }
+  return detail;
+}
+
 export const UCPATH_PERSON_ORG_OPERATION_ELEMENTS: readonly ElementId[] = Object.freeze([
   UCPATH_PERSON_ORG_NAVIGATION_LINK,
   UCPATH_PERSON_ORG_EID_INPUT,

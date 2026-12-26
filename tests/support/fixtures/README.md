@@ -54,6 +54,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/person-lookup-workflow-presentation.ts` | Expected Person Lookup timeline and manual forms for the workflow descriptor unit test. |
 | `fixtures/person-lookup-log-snapshots.ts` | fictional served Person Lookup run-log snapshots (success, multiple matches, no match, CRM off, failed) for log projection tests |
 | `fixtures/ucpath-person-org.ts` | Serializes synthetic Person Org assignments into the grid cells used by driver and Person Lookup tests. |
+| `fixtures/comp-update/journey.ts` | Compensation dry-run sessions and a submission counter for the dashboard journey. |
 | `fixtures/comp-update/executor.ts` | Synthetic compensation workflow sessions and separately supplied first-absence proof for protected-write tests. |
 | `fixtures/comp-update/legacy-resolution.ts` | Prior-policy command fixture queues an authenticated absence request for the current Compensation worker to refuse. |
 | `fixtures/comp-update/job-history.ts` | Fictional compensation employment history and eligible job data. |

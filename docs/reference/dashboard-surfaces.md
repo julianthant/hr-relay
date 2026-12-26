@@ -87,6 +87,10 @@ selection determines Queue heading, visible rows, launcher target, and Logs cont
 selection may identify its own workflow. Counts come from the producer corresponding to the
 rows rather than a second browser status authority.
 
+Development also lists Compensation Update. Enter one employee ID. Dry run stays on.
+The workflow derives the date and rate. A new form alone cannot prove that no prior filing exists,
+so the current browser probe stops before preparation. Staging and production omit the workflow.
+
 The public catalog includes only registered workflows marked `served`. Explicit fixtures retain
 their mock definitions.
 I-9 Check launches through its served PDF input. Its graph has no transaction dry-run support. Ordinary execution publishes local results and a tracker.

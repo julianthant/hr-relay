@@ -51,6 +51,7 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     byHand: "Check both people in UCPath. If they differ, file the intended hire there." },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },
   "ucpath/save-oath-signature": { record: "Oath Signature date", system: "UCPath", act: "Save", check: "the employee's Oath Signature in Person Profile", again: "save it again" },
+  "ucpath/submit-compensation": { record: "compensation transaction", system: "UCPath", act: "Submit", check: "the employee's PayPath transaction", again: "file it again" },
   "kuali/save-separation-finalization": { record: "separation document", system: "Kuali", act: "Save", check: "the separation document", again: "save it again",
     id: { segment: 0, prefix: "kuali:", where: id => `document ${id} in Kuali` } },
   "servicenow/submit-inquiry": { record: "HR inquiry", system: "ServiceNow", act: "Submit", savedStaysParked: true, check: "the saved inquiry and its attached PDF",
