@@ -78,7 +78,7 @@ export interface FanOutEnvelope {
   readonly session: Readonly<{ sessionId: string; origin: RunSessionOrigin }>;
 }
 
-export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal) => never;
+export type FanOutRefusal = (message: string, refusal?: RunRecordRefusal, activeEntry?: number) => never;
 
 interface FanOutContext {
   repositories: AuthorityRepositories;
@@ -93,10 +93,10 @@ interface FanOutContext {
 }
 
 function supersedeActive({ repositories, lifecycle, refuse, descriptor, envelope, now, affectedTargets, versionChanges }: FanOutContext,
-  entry: PlannedRunInsert) {
+  entry: PlannedRunInsert, ordinal: number) {
   const active = activeRunsForItem(repositories, envelope.workflow, entry.itemId);
   if (descriptor.enqueue === "reject-active" && active.length > 0) {
-    refuse("This item already has an active run");
+    refuse(`Entry ${ordinal} is already running, so nothing started`, undefined, ordinal);
   }
   if (descriptor.enqueue !== "supersede-active") return;
   for (const activeRun of active) {
@@ -191,8 +191,8 @@ export function fanOutQueuedRuns(
     );
   }
   const context = { repositories, lifecycle, refuse, descriptor, envelope, now, origin, affectedTargets, versionChanges };
-  for (const entry of planned) {
-    supersedeActive(context, entry);
+  for (const [index, entry] of planned.entries()) {
+    supersedeActive(context, entry, index + 1);
     enqueueMember(context, entry, runs, runtimeConfig);
   }
   return Object.freeze({ affectedTargets, versionChanges, runs });

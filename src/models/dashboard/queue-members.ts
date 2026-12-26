@@ -26,13 +26,14 @@ const MemberFilingSchema = z.strictObject({
 const MemberPresentationFields = {
   title: z.string().min(1), status: QueueStatusSchema,
   statusLabel: z.enum(["Done", "Running", "Reading", "Looking up", "Verified", "Needs lookup", "Needs review", "Ready", "Saved",
-    "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Save unclear", "Skipped",
+    "Saving", "Previewing", "Previewed", "Not approved", "Failed", "Blocked", "Interrupted", "Cancelled", "Save unclear", "Skipped", "Save preview unavailable",
     "Done outside Relay"]),
   childRunIds: z.array(RunIdSchema), target: QueueMemberTargetSchema,
 };
 export const QueueRecordMemberSchema = z.strictObject({
   kind: z.literal("record"), record: DelegatedRecordRefSchema,
-  skipReason: z.enum(["No CRM record", "Oath not signed in CRM", "Save preview unavailable"]).optional(),
+  previewState: z.enum(["previewed", "skipped", "unavailable"]).optional(),
+  skipReason: z.enum(["No CRM record", "Oath not signed in CRM"]).optional(),
   ...MemberPresentationFields, filing: MemberFilingSchema.optional(),
 }).superRefine((member, context) => {
   if (new Set(member.childRunIds).size !== member.childRunIds.length

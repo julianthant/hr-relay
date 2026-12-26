@@ -35,7 +35,7 @@ describe("parkedWriteDecision", () => {
   it("names the parked HR inquiry without serving an absence answer", () => {
     const decision = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD]);
     assert.equal(decision.title, "Did the HR inquiry save in ServiceNow?");
-    assert.equal(decision.context, "Check the inquiry and attached PDF in ServiceNow because Relay could not confirm the save");
+    assert.equal(decision.context, "Check the inquiry and its PDF in ServiceNow");
     assert.deepEqual(decision.options.map(({ id }) => id), ["check-again", "saved"]);
     assert.equal(decision.options[1]?.hint, "Saved leaves the save unresolved");
     const active = parkedWriteDecision({ ...KUALI, taskId: "servicenow/submit-inquiry" }, [RECHECK, HELD, FAIL]);

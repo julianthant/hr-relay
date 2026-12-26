@@ -33,7 +33,7 @@ export function childTerminalSettlement(child: RunRecord, repositories: Authorit
 }
 
 export function readChildTerminalSettlement(child: RunRecord, readResult: () => z.infer<typeof RunResultRecordSchema> | undefined):
-  | Readonly<{ state: "satisfied"; kind: "ordinary" | "preview"; result: z.infer<typeof RunResultRecordSchema> }>
+  | Readonly<{ state: "satisfied"; kind: "ordinary" | "preview"; preview?: ReturnType<typeof readRunPreviewResult>; result: z.infer<typeof RunResultRecordSchema> }>
   | Readonly<{ state: "failed" | "cancelled"; kind: "terminal-evidence"; result: z.infer<typeof RunResultRecordSchema> }>
   | undefined {
   if (child.lifecycle.state !== "terminal" || !["done", "failed", "cancelled"].includes(child.lifecycle.outcome)) return undefined;
@@ -47,7 +47,7 @@ export function readChildTerminalSettlement(child: RunRecord, readResult: () => 
     if (child.completion?.kind !== "done" || child.completion.resultDigest !== result.resultDigest || evidence !== undefined) throw new Error("delegation-child-terminal-evidence-mismatch");
     const preview = readRunPreviewResult(result);
     if (preview !== undefined && !child.envelope.dryRun) throw new Error("delegation-child-result-schema-mismatch");
-    return { state: "satisfied", kind: preview === undefined ? "ordinary" : "preview", result };
+    return { state: "satisfied", kind: preview === undefined ? "ordinary" : "preview", preview, result };
   }
   if (child.lifecycle.outcome === "failed") {
     if (evidence?.kind !== "failed-evidence" || child.completion?.kind !== "failed"

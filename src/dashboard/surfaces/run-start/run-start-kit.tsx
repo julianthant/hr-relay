@@ -33,7 +33,7 @@ function referenceOptionsOf(reference: RunReferenceSheet | undefined): PickerOpt
   return reference.sheets.map((sheet): PickerOption => {
     const disabled = sheet.worksheets.length === 0;
     return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled,
-      ...(disabled ? { description: missingFields(reference) } : {}) };
+      ...(disabled ? { description: missingFields(reference), tooltip: [sheet.name, reference.requiredFields.join(", ")].join(" · ") } : {}) };
   });
 }
 

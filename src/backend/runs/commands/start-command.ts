@@ -250,7 +250,10 @@ export function executeStartRun(
   const fanOut = fanOutQueuedRuns(
     repositories,
     dependencies.lifecycle,
-    (message, refusal) => refusal === undefined ? reject(request, "policy-refused", message) : lifecycleRefusal(request, refusal),
+    (message, refusal, activeEntry) => {
+      if (refusal !== undefined) return lifecycleRefusal(request, refusal);
+      throw new CommandRefusal({ state: "rejected", commandId: request.commandId, code: "policy-refused", message, activeEntry });
+    },
     {
       descriptor,
       envelope: startOptions(dependencies, request, plan),

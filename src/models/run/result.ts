@@ -141,7 +141,8 @@ export function resolveDelegationEvidenceOutput(evidence: Extract<TerminalDepend
   if (delegationJoinDisposition(manifest, outcomes.map(outcome => outcome.state === "previewed" ? "done" : outcome.state)) !== "satisfied") throw new DelegationOutcomePolicyUnsatisfiedError();
   if (outcomes.some(outcome => outcome.state === "previewed")) {
     if (evidence.children.some(child => !child.run.envelope.dryRun)) throw new Error("delegation-preview-dry-run-required");
-    if (!delegationPreviewSatisfied(evidence.edgeId, schema, outcomes.map(outcome => outcome.state === "previewed" ? outcome.preview : undefined))) throw new DelegationOutcomePolicyUnsatisfiedError();
+    const previews = outcomes.map(outcome => outcome.state === "previewed" ? outcome.preview : undefined);
+    if (!delegationPreviewSatisfied(schema, evidence.children, previews)) throw new DelegationOutcomePolicyUnsatisfiedError();
     return { kind: "preview", output: DelegationPreviewOutputSchema.parse({ state: "delegation-preview", nodeId: evidence.nodeId,
       parentRunId: evidence.parentRunId, manifestId: manifest.manifestId }) };
   }

@@ -21,6 +21,7 @@ export const QueueBaseFields = {
   runId: RunIdSchema,
   itemId: ItemIdSchema,
   workflowId: WorkflowIdSchema,
+  logTitle: z.string().min(1).optional(),
   workflowUnavailable: z.literal(true).optional(),
   traceId: TraceIdSchema,
   attempt: z.number().int().positive(),
@@ -167,6 +168,7 @@ const operation = z.strictObject({
   ...baseFields,
   surfaceKind: z.literal("operation"),
   memberRunIds: z.array(RunIdSchema),
+  keepGroup: z.literal(true).optional(),
   recordMembers: QueueRecordMembersSchema.optional(),
   memberRollup: z.strictObject({
     total: z.number().int().nonnegative(),

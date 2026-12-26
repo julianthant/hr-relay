@@ -5,7 +5,7 @@ import type { RunRecord } from "./record.js";
 import { RefreshedRunSettlementSchema } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema } from "../workflow/graph.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
-import { OathSignatureResultSchema } from "../workflows/oath-signature/result.js";
+import { delegationPreviews } from "../workflow/dry-run.js";
 
 import { RunResultRecordSchema, terminalEvidenceResult, type RunResultRecord } from "./result-record.js";
 import { ChildTerminalDependencySchema, DelegationTerminalDependencySchema } from "./terminal-dependencies.js";
@@ -22,16 +22,12 @@ export const DelegationPreviewOutputSchema = z.strictObject({
   state: z.literal("delegation-preview"), nodeId: NodeIdSchema, parentRunId: RunIdSchema, manifestId: DelegationManifestIdSchema,
 });
 
-export function delegationPreviewSatisfied(edgeId: string, schema: z.ZodType, previews: readonly (RunPreviewResult | undefined)[]): boolean {
-  if (edgeId !== "approved-records" || schema !== OathSignatureResultSchema) return true;
-  return previews.every(signatureSavePreviewed);
-}
-
-export function signatureSavePreviewed(preview: RunPreviewResult | undefined): boolean {
-  if (preview?.kind !== "dry-run-preview" || preview.coverage.state !== "full") return false;
-  const signature = preview.steps.filter(step => step.nodeId === "signature-save");
-  const step = signature[0];
-  return signature.length === 1 && step?.state === "transaction-preview" && step.preview.nodeId === step.nodeId;
+export function delegationPreviewSatisfied(schema: z.ZodType, children: DelegationTerminalEvidence["children"], previews: readonly (RunPreviewResult | undefined)[]): boolean {
+  const policy = delegationPreviews.get(schema);
+  return policy === undefined || children.every(({ result }, index) => {
+    const preview = previews[index];
+    return preview !== undefined && policy(preview, result);
+  });
 }
 
 export function refreshedRunSettlement(run: RunRecord, result: RunResultRecord): z.infer<typeof RefreshedRunSettlementSchema> | undefined {

@@ -17,7 +17,9 @@ function memberListMarkup(open: boolean, onOpenRoster?: () => void, skipped = fa
   const target = { partitionDay: FIXTURE_DAY, panelKind: "member", section: "logs", runId, workflowId: "emergency-contact-member", label: "Emergency Contact", status: "done" };
   const members = Array.from({ length: MEMBER_WELL_LINES + 1 }, (_, index) => ({ kind: "record",
     record: { runId: source.runId, recordId: `${"a".repeat(64)}#emergency-contact#${index + 1}` }, title: `Example, Person ${index + 1}`,
-    status: "done", ...(skipped && index === 0 ? { statusLabel: "Skipped", previewState: "skipped", skipReason: "Oath not signed in CRM" } : { statusLabel: skipped ? "Previewed" : "Done", previewState: skipped ? "previewed" : undefined }), childRunIds: [runId], target }));
+    status: "done", childRunIds: [runId], target,
+    ...(skipped && index === 0 ? { statusLabel: "Skipped", previewState: "skipped", skipReason: "Oath not signed in CRM" }
+      : { statusLabel: skipped ? "Previewed" : "Done", previewState: skipped ? "previewed" : undefined }) }));
   const surface = QueueSurfaceWireSchema.parse({ ...source, recordMembers: { runIds: [runId], members } });
   assert.ok(surface.surfaceKind === "operation");
   if (skipped) assert.deepEqual(rollupLine(queueMemberRollup(surface, [])), { done: `${MEMBER_WELL_LINES} of ${members.length} done`, rest: ["1 skipped"] });

@@ -1,3 +1,4 @@
+import { RunSpreadsheets } from "../../../../../../src/dashboard/surfaces/run-start/run-start-kit.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import { queueItemKey } from "../../../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { LogPanel } from "../../../../../../src/dashboard/surfaces/run-detail/log-panel.js";
@@ -34,18 +35,34 @@ function Release() {
   </ReviewDialog></StoryFrame>;
 }
 
-function Preview() {
-  const owner = queueStoryRow("failed", 71).runId;
+function exercised(id: string, label: string) {
+  return { id, label, state: "exercised" as const, detail: "" };
+}
+
+function branch(id: string, label: string, skipped: boolean) {
+  return skipped ? { id, label, state: "skipped" as const, detail: "Another path was selected" } : exercised(id, label);
+}
+
+function referenceSteps(source: string, excluded: boolean) {
+  const detail = excluded ? "Another path was selected" : "Not needed for this run";
+  return [
+    { id: `reference-fields-${source}`, label: "Compare reference fields", state: "skipped" as const, detail },
+    { id: `reference-field-review-${source}`, label: "Review reference spreadsheet differences", state: "skipped" as const, detail },
+  ];
+}
+
+function Preview({ skipped = true }: { skipped?: boolean }) {
+  const owner = queueStoryRow("done", 71).runId;
   const runIds = signers.map((_, index) => queueStoryRow("done", 72 + index).runId);
   const members = signers.map((title, index) => ({
     kind: "record", title, status: "done", childRunIds: [runIds[index]],
     record: { runId: owner, recordId: `${"a".repeat(64)}#oath#${index + 1}` },
-    ...(index === 0 ? { statusLabel: "Previewed" } : { statusLabel: "Skipped", skipReason: reason }),
+    ...(index === 0 ? { statusLabel: "Previewed", previewState: "previewed" } : { statusLabel: "Skipped", previewState: "skipped", skipReason: reason }),
     target: { section: "logs", runId: runIds[index], partitionDay: QUEUE_STORY_DAY, panelKind: "member", status: "done", workflowId: "oath-signature", label: "Oath Signature" },
   }));
-  const row = queueStoryRow("failed", 71, {
+  const row = queueStoryRow("done", 71, {
     workflowId: "oath-upload", surfaceKind: "operation", panelKind: "group", dryRun: true, title: "August oaths.pdf",
-    subtitle: { state: "present", value: "Oath Upload" }, cardLine: "A required result is unavailable",
+    subtitle: { state: "present", value: "Oath Upload" }, keepGroup: true,
     memberRunIds: runIds, memberRollup: { total: 2, terminal: 2, failed: 0 }, memberPreview: { state: "present", value: signers.join(", ") },
     recordMembers: { members, runIds }, actions: [], pipeline: [],
   });
@@ -56,13 +73,20 @@ function Preview() {
         handlers={{ onSelect: noop, onOpenMember: noop }} actionsOf={surface => surface.actions} workflowLabelOf={() => "Oath Upload"} />
     </div>
     <div className="dashboard-log-column">
-      <LogPanel title="Oath Signature" timeline={[]} steps={[]} body={{ trailingContent: <div className="p-4">
-        <FullDryRunPreview facts={[]} stages={[
-          { id: "approved-signer", label: "Read approved signer", state: "exercised", detail: "" },
-          { id: "signature-plan", label: "Plan verified Oath Signature date", state: "exercised", detail: "" },
-          { id: "crm-witness", label: "Check CRM Oath Signature history", state: "exercised", detail: "" },
-          { id: "signature-profile", label: "Read Oath Signature dates", state: "skipped", detail: "Another path was selected" },
-          { id: "signature-save", label: "Save Oath Signature date", state: "skipped", detail: reason },
+      <LogPanel title={skipped ? "Oath Signature 2" : "Oath Signature 1"} timeline={[]} steps={[]} body={{ trailingContent: <div className="p-4">
+        <FullDryRunPreview facts={skipped ? [] : [{ label: "Proposed oath date", value: "2026-08-14" }]} stages={[
+          ...referenceSteps("start", false),
+          exercised("approved-signer", "Verify approved OCR member"),
+          exercised("crm-witness", "Check CRM Oath Signature history"),
+          exercised("signature-plan", "Plan verified Oath Signature date"),
+          exercised("signer-route", "Choose the verified signer path"),
+          branch("signer-employment", "Search employee assignments", skipped),
+          branch("employment-plan", "Confirm signer employment", skipped),
+          branch("skipped-signature", "Record skipped Oath Signature signer", !skipped),
+          branch("signature-profile", "Read Oath Signature dates", skipped),
+          ...referenceSteps("signature-profile", skipped),
+          { id: "signature-save", label: "Save Oath Signature date", state: skipped ? "skipped" : "not-clicked",
+            detail: skipped ? reason : "Filled, verified and captured without submitting." },
         ]} />
       </div> }} />
     </div>
@@ -70,19 +94,25 @@ function Preview() {
 }
 
 const title = "Did the HR inquiry save in ServiceNow?";
-const context = "Submit did not confirm. Check the saved inquiry and its attached PDF in ServiceNow.";
+const context = "Check the inquiry and its PDF in ServiceNow";
 const decision: LogDecision = {
   title, state: "parked", message: context,
   served: { type: "write-unknown", title, context, choiceLabel: "Answer", options: [
     { id: "check-again", label: "Check again", hint: "Files nothing.", recommended: true, send: { via: "action", actionKey: "check-parked-write" } },
-    { id: "saved", label: "Saved in ServiceNow", hint: "Relay cannot confirm this one. It stays parked.", send: { via: "action", actionKey: "confirm-write-saved" } },
-    { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run. The save stays unresolved.", send: { via: "action", actionKey: "fail-read-back" } },
+    { id: "saved", label: "Saved in ServiceNow", hint: "Saved leaves the save unresolved", send: { via: "action", actionKey: "confirm-write-saved" } },
+    { id: "mark-as-failed", label: "Mark as failed", hint: "Ends the run without resolving the save", send: { via: "action", actionKey: "fail-read-back" } },
   ] },
 };
 
 export const OATH_STORIES = defineSurface("run-panel", { oath: {
+  columns: { title: "Required columns for a disabled spreadsheet", render: () => <StoryFrame><div className="mx-auto w-96 pt-12">
+    <RunSpreadsheets busy={false} catalogError={null} onRefresh={noop} reference={{ requiredFields: ["Employee ID", "Legal name", "Union code"],
+      sheets: [{ libraryId: "roster", name: "Roster", pinned: true, worksheets: [] }], chosenSheetIds: [], several: false,
+      worksheets: [], onPick: noop, onWorksheets: noop, onRemove: noop }} />
+  </div></StoryFrame> },
   release: { title: "Approve two signed oaths", ready: "section[aria-label='OCR records']", render: () => <Release /> },
   preview: { title: "One previewed signer and one unsigned oath", ready: "[data-queue-member-word]", render: () => <Preview /> },
+  date: { title: "Proposed oath date", ready: "[data-queue-member-word]", render: () => <Preview skipped={false} /> },
   parked: panel("An inquiry without a confirmed result", { name: "Oath Upload", timeline: [],
     steps: [{ id: "inquiry", title: "File the HR inquiry", system: "ServiceNow", time: "09:32:39",
       entries: [{ id: "answer", kind: "decision", time: "09:32:39", decision }] }] }, "[data-decision-state]"),

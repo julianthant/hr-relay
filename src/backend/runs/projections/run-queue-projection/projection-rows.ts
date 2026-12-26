@@ -13,7 +13,7 @@ import { panelKindOf } from "../../../../rules/runs/run-status.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { queueRowActions } from "../queue-row-actions.js";
-import { PROTECTED_DISPLAY_NAME_REASON, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
+import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
   projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
@@ -133,13 +133,12 @@ function session({ run, deps }: QueueRowInput, operation: boolean): QueueSurface
     presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
       groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
 }
-
-function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["parent"] {
+function parentWire(read: QueueRowRead, run: RunRecord, resolve: QueueRowInput["deps"]["descriptors"]["resolve"]): QueueSurfaceWire["parent"] {
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
   const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
-  return { ...link, ...fact, title: link.workflowId === "oath-upload" ? link.label : read.title(parent, read.receipt(parent, link.status)),
+  return { ...link, ...fact, title: privateRunTitle(parent, resolve, id => read.findRun(id)) ?? read.title(parent, read.receipt(parent, link.status)),
     ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 
@@ -217,13 +216,15 @@ type PreparedRow = ReturnType<typeof prepareRow>;
 function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
   const queued = run.envelope;
   const { admission } = state;
+  const logTitle = privateRunTitle(run, deps.descriptors.resolve, id => read.findRun(id));
   return {
     runId: queued.runId,
     itemId: queued.itemId,
     ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
     traceId: queued.traceId,
     attempt: queued.attempt,
-    parent: parentWire(read, run),
+    parent: parentWire(read, run, deps.descriptors.resolve),
+    ...(logTitle === undefined ? {} : { logTitle }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
     ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
@@ -385,7 +386,7 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
   const shape = run.envelope.shape;
   const value = row.operation ? {
     ...base,
-    surfaceKind: "operation",
+    surfaceKind: "operation", ...(row.descriptor?.presentation?.keepGroup ? { keepGroup: true } : {}),
     memberRunIds: row.memberChildIds,
     ...(row.recordMembers === undefined ? {} : { recordMembers: row.recordMembers }),
     memberRollup: { total: row.memberChildIds.length, terminal: row.terminalMembers.length, failed: row.failedTerminalMembers.length },

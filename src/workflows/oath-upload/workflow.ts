@@ -24,7 +24,7 @@ export const oathUploadWorkflow = defineWorkflow({
     accepts: [{ mediaType: "application/pdf", extensions: [".pdf"], maxBytes: PositiveIntSchema.parse(25 * 1024 * 1024) }],
     successMessage: { segments: [{ kind: "literal", text: "PDFs attached for Oath Upload runs." }] } } }, details: [], role: defineWorkflowRole({ kind: "composition" }),
   identity: { matchKey: input => input.document.sha256 },
-  presentation: { title: input => input.fileName },
+  presentation: { hideSubject: true, keepGroup: true, title: input => input.fileName },
   scenarios: inquiryScenarios,
   nodePurposes: [
     { nodeId: WORKSHEET_ROW_CHOICE_GATE, purpose: "Resolve conflicting roster rows." },

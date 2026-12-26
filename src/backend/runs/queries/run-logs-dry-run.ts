@@ -1,7 +1,8 @@
 import { descriptorRuntimeNodes, workflowDryRunSupport } from "../../../workflow-kit/workflow.js";
-import { signatureSavePreviewed } from "../../../models/run/result-delegation.js";
-import { ReadOathSignaturePlan } from "../../../models/workflows/oath-signature/read-signature-plan.js";
-import { readRunPreviewResult } from "../../../models/run/result.js";
+import { isStoredRecordIntegrityFailure } from "../../storage/sqlite/authority-errors.js";
+import { deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest, readRunPreviewResult, type RunResultRecord } from "../../../models/run/result.js";
+import type { AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
+import { SKIP_DETAILS } from "../../../models/dashboard/status-vocabulary.js";
 import { DryRunPreviewWireSchema } from "../../../models/dashboard/run-detail.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { runResultCurrent } from "../../storage/sqlite/delegation-refresh.js";
@@ -20,22 +21,53 @@ type DryRunLogDeps = Readonly<{
   authority: Pick<RunDetailQueryDeps["authority"], "getRun">;
 }>;
 
-export function signerSkipReason(repositories: CanonicalDeps["database"]["authority"], run: RunRecord, preview: RunPreview | undefined) {
-  const { workflow, runId, itemId, attempt } = run.envelope;
-  if (workflow !== "oath-signature" || signatureSavePreviewed(preview)) return undefined;
-  const checkpoint = repositories.runCheckpoints.latest(workflow, itemId, "signature-plan", runId);
-  if (checkpoint?.attempt !== attempt) return "Save preview unavailable";
-  const plan = ReadOathSignaturePlan.output.parse(checkpoint.output.value);
-  if (plan.state !== "skipped") return "Save preview unavailable";
-  return plan.reason === "no-crm-record" ? "No CRM record" : "Oath not signed in CRM";
+type Repositories = CanonicalDeps["database"]["authority"];
+type Evidence = { run: RunRecord; result: RunResultRecord; preview?: RunPreview | undefined };
+
+type Resolved = Extract<RunResultRecord["dependencies"][number], { state: "resolved" }>;
+
+function checkpointValue(repositories: Repositories, dependency: Resolved) {
+  const { checkpoint: key, nodeId } = dependency;
+  try {
+    const row = repositories.runCheckpoints.get({ ...key, nodeId });
+    if (!row || row.runId !== key.runId || row.nodeId !== nodeId || row.attempt !== key.attempt || row.claimGeneration !== key.claimGeneration
+      || row.workflowId !== key.workflowId || row.itemId !== key.itemId || row.implFingerprint !== dependency.implFingerprint
+      || row.contractFingerprint !== dependency.contractFingerprint || row.descriptorVersion !== dependency.descriptorVersion
+      || row.output.schemaHash !== dependency.outputSchemaHash || deriveCheckpointOutputDigest(row.output) !== dependency.outputDigest
+      || deriveCheckpointProvenanceDigest(row.provenance) !== dependency.provenanceDigest) return undefined;
+    return row.output.value;
+  } catch (error) {
+    if (!isStoredRecordIntegrityFailure(error)) throw error;
+    return undefined;
+  }
 }
 
-const SKIP_DETAILS = {
-  "condition-false": "Not needed for this run",
-  "branch-not-selected": "Another path was selected",
-  "operator-asserted": "Manual values",
-  "step-omitted": "Done outside Relay",
-};
+function previewOutput(repositories: Repositories, { run, result }: Evidence, nodeId: string) {
+  const dependency = result.dependencies.find(entry => entry.nodeId === nodeId);
+  if (dependency?.state !== "resolved") return undefined;
+  const key = dependency.checkpoint;
+  const { workflow, runId, itemId, attempt, contractFingerprint, descriptorVersion } = run.envelope;
+  if (key.runId !== runId || key.workflowId !== workflow || key.itemId !== itemId || key.attempt !== attempt
+    || key.claimGeneration !== Number(run.claimGeneration) || dependency.contractFingerprint !== contractFingerprint
+    || dependency.descriptorVersion !== descriptorVersion) return undefined;
+  return checkpointValue(repositories, dependency);
+}
+
+function exactPreview(descriptor: AnyWorkflowDescriptor, { run, result }: Evidence) {
+  const { runId, attempt, contractFingerprint } = run.envelope;
+  return descriptor.version === run.envelope.descriptorVersion && descriptor.contractFingerprint === contractFingerprint
+    && result.contractFingerprint === contractFingerprint && result.descriptorVersion === descriptor.version && result.workflowId === descriptor.id
+    && result.runId === runId && result.attempt === attempt && run.completion?.kind === "done" && run.completion.resultDigest === result.resultDigest;
+}
+
+export function savePreviewOf(repositories: Repositories, descriptor: AnyWorkflowDescriptor | undefined, evidence: Evidence) {
+  const { preview, result } = evidence;
+  const classify = descriptor?.presentation?.savePreview;
+  if (!descriptor || !classify || !preview) return undefined;
+  const exact = exactPreview(descriptor, evidence);
+  const fact = classify(preview, result, nodeId => exact ? previewOutput(repositories, evidence, nodeId) : undefined);
+  return fact && !exact ? { nodeId: fact.nodeId, state: "unavailable" as const } : fact;
+}
 
 const ALREADY_PRESENT_DETAIL: Readonly<Record<string, string>> = Object.freeze({
   ucpath: "Already in UCPath; the form was not staged.",
@@ -45,7 +77,7 @@ const ALREADY_PRESENT_DETAIL: Readonly<Record<string, string>> = Object.freeze({
 function stageLabel(node: RuntimeNode | undefined, nodeId: string): string {
   if (node?.kind === "task") return node.label ?? node.uses.title;
   if (node?.kind === "transaction") return node.label ?? node.prepare.uses.title;
-  return nodeId;
+  return node?.kind === "gate" ? node.label : nodeId;
 }
 
 function alreadyPresentDetail(node: RuntimeNode | undefined): string {
@@ -84,6 +116,15 @@ function pendingOrUnavailable(deps: DryRunLogDeps, authority: RunRecord) {
     : { state: "unavailable", reason: authority.lifecycle.outcome === "done" ? "preview-result-unreadable" : "preview-not-completed" });
 }
 
+function stageSave(step: PreviewStep, save: ReturnType<typeof savePreviewOf>, privateValue: (value: string) => boolean) {
+  const fact = step.nodeId === save?.nodeId && !(step.state === "not-run" && step.reason === "step-omitted") ? save : undefined;
+  if (fact?.state === "unavailable") return { state: "unavailable", detail: "Save preview unavailable" };
+  if (fact?.state === "skipped") return { state: "skipped", detail: fact.reason };
+  return { state: stageState(step),
+    ...(fact?.date && !privateValue(fact.date.value) ? { proposedDate: fact.date } : {}),
+    ...(step.state === "transaction-preview" && step.preview.outcome.state === "would-prepare" ? { submitNotClicked: true } : {}) };
+}
+
 export function dryRunPreviewForLogs(deps: DryRunLogDeps, authority: RunRecord, row: RunFoldRecord | undefined) {
   if (!authority.envelope.dryRun) return undefined;
   const descriptor = deps.canonical?.descriptors.resolve(authority.envelope.workflow);
@@ -91,7 +132,7 @@ export function dryRunPreviewForLogs(deps: DryRunLogDeps, authority: RunRecord, 
   const result = runResultCurrent(authority) ? deps.canonical.database.authority.runResults.get(authority.envelope.runId) : undefined;
   const preview = result === undefined ? undefined : readRunPreviewResult(result);
   if (result === undefined || preview === undefined) return pendingOrUnavailable(deps, authority);
-  const skip = signerSkipReason(deps.canonical.database.authority, authority, preview);
+  const save = savePreviewOf(deps.canonical.database.authority, descriptor, { run: authority, preview, result });
   const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
   const stopped = new Set(row?.taskSpans.filter(span => span.attempt === result.attempt && span.notRunReason === "required-evidence-unavailable")
     .map(span => nodeIdOfTaskSpanPath(span.spanPath)));
@@ -99,9 +140,9 @@ export function dryRunPreviewForLogs(deps: DryRunLogDeps, authority: RunRecord, 
   return DryRunPreviewWireSchema.parse({ state: "available", coverage: preview.coverage.state, stages: preview.steps.map((step, index) => {
     const node = nodes.find(candidate => candidate.id === step.nodeId);
     const samples = step.state === "transaction-preview" ? step.samples : [];
-    const detail = step.nodeId === "signature-save" && step.state === "not-run" && skip ? skip : stageDetail(step, node, stopped);
-    return { id: step.nodeId, label: stageLabel(node, String(step.nodeId)), state: stageState(step),
-      ...(step.state === "transaction-preview" && step.preview.outcome.state === "would-prepare" ? { submitNotClicked: true } : {}),
+    const status = stageSave(step, save, privateValue);
+    const detail = status.detail ?? stageDetail(step, node, stopped);
+    return { id: step.nodeId, label: stageLabel(node, String(step.nodeId)), ...status,
       detail: detail + (index === preview.steps.length - 1 ? coverageSuffix(preview.coverage) : ""),
       ...(samples.length === 0 ? {} : { sample: { label: "dry-run sample", value: samples.map(sample =>
         `${sample.field}: ${privateValue(sample.value) ? "Redacted" : canonicalJsonStringify(sample.value)}`).join("; ") } }),

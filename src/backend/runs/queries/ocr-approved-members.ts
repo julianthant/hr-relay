@@ -1,5 +1,4 @@
-import { readRunPreviewResult } from "../../../models/run/result.js";
-import { signerSkipReason } from "./run-logs-dry-run.js";
+import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
 import { ocrSnapshotDigest } from "../../../models/ocr/review.js";
@@ -139,12 +138,17 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  const terminal = member.terminal;
-  const skipReason = statusLabel === "Previewed" && terminal?.state === "satisfied" && child.envelope.workflow === "oath-signature"
-    ? signerSkipReason(repositories, terminal.run, readRunPreviewResult(terminal.result)) : undefined;
   return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) ? status : "running",
-    statusLabel: skipReason ? "Skipped" : statusLabel, skipReason,
+    statusLabel, ...memberPreview(repositories, descriptor, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
+}
+
+function memberPreview(repositories: AuthorityRepositories, descriptor: ReturnType<WorkflowResolver>, terminal: Member["terminal"]) {
+  if (terminal?.state !== "satisfied" || terminal.kind !== "preview") return {};
+  const save = savePreviewOf(repositories, descriptor, terminal);
+  if (save?.state === "skipped") return { previewState: save.state, statusLabel: "Skipped", skipReason: save.reason };
+  if (save?.state === "unavailable") return { previewState: save.state, statusLabel: "Save preview unavailable" };
+  return { previewState: "previewed" };
 }
 
 function memberPresentation(repositories: AuthorityRepositories, member: Member, resolve: WorkflowResolver) {
