@@ -65,12 +65,12 @@ export function bindProcessEidRoster(bounds: readonly SchemaBoundCanonicalValue[
       skipped.push({ ...row.binding, reason: "invalid-transaction" });
       continue;
     }
-    const livedName = text(row.values.livedName) || text(row.values.fullName), legalName = text(row.values.fullName);
-    if (!livedName) throw new Error("Process EID roster transaction has no lived or legal name");
+    const livedName = text(row.values.livedName);
+    const legalName = text(row.values.fullName);
     const positions = transactions.get(transactionNumber);
     if (!positions) throw new Error("Process EID transaction is missing from the roster index");
     const conflict = positions[0] === index + 1 ? positions[1] : positions[0];
-    rows.push({ ...row.binding, livedName, ...(legalName && legalName !== livedName ? { legalName } : {}), transactionNumber,
+    rows.push({ ...row.binding, livedName, ...(legalName ? { legalName } : {}), transactionNumber,
       conflictRows: conflict === undefined ? [] : [conflict] });
   }
   return ProcessEidRoster.parse({ rows, skipped, hasRows: captured.length > 0 });

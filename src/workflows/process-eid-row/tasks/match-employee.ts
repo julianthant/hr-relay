@@ -17,8 +17,10 @@ export const matchEmployeeTask = defineTask(MatchProcessEidEmployee, {
       ctx.recordData([{ direction: "read", field: "ucpathName", value: lookup.ucpathName }, { direction: "read", field: "nameMatch", value: match.tier }]);
       return ctx.fail("PROCESS_EID_NAME_MISMATCH", "Neither roster name matches UCPath");
     }
-    const result = ProcessEidRowResult.parse({ row, state: lookup.emplId === null ? "pending" : "found", emplId: lookup.emplId,
-      ucpathName: lookup.ucpathName, nameMatch: match.tier, matchedAgainst: match.matchedAgainst,
+    const confirmed = match.tier === "same";
+    const result = ProcessEidRowResult.parse({ row, state: !confirmed ? "unresolved" : lookup.emplId === null ? "pending" : "found",
+      emplId: confirmed ? lookup.emplId : null,
+      ucpathName: lookup.ucpathName, nameMatch: match.tier, matchedAgainst: confirmed ? match.matchedAgainst : "none",
       approvalStatus: lookup.approvalStatus, effectiveDate: lookup.effectiveDate });
     ctx.recordData(Object.entries(result).map(([field, value]) => ({ direction: "read" as const, field, value })));
     return result;

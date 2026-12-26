@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { processEidNameMatch } from "../../../rules/process-eid/name-match.js";
 import { NameSimilarityTierSchema } from "../../../rules/matching/name-match.js";
 import { taskId, EidSchema } from "../../../rules/identity/ids.js";
 import { defineTaskContract } from "../../task/task-contract.js";
@@ -6,10 +7,17 @@ import { TransactionEmployeeResult } from "../../systems/ucpath/read-transaction
 import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "./input.js";
 
 export const ProcessEidRowResult = z.strictObject({
-  row: ProcessEidRowInput, state: z.enum(["found", "pending", "not-found"]), emplId: EidSchema.nullable(),
+  row: ProcessEidRowInput, state: z.enum(["found", "pending", "not-found", "unresolved"]), emplId: EidSchema.nullable(),
   ucpathName: z.string(), nameMatch: NameSimilarityTierSchema, matchedAgainst: z.enum(["lived", "legal", "none"]),
   approvalStatus: z.string(), effectiveDate: z.string(),
-}).refine(result => result.state === "found" ? result.emplId !== null && result.nameMatch !== "different" : result.emplId === null);
+}).refine(result => {
+  if ((result.state === "found") !== (result.emplId !== null)) return false;
+  const match = processEidNameMatch(result.ucpathName, result.row);
+  if (result.nameMatch !== match.tier) return false;
+  if (result.state === "not-found") return result.ucpathName === "" && result.matchedAgainst === "none";
+  if (result.state === "unresolved") return match.tier === "similar" && result.matchedAgainst === "none";
+  return match.tier === "same" && result.matchedAgainst === match.matchedAgainst;
+});
 export const MatchProcessEidEmployee = defineTaskContract({
   id: taskId("workflow:process-eid-row/match-employee"), title: "Match both roster names", effect: "read",
   input: z.strictObject({ row: ProcessEidRowInput, lookup: TransactionEmployeeResult }), output: ProcessEidRowResult,

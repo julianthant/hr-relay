@@ -1,4 +1,4 @@
-type PageMode = "adjacent" | "transient" | "found" | "pending" | "not-found" | "grid" | "multiple" | "wrong"
+type PageMode = "mixed-strips" | "adjacent" | "transient" | "found" | "pending" | "not-found" | "grid" | "multiple" | "wrong"
   | "conflicting" | "stale" | "delayed" | "paged" | "hidden-duplicate" | "incomplete" | "unproven-empty" | "stale-transition" | "processing-transition";
 
 const empty = "<p>No matching values were found</p>";
@@ -66,6 +66,7 @@ export function processEidPageHtml(mode: PageMode, gridSize = 1) {
   const detail = `<span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${transaction}</span><span id="UC_SS_TRANSACT_APPR_STATUS">Approved</span>
     <a id="NAME$0">Jordan Sampleworker</a>${mode === "multiple" ? '<a id="NAME$1">Another Person</a>' : ""}
     <div>Transaction: ${transaction}, ID: ${mode === "pending" ? "NEW" : "10000001"}, Effdt: 2026-09-28, Unit: SDCMP</div>
+    ${mode === "mixed-strips" ? "<div>Transaction: T009000002, ID: 10000002, Effdt: 2026-09-28, Unit: SDCMP</div>" : ""}
     ${mode === "conflicting" ? empty : ""}`;
   return `<!doctype html><html><body>${mode === "stale" ? empty : ""}
     <input id="UC_SS_TBH_DVW_UC_TRANSACT_ID"><button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN">Search</button><script>

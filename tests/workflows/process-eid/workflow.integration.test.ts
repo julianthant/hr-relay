@@ -13,7 +13,7 @@ import { PROCESS_EID_ROSTER_TYPE } from "../../../src/models/workflows/process-e
 import { ProcessEidResult } from "../../../src/models/workflows/process-eid/result.js";
 import { ProcessEidRowResult } from "../../../src/models/workflows/process-eid-row/match-employee.js";
 import { appliedRunIds } from "../../support/fixtures/operator-command-fixtures.js";
-import { processEidRow, processEidLookup } from "../../support/fixtures/process-eid.js";
+import { processEidRow, processEidLookup, processEidPeople } from "../../support/fixtures/process-eid.js";
 
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
@@ -40,24 +40,35 @@ async function fixture(ucpathName = "Jordan Sampleworker") {
   return { ...f, sessions, reads: () => reads, failNextRead: () => { failNext = true; }, sheet: { ...sheet, typeId: PROCESS_EID_ROSTER_TYPE } };
 }
 
-async function legalFixture() {
+async function legalFixture(livedName = processEidRow.livedName) {
   const f = await fixture("Avery Legalperson");
   const sheet = f.spreadsheet("Legal roster", "Roster", ["livedName", "transactionNumber", "eid", "fullName"],
-    [[processEidRow.livedName, processEidRow.transactionNumber, "", "Avery Legalperson"]]);
+    [[livedName, processEidRow.transactionNumber, "", "Avery Legalperson"]]);
   return { ...f, sheet: { ...sheet, typeId: PROCESS_EID_ROSTER_TYPE } };
 }
 
-it("confirms a four-field plan and publishes an ID matching only the legal spelling", async () => {
-  const f = await legalFixture();
+it.each([processEidRow.livedName, ""])("publishes the legal match and preserves the lived cell %j", async livedName => {
+  const f = await legalFixture(livedName);
   const run = f.start({ source: "roster" }, [f.sheet]);
   await f.execute(run);
   const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
   assert.ok(result.workbook && "libraryId" in result.workbook);
   const cells = f.database.authority.workbooks.read(result.workbook.libraryId)?.workbook.sheets[0].rows[1].cells;
+  assert.equal(cells?.[5].value, livedName);
   assert.equal(cells?.[6].value, "Avery Legalperson");
   assert.equal(cells?.[11].value, "legal");
   assert.equal(cells?.[12].value, "10000001");
   assert.equal(f.database.authority.workbooks.read(f.sheet.libraryId)?.version, f.sheet.expectedVersion);
+});
+
+it("labels a similar name as unresolved in the workbook without an employee ID", async () => {
+  const f = await fixture("Jordyn Sampleworker");
+  const run = f.start({ source: "roster" }, [f.sheet]);
+  await f.execute(run);
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(run.envelope.runId)?.result.value);
+  assert.ok(result.workbook?.state === "saved");
+  const cells = f.library.read(result.workbook.libraryId).workbook.sheets[0].rows[1].cells;
+  assert.deepEqual(cells.slice(8, 13).map(cell => cell.value), ["unresolved", "Jordyn Sampleworker", "similar", "none", ""]);
 });
 
 it("requires a new plan when Legal Name is unmapped between planning and confirmation", async () => {
@@ -236,4 +247,87 @@ it("resumes delegation in a fresh executor and reruns from a new capture without
   assert.deepEqual(f.library.read(original.libraryId), original);
   assert.deepEqual(next.roster, result.roster);
   assert.equal(f.reads(), 2);
+});
+
+async function interruptRoster() {
+  const reads: string[] = [];
+  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...healthyUcpathDriver(),
+    async readTransactionEmployee({ transactionNumber }: { transactionNumber: string }) {
+      reads.push(transactionNumber);
+      const person = processEidPeople.find(candidate => candidate.transactionNumber === transactionNumber);
+      assert.ok(person);
+      return { ...processEidLookup, ...person };
+    },
+  }) });
+  const f = await world.fixture(parent, sessions, resolve);
+  const people = processEidPeople.slice(0, 3);
+  const source = f.spreadsheet("Three hires", "Roster", ["livedName", "transactionNumber", "eid"],
+    people.map(person => [person.ucpathName, person.transactionNumber, ""]));
+  const sheet = { ...source, typeId: PROCESS_EID_ROSTER_TYPE };
+  const run = f.start({ source: "roster" }, [sheet]);
+  const signal = new AbortController().signal;
+  await f.step(run, signal);
+  const { run: completed } = await f.step(run, signal);
+  const children = f.database.authority.runs.listChildren(run.envelope.runId);
+  assert.equal(children.length, 3);
+  const stored = f.database.authority.runResults;
+  assert.deepEqual(children.filter(child => stored.get(child.envelope.runId)).map(child => child.envelope.runId), [completed.envelope.runId]);
+  const first = ProcessEidRowResult.parse(stored.get(completed.envelope.runId)?.result.value);
+  assert.deepEqual(reads, [first.row.transactionNumber]);
+  assert.equal(first.row.rowId, `row-${String(people.findIndex(person => person.transactionNumber === first.row.transactionNumber))}`);
+  assert.equal(f.database.authority.workbooks.list().length, 1);
+  return { ...f, run, sheet, people, reads, completed, first, signal };
+}
+
+it("resumes only unfinished siblings and reruns against the edited worksheet in a new workbook", async () => {
+  const f = await interruptRoster();
+  const { run: done } = await f.freshExecutor().execute(f.run, f.signal);
+  assert.ok(done?.lifecycle.state === "terminal" && done.lifecycle.outcome === "done");
+  const result = ProcessEidResult.parse(f.database.authority.runResults.get(done.envelope.runId)?.result.value);
+  assert.deepEqual(f.reads.toSorted(), f.people.map(person => person.transactionNumber));
+  assert.equal(result.members[f.first.row.sourceOrder - 1].runId, f.completed.envelope.runId);
+  assert.ok(result.workbook?.state === "saved");
+  const original = f.library.read(result.workbook.libraryId);
+  assert.equal(f.database.authority.workbooks.list().length, 2);
+  const identities = original.workbook.sheets[0].rows.slice(1).map(row => [row.cells[3].value, row.cells[7].value, row.cells[12].value]);
+  assert.deepEqual(identities, f.people.map((person, index) => [`row-${String(index)}`, person.transactionNumber, person.emplId]));
+  const source = f.library.read(f.sheet.libraryId);
+  assert.equal(source.version, f.sheet.expectedVersion);
+  const edited = structuredClone(source.workbook);
+  const replacement = processEidPeople[3];
+  edited.sheets[0].rows[1].cells[0].value = replacement.ucpathName;
+  edited.sheets[0].rows[1].cells[1].value = replacement.transactionNumber;
+  const saved = f.library.save(source.libraryId, source.version, edited);
+  const selectedStepKeys = parent.timeline.map(step => step.key);
+  const rerun = f.start({ source: "roster" }, [{ ...f.sheet, expectedVersion: saved.version }], false, { selectedStepKeys,
+    rerunSource: { runId: done.envelope.runId, expectedVersion: done.version, intent: "rerun", selectedStepKeys } });
+  await f.execute(rerun);
+  const next = ProcessEidResult.parse(f.database.authority.runResults.get(rerun.envelope.runId)?.result.value);
+  assert.ok(next.workbook?.state === "saved");
+  assert.notEqual(next.workbook.libraryId, original.libraryId);
+  assert.notEqual(next.roster.rows[0].sourceDigest, result.roster.rows[0].sourceDigest);
+  assert.equal(next.roster.rows[0].workbookVersion, saved.version);
+  assert.deepEqual(f.reads.slice(3).toSorted(), processEidPeople.slice(1).map(person => person.transactionNumber));
+  const rows = f.library.read(next.workbook.libraryId).workbook.sheets[0].rows.slice(1);
+  assert.deepEqual(rows.map(row => [row.cells[3].value, row.cells[7].value, row.cells[12].value]),
+    [["row-0", replacement.transactionNumber, replacement.emplId], ...identities.slice(1)]);
+  assert.deepEqual(f.library.read(original.libraryId), original);
+  assert.deepEqual(f.library.read(source.libraryId), saved);
+});
+
+it("cancels pending siblings after one recorded result without publishing", async () => {
+  const f = await interruptRoster();
+  assert.equal(f.cancel(f.run).state, "applied");
+  const stopped = f.current(f.run);
+  assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "cancelled");
+  const children = f.database.authority.runs.listChildren(f.run.envelope.runId);
+  assert.equal(children.length, 3);
+  for (const member of children) {
+    assert.equal(member.lifecycle.state, "terminal");
+    assert.equal(member.lifecycle.outcome, member.envelope.runId === f.completed.envelope.runId ? "done" : "cancelled");
+  }
+  assert.deepEqual(f.database.authority.runResults.get(f.completed.envelope.runId)?.result.value, f.first);
+  assert.deepEqual(f.reads, [f.first.row.transactionNumber]);
+  assert.equal(f.database.authority.workbooks.list().length, 1);
+  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
 });

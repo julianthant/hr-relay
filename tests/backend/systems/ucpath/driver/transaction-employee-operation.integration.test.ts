@@ -71,7 +71,7 @@ it("propagates cancellation between search probes", async () => {
     await page.close();
   }
 });
-it.each(["multiple", "wrong", "conflicting", "stale", "hidden-duplicate", "incomplete"] as const)("refuses synthetic %s transaction evidence", async mode => {
+it.each(["mixed-strips", "multiple", "wrong", "conflicting", "stale", "hidden-duplicate", "incomplete"] as const)("refuses synthetic %s transaction evidence", async mode => {
   const page = await browser.newPage();
   try {
     await page.route("**/*", route => route.fulfill({ contentType: "text/html", body: processEidPageHtml(mode) }));
@@ -135,7 +135,7 @@ it.each([
   ["div", "Transaction: T009000001, ID: 10000002, Effdt: 2026-09-28, Unit: SDCMP"],
 ])("refuses detail changes to %s during the read", async (selector, changedText) => {
   const page = await browser.newPage();
-  const routingPattern = /^Transaction:\s*T009000001\s*,\s*ID:/i;
+  const routingPattern = /^Transaction:\s*[^,]*,\s*ID:/iu;
   const routing = page.getByText(routingPattern);
   const getByText = page.getByText.bind(page);
   vi.spyOn(page, "getByText").mockImplementation((text, options) =>

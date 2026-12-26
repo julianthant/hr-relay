@@ -30,9 +30,9 @@ export function parseTransactionEmployeeRouting(text: string, transactionNumber:
   return { emplId: parsed.data, effectiveDate: match[3] };
 }
 
-async function detailBinding(page: Page, transactionNumber: string, assertCurrent: () => void) {
+async function detailBinding(page: Page, assertCurrent: () => void) {
   assertCurrent();
-  const routing = page.getByText(new RegExp(`^Transaction:\\s*${transactionNumber}\\s*,\\s*ID:`, "i"));
+  const routing = page.getByText(/^Transaction:\s*[^,]*,\s*ID:/iu);
   const result = await routing.evaluateAll((strips, { selectors, noResultsPattern }) => {
     const read = (nodes: readonly Element[]) => {
       const node = nodes[0];
@@ -56,9 +56,9 @@ async function detailBinding(page: Page, transactionNumber: string, assertCurren
 }
 
 async function readEmployeeDetail(page: Page, transactionNumber: string, assertCurrent: () => void) {
-  const detail = await detailBinding(page, transactionNumber, assertCurrent);
+  const detail = await detailBinding(page, assertCurrent);
   if (detail.receipt.toUpperCase() !== transactionNumber) throw new Error("Process EID opened a different transaction");
-  if (JSON.stringify(detail) !== JSON.stringify(await detailBinding(page, transactionNumber, assertCurrent))) {
+  if (JSON.stringify(detail) !== JSON.stringify(await detailBinding(page, assertCurrent))) {
     throw new Error("Process EID detail changed while reading the transaction");
   }
   return TransactionEmployeeResult.parse({ state: "found", transactionNumber, ucpathName: detail.ucpathName,

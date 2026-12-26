@@ -1,3 +1,4 @@
+import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { bindRunWorkbookReference } from "../../../src/models/dashboard/workbooks.js";
 import { ProcessEidRowInput, PROCESS_EID_ROW_EXAMPLE } from "../../../src/models/workflows/process-eid-row/input.js";
 import { TransactionEmployeeResult } from "../../../src/models/systems/ucpath/read-transaction-employee.js";
@@ -22,3 +23,10 @@ export const processEidContext = (signal = new AbortController().signal) => ({
   signal, log: { debug() {}, info() {}, warn() {} }, recordData() {},
   fail(code: string, message: string): never { throw new Error(`${code}: ${message}`); },
 });
+
+export const processEidPeople = [
+  { transactionNumber: "T009000001", ucpathName: "Jordan Sampleworker", emplId: EidSchema.parse("10000001") },
+  { transactionNumber: "T009000002", ucpathName: "Avery Sampleworker", emplId: EidSchema.parse("10000002") },
+  { transactionNumber: "T009000003", ucpathName: "Robin Sampleworker", emplId: EidSchema.parse("10000003") },
+  { transactionNumber: "T009000004", ucpathName: "Cameron Sampleworker", emplId: EidSchema.parse("10000004") },
+];

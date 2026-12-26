@@ -41,6 +41,20 @@ it("process-eid/mismatch — withholds mismatched names and rejects duplicate ro
   await expect(verifyRowTask.impl.run({ input: { ...processEidRow, conflictRows: [8] }, ctx: processEidContext() })).rejects.toThrow(/PROCESS_EID_ROSTER_CONFLICT/u);
 });
 
+it("keeps disjoint short names unresolved even when the lookup returns an ID", async () => {
+  const input = matchEmployeeTask.contract.input.parse({ row: { ...processEidRow, livedName: "A B" }, lookup: { ...processEidLookup, ucpathName: "X Y" } });
+  const result = ProcessEidRowResult.parse(await matchEmployeeTask.impl.run({ input, ctx: processEidContext() }));
+  expect(result).toMatchObject({ state: "unresolved", nameMatch: "similar", emplId: null });
+  const released = { ...result, state: "found", emplId: "10000001" };
+  expect(ProcessEidRowResult.safeParse(released).success).toBe(false);
+  expect(ProcessEidRowResult.safeParse({ ...released, nameMatch: "same", matchedAgainst: "lived" }).success).toBe(false);
+  expect(ProcessEidRowResult.safeParse({ ...released, nameMatch: "same", ucpathName: "A B", matchedAgainst: "none" }).success).toBe(false);
+});
+
+it("requires at least one source spelling for a lookup", () => {
+  expect(verifyRowTask.contract.input.safeParse({ ...processEidRow, livedName: "" }).success).toBe(false);
+});
+
 it("propagates cancellation without a lookup outcome", async () => {
   const controller = new AbortController();
   controller.abort(new Error("cancelled"));
