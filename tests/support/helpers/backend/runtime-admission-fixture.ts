@@ -89,12 +89,24 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
   };
 }
 
-async function createHarness({ profiles, cleanup, configureRunners, duo }: {
+function initializeRuntime(profile: Awaited<ReturnType<ProfileFixtures["create"]>>, database: AuthorityDatabase, clock: ReturnType<typeof manualClock>) {
+  const { stateRoot } = profile;
+  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock,
+    { stateRoot, artifactRoot: profile.admission.artifactRoot });
+  const identity = { configSnapshotId: "66666666-6666-4666-8666-666666666666", configFingerprint: resolved.fingerprint };
+  database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: identity.configSnapshotId, fingerprint: resolved.fingerprint,
+    config: resolved.config, provenance: resolved.provenance, revision: 1, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
+  return identity;
+}
+
+interface HarnessOptions {
   profiles: ProfileFixtures;
   cleanup: (() => Promise<void>)[];
   configureRunners?: RunnerConfiguration | undefined;
   duo?: RuntimePreflightRunnerInput["duo"];
-}) {
+}
+
+async function createHarness({ profiles, cleanup, configureRunners, duo }: HarnessOptions) {
   const profile = await profiles.create();
   const repoRoot = profile.workspace, stateRoot = profile.stateRoot;
   const clock = manualClock(new Date("2026-09-19T12:00:00Z"));
@@ -104,11 +116,7 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
     database.close();
     await profile.close();
   });
-  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock,
-    { stateRoot, artifactRoot: profile.admission.artifactRoot });
-  const identity = { configSnapshotId: "66666666-6666-4666-8666-666666666666", configFingerprint: resolved.fingerprint };
-  database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: identity.configSnapshotId, fingerprint: resolved.fingerprint,
-    config: resolved.config, provenance: resolved.provenance, revision: 1, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
+  const identity = initializeRuntime(profile, database, clock);
   const controls = controlPreflight({ profile, clock, database, configureRunners, duo });
   const { preflight } = controls;
   let publications = 0;

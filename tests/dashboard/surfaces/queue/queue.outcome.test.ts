@@ -118,5 +118,5 @@ it("shows a failed start without offering a run to open", () => {
   assert.match(host.textContent, /Sky Example, Lake Example/u);
   assert.match(host.querySelector("[data-queue-body]")?.textContent ?? "", /Person Lookup/u);
   assert.doesNotMatch(host.textContent, /No runs on this day/u);
-  assert.equal(host.querySelector("[data-queue-open]"), null);
+  assert.ok(host.querySelector("[data-queue-open]") === null);
 });

@@ -1,3 +1,4 @@
+import { FICTIONAL_PERSON } from "../../../support/fixtures/person-lookup-presentation.js";
 import { createDashboardStreamHub } from "../../../../src/backend/transports/http/subscriptions/dashboard-stream.js";
 import { DatabaseSync } from "node:sqlite";
 import { RuntimeAlreadyRunningError, RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -307,7 +308,7 @@ for (const change of ["profile", "assistant-grant-expiry", "stale-apply"] as con
 it.each(["lost reply", "rollback", "busy settlement"] as const)("keeps a multi-person Start consistent after %s", async fault => {
   try {
     const h = await harness();
-    const ingress = { ...h.ingress, submissions: [...h.ingress.submissions, { emplId: "10873699" }] };
+    const ingress = { ...h.ingress, submissions: [...h.ingress.submissions, { emplId: FICTIONAL_PERSON.eid }] };
     await h.plans.prepare?.(ingress, signal());
     const plan = h.plans.plan(ingress);
     const command = h.command(plan);

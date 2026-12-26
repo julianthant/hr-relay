@@ -46,6 +46,19 @@ function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<Projec
   };
 }
 
+function failedStarts(database: AuthorityDatabase, day: string) {
+  return database.authority.commands.listStarts("refused").flatMap(request => {
+    if (searchPartitionDay(new Date(request.requestedAt)) !== day) return [];
+    const { workflowId, startPlanId } = request.target;
+    const plan = database.authority.startPlans.get(startPlanId);
+    const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.flatMap(person => {
+      if (workflowId !== "crm-doc-download" || person.input.protectedBindings?.length) return [person.title];
+      return CrmDocDownloadCanonicalInput.parse(person.input.value).people.map(subject => subject.value);
+    }) : [];
+    return [{ commandId: request.commandId, workflowId, status: "failed" as const, people }];
+  });
+}
+
 export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
   descriptors: ProjectionInput["descriptors"]; workerMembers?: () => readonly WorkerMemberView[]; workerStartupPending?: (workflowId: string) => boolean;
   samples?: Pick<CopySamples, "slots" | "leases"> }>): ProjectionAuthority {
@@ -55,16 +68,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
   const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   return {
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
-    failedStarts: day => database.authority.commands.listStarts("refused").flatMap(request => {
-      if (searchPartitionDay(new Date(request.requestedAt)) !== day) return [];
-      const { workflowId, startPlanId } = request.target;
-      const plan = database.authority.startPlans.get(startPlanId);
-      const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.flatMap(person => {
-        if (workflowId !== "crm-doc-download" || person.input.protectedBindings?.length) return [person.title];
-        return CrmDocDownloadCanonicalInput.parse(person.input.value).people.map(subject => subject.value);
-      }) : [];
-      return [{ commandId: request.commandId, workflowId, status: "failed" as const, people }];
-    }),
+    failedStarts: day => failedStarts(database, day),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: database.authority, reader: input.reader },
       run, children, id => descriptors.resolve(id))),
