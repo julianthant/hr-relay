@@ -1,6 +1,7 @@
+import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { gateResult, open, population, privateHr, taskOutput, workflowInput, workflowResult } from "./row-builders.js";
 
-export const crmDocumentLeaves = [
+export const crmDocumentLeaves: readonly unknown[] = deepFreeze([
   ...[taskOutput("crm/search-document-records"), workflowResult("crm-doc-download-search-records")].flatMap(scope =>
     ["records", "problems"].map(path => ({ scope, path, classification: "direct-identifier", transform: "digest" }))),
   ...[taskOutput("crm/read-idocs"), workflowResult("crm-doc-download-read-idocs")].flatMap(scope => open(scope, "empty")),
@@ -27,4 +28,4 @@ export const crmDocumentLeaves = [
     { scope: gateResult(id, "document-row-choice"), path: "referenceDigest", classification: "sensitive-hr", transform: "drop" },
     { scope: gateResult(id, "document-row-choice"), path: "sourceDigests", classification: "sensitive-hr", transform: "drop" },
   ]),
-];
+]);

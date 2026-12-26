@@ -312,7 +312,7 @@ _No tasks registered._
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| `workflow:crm-doc-download/read-document-rows` | Resolve worksheet rows | read | read | — (sessionless) | — | `records`, `sources` | `referenceDigest`, `sourceDigests`, `state`, `people` | ∞ | bound |
+| `workflow:crm-doc-download/read-document-rows` | Resolve worksheet rows | read | read | — (sessionless) | — | `sourceRows`, `records`, `sources` | `referenceDigest`, `sourceDigests`, `state`, `people` | ∞ | bound |
 | `workflow:crm-doc-download/read-worksheet-archives` | Package worksheet archives | read | read | — (sessionless) | `content-addressed` | `people` | `collection`, `worksheets`, `worksheetCount`, `personCount`, `documentCount` | ∞ | bound |
 
 ### `workflow:emergency-contact`
