@@ -33,7 +33,7 @@ const before = { code: "SX-8-CT-30", effectiveDate: "2025-07-01" };
 const older = { code: "SX-8-OT-30", effectiveDate: "2024-07-01" };
 const saved = { code: "SX-8-OT-30", effectiveDate: "2026-07-01" };
 
-type Outcome = "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
+type Outcome = "ended" | "change" | "already-set" | "wrong-person" | "conflict" | "lost" | "absent" | "unverified";
 
 type Recovery = { visible: boolean; history?: typeof before[]; rows?: typeof before[]; onSave?: () => Promise<void>; wrongProbe?: boolean; probeRows?: typeof before[]; unavailable?: boolean };
 
@@ -64,7 +64,7 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
       const history = readHistory();
       const rows = outcome === "conflict" ? [{ ...saved, code: "SX-8-CT-30" }] : confirmed ? recovery.rows ?? [...history, proposed] : history;
       return PayRuleReadSchema.parse({ emplId: bound && recovery.wrongProbe ? "10000002" : input.emplId, observedAt: "2026-08-01T12:00:00.000Z",
-        assignment: { start: "2024-01-01", end: "2026-12-31" },
+        assignment: { start: "2024-01-01", end: outcome === "ended" && !bound ? "2026-06-30" : "2026-12-31" },
         rows: bound ? recovery.probeRows ?? rows : rows });
     },
     stagePayRule: async (target: PayRuleTarget) => {
@@ -243,6 +243,15 @@ it.each([
   assert.deepEqual(f.events, [...events, "history", "probe", "history", "probe", "history", "history"]);
 });
 
+it("refuses ended history even if a later probe would cover the election with identical rows", async () => {
+  const f = await fixture("ended");
+  const result = await f.run();
+  assert.equal(f.database.authority.failures.listByRun(result.runId)[0]?.nodeId, "rule-history");
+  assert.deepEqual(f.events, ["history"]);
+  assert.deepEqual(f.database.authority.writeIntents.countDryRunEvidenceByRun(result.runId),
+    { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
+});
+
 it.each(["conflict", "wrong-person"] as const)("kronos-pay-rule/transaction refuses %s before the fence", async outcome => {
   const f = await fixture(outcome);
   const result = await f.run();
@@ -389,7 +398,8 @@ it.each([
     assert.deepEqual(retained(), intent);
     assert.deepEqual(writeIntents.getPublication(intent.writeIntentId), publication);
   }
-  assert.deepEqual(f.events, [...events, "history", "probe", "history", "probe"]);
+  const reads = reason === "opposite" || reason === "duplicate" ? ["history"] : ["history", "probe"];
+  assert.deepEqual(f.events, [...events, ...reads, ...reads]);
 });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
