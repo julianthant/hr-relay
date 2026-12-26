@@ -67,7 +67,7 @@ type DetailHarness = Pick<Harness, "database" | "clock" | "profile"> & { descrip
 function served({ database, clock, profile, descriptor: workflow = descriptor }: DetailHarness, runId: string, change: (deps: RunDetailQueryDeps) => RunDetailQueryDeps = deps => deps) {
   const reader = testRunService(database, clock);
   const descriptors = { resolve: () => workflow };
-  const projection = createOperatorProjection({ database, reader, descriptors, clock, stateRoot: profile.stateRoot,
+  const projection = createOperatorProjection({ database, reader, descriptors, workerBaseline: "on-use", clock, stateRoot: profile.stateRoot,
     appVersion: "0.1.0", descriptorSetHash: workflow.contractFingerprint,
     ledger: { foldActivityRange: () => { throw new Error("unrequested activity"); } } });
   const deps = createOperatorRunDetail({ database, projection, runReader: reader, stateRoot: profile.stateRoot,
