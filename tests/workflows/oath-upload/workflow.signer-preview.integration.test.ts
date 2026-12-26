@@ -2,7 +2,7 @@ import { composeQueueSummaries } from "../../../src/backend/app/composition/dash
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
 import { buildRunDetail, buildRunSection } from "../../../src/backend/runs/queries/run-detail.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
-import { memberSettlement } from "../../../src/backend/storage/sqlite/delegation-retry-lineage.js";
+import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../../src/backend/storage/sqlite/delegation-authority.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { DependencyRecordSchema } from "../../../src/rules/workflow/dependencies.js";
 import { createElement } from "react";
@@ -496,9 +496,20 @@ it("refuses a missing refreshed result when the completion expectedVersion was l
   const commandId = randomUUID();
   const changed = RunRecordSchema.parse({ ...child, completion: { ...child.completion, expectedVersion: child.completion.expectedVersion - 1 },
     delegationRefresh: { commandId, nodeId: "members", phase: "settled", retryCommandIds: [randomUUID()] } });
-  const refreshed = DependencyRecordSchema.parse({ ...dependency, settlement: { commandId, appliedVersion: child.completion.expectedVersion + 1 } });
-  const repositories = { ...f.authority, runResults: { ...f.authority.runResults, getSettlement: () => undefined } };
-  expect(() => memberSettlement(repositories, changed, refreshed, true)).toThrow("delegation-dependency-settlement-unavailable");
+  const appliedVersion = child.completion.expectedVersion + 1;
+  const refreshed = DependencyRecordSchema.parse({ ...dependency, settlement: { commandId, appliedVersion } });
+  const manifest = f.authority.delegationManifests.get(dependency.manifestId);
+  assert.ok(manifest?.edgeId === "approved-records");
+  const { runs, dependencies, runResults } = f.authority;
+  const repositories: typeof f.authority = {
+    ...f.authority,
+    runs: { ...runs, get: id => id === child.envelope.runId ? changed : runs.get(id) },
+    dependencies: { ...dependencies, get: id => id === dependency.dependencyId ? refreshed : dependencies.get(id) },
+    runResults: { ...runResults, getSettlement: (id, version) => id === child.envelope.runId && version === appliedVersion
+      ? undefined : runResults.getSettlement(id, version) },
+  };
+  const memo = newDelegationAuthenticationMemo(true);
+  expect(() => authenticateDelegationGroup(repositories, manifest, new Set(), memo)).toThrow("delegation-dependency-settlement-unavailable");
 });
 
 it("shares the dry host display proof across a healthy Queue day", async () => {

@@ -1,8 +1,7 @@
 import { ReviewPageSchema, type RunDetailSectionResponse } from "../../../models/dashboard/run-detail.js";
 import { ocrReviewDescriptor, readOcrReviewAuthority, readOcrSnapshotsAuthority } from "../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "./run-detail-types.js";
-import { displayMembers } from "./ocr-approved-members.js";
-import { hostedOcrRun } from "./ocr-record-members.js";
+import { displayMembers, hostedOcrRun } from "./ocr-record-members.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import { SectionUnavailableError } from "../commands/refusals.js";
 import { deterministicUuid } from "../lifecycle/support.js";

@@ -19,9 +19,7 @@ import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
 const displayHosts = new WeakMap<ReturnType<typeof newDelegationAuthenticationMemo>, Map<string, AuthorityRepositories>>();
 
-export function displayMembers(repositories: AuthorityRepositories, run: RunRecord): AuthorityRepositories {
-  const { envelope } = run;
-  const host = envelope.workflow === "ocr" && envelope.parent !== undefined ? repositories.runs.get(envelope.parent.runId) : run;
+export function displayHostMembers(repositories: AuthorityRepositories, host: RunRecord | undefined): AuthorityRepositories {
   if (!host?.envelope.dryRun) return repositories;
   const hostId = host.envelope.runId;
   const snapshot = repositories.dependencies.snapshotMemo(repositories);

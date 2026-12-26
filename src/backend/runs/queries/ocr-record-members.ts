@@ -20,7 +20,7 @@ import type { WorkflowRecords } from "../../../workflow-kit/records-declaration.
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { retainedField, readLookup, type AuthenticatedGroup } from "./ocr-record-source.js";
 import { runLink, runStatus, readingMember, pageFailureMembers, recordRows } from "./ocr-record-rows.js";
-import { approvedParentMembers, displayMembers } from "./ocr-approved-members.js";
+import { approvedParentMembers, displayHostMembers } from "./ocr-approved-members.js";
 import { dailyOcrFacts, type DailyOcrFacts } from "./ocr-record-facts.js";
 
 type WorkflowResolver = (workflowId: string) => AnyWorkflowDescriptor | undefined;
@@ -209,8 +209,17 @@ export function hostedOcrRun(repositories: AuthorityRepositories, host: RunRecor
   return hosted.length === 1 ? hosted[0]?.child : undefined;
 }
 
+function ocrParentId(run: RunRecord) {
+  return run.envelope.workflow === "ocr" ? run.envelope.parent?.runId : undefined;
+}
+
+export function displayMembers(repositories: AuthorityRepositories, run: RunRecord): AuthorityRepositories {
+  const parentId = ocrParentId(run);
+  return displayHostMembers(repositories, parentId === undefined ? run : repositories.runs.get(parentId));
+}
+
 export function ocrHostRun(repositories: AuthorityRepositories, ocr: RunRecord): RunRecord | undefined {
-  const hostId = ocr.envelope.workflow === "ocr" ? ocr.envelope.parent?.runId : undefined;
+  const hostId = ocrParentId(ocr);
   const host = hostId === undefined ? undefined : repositories.runs.get(hostId);
   return host !== undefined && hostedOcrRun(displayMembers(repositories, host), host)?.envelope.runId === ocr.envelope.runId ? host : undefined;
 }
