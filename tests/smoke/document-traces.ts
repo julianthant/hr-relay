@@ -1,3 +1,4 @@
+import { checkRepairLayout } from "../support/helpers/dashboard/smoke/review-layout.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
@@ -132,25 +133,6 @@ async function releaseEmergencyContact({ dashboard, seeded, page }: Pick<TraceFi
   return seeded.scripted.drive(runId);
 }
 
-async function watchCardLayout(review: Locator) {
-  const layouts = await review.getByLabel("Record review cards", { exact: true }).evaluateHandle(list => {
-    const seen = { text: new Set<string>(), checkbox: new Set<string>() };
-    const record = () => {
-      const origin = list.getBoundingClientRect().top - list.scrollTop;
-      const cards = [...list.querySelectorAll("[data-review-record-id]")].map(card => {
-        const box = card.getBoundingClientRect(), name = card.querySelector("[data-ocr-review-heading]")?.getBoundingClientRect();
-        return [box.top - origin, box.height, name?.left, name === undefined ? undefined : name.top - origin, name?.height];
-      });
-      const held = list.querySelector('[aria-label="Record selection"] [role="checkbox"]') === null;
-      seen[held ? "text" : "checkbox"].add(JSON.stringify(cards));
-    };
-    record();
-    new MutationObserver(record).observe(list, { subtree: true, childList: true, attributes: true, characterData: true });
-    return seen;
-  });
-  return () => layouts.evaluate(({ text, checkbox }) => ({ text: [...text], checkbox: [...checkbox] }));
-}
-
 export async function repairContactAddress({ dashboard, seeded, page, failures }: TraceFixtures) {
   await dashboard.open();
   await dashboard.openWorkflow("Emergency Contact");
@@ -162,20 +144,23 @@ export async function repairContactAddress({ dashboard, seeded, page, failures }
   const record = review.getByRole("region", { name: "Record 1", exact: true });
   const address = record.getByRole("group", { name: "Reviewed contact address", exact: true });
   const street = address.getByRole("textbox", { name: "Address 1", exact: true });
+  await expect(review.locator('section[aria-label="OCR records"]:first-child')).toBeVisible();
+  const second = review.getByRole("region", { name: "Record 2", exact: true });
+  const include = second.getByRole("group", { name: "Record selection" }).getByRole("checkbox");
+  await include.uncheck();
+  await expect(include).toBeEnabled();
   const states = review.getByText(/^(?:Selected|Not selected)$/u);
   await address.getByRole("combobox", { name: "Contact address mode", exact: true }).click();
   await page.getByRole("option", { name: "Separate contact address", exact: true }).click();
   await record.getByRole("group", { name: "Emergency Information", exact: true }).getByRole("textbox", { name: "Street Address", exact: true }).fill("9 Sample Road");
   await street.fill("123 Example Street");
   await expect(states, "each record shows its selection while the repair waits").toHaveCount(2);
-  const layouts = await watchCardLayout(review);
-  await street.press("End");
+  await checkRepairLayout(review, street, states);
+  await page.setViewportSize({ width: 512, height: 420 });
   await street.press("s");
-  await expect.poll(async () => (await layouts()).checkbox.length, { message: "typing brings the checkboxes back" }).toBeGreaterThan(0);
-  await expect(states, "a pause shows the selection as text again").toHaveCount(2);
-  const { text, checkbox } = await layouts();
-  expect(text, "every card keeps one layout while its selection shows as text").toHaveLength(1);
-  expect(checkbox, "no card or name moves or changes height when the checkbox returns").toEqual(text);
+  await expect(states).toHaveCount(2);
+  await checkRepairLayout(review, street, states);
+  expect(seeded.scripted.writes()).toHaveLength(0);
 }
 
 export async function saveContacts({ dashboard, seeded, page, failures }: TraceFixtures) {

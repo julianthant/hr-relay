@@ -29,14 +29,25 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
   } }} />;
 }
 
+function reserveRepair(slot: HTMLDivElement | null) {
+  const notice = slot?.firstElementChild;
+  if (!slot || !notice) return;
+  const observer = new ResizeObserver(() => {
+    slot.style.minHeight = `${notice.getBoundingClientRect().height}px`;
+  });
+  observer.observe(notice);
+  return () => observer.disconnect();
+}
+
 export function ReviewNotice({ feedback, check, reload, repairRecordId, state, reread }: Partial<Pick<OcrEditor,
   "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
   const failed = state === "failed";
   const recover = check ?? reload ?? (failed ? reread : undefined);
   const message = failed ? "Could not refresh review" : feedback;
   const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
-  return <div className="min-h-12 shrink-0">
-    {message === "Pending" ? <span role="status" className="sr-only">Pending</span> : message &&
+  if (!message) return null;
+  return <div className="shrink-0" ref={repairRecordId ? reserveRepair : undefined}>
+    {message === "Pending" ? <span role="status" className="sr-only">Pending</span> :
       <FailureNotice form="row" sentence={toastSentence(message, recover ? message : "Could not save the review")}
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
