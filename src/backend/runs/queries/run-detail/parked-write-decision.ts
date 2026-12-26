@@ -1,3 +1,4 @@
+import { contactDifferenceMessage } from "../../../../rules/ucpath/contact-differences.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import type { DecisionInputWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { BATCH_STOPPED_HINT, PARKED_WRITE_RECORDS, SAVED_STAYS_PARKED_HINT, withdrawnFileAgainLabel, type ParkedWriteRecord } from "../../decisions/decision-catalog.js";
@@ -13,7 +14,7 @@ function savedChoiceHint(action: ActionDescriptorWire | undefined, record: Parke
 }
 
 export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCode: string; readBack: boolean; acceptsTransactionId: boolean;
-  cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
+  message?: string; cancelled?: boolean; recordId?: string; system?: string; batchStopped?: boolean; earlierSave?: EarlierSave }>,
   actions: readonly ActionDescriptorWire[]): RunDecisionWire {
   const find = (command: string) => actions.find(action => action.kind === "command" && action.command === command);
   const sending = (id: string, action: ActionDescriptorWire | undefined, text: Readonly<{ label?: string; hint?: string }>, input?: DecisionInputWire) => action === undefined ? []
@@ -23,6 +24,8 @@ export function parkedWriteDecision(parked: Readonly<{ taskId: string; parkedCod
   const record = PARKED_WRITE_RECORDS[parked.taskId];
   const details = (readBack: boolean) => {
     const text: { title?: string; context?: string } = record === undefined ? {} : parkedWriteText(record, readBack, parked.recordId);
+    const difference = contactDifferenceMessage(parked.taskId, parked.message ?? "");
+    if (difference !== undefined) text.context = difference;
     return withEarlierSave(parked.cancelled ? { ...text, context: ["Save unclear", text.context].filter(Boolean).join(". ") } : text, parked.earlierSave);
   };
   const pattern = parked.taskId === "ucpath/create-termination" ? "^T\\d{6,}$" : "^T\\d+$";

@@ -1,4 +1,4 @@
-import { refuseOpenSubjectWrite, type SubjectWrite } from "./open-subject-write.js";
+import { refuseCompetingSave, type SubjectWrite } from "./open-subject-write.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import { WorkerControlRefusal } from "../../../../models/run/worker-control.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
@@ -162,7 +162,7 @@ export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | 
   const resolution = deps.authority.withAuthorityTransaction(repositories => {
     const { writeIntents } = repositories;
     if (deps.lifecycle.stopBeforeWrite({ runId: context.run.envelope.runId, claim: context.claim, beforeStop: settleAbsence })) return { state: "stop-requested" as const };
-    refuseOpenSubjectWrite(repositories, subjectWrite);
+    refuseCompetingSave(repositories, subjectWrite);
     requireEarlierSavesSettled(repositories, context);
     settleAbsence();
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
