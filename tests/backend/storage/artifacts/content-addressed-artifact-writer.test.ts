@@ -60,6 +60,7 @@ it("never deletes an unregistered shared winner during stopped cleanup and prese
     const winner = await writer.put(bytes, { mediaType: "application/json" });
     const stage = await writer.stageDiagnostic(bytes, { mediaType: "application/json" }, "ordinary");
     assert.deepEqual(stage.publish(), winner);
+    stage.release();
     const before = readdirSync(admission.artifactRoot).sort();
     assert.throws(() => reclaimDiagnosticStages(admission, () => false), /shared-publication-unresolved/u);
     assert.deepEqual(readdirSync(admission.artifactRoot).sort(), before);
@@ -160,7 +161,6 @@ it("keeps the stored envelope grammar: padding only at the payload's end, large 
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     const proof = (ref: ArtifactRef, bytes: Buffer) => ({ ref, storedSha256: createHash("sha256").update(bytes).digest("hex"), storedBytes: bytes.byteLength });
-    // The first streamed chunk is exactly first's padded Base64, so only a whole-payload check sees the early padding.
     const first = Buffer.alloc(1024 * 1024 / 4 * 3 - 2, 1), second = Buffer.alloc(300_000, 2), content = Buffer.concat([first, second]);
     const padded = ArtifactRefSchema.parse({ id: randomUUID(), sha256: createHash("sha256").update(content).digest("hex"), bytes: content.byteLength, mediaType: "application/pdf" });
     const paddedFile = Buffer.from(JSON.stringify({ ref: padded, payloadBase64: first.toString("base64") + second.toString("base64") }));

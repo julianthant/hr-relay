@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { buildRunGate, hireReviewDecision } from "../../../../../src/backend/runs/queries/run-detail/gate-park.js";
 import { gateDecisionFor } from "../../../../../src/models/trust/gate-decisions.js";
+import { OnboardingReadOtherHires } from "../../../../../src/models/workflows/onboarding/read-other-hires.js";
 import { SearchPersonMatchOutputSchema } from "../../../../../src/models/systems/ucpath/search-person-match.js";
 
 import type { RunDetailQueryDeps } from "../../../../../src/backend/runs/queries/run-detail-types.js";
@@ -169,6 +170,17 @@ describe("hireReviewDecision", () => {
     assert.deepEqual(decision?.options.map(({ id }) => id), ["existing-person"]);
     assert.equal(JSON.stringify(decision).includes(SSN), false);
     assert.equal(JSON.stringify(hireReviewDecision("new-hire", allDropped, NAMES, { arms: ARMS, gateId: "hire-review", expectedVersion: 7 })).includes(SSN), false);
+  });
+
+  it.each([
+    [false, "T009000001: Pending, 10/02/2026, position 87654321"],
+    [true, "Transaction 1: Pending"],
+  ])("lists the person's other transactions with a protected roster %s", (protectedRoster, line) => {
+    const transactions = OnboardingReadOtherHires.output.parse({ review: "needed", transactions: [
+      { transactionId: "T009000001", approvalStatus: "Pending", effectiveDate: "10/02/2026", positionNumber: "87654321" }] }).transactions;
+    const decision = hireReviewDecision("new-hire", SearchPersonMatchOutputSchema.parse({ hits: [], confirmed: [], dropped: [] }), NAMES,
+      { arms: ARMS, gateId: "hire-review", expectedVersion: 7, protectedRoster, transactions });
+    assert.equal(decision?.context?.split(" · ").at(-1), line);
   });
 
   it("serves no decision when a hit is left unclassified", () => {

@@ -84,7 +84,7 @@ function lifecycleView(machine: Machine["state"], requestFingerprint: string, re
   const view = visibleRunDialog(machine, fingerprint);
   return {
     fingerprint, view, plan: view.shown?.plan ?? null, ...sourceFacts(view),
-    busy: view.activity.kind !== "idle", error: requestProblem ?? view.problem ?? null,
+    busy: view.activity.kind !== "idle", error: requestProblem ?? (typeof view.problem === "string" ? view.problem : null),
     sending: [view.activity, ...view.detached].some(request => request.kind === "submitting" || request.kind === "replanning"),
   };
 }

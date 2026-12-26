@@ -5,7 +5,7 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 import { buildRunGate } from "./run-detail/gate-park.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
 import { childRunControls } from "./emergency-contact-filing-presentation.js";
-import { endedUnfinished, hostedOcrRun, offeredOcrReview } from "./ocr-record-members.js";
+import { offeredOcrReview } from "./ocr-record-members.js";
 import { RunDetailWireSchema, type RunDetailWire, type RunCaptureAvailabilityWire } from "../../../models/dashboard/run-detail.js";
 import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js";
 import { checkpointPresentation } from "../projections/run-state-presentation.js";
@@ -60,11 +60,8 @@ function reviewControls(facts: DetailFacts) {
   const { deps, runId, authority, workflowAvailable, descriptorView, status } = facts;
   const { canonical } = deps;
   const { lifecycle } = authority;
-  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() => {
-    const ocr = authority.envelope.workflow === "ocr" ? authority : hostedOcrRun(canonical.database.authority, authority);
-    return ocr === undefined || endedUnfinished(authority) ? undefined : offeredOcrReview(canonical.database.authority, canonical.reader, ocr,
-      id => canonical.descriptors.resolve(id));
-  });
+  const review = !workflowAvailable || canonical === undefined ? undefined : canonical.database.withAuthorityReadSnapshot(() =>
+    offeredOcrReview(canonical.database.authority, canonical.reader, authority, id => canonical.descriptors.resolve(id)));
   const reviewAvailable = review !== undefined;
   const { filingAttempts, retryAvailable } = childRunControls(descriptorView === undefined ? undefined : canonical, authority);
   const childRetry = retryAvailable ? {

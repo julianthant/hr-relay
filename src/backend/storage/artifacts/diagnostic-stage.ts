@@ -2,7 +2,8 @@ import { fileModified, fileChanged, descriptorStatus, fileStatus, asyncDescripto
 import { createHash, randomUUID } from "node:crypto";
 import { constants, openSync, closeSync, readSync, unlinkSync, fsyncSync, linkSync } from "node:fs";
 import { link, open } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
+import { privatePathRejects } from "../private-path.js";
 import { z } from "zod";
 import type { StagedDiagnosticArtifact } from "../../../workflow-kit/artifacts.js";
 import { type RuntimeAdmission } from "../admission/admission.js";
@@ -18,7 +19,7 @@ import {
   diagnosticStageName,
 } from "./stored-artifact.js";
 
-export function syncArtifactDirectory(root: string): void {
+function syncArtifactDirectory(root: string): void {
   const descriptor = openSync(root, constants.O_RDONLY | constants.O_NOFOLLOW);
   try { fsyncSync(descriptor); } finally { closeSync(descriptor); }
 }
@@ -27,7 +28,7 @@ const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096
 
 type ReadPurpose = "sync" | "stage" | "pending" | "reclaim" | "publish";
 
-export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
+function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
   admission.checks.assertArtifactRoot(path);
   return inspectOwnedStoredFile(path, digest, purpose);
 }
@@ -83,8 +84,8 @@ function inspectOwnedStoredFile(path: string, digest: string, purpose: ReadPurpo
 }
 
 export function inspectDiagnosticStage(admission: RuntimeAdmission, path: string, purpose: "stage" | "pending" = "pending") {
-  const match = diagnosticStageName.exec(path.slice(path.lastIndexOf("/") + 1));
-  if (match === null) throw new Error("diagnostic-stage-name-invalid");
+  const match = diagnosticStageName.exec(basename(path));
+  if (match === null || Number(match[2]) > 0x7fff_ffff || !z.uuidv4().safeParse(match[3]).success) throw new Error("diagnostic-stage-name-invalid");
   return { ...inspectStoredFile(admission, path, match[1], purpose), retention: match[4] };
 }
 
@@ -105,6 +106,61 @@ export function assertDiagnosticPublication(admission: RuntimeAdmission, final: 
 export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {
   admission.assertReadable();
   assertSameFile(inspectDiagnosticStage(admission, captured.path, "stage"), captured);
+}
+
+type Stage = ReturnType<typeof inspectDiagnosticStage>;
+type Publication = ReturnType<typeof inspectStoredFile>;
+
+function assertLinks(file: Publication, expected: number) {
+  const status = fileStatus(file.path);
+  if (!status.isFile() || status.dev !== file.device || status.ino !== file.inode || privateFileNumber(status.nlink) !== expected
+    || privatePathRejects(file.path, status, "group-write")) throw new Error("diagnostic-stage-custody-changed");
+}
+
+export function diagnosticGroup(admission: RuntimeAdmission, siblings: Stage[],
+  referenced: (ref: ArtifactRef, stages: readonly ArtifactRef[]) => boolean | "unresolved") {
+  const digest = siblings[0].ref.sha256;
+  const path = join(admission.artifactRoot, `${digest}.artifact`);
+  let final: Publication | undefined;
+  try { final = inspectStoredFile(admission, path, digest, "reclaim"); }
+  catch (error) {
+    if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error;
+  }
+  const retained = referenced(final?.ref ?? siblings[0].ref, siblings.map(stage => stage.ref));
+  const protect = retained === "unresolved" || (retained ? final === undefined : siblings.some(stage => stage.retention === "pinned"));
+  const owner = siblings.find(stage => final !== undefined && stage.device === final.device && stage.inode === final.inode && stage.storedDigest === final.storedDigest);
+  if (!protect && !retained && final !== undefined && (owner === undefined || siblings.length !== 1)) {
+    throw new Error("diagnostic-stage-shared-publication-unresolved");
+  }
+  return { siblings, final, path, owner, retained, protect };
+}
+
+export function removeDiagnosticGroup(admission: RuntimeAdmission, group: ReturnType<typeof diagnosticGroup>, assertOwner: () => void) {
+  const { siblings, final, path, owner, retained, protect } = group;
+  if (protect) return 0;
+  if (final !== undefined && !retained && owner !== undefined) {
+    assertOwner();
+    assertDiagnosticStage(admission, owner);
+    assertDiagnosticPublication(admission, final);
+    assertLinks(owner, 2);
+    assertLinks(final, 2);
+    unlinkSync(path);
+    syncArtifactDirectory(admission.artifactRoot);
+  }
+  let linked = owner !== undefined;
+  for (const stage of siblings) {
+    assertOwner();
+    assertDiagnosticStage(admission, stage);
+    if (final !== undefined && retained) {
+      assertDiagnosticPublication(admission, final);
+      assertLinks(final, linked ? 2 : 1);
+    } else if (fileStatus(path, true) !== undefined) throw new Error("diagnostic-stage-publication-changed");
+    assertLinks(stage, retained && stage === owner ? 2 : 1);
+    unlinkSync(stage.path);
+    syncArtifactDirectory(admission.artifactRoot);
+    if (stage === owner) linked = false;
+  }
+  return siblings.length;
 }
 
 export async function stageDiagnostic(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,

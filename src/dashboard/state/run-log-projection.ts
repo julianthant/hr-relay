@@ -139,12 +139,12 @@ function closingSteps(detail: RunDetailWire, recorded: readonly LogStep[]): read
   return [...runDecisionStep(detail.decision, time), ...cancelledEnding(detail.cancellation)];
 }
 
-type UcpathFindings = Readonly<{ stepId: string; attemptLabel: string; presentation: UcpathFoundPresentation }>;
+type UcpathFindings = Readonly<{ stepId: string; presentation: UcpathFoundPresentation }>;
 function ucpathFindingsOf({ sections }: RunLogSnapshot): UcpathFindings | undefined {
   for (const section of sections) {
     if (section.section !== "parked-write" || section.payload.ucpathFindings === undefined) continue;
-    const { writeIntentId, runAttempt, ucpathFindings } = section.payload;
-    return { stepId: writeIntentId, attemptLabel: `Attempt ${runAttempt}`, presentation: ucpathFoundPresentation(ucpathFindings) };
+    const { writeIntentId, ucpathFindings } = section.payload;
+    return { stepId: writeIntentId, presentation: ucpathFoundPresentation(ucpathFindings) };
   }
   return undefined;
 }

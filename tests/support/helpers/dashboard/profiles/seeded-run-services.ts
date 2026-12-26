@@ -4,9 +4,9 @@ import { SCRIPTED_WORKFLOWS, scriptedDescriptorOf } from "../served-fixtures/scr
 import { dataOriginViewsOf, gateNodeViewsOf, writeContractViewsOf } from "../../../../../src/backend/app/composition/dashboard/run-detail-descriptors.js";
 import type { WorkerActivity } from "../../../../../src/backend/runtime/workers/worker-messages.js";
 import type { AnyWorkflowDescriptor } from "../../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS } from "../../../fixtures/intake-kernel-seams.js";
+
 import { UNSTORED_CONFIG_IDENTITY } from "../../../fixtures/intake-kernel-seams.js";
-import { UNWIRED_INTAKE_PARSER } from "../../../fixtures/intake-kernel-seams.js";
+
 import { sequentialIdFactory } from "../../../fixtures/phase1f-run-fixtures.js";
 import { sqliteRunReader } from "../../canonical-run-reader.js";
 import { personLookupDescriptor } from "../../registered-workflows.js";
@@ -123,8 +123,7 @@ function commandKernel({ database, clock, descriptors, liveSettings, stateRoot, 
     lifecycle: lifecycle,
     appVersion: SEEDED_APP_VERSION,
     configIdentity: UNSTORED_CONFIG_IDENTITY,
-    intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS,
+
     authority: { withAuthorityTransaction: (work) => database.withAuthorityTransaction(work), afterAuthorityCommit: publish => database.afterAuthorityCommit(publish) },
     ...(liveSettings === true ? {
       settings: createSettingsApplicationExecutor(resolveSettings, createCredentialStore({ stateRoot })),

@@ -18,6 +18,8 @@ import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lo
 import { registration as workStudy } from "./work-study/index.js";
 import { registration as oathSignature } from "./oath-signature/index.js";
 
+import { registration as oathUpload } from "./oath-upload/index.js";
+
 export const PUBLIC_WORKFLOWS = Object.freeze([
   personLookup,
   ucpathTransactionLookup,
@@ -28,6 +30,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   crmDocDownload,
   emergencyContact,
   oathSignature,
+  oathUpload,
   onbaseLookup,
 ] as const);
 

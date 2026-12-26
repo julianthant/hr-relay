@@ -14,7 +14,6 @@ function takeoverView(takeover: Exclude<ActiveTakeover, "none">, settings: strin
     case "settings": return settings === "spreadsheets" ? "spreadsheets" : "other";
     case "activity": return "analytics";
     case "explore": return "explorer";
-    case "intake": return "intake";
     case "archive": return "other";
   }
 }

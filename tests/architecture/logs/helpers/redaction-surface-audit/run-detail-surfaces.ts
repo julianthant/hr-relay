@@ -136,6 +136,7 @@ export const runDetailCatalog: {
     previewAndLogRows: [
         ...['action', 'displayedName'].map(path => ({ surface: 'wire/run-detail-section', path: `payload.ucpathFindings.findings.rows[].${path}`, origin: 'captured-hr-value' as const })),
       {"surface": "wire/run-detail-section", "path": "payload.dryRunPreview.stages[].detail", "origin": "repository-authored"},
+      { surface: "wire/run-detail-section", path: "payload.dryRunPreview.stages[].proposedDate.label", origin: "repository-authored" },
       {"surface": "wire/run-detail-section", "path": "payload.dryRunPreview.stages[].label", "origin": "repository-authored"},
       {"surface": "wire/run-detail-section", "path": "payload.dryRunPreview.stages[].sample.value", "origin": "repository-authored"},
       {"surface": "wire/run-detail-section", "path": "payload.notes[].operatorAction.label", "origin": "repository-authored"},

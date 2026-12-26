@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import type { IntakeService } from "../../../../src/backend/runs/commands/intake-service.js";
 import { type StartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { createRunQueueProjection } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 import type { ArtifactBytesQueryDeps } from "../../../../src/backend/runs/queries/artifact-bytes.js";
@@ -28,7 +27,7 @@ import { type DashboardStreamHub, type DashboardStreamHubDeps } from "../../../.
 import { initialSettingsFileRecord, settingsRuntimeIdentity } from "../../../../src/models/config/settings.js";
 import { type PreflightDeadlineScheduler } from "../../../../src/models/preflight/preflight.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
-import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
+import { bindWorkflowDelegationTargets, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 import { fixtureChildDescriptor, fixtureDescriptor } from "../../fixtures/descriptor-fixtures.js";
 import { CONFIG_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sequentialIdFactory } from "../../fixtures/phase1f-run-fixtures.js";
@@ -94,12 +93,16 @@ function installCommandAuditInsertFault(database: AuthorityDatabase, fault: Comm
 }
 
 export type RouteOptions = {
+  readonly descriptors?: readonly AnyWorkflowDescriptor[];
+  readonly ids?: ReturnType<typeof sequentialIdFactory>;
+  readonly reopen?: boolean;
+  readonly observeArtifactOpen?: () => void;
   readonly workbookWorkflows?: readonly import("../../../../src/backend/workbooks/workbook-library-service.js").WorkbookReferenceWorkflow[];
   readonly workbookSync?: WorkbookSyncDownload;
   readonly profileFixture?: () => Promise<BoundProfileStorageFixture>;
   readonly protectedCommandAcceptedAt?: DashboardAppDeps["protectedCommandAcceptedAt"];
   readonly requestIdentity?: RequestIdentityCheckpoint;
-  readonly intake?: IntakeService;
+  readonly beforeSubmit?: () => Promise<void>;
   readonly ocr?: DashboardAppDeps["ocr"];
   readonly notifications?: (database: AuthorityDatabase) => NonNullable<DashboardAppDeps["notifications"]>;
   readonly startPlans?: (real: StartPlanService) => StartPlanService;
@@ -129,20 +132,25 @@ export async function openRouteStorage(options: RouteOptions) {
   const root = profile.workspace, stateRoot = profile.stateRoot;
   const settingsPath = join(root, ".tracker", "settings", "settings.json");
   const clock = manualClock(AT);
-  const ids = sequentialIdFactory("c");
+  const ids = options.ids ?? sequentialIdFactory("c");
   const database = AuthorityDatabase.open(
     { path: join(stateRoot, "state.db"), busyTimeoutMs: 1000, migrationOwner: "bff-flow-test" },
     { clock },
   );
   const { timelineLog, close: closeLogs } = openHarnessLogs(database, stateRoot);
-  database.withAuthorityTransaction(repositories => {
+  if (!options.reopen) database.withAuthorityTransaction(repositories => {
     seedInitialSettingsRuntimeConfig(database, clock);
     repositories.configSnapshots.insert(CONFIG_SNAPSHOT);
   });
   assert.equal("projections" in database, false, "the retired projection repositories have no database capability");
-  const artifacts = createContentAddressedArtifactWriter({
-    admission: profile.admission,
-  });
+  const writer = createContentAddressedArtifactWriter({ admission: profile.admission });
+  const artifacts: typeof writer = options.observeArtifactOpen === undefined ? writer : {
+    ...writer,
+    open(ref) {
+      options.observeArtifactOpen?.();
+      return writer.open(ref);
+    },
+  };
   const artifactSourceReads: number[] = [];
   const artifactReader = createServerVerifiedArtifactReader({
     admission: profile.admission,
@@ -166,10 +174,10 @@ export async function openRouteStorage(options: RouteOptions) {
 
 export type Storage = Awaited<ReturnType<typeof openRouteStorage>>;
 
-export function routeProjection({ database, clock, stateRoot }: Storage) {
+export function routeProjection({ database, clock, stateRoot }: Storage, workflows: readonly AnyWorkflowDescriptor[] = [fixtureDescriptor]) {
   bindWorkflowDelegationTargets([fixtureDescriptor, fixtureChildDescriptor]);
   const descriptors = {
-    resolve: (workflowId: string) => (workflowId === "fixture-graph" ? fixtureDescriptor : undefined),
+    resolve: (workflowId: string) => workflows.find(workflow => workflow.id === workflowId),
   };
   const projection = createRunQueueProjection({
     assistantUsage: (from, to, generatedAt) => queryAssistantUsage(database, { from, to, generatedAt }),
@@ -178,7 +186,7 @@ export function routeProjection({ database, clock, stateRoot }: Storage) {
     stateRoot,
     clock,
     appVersion: "0.1.0",
-    descriptorSetHash: descriptorSetHash([fixtureDescriptor.contractFingerprint]),
+    descriptorSetHash: descriptorSetHash(workflows.map(workflow => workflow.contractFingerprint)),
     ledger: createTransactionHistory(database.authority),
     authority: {
       queueParents: envelopes => database.authority.dependencies.parents(envelopes),
@@ -204,11 +212,11 @@ export function routeProjection({ database, clock, stateRoot }: Storage) {
     pid: 4242,
   });
   const noteWriter = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
-  return { descriptors, projection, spans, noteWriter };
+  return { descriptors, workflows, projection, spans, noteWriter };
 }
 
 export function routeDetails({ database, clock, timelineLog, stateRoot, artifactReader }: Storage,
-  { projection }: ReturnType<typeof routeProjection>, options: RouteOptions) {
+  { projection, descriptors, workflows }: ReturnType<typeof routeProjection>, options: RouteOptions) {
   const runDetailDeps = { timeline: { ...database.authority.timelineEvents, page: timelineLog.page, highWaterMark: timelineLog.highWaterMark,
     withReadSnapshot: timelineLog.withReadSnapshot }, runReader: sqliteRunReader(database, clock),
     stateRoot,
@@ -221,10 +229,8 @@ export function routeDetails({ database, clock, timelineLog, stateRoot, artifact
       getWriteIntent: (writeIntentId: string) => database.authority.writeIntents.get(writeIntentId),
       listGateResults: (runId: string) => database.authority.gateResults.listByRun(runId),
     },
-    descriptors: {
-      resolve: (workflowId: string) => (workflowId === fixtureDescriptor.id ? fixtureDescriptor : undefined),
-    },
-    trust: createReceiptService({ database, runReader: sqliteRunReader(database, clock), descriptors: [fixtureDescriptor] }),
+    descriptors,
+    trust: createReceiptService({ database, runReader: sqliteRunReader(database, clock), descriptors: workflows }),
     captures: {
       runReader: sqliteRunReader(database, clock),
       authority: options.runCaptureAuthority?.(database.authority.diagnosticBundles)

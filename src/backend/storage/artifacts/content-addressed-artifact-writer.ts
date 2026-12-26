@@ -1,4 +1,5 @@
-import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
+import { assertMaintenanceCustodyAvailable } from "../maintenance/custody-availability.js";
 import { ArtifactIdSchema } from "../../../rules/identity/ids.js";
 import { createHash, randomUUID } from "node:crypto";
 import { constants, openSync, closeSync, lstatSync, unlinkSync, fsyncSync, readdirSync } from "node:fs";
@@ -12,7 +13,7 @@ import { ArtifactPutMetadataSchema, ArtifactRefSchema, type ArtifactPutMetadata,
 import { StoredArtifactSchema, type ContentAddressedArtifactWriterOptions, rejectSymlink, initializeArtifactRoot, readStoredArtifact, syncDirectory, assertMatchingMediaType } from "./stored-artifact.js";
 import { inspectDeletionFile, forgetDeletionProof } from "./artifact-deletion-proof.js";
 import { deadArtifactTemp } from "./artifact-temp-owners.js";
-import { assertDiagnosticPublication, syncArtifactDirectory, inspectStoredFile, inspectDiagnosticStage, assertDiagnosticStage, stageDiagnostic } from "./diagnostic-stage.js";
+import { assertDiagnosticPublication, diagnosticGroup, inspectDiagnosticStage, assertDiagnosticStage, removeDiagnosticGroup, stageDiagnostic } from "./diagnostic-stage.js";
 
 export { ArtifactReadClosureUnprovedError, decodeStoredArtifact, type ArtifactWriteFaultStep, type ContentAddressedArtifactWriterOptions } from "./stored-artifact.js";
 export { inspectArtifactDeletionFile } from "./artifact-deletion-proof.js";
@@ -96,70 +97,55 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission,
   referenced: (ref: ArtifactRef, stages: readonly ArtifactRef[]) => boolean | "unresolved", operation?: OfflineMaintenanceOperation): number {
   const assertOwner = () => {
     admission.checks.assertExclusive();
+    if (activeWrites.has(admission.artifactRoot)) throw new Error("diagnostic-stage-writers-active");
     if (operation === undefined) admission.assertWritable();
-    else admission.machine.assertOfflineMaintenance(operation);
+    else {
+      const lifetime = admission.lifetime;
+      const context = admission.readInstallationContext();
+      if (!(lifetime instanceof RuntimeLifetimeLock) || context === undefined) throw new Error("diagnostic-stage-controller-required");
+      lifetime.assertOfflineMaintenance(operation, context.workspace);
+    }
   };
   assertOwner();
   let names: string[];
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
-  const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
-  const inventory = Array.from(Map.groupBy(stages, stage => stage.ref.sha256).values(), siblings => {
-    const stage = siblings[0];
-    const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
-    let final: ReturnType<typeof inspectStoredFile> | undefined;
-    try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
-    catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
-    const retained = referenced(final?.ref ?? stage.ref, siblings.map(owner => owner.ref));
-    const protect = retained === "unresolved" || (retained ? final === undefined : siblings.some(owner => owner.retention === "pinned"));
-    if (final !== undefined && !retained && !protect && !siblings.some(owner => owner.device === final.device
-      && owner.inode === final.inode && owner.storedDigest === final.storedDigest)) {
-      throw new Error("diagnostic-stage-shared-publication-unresolved");
-    }
-    return { siblings, final, retained, protect };
-  });
+  const candidates = names.filter(name => name.endsWith(".diagnostic.tmp"));
+  if (candidates.length === 0) return 0;
+  assertMaintenanceCustodyAvailable("diagnostic-cleanup");
+  const stages = candidates.map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
+  const inventory = Array.from(Map.groupBy(stages, stage => stage.ref.sha256).values(), siblings => diagnosticGroup(admission, siblings, referenced));
   for (const stage of stages) assertDiagnosticStage(admission, stage);
   for (const { final, retained } of inventory) if (final !== undefined) assertDiagnosticPublication(admission, final, retained === true);
   let removed = 0;
-  inventory.forEach(({ siblings, final, retained, protect }) => {
-    if (protect) return;
-    if (final !== undefined && !retained) {
-      assertOwner();
-      assertDiagnosticPublication(admission, final);
-      unlinkSync(final.path);
-    }
-    for (const stage of siblings) {
-      assertDiagnosticStage(admission, stage);
-      assertOwner();
-      if (final !== undefined && retained) assertDiagnosticPublication(admission, final);
-      unlinkSync(stage.path);
-      syncArtifactDirectory(admission.artifactRoot);
-      removed++;
-    }
-  });
+  for (const group of inventory) removed += removeDiagnosticGroup(admission, group, assertOwner);
   return removed;
 }
 
-const writes = new WeakMap<RuntimeAdmission, { closing: boolean; pending: Set<Promise<void>> }>();
+const activeWrites = new Map<string, Map<Promise<void>, RuntimeAdmission>>();
+const closedWriters = new WeakSet<RuntimeAdmission>();
 
 function beginWrite(admission: RuntimeAdmission) {
-  const state = writes.get(admission) ?? { closing: false, pending: new Set<Promise<void>>() };
-  if (state.closing) throw new Error("artifact-writer-closed");
-  writes.set(admission, state);
+  if (closedWriters.has(admission)) throw new Error("artifact-writer-closed");
+  const root = admission.artifactRoot;
+  const pending = activeWrites.get(root) ?? new Map<Promise<void>, RuntimeAdmission>();
   const { promise, resolve } = Promise.withResolvers<void>();
-  state.pending.add(promise);
+  pending.set(promise, admission);
+  activeWrites.set(root, pending);
   return () => {
-    state.pending.delete(promise);
+    if (pending.delete(promise) && pending.size === 0) activeWrites.delete(root);
     resolve();
   };
 }
 
-export async function closeArtifactWrites(admission: RuntimeAdmission) {
-  const pending = writes.get(admission)?.pending ?? new Set<Promise<void>>();
-  writes.set(admission, { closing: true, pending });
-  await Promise.all(pending);
+export async function closeArtifactWrites(admission: RuntimeAdmission, purpose: "shutdown" | "logout" = "shutdown") {
+  closedWriters.add(admission);
+  const pending = activeWrites.get(admission.artifactRoot);
+  if (pending === undefined) return;
+  const owned = [...pending].filter(([, owner]) => owner === admission);
+  if (purpose === "logout" && owned.length > 0) throw new Error("diagnostic-stage-writers-active");
+  await Promise.all(owned.map(([write]) => write));
 }
 
 export function createContentAddressedArtifactWriter(

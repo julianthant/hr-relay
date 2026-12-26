@@ -1,11 +1,14 @@
+import { isOpenableAuthoritySchemaVersion } from "../../../../models/config/authority-schema-versions.js";
+import { readdirSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { rebuildRuntimeIsolation } from "../../../app/config/runtime-isolation.js";
 import { requireFixedLayoutProfileClaim, type FixedLayoutActivation } from "../../maintenance/fixed-layout.js";
+import type { AuthorityDatabase as LiveDatabase } from "../../sqlite/authority-database.js";
 import { assertProfileRestoreDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { requireRuntimeAdmission } from "../admission-identity.js";
 import type { StoppedControlProfileInventory } from "../installation.js";
-import type { OfflineMaintenanceOperation } from "../lifetime-lock.js";
+import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { assertOfflineMaintenanceForProcessRoot } from "../process-root.js";
 import { recordOf, type IssueAdmission } from "./admission-record.js";
 import { flatStoreMembers } from "./flat-store.js";
@@ -115,10 +118,65 @@ function readStoppedControlCredentialInventorySource(self: RuntimeAdmission, cla
   return r.stoppedControlInventory.source;
 }
 
+function repairOwner(self: RuntimeAdmission, path: string, source?: LiveDatabase | string) {
+  const r = recordOf(self);
+  if (r.scope === "profile") {
+    self.assertProfileRuntime();
+    if (source === undefined || typeof source === "string") throw new Error("diagnostic-stage-live-source-required");
+    return { database: source, held: undefined, expected: undefined };
+  }
+  if (r.scope === "profile-pending-logout-inventory") {
+    const logout = self.logout.assertPendingLogoutSettlementDatabase(path);
+    if (logout.settlement?.phase !== "done") throw new Error("profile-logout-settlement-incomplete");
+    const held = r.stoppedLogout?.restore;
+    if (held === undefined) throw new Error("profile-logout-settlement-required");
+    return { held, expected: logout, database: undefined };
+  }
+  if (r.readyUpgrade === undefined || r.profileParent === undefined) throw new Error("diagnostic-stage-profile-required");
+  self.upgrade.assertReadyStoppedProfileUpgradeOwner(r.profileParent);
+  if (typeof source !== "string") throw new Error("profile-stopped-upgrade-source-changed");
+  return { held: self.machine.maintenanceOperation(), database: undefined, expected: source };
+}
+
+async function reclaimBeforeInventory(self: RuntimeAdmission, issue: IssueAdmission, source?: LiveDatabase | string): Promise<void> {
+  const r = recordOf(self);
+  self.checks.assertStorageRootsSafe();
+  if (!readdirSync(r.artifactRoot).some(name => name.endsWith(".diagnostic.tmp"))) return;
+  const { AuthorityDatabase } = await import("../../sqlite/authority-database.js");
+  const context = self.readInstallationContext(), lifetime = self.lifetime;
+  if (context === undefined || !(lifetime instanceof RuntimeLifetimeLock)) throw new Error("diagnostic-stage-controller-required");
+  const path = join(r.stateRoot, "state.db");
+  const { held, database, expected } = repairOwner(self, path, source);
+  const schemaVersion = self.upgrade.profileMaintenanceSchemaVersion();
+  if (!isOpenableAuthoritySchemaVersion(schemaVersion)) throw new Error("diagnostic-stage-schema-unavailable");
+  const operation = held ?? lifetime.beginOfflineMaintenance(context.workspace);
+  try {
+    const assertHeld = () => {
+      self.assertLive();
+      lifetime.assertOfflineMaintenance(operation, context.workspace);
+      assertOfflineMaintenanceForProcessRoot(operation, resolve(context.workspace, rebuildRuntimeIsolation.processLockRoot));
+    };
+    assertHeld();
+    const admission = issue({
+      authority: { assertHeld, readInstallationContext: () => context, release() {} },
+      stateRoot: r.stateRoot, artifactRoot: r.artifactRoot, authorityDatabasePaths: [path],
+      scope: "profile-maintenance", mode: "exclusive", binding: self.profileBinding, profileParent: r.profileParent, locator: r.locator,
+    });
+    try {
+      recordOf(admission).repairSchemaVersion = schemaVersion;
+      if (database !== undefined) database.custody.reclaimShutdownDiagnostics(self, admission, operation);
+      else AuthorityDatabase.stopped.reclaimProfileDiagnostics(admission, operation, expected);
+    } finally { admission.release(); }
+  } finally {
+    if (held === undefined) operation.release();
+  }
+}
+
 export type AdmissionStopped = ReturnType<typeof createStopped>;
 
 export function createStopped(self: RuntimeAdmission, issue: IssueAdmission) {
   const stopped = {
+    reclaimBeforeInventory: (source?: LiveDatabase | string) => reclaimBeforeInventory(self, issue, source),
     forStoppedMaintenance: (operation: OfflineMaintenanceOperation) => forStoppedMaintenance(self, issue, operation),
     assertStoppedProfile: (operation: OfflineMaintenanceOperation) => { assertStoppedProfile(self, operation); },
     assertProfileRestoreOwner: (path: string) => { assertProfileRestoreOwner(self, path); },

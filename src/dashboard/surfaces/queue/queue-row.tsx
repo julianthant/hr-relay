@@ -4,9 +4,9 @@ import type { BareButton } from "../../ds/ui.js";
 import { dsBorder, dsFocus, dsMotion, dsRadius } from "../../ds/theme/tokens.js";
 import { statusText, type ProposedStatus, type QueueBusinessOutcome } from "../shared/status/status-model.js";
 import type { ActionDescriptorWire } from "../../../models/dashboard/actions.js";
-import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
+import { DAMAGED_ENDING, UNAVAILABLE_WORKFLOW_LABEL } from "../../../models/dashboard/projection.js";
 import type { QueueBatch } from "./queue-batches-model.js";
-import { allMembersKey, cardTitle, memberNeed, memberTarget, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
+import { allMembersKey, cardTitle, hasDamagedFiling, memberNeed, memberTarget, recordOf, soloMember, type MembersFold } from "./queue-members-fold-model.js";
 import {
   NO_ACTIONS, NO_MEMBERS, queueMemberKey, queueMemberRollup, type QueueActionsOf, type QueueMemberLine,
 } from "./queue-members-model.js";
@@ -37,6 +37,7 @@ export interface RowDerived {
   readonly actions: readonly ActionDescriptorWire[];
   readonly selected: boolean;
   readonly solo?: QueueMemberLine;
+  readonly damage: string;
   readonly sentence: CardSentence;
   readonly group?: Readonly<{ key: string; fold: MembersFold }>;
   readonly title: string;
@@ -53,8 +54,8 @@ function rowSelected({ surface, batch, itemGroup, state }: QueueRowProps, solo: 
 
 const REASONED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "doneWarnings"]);
 
-function reasonedGroup({ surface, batch, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
-  if (batch !== undefined || view.line === "") return false;
+function reasonedGroup({ surface, outcome = surface.outcome }: QueueRowProps, view: RowView): boolean {
+  if (view.line === "") return false;
   const { status } = view.badge;
   if (outcome !== undefined && outcome.tone !== "success" && ["done", "partial"].includes(surface.status)) return true;
   return REASONED.has(status) && (surface.liveMessage.state === "present" || surface.warnings.state === "present");
@@ -80,6 +81,10 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
+  if (batch !== undefined) {
+    const save = [...batch.members, ...batch.history].find(member => member.needsSaveAnswer);
+    return { line: save?.cardLine ?? "", rollup: rollupLine(counts) };
+  }
   const keeps = surface.cardLine !== undefined || view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
@@ -112,7 +117,8 @@ function deriveRow(row: QueueRowProps): RowDerived {
   });
   const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
   const sentence = rowSentence(row, view, rowLine(row, members, solo, view), workflowLabel);
-  return { members, actionsOf, actions, view, title, solo, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
+  const damage = hasDamagedFiling(solo) ? DAMAGED_ENDING : "";
+  return { members, actionsOf, actions, view, title, solo, damage, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
 }
 
 function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowProps, solo: QueueMemberLine | undefined): RowDerived["group"] {
@@ -173,7 +179,7 @@ export function QueueRow(row: QueueRowProps) {
       >
         {batch === undefined && <QueueRowOpen type="button" data-queue-open
           surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={derived.title}
-          details={[derived.sentence.full, factsText(derived.view.facts)].filter(text => text !== "")}
+          details={[derived.damage, derived.sentence.full, factsText(derived.view.facts)].filter(text => text !== "")}
           aria-pressed={selected}
           onClick={event => {
             event.stopPropagation();

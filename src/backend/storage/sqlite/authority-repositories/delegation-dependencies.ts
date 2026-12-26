@@ -9,6 +9,7 @@ import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { type DelegationManifest, DelegationManifestSchema, DependencyRecordSchema } from "../../../../rules/workflow/dependencies.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { sqliteChanges } from "../authority-connection.js";
+import type { DelegationAuthenticationMemo } from "../delegation-authority.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { DelegationRetryRequestSchema, DelegationSettlementRequestSchema } from "../delegation-contracts.js";
 import { canTransitionMemberDependency } from "../member-dependency-transitions.js";
@@ -16,7 +17,7 @@ import type { AuthorityConnection, AuthorityDelegationOperations } from "./conne
 
 type DelegationConnection = Pick<AuthorityConnection, "authorityWrite" | "delegationSnapshotMemo" | "insertSimpleRecord" | "parseNativeRow"
   | "prepare" | "readDelegationGroup" | "readDelegationWaitState" | "readRecord" | "transactionMode" | "updateRunRow" | "withAuthorityTransaction"> & Readonly<{
-  delegation: Omit<AuthorityDelegationOperations, "authenticateDelegationGroup" | "readDelegationWaitState">;
+  delegation: Omit<AuthorityDelegationOperations, "readDelegationWaitState">;
 }>;
 type DelegationRepositories = Pick<AuthorityRepositories, "delegationManifests" | "dependencies">;
 type Dependency = z.infer<typeof DependencyRecordSchema>;
@@ -30,10 +31,11 @@ function parentRun(connection: DelegationConnection, parentRunId: string): RunRe
   return parent;
 }
 
-function groups(connection: DelegationConnection, parentRunId: string, selection: "current" | "retained" = "current") {
+function groups(connection: DelegationConnection, parentRunId: string, selection: "current" | "retained" = "current", display?: DelegationAuthenticationMemo) {
   const parent = parentRun(connection, parentRunId);
   const own = (selection === "retained" ? connection.delegation.retainedDelegationManifests : connection.delegation.currentDelegationManifests)(parentRunId)
-    .map(manifest => ({ manifest, group: connection.readDelegationGroup(manifest) }));
+    .map(manifest => ({ manifest, group: display === undefined ? connection.readDelegationGroup(manifest)
+      : connection.delegation.authenticateDelegationGroup(manifest, new Set(), display) }));
   const keys = new Set(own.map(({ group }) => `${group.invocation.nodeId}/${group.invocation.edgeId}`));
   return [...own, ...connection.delegation.continuationDelegationGroups(parent.envelope)
     .filter(({ group }) => !keys.has(`${group.invocation.nodeId}/${group.invocation.edgeId}`))];
@@ -45,7 +47,6 @@ function members(connection: DelegationConnection, manifestId: string) {
   return connection.readDelegationGroup(manifest).children;
 }
 
-/** Replaces one stored dependency only while it still holds `current`. */
 function replaceDependency(connection: DelegationConnection, current: Dependency, record: Dependency): void {
   connection.authorityWrite("delegation_dependencies", () => {
     const changes = sqliteChanges(connection.prepare("UPDATE delegation_dependencies SET payload_json=? WHERE id=? AND payload_json=?")
@@ -97,7 +98,6 @@ function activateRetry(connection: DelegationConnection, input: unknown, now: st
   });
 }
 
-/** The group member a settlement names, with the terminal evidence the request must match. */
 function settledChild(connection: DelegationConnection, request: SettlementRequest, current: Dependency) {
   const manifest = connection.readRecord("run_delegations", current.manifestId, DelegationManifestSchema);
   if (manifest === undefined) throw new Error("delegation-manifest-unavailable");
@@ -204,7 +204,7 @@ function createDependencyRepository(connection: DelegationConnection): Delegatio
     snapshotMemo: (repositories: AuthorityRepositories) =>
       connection.delegation.isOwnAuthority(repositories) && connection.transactionMode() === "read" ? connection.delegationSnapshotMemo() : undefined,
     parents: (envelopes: readonly RunRecord["envelope"][]) => connection.delegation.readQueueParents(envelopes),
-    groups: (parentRunId: string, selection?: "current" | "retained") => groups(connection, parentRunId, selection),
+    groups: (parentRunId: string, selection?: "current" | "retained", display?: DelegationAuthenticationMemo) => groups(connection, parentRunId, selection, display),
     continuedEvidence: (parentRunId: string, nodeId: string, edgeId: string) =>
       connection.delegation.continuedDelegation(parentRun(connection, parentRunId).envelope, nodeId, edgeId),
     waitState: (parentRunId: string) => connection.readDelegationWaitState(parentRunId),

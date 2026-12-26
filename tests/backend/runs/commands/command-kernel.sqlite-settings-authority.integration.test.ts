@@ -8,7 +8,7 @@ import { afterEach, describe, it } from "vitest";
 import { createCommandKernel } from "../../../../src/backend/runs/commands/command-kernel.js";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../../support/fixtures/intake-kernel-seams.js";
 
 const {fixture, protectedCommand, failAudit, cleanup } = createSettingsAuthorityTestWorld();
 
@@ -30,8 +30,8 @@ describe("SQLite settings authority", () => {
       authority: f.database, clock: f.clock, ids,
       lifecycle: new RunRecordService({ database: f.database, clock: f.clock, ids, publishQueued: () => {} }),
       appVersion: "0.1.0",
-      configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-      intakeProjections: NO_INTAKE_PROJECTIONS,
+      configIdentity: UNSTORED_CONFIG_IDENTITY,
+
       descriptors: { resolve: (id) => DESCRIPTORS.find((descriptor) => String(descriptor.id) === id) },
       writeResolution: { recheck: unused, resolveAbsent: unused },
       workerRuntime: { pool: { ...unusedWorkerPool(), admit: async () => { effects++; } } },

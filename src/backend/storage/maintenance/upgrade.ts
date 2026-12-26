@@ -205,7 +205,7 @@ async function upgradeRegisteredProfile(options: ProfileUpgrade): Promise<Storag
     onStage?.("admission");
     const admissionClosure = input.plan ? browserClosure : reconcileBackupsAfterBrowserClosure(browserClosure, machine, restore);
     admission = await (purpose === "startup" ? machine.upgrade.forStartupProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts })
-      : machine.upgrade.forStoppedProfileUpgrade({ browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts }));
+      : machine.upgrade.forStoppedProfileUpgrade({ plan: input.plan, browserClosure: admissionClosure, profileId: claim, restore, clock, hostFacts: input.hostFacts }));
     result = await runReadyProfileUpgrade(options, admission, processLockRoot, restore);
   } catch (error) { primary = { error }; }
   releaseProfileUpgrade(admission, restore, primary);

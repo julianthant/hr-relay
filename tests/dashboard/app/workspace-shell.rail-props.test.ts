@@ -16,13 +16,19 @@ import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world
 type RailProps = Parameters<typeof WorkspaceRail.type>[0];
 
 const handed = vi.hoisted((): RailProps[] => []);
-const renders = vi.hoisted(() => vi.fn(() => null));
-vi.mock("../../../src/dashboard/surfaces/shell/workspace-rail.js", async () => {
-  const { memo, createElement } = await import("react");
-  const Rail = memo((_props: RailProps) => renders());
+const renders = vi.hoisted(() => vi.fn());
+vi.mock("../../../src/dashboard/surfaces/shell/workflow-rail.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../src/dashboard/surfaces/shell/workflow-rail.js")>();
+  return { WorkflowRail: (props: Parameters<typeof actual.WorkflowRail>[0]) => {
+    renders();
+    return createElement(actual.WorkflowRail, props);
+  } };
+});
+vi.mock("../../../src/dashboard/surfaces/shell/workspace-rail.js", async importOriginal => {
+  const actual = await importOriginal<typeof import("../../../src/dashboard/surfaces/shell/workspace-rail.js")>();
   return { WorkspaceRail: (props: RailProps) => {
     handed.push(props);
-    return createElement(Rail, props);
+    return createElement(actual.WorkspaceRail, props);
   } };
 });
 
@@ -73,6 +79,8 @@ it("skips a rail render for equal counts and renders once for changed counts", a
   const before = handed.at(-1), draws = handed.length;
   assert(before);
   const drawn = renders.mock.calls.length;
+  assert.ok(drawn > 0);
+  const description = () => document.querySelector('nav[aria-label="Workflows"] button[aria-label="Person Lookup"]')?.getAttribute("aria-description");
   const workflowCounts = structuredClone(FIXTURE_DAY_WIRE.workflowCounts);
   await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces: [{ ...row, title: "Updated title" }, ...others] });
   const after = handed.at(-1);
@@ -93,9 +101,11 @@ it("skips a rail render for equal counts and renders once for changed counts", a
   const first = after.rail.counts?.get(row.workflowId);
   assert.ok(first);
   assert.equal(updated.rail.counts?.get(row.workflowId), first + 1);
+  assert.equal(description(), `${first + 1} running`);
   const session = { state: "present", itemScope: "workflow", sessionId: uuid(700), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
   const queueSurfaces = ["Ann", "Ben"].map((name, index) => run(index + 1, name, "running", { workflowId: row.workflowId, session }));
   await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces });
   assert.equal(renders.mock.calls.length, drawn + 2);
+  assert.equal(description(), "1 running");
   assert.deepEqual(handed.at(-1)?.rail.counts, new Map([[row.workflowId, 1]]));
 });

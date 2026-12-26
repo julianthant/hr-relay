@@ -91,6 +91,9 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   OCR_APPROVAL_UNAVAILABLE: "Approval unavailable",
   OCR_NO_REVIEWABLE_RECORDS: "No records found in the PDF",
   OCR_PUBLICATION_REFUSED: "Reading not bound to run",
+  OATH_RELEASE_INCOMPLETE: "Check oath records",
+  OATH_SIGNERS_UNVERIFIED: "Check oath signers",
+  OATH_INQUIRY_UNPROVED: "Check HR inquiry",
   OCR_REVIEW_REFUSED: "Review changed",
   OCR_SOURCE_REFUSED: "PDF duplicate or unreadable",
   OLD_KRONOS_SIGN_IN_FAILED: "Old Kronos sign-in failed",
@@ -167,6 +170,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   TIMECARD_RANGE_NOT_APPLIED: "Date range not applied",
   TIMECARD_UNREADABLE: "Timecard unreadable",
   TOO_MANY_PAGES: "PDF too long",
+  TRANSACTION_NOT_REVIEWED: "Transaction not reviewed",
   UCPATH_HIRE_REFUSED: "Hire not verified",
   UCPATH_MAINTENANCE: "UCPath down for maintenance",
   UCPATH_SIGN_IN_FAILED: "UCPath sign-in failed",
@@ -185,7 +189,6 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   WRITE_BUILD_CHANGED: "Relay updated after approval",
   WRITE_NOT_STARTED: "New save not started",
 };
-
 export function isUnlistedStorageFailure(code: string): boolean {
   const registered = ErrorCatalogCodeSchema.safeParse(code);
   return registered.success && UNLISTED_STORAGE_FAILURES.has(registered.data);

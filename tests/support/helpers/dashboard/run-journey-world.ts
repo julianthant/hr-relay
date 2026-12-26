@@ -93,6 +93,14 @@ function runFilesInTurn() {
   afterAll(() => { endTurn(); });
 }
 
+function clientForWindow(origin: string) {
+  return createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
+    const headers = new Headers(init?.headers);
+    headers.set("origin", origin);
+    return fetch(url, { ...init, headers });
+  } });
+}
+
 export function createRunJourneyWorld() {
   const cleanups: (() => Promise<void> | void)[] = [];
   const screen = createDashboardAppMount();
@@ -113,6 +121,13 @@ export function createRunJourneyWorld() {
     const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
     return { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+      async secondWindow() {
+        const other = createDashboardAppMount();
+        cleanups.push(other.dispose);
+        const client = clientForWindow(origin);
+        await other.mountSurface(client, createElement(DashboardApp));
+        return client;
+      },
       waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
         waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
       async ends(runId: string, outcome: string) {
@@ -123,11 +138,7 @@ export function createRunJourneyWorld() {
       async show(runId?: string) {
         await screen.dispose();
         window.history.replaceState(null, "", `/?day=${systemClock.todayLocal()}${runId === undefined ? "" : `&run=${runId}`}`);
-        const client = createDashboardClient({ baseUrl: origin, fetchImpl: (url, init) => {
-          const headers = new Headers(init?.headers);
-          headers.set("origin", origin);
-          return fetch(url, { ...init, headers });
-        } });
+        const client = clientForWindow(origin);
         shown = runId === undefined ? undefined : { client, runId };
         await screen.mountSurface(client, createElement(DashboardApp));
         await loadLazyPages();

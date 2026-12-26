@@ -18,6 +18,10 @@ export function recordOf(line: QueueMemberLine | undefined): RecordMember | unde
   return line?.kind === "record" && line.member.kind === "record" ? line.member : undefined;
 }
 
+export function hasDamagedFiling(line: QueueMemberLine | undefined): boolean {
+  return recordOf(line)?.filing?.state === "damaged";
+}
+
 const STOPPED_STATUSES: readonly string[] = ["failed", "interrupted", "awaiting-approval", "blocked"];
 
 export function memberTarget(member: QueueRecordMember): QueueRecordMember {
@@ -38,6 +42,7 @@ export function memberFactLabel(lines: readonly QueueMemberLine[], runs: Readonl
 }
 
 export function soloMember(surface: OperationSurfaceWire, members: readonly QueueSurfaceWire[], membersOf?: MembersOf): QueueMemberLine | undefined {
+  if (surface.keepGroup) return undefined;
   const [line, ...others] = queueMemberLines(surface, members, membersOf);
   if (line === undefined || others.length > 0 || queueMemberRollup(surface, members, membersOf).total !== 1) return undefined;
   return line.kind === "run" || line.member.kind === "record" ? line : undefined;
@@ -72,9 +77,15 @@ export function groupPhase(own: ProposedStatus, shown: ProposedStatus): Readonly
   return { works: shown === "running" || shown === "cancelling" || (begun && (shown === "waiting" || shown === "parked")), waits: own === "queued" && shown === "queued" };
 }
 
+function hasPreviewOrQueuedFiling(record: RecordMember | undefined): boolean {
+  return record?.previewState !== undefined || record?.filing?.state === "queued";
+}
+
 export function memberWord(line: QueueMemberLine, groupWaits: boolean, label: string): string | undefined {
   if (unclearSave(line)) return "Unclear save";
-  if (waitsForOperator(line)) return recordOf(line)?.filing === undefined ? "Needs you" : label;
+  const record = recordOf(line);
+  if (hasPreviewOrQueuedFiling(record)) return label;
+  if (waitsForOperator(line)) return record?.filing === undefined ? "Needs you" : label;
   const status = dsStatusOf(memberLineStatus(line));
   const outcome = line.kind === "run" ? line.item.representative.outcome : undefined;
   if (status === "verifiedDone" && (label === "Done outside Relay" || (outcome !== undefined && outcome.tone !== "success"))) return label;

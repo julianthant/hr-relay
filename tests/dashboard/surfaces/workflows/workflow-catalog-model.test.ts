@@ -48,9 +48,12 @@ describe("frontend workflow catalog", () => {
   it("lists only the served workflows the sources policy declares and hides child workflows", () => {
     expect(Object.entries(WORKFLOW_SOURCES).filter(([, source]) => source === "served").map(([id]) => id)).toEqual([
       "separations", "onboarding", "person-lookup", "ucpath-transaction-lookup",
-      "work-study", "emergency-contact", "oath-signature", "onbase-lookup", "i9-check-start",
+      "work-study", "emergency-contact", "oath-signature", "oath-upload", "onbase-lookup", "i9-check-start",
     ]);
-    expect(catalog.map(entry => entry.id).sort()).toEqual(["emergency-contact", "i9-check-start", "oath-signature", "onbase-lookup", "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study"]);
+    expect(catalog.map(entry => entry.id).sort()).toEqual([
+      "emergency-contact", "i9-check-start", "oath-signature", "oath-upload", "onbase-lookup",
+      "onboarding", "person-lookup", "separations", "ucpath-transaction-lookup", "work-study",
+    ]);
     expect(catalog.every(entry => entry.source === "served" && entry.served !== undefined)).toBe(true);
     expect(servedLaunchWorkflows(catalog).map(flow => flow.workflowId).sort()).toEqual(catalog.map(entry => entry.id).sort());
     expect(catalog.find(entry => entry.id === "onboarding")).toMatchObject({ launch: { state: "served" } });
@@ -147,7 +150,7 @@ describe("frontend workflow catalog", () => {
     const publicStarts = WORKFLOW_MODULES.map(({ descriptor, role }) => ({
       workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category, code: descriptor.code, role, icon: descriptor.icon,
       enqueue: descriptor.enqueue, version: descriptor.version, steps: projectWorkflowStartSteps(descriptor),
-      requiredWorkbookFields: descriptor.requiredWorkbookFields, spreadsheetIntake: false,
+      requiredWorkbookFields: descriptor.requiredWorkbookFields,
       ...(descriptor.workbookReference === undefined ? {} : { workbookReference: descriptor.workbookReference }),
       uploadRun: descriptor.surfaces.uploadRun,
       inputRun: descriptor.surfaces.inputRun === undefined
@@ -176,7 +179,7 @@ describe("frontend workflow catalog", () => {
     assert.ok(surface);
     const picker = buildWorkflowCatalog([{ workflowId: descriptor.id, label: descriptor.label, categoryId: descriptor.category,
       code: descriptor.code, role, icon: descriptor.icon, version: descriptor.version, enqueue: descriptor.enqueue,
-      steps: projectWorkflowStartSteps(descriptor), requiredWorkbookFields: [], spreadsheetIntake: false,
+      steps: projectWorkflowStartSteps(descriptor), requiredWorkbookFields: [],
       inputRun: { state: "present", surface } }]);
     expect(servedLaunchWorkflows(picker).map(flow => flow.workflowId)).toEqual(["onbase-lookup"]);
     expect(WORKFLOW_SOURCES.onbase).toBe("hidden");
