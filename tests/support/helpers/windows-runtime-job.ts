@@ -108,29 +108,77 @@ const workerSteps = [
   "dispatchAdmitted", "runCli", "startRebuildRuntime", "parseWorkerArguments", "openWorker", "captureSelectedProfileStorage",
   "readWorkerStartup", "issueProfileAdmission", "openWorkerAuthority", "readWorkerSlot", "bindWorkerSlot", "acquireWorkerProfileSlot",
   "resolveProfileSettings", "workerServices", "workerChannel", "runWorkerLoop", "executeWorker", "finishWorker", "runOwnedWorker",
-  "composeWorkerRuntime", "runAdmittedEnvironmentBootstrap", "runWorker",
+  "composeWorkerRuntime", "runAdmittedEnvironmentBootstrap", "runWorker", "acquireInstallation", "heldCanonical",
+  "parseWorkerArgumentSyntax", "createWorkerExecution", "requireRuntimeAdmission", "assertProfileBrowserRoot", "requireActive",
+  "createCredentialStore", "createDuoCredentialStore", "bindWorkerResources", "listenForStop", "connectParent", "runWithGates",
+  "assertCurrent", "assertProfileRuntime", "assertAuthorityDatabase", "admitProfile", "resolveConfigWithProvenance", "createWorkflowBrowserClient",
+  "createRunResourcesFactory", "createContentAddressedArtifactWriter", "composeRuntimePreflight", "startTimeline", "bindSessions", "restrictModules",
+  "admitInstallationWorkspace", "prepareRuntimeInstallation", "acquireCustody", "prepareLeaseMethods", "assertLocatorRootOwnership",
+  "readLocator", "privateDirectory", "privateFile", "readStrict", "dataDirectory", "assertClaimCustody", "readProfileEvidence",
+  "readSettings", "readBootSettings", "assertNoSymlinkComponents", "readProfileRegistry", "openDatabase", "readPrivateFile",
+  "loadNative", "loadBindings", "assertNativePath", "verifyWindowsRuntime", "releaseWorker", "closeAuthority", "requireFact",
+];
+
+const workerCodes = [
+  "INTERNAL_FAILURE", "ENOENT", "EACCES", "EPERM", "ERR_MODULE_NOT_FOUND", "MODULE_NOT_FOUND", "ERR_SQLITE_ERROR",
+  "RUNTIME_CUSTODY_UNCERTAIN", "WORKER_EXITED", "ERR_DLOPEN_FAILED", "WINDOWS_PRIVATE_PATH_REFUSED", "ERR_IPC_CHANNEL_CLOSED",
+  "ERR_INVALID_ARG_TYPE", "ERR_INVALID_STATE", "ERR_UNSUPPORTED_ESM_URL_SCHEME", "ERR_PACKAGE_PATH_NOT_EXPORTED",
+];
+const workerNames = ["Error", "TypeError", "RangeError", "ReferenceError", "SyntaxError", "AggregateError", "ZodError",
+  "RuntimeCustodyUncertainError", "WorkerControlRefusal", "CredentialKeyCustodyError", "ApplicationDataWorkspaceRefusedError"];
+
+const workerRefusals = [
+  "profile-onboarding-incomplete", "profile-session-stale", "profile-machine-authority-required", "profile-bound-authority-required",
+  "profile-storage-root-disappeared", "profile-storage-claim-changed", "profile-storage-claim-unavailable", "runtime-lifetime-required",
+  "runtime-lifetime-admission-mismatch", "runtime-lifetime-workspace-unproved", "runtime-lifetime-installation-required",
+  "worker-launch-ipc-required", "worker-launch-profile-changed", "worker-slot-unavailable", "worker-runtime-lifetime-lock-required",
+  "runtime-parent-channel-required", "worker-execution-registry-mismatch", "runtime-module-mismatch", "runtime-native-mismatch",
+  "settings-initialization-required", "profile-machine-authority-changed", "profile-registry-continuity-mismatch",
 ];
 
 const workerTrace = String.raw`
-  import { getCallSites } from "node:util";
+  import { writeSync } from "node:fs";
+  const refusals = new Set(${JSON.stringify(workerRefusals)});
   const steps = new Set(${JSON.stringify(workerSteps)});
   const format = Error.prepareStackTrace;
+  Error.stackTraceLimit = 64;
   Error.prepareStackTrace = (error, frames) => {
-    if (getCallSites(16).some(site => site.functionName === "workerExitCauses")) {
-      const step = frames.find(frame => steps.has(frame.getFunctionName()));
-      if (step) process.stderr.write("worker-step:" + step.getFunctionName() + ":" + step.getLineNumber() + ":" + step.getColumnNumber() + "\n");
+    const stepName = frame => frame.getFunctionName()?.replace(/\d+$/u, "");
+    const step = frames.find(frame => steps.has(stepName(frame)));
+    const reason = typeof error.message === "string" ? error.message.replace(/^runtime-control: /u, "") : "";
+    if (refusals.has(reason)) writeSync(2, "worker-refusal:" + reason + "\n");
+    if (step) {
+      writeSync(2, "worker-step:" + stepName(step) + ":" + step.getLineNumber() + ":" + step.getColumnNumber() + "\n");
+      const origin = frames[0];
+      writeSync(2, "worker-origin:" + origin.getLineNumber() + ":" + origin.getColumnNumber() + "\n");
+    }
+    if (error.code === "ERR_MODULE_NOT_FOUND" || error.code === "MODULE_NOT_FOUND") {
+      const name = /^Cannot find (?:package|module) '((?:@[a-z0-9_-]+\/)?[a-z0-9_-][a-z0-9._-]*)(?:\/[^']*)?'/iu.exec(error.message)?.[1];
+      if (name) writeSync(2, "worker-package:" + name + "\n");
     }
     return format(error, frames);
   };
 `;
 
+function workerDetails(stderr: string, code: string) {
+  const origin = /^worker-origin:(\d+:\d+)$/gmu;
+  const location = Array.from(stderr.matchAll(origin)).at(-1)?.[1];
+  const missing = code === "ERR_MODULE_NOT_FOUND" || code === "MODULE_NOT_FOUND";
+  const name = missing && /^worker-package:((?:@[a-z0-9_-]+\/)?[a-z0-9_-][a-z0-9._-]*)$/imu.exec(stderr)?.[1];
+  const refusal = Array.from(stderr.matchAll(/^worker-refusal:([a-z-]+)$/gmu)).at(-1)?.[1];
+  const reason = refusal && workerRefusals.includes(refusal) ? " " + refusal : "";
+  return reason + (location ? " origin " + location : "") + (name ? " " + name : "");
+}
+
 export function ipcFailure(stderr: string, phase: string) {
-  const step = /^worker-step:(\w+):(\d+:\d+)$/mu.exec(stderr);
-  const location = step && workerSteps.includes(step[1]) ? ` ${step[1]}:${step[2]}` : "";
-  const failure = /^\{"code":"WORKER_EXIT_FAILED","causes":\[\{"name":"\w+","code":"(\w+)"/mu.exec(stderr);
-  const code = failure && ["INTERNAL_FAILURE", "ENOENT", "EACCES", "EPERM", "ERR_MODULE_NOT_FOUND", "ERR_SQLITE_ERROR",
-    "RUNTIME_CUSTODY_UNCERTAIN", "WORKER_EXITED"].includes(failure[1]) ? failure[1] : "UNCLASSIFIED";
-  return phase + location + (failure ? " WORKER_EXIT_FAILED " + code : " IPC_EXIT");
+  const steps = Array.from(stderr.matchAll(/^worker-step:(\w+):(\d+:\d+)$/gmu));
+  const step = steps.filter(match => workerSteps.includes(match[1])).at(-1);
+  const location = step ? ` ${step[1]}:${step[2]}` : "";
+  const failure = /^\{"code":"WORKER_EXIT_FAILED","causes":\[\{"name":"(\w+)","code":"(\w+)"/mu.exec(stderr);
+  if (!failure) return phase + location + " IPC_EXIT";
+  const code = workerCodes.includes(failure[2]) ? failure[2] : "UNCLASSIFIED";
+  const name = workerNames.includes(failure[1]) ? failure[1] : "UnknownError";
+  return phase + location + " WORKER_EXIT_FAILED " + code + " " + name + workerDetails(stderr, code);
 }
 
 function traceWorker(args: string[]) {
