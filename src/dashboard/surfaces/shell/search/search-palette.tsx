@@ -2,7 +2,7 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
 import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, TriangleAlert, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
+import { FailureNotice, Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
 import { workflowIcon } from "../../workflows/workflow-icons.js";
 import { dsLayer } from "../../../ds/theme/tokens.js";
@@ -51,14 +51,20 @@ function RunSkeletons() {
   </div>;
 }
 
-function PaletteGroup({ section, startKey, onChoose }: { section: PaletteSection; startKey?: string | undefined; onChoose: (row: PaletteRow) => void }) {
+function PaletteGroup({ section, startKey, onChoose, retry }: {
+  section: PaletteSection; startKey?: string | undefined; onChoose: (row: PaletteRow) => void; retry: (() => void) | undefined;
+}) {
   return <Command.Group aria-label={section.label}>
     <div aria-hidden className="search-palette-label">{section.label}</div>
-    {section.rows.map(row => <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)} disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => onChoose(row)}>
+    {section.rows.map(row => retry && row.kind === "more" ? null : <Command.Item key={paletteRowValue(row)} value={paletteRowValue(row)}
+      disabled={row.kind === "run" && row.result.unopenable === true} className="search-palette-row" onSelect={() => onChoose(row)}>
       <RowIcon row={row} /><span className="search-palette-row-label">{row.label}</span>
       {row.kind === "action" && row.id === "start" && startKey && <Kbd>{startKey}</Kbd>}
       {(row.kind === "run" || row.kind === "sheet") && <span className="search-palette-row-tag">{row.tag}</span>}
     </Command.Item>)}
+    {retry && <div onKeyDown={event => { if (event.key === "Enter") event.stopPropagation(); }}>
+      <FailureNotice form="row" sentence="Could not load more runs" action={{ label: "Retry", onClick: retry }} />
+    </div>}
   </Command.Group>;
 }
 
@@ -116,7 +122,8 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
           <div className="search-palette-feedback">{!empty && notice && <p role="status" className="search-palette-notice">{notice}</p>}</div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
             {empty && <p role="status" className="search-palette-empty">{notice ? <TriangleAlert aria-hidden /> : <Search aria-hidden />}{notice || "No matches"}</p>}
-            {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
+            {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose}
+              retry={section.id === "runs" ? data.retryMore : undefined} />)}
             {loading && <RunSkeletons />}
           </Command.List>
           <div className="search-palette-chips" role="group" aria-label="Filter results" onKeyDown={event => { if (event.key !== "Tab" && event.key !== "Escape") event.stopPropagation(); }}>

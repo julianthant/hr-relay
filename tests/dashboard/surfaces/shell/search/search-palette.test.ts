@@ -207,6 +207,21 @@ function filterButton(label: string) {
   return button;
 }
 
+it.each(["All", "Runs"])("replaces paging with one retry and keeps loaded runs under %s", async filter => {
+  const retryMore = vi.fn();
+  await openSearch({ results: [run(1), run(2)], totalMatches: 40, retryMore });
+  await act(async () => filterButton(filter).click());
+  const group = document.querySelector('[cmdk-group][aria-label="Runs"]');
+  assert.ok(group);
+  assert.equal(group.querySelectorAll("[cmdk-item]").length, 2);
+  assert.equal(group.querySelector("[data-notice]")?.textContent, "Could not load more runs");
+  const retry = group.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+  assert.ok(retry);
+  assert.equal(retryMore.mock.calls.length, 0);
+  await act(async () => retry.click());
+  assert.equal(retryMore.mock.calls.length, 1);
+});
+
 it("leaves Enter on a search filter to the button without launching the selected action", async () => {
   const onAction = await openSearch();
   const button = filterButton("Workflows");
