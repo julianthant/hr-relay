@@ -94,6 +94,47 @@ it("reads once after a pause, keeps the old rows until the answer and never show
     expect(names(host)).not.toContain("O'Example, José María");
   }));
 
+it("locks paging and export on the first edit and ignores a read released before the next search", () =>
+  withSearchableRecords(async ({ host, type, hold, exchanges }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    const release = hold();
+    const reads = exchanges.length;
+    await type("maria");
+    expect(host.querySelector('nav button:last-child')?.getAttribute("aria-disabled")).toBe("true");
+    await pressButton(host, "Next");
+    expect(exchanges).toHaveLength(reads);
+    await vi.waitFor(() => expect(exchanges).toHaveLength(reads + 1));
+    await type("person 7");
+    await release();
+    expect(exchanges).toHaveLength(reads + 1);
+    expect(text(host)).toContain(all);
+    await vi.waitFor(() => expect(text(host)).toContain("19 records · 19 people"));
+  }));
+
+it("discards a held download on edit and enables Export only after the typed search is read", () =>
+  withSearchableRecords(async ({ host, type, hold, downloads, exchanges }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    const button = () => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Export");
+    const release = hold();
+    await chooseExport(host, 1);
+    expect(exchanges.at(-1)?.url).toMatch(/daily\/export$/u);
+    const requests = exchanges.length;
+    await type(TYPED);
+    await release();
+    expect(exchanges).toHaveLength(requests);
+    expect(downloads).toHaveLength(0);
+    expect(button()?.disabled).toBe(true);
+    const answer = hold();
+    await vi.waitFor(() => expect(exchanges).toHaveLength(requests + 1));
+    expect(button()?.disabled).toBe(true);
+    await answer();
+    await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
+    expect(button()?.disabled).toBe(false);
+    expect(downloads).toHaveLength(0);
+  }));
+
 it("says No records found, clears with Escape and brings the search back from memory only", () =>
   withSearchableRecords(async ({ host, type, press, leave, open, view }) => {
     await vi.waitFor(() => expect(text(host)).toContain(all));

@@ -14,11 +14,11 @@ function firstRow(): DailyRecord {
   return row;
 }
 
-it("names each evidence button by person, job and attempt, and numbers the repeats", () => {
+it("names each evidence button by person and attempt without the job, and numbers the repeats", () => {
   const row: DailyRecord = { ...firstRow(), attempt: PositiveIntSchema.parse(1), job: { kind: "position-number", number: "001234" } };
   const names = evidenceNames([row, { ...row, id: "retry", attempt: PositiveIntSchema.parse(2) }, { ...row, id: "repeat" }]);
   expect([...names.values()]).toEqual([
-    "Synthetic person, Position 001234", "Synthetic person, Position 001234, attempt 2", "Synthetic person, Position 001234, record 2",
+    "Synthetic person", "Synthetic person, attempt 2", "Synthetic person, record 2",
   ]);
 });
 
