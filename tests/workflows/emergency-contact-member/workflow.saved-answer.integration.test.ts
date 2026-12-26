@@ -336,11 +336,21 @@ it.each([
   assert.equal(parkedSaveOf(f.database, runId).intent.writeIntentId, original.writeIntentId);
 });
 
-it.each(["Saved", "resolve-write-absent"] as const)("releases the contact after %s settles the first save", async choice => {
-  const { f, options, runId, original } = await unclearSave(choice === "Saved" ? "save-after" : "save-before");
-  await answerSave(f, runId, choice);
+it("keeps the contact parked after Not saved when the new observation changes the plan", async () => {
+  const { f, options, runId, original } = await unclearSave("save-before");
+  const attempts = f.database.authority.writeAttempts.listByIntent(original.writeIntentId);
+  await answerSave(f, runId, "resolve-write-absent");
+  expectStillParked(f, original, "inline-recovery-probe-exception", 0);
+  assert.deepEqual(f.database.authority.writeAttempts.listByIntent(original.writeIntentId), attempts);
+  const second = await approveAgain(f, options);
+  assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
+});
+
+it("releases the contact after Saved settles the first save", async () => {
+  const { f, options, runId, original } = await unclearSave("save-after");
+  await answerSave(f, runId, "Saved");
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "committed");
-  assert.equal(f.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, choice === "Saved" ? 1 : 2);
+  assert.equal(f.database.authority.writeAttempts.listByIntent(original.writeIntentId).length, 1);
   assert.equal(f.persistence.submissions.length, 1);
   replaceRows(f, rows => rows.filter(row => !row.primary).map(row => ({ ...row, primary: true })));
   expectSingleSave(f, await approveAgain(f, options), 2);
