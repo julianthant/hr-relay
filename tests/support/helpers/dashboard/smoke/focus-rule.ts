@@ -249,7 +249,7 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
       const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
       await checkNames(page, controls, found);
       const rings = new Map<string, boolean>();
-      const read = (single = false) => tools.evaluate(popupStop, single);
+      const read = (sample = false) => tools.evaluate(popupStop, sample);
       const closed = await walkPopup({ page, read, rings, count: controls.length }, popup, found);
       checkRings(controls, rings, found);
       await tools.evaluate(clearControls);

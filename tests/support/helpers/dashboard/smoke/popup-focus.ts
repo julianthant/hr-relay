@@ -53,7 +53,7 @@ export function markShell() {
 
 type Popup = NonNullable<ReturnType<typeof markPopup>>;
 
-export function popupStop({ look }: { look: (element: Element) => string[] }, single: boolean) {
+export async function popupStop({ look }: { look: (element: Element) => string[] }, sample: boolean) {
   const scope = document.querySelector("[data-state-rule-popup]");
   const active = document.activeElement;
   const focused = () => {
@@ -71,26 +71,28 @@ export function popupStop({ look }: { look: (element: Element) => string[] }, si
   const visible = (element: Element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !element.closest("[data-closed], [inert], [aria-hidden=true]");
   const controls = [...document.querySelectorAll("[data-state-rule-control]")].filter(visible);
   const index = target?.getAttribute("data-state-rule-control") ?? null;
-  const sampleRest = () => {
-    if (!single || index === null || !(target instanceof HTMLElement) || target !== active || !visible(target)) return;
+  const sampleRest = async () => {
+    if (index === null || !(target instanceof HTMLElement) || target !== active || !scope?.contains(target) || !visible(target)) return;
     target.blur();
+    await Promise.resolve();
     if (target === document.activeElement || !visible(target)) return;
     const resting = look(target);
     target.focus({ preventScroll: true });
+    await Promise.resolve();
     return resting;
   };
-  const resting = sampleRest();
+  const resting = sample ? await sampleRest() : undefined;
   const appearances = controls.map(element => ({ index: element.getAttribute("data-state-rule-control")!, look: look(element) }));
   return {
     index, appearances, resting,
-    lost: !inside() || !target || !visible(target),
+    lost: active !== document.activeElement || !inside() || !target || !visible(target),
     field: target === active && active?.matches("input, textarea") === true,
     grid: Boolean(target?.closest('[role="grid"]')),
   };
 }
 
-type Stop = ReturnType<typeof popupStop>;
-type Read = (single?: boolean) => Promise<Stop>;
+type Stop = Awaited<ReturnType<typeof popupStop>>;
+type Read = (sample?: boolean) => Promise<Stop>;
 
 interface Walk {
   page: Page;
@@ -215,10 +217,11 @@ async function checkSubmenu(walk: KeyboardWalk, popup: Popup, found: string[]) {
 }
 
 export async function walkPopup(input: Walk, popup: Popup, found: string[]) {
-  const start = await input.read();
+  const start = await input.read(true);
   const initial = !popup.grid && !start.field && input.count > 1 ? start.index : null;
   const walk: KeyboardWalk = { ...input, initial, resting: new Map() };
   if (!start.lost) {
+    if (start.index !== null && start.resting) walk.resting.set(start.index, start.resting);
     for (const item of start.appearances) {
       if (item.index !== start.index) walk.resting.set(item.index, item.look);
     }

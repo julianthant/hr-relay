@@ -448,9 +448,7 @@ it.each(["other menu", "beside list"])("reports an unwalked action in the %s on 
       menu.querySelector("button")!.focus();
     }
     outer.insertAdjacentHTML("beforeend", '<button class="missed" tabindex="-1"></button>');
-    menu.addEventListener("keydown", event => {
-      if (event.key === "Escape") outer.hidden = true;
-    });
+    menu.addEventListener("keydown", event => { if (event.key === "Escape") outer.hidden = true; });
   }, kind);
   assert.match((await focus()).join(" "), /missed.*not checked/u);
 });
@@ -462,13 +460,17 @@ it("rejects a keyboard mode that recolors all menu items together", async () => 
   assert.match((await focus()).join(" "), /"Middle" shows no focus ring/u);
 });
 
-it("rejects a single item that changes appearance only when hidden", async () => {
+it.each([true, false])("checks the opening search field with outline enabled %s", async outlined => {
   await openMenu();
-  await page.addStyleTag({ content: "#choices button {outline:none} #choices[hidden] button {background:green}" });
-  await page.locator("#choices").evaluate(menu => {
-    menu.querySelectorAll("button:not(:first-child)").forEach(item => item.remove());
-  });
-  assert.match((await focus()).join(" "), /"First" shows no focus ring/u);
+  await page.locator("#choices").evaluate((menu, enabled) => {
+    menu.insertAdjacentHTML("afterbegin", '<input aria-label="Find" style="outline:none">');
+    const field = menu.querySelector("input")!;
+    field.onkeydown = event => { if (event.key === "Home") event.stopPropagation(); };
+    field.onblur = () => queueMicrotask(() => { field.style.outline = "none"; });
+    field.onfocus = () => { if (enabled) field.style.outline = "3px solid blue"; };
+    field.focus();
+  }, outlined);
+  assert.deepEqual(await focus(), outlined ? [] : ['"Find" shows no focus ring']);
 });
 
 it("does not grant virtual focus to siblings of a menu item", async () => {
@@ -519,10 +521,11 @@ it("rejects shared key colors despite different permanent borders", async () => 
   assert.match((await focus()).join(" "), /"Middle" shows no focus ring/u);
 });
 
-it.each([true, false])("checks a single menu item with outline enabled %s", async outlined => {
-  await openMenu(outlined ? "" : "ring");
+it.each(["outline", "none", "hidden only"])("checks a single menu item with style %s", async style => {
+  await openMenu(style === "outline" ? "" : "ring");
+  if (style === "hidden only") await page.addStyleTag({ content: "#choices[hidden] button {background:green}" });
   await page.locator("#choices button:not(:first-child)").evaluateAll(items => items.forEach(item => item.remove()));
-  assert.deepEqual(await focus(), outlined ? [] : ['"First" shows no focus ring']);
+  assert.deepEqual(await focus(), style === "outline" ? [] : ['"First" shows no focus ring']);
 });
 
 it.each(["8px", "9px", "8px 8px 8px 9px", "thick border"])("checks calendar shell insets with %s", async mode => {
@@ -554,9 +557,7 @@ it.each(["", "behind"])("accepts an equivalent replacement button with id '%s'",
     button.id = value;
     button.textContent = "Behind";
     document.body.append(button);
-    document.getElementById("choices")!.addEventListener("keydown", event => {
-      if (event.key === "Escape") button.replaceWith(button.cloneNode(true));
-    });
+    document.getElementById("choices")!.addEventListener("keydown", event => { if (event.key === "Escape") button.replaceWith(button.cloneNode(true)); });
   }, id);
   assert.deepEqual(await focus(), []);
 });
