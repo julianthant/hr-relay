@@ -133,7 +133,7 @@ function damagedHistory(canonical: SaveReader, failure: SaveFailure): EarlierSav
 
 const contactSupport = "Ask support to check the earlier contact save";
 
-type AnswerRead = Pick<RunDetailQueryDeps, "cancelledAnswerAudit" | "clock">;
+type AnswerRead = Pick<RunDetailQueryDeps, "canonical" | "cancelledAnswerAudit" | "clock">;
 
 function contactAnswer({ database }: SaveReader, save: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>, deps: AnswerRead) {
   const repositories = database.authority;
@@ -141,6 +141,7 @@ function contactAnswer({ database }: SaveReader, save: Extract<WriteIntentRecord
   if (owner === undefined) return;
   const { lifecycle } = owner;
   if (save.status === "attempting" || save.recheck !== undefined) return lifecycle.state === "terminal" ? undefined : "wait";
+  if (deps.canonical?.descriptors.resolve(owner.envelope.workflow) === undefined) return;
   if (lifecycle.state === "parked-write" && lifecycle.writeIntentId === save.writeIntentId && lifecycle.intentGeneration === save.generation) return "answer";
   const auditFor = deps.cancelledAnswerAudit;
   if (auditFor === undefined || cancelledSave(repositories, owner)?.intent.writeIntentId !== save.writeIntentId) return;

@@ -82,11 +82,10 @@ function changeSavedAddress(f: Fixture, fields: Partial<NonNullable<UcpathContac
   });
 }
 
-function dashboard(f: Fixture) {
+function dashboard(f: Fixture, descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined }) {
   const { database, clock } = f;
   const { stateRoot } = f.authority;
   const reader = testRunService(database, clock);
-  const descriptors = { resolve: (id: string) => id === compiled.descriptor.id ? compiled.descriptor : undefined };
   const projection = createOperatorProjection({ database, stateRoot, clock, reader, appVersion: "0.1.0",
     descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors });
   const detail = createOperatorRunDetail({ database, stateRoot, projection, runReader: reader, cancelledAnswerAudit, canonical: { database, reader, descriptors },
@@ -284,6 +283,21 @@ async function expectRefusal(f: Fixture, runId: string, earlier: Pick<ReturnType
   return section.payload.value.decision?.context;
 }
 
+async function expectReadOnlyContact(f: Fixture, runId: string, ownerId: string) {
+  const client = dashboard(f, { resolve: () => undefined });
+  const refusal = await client.runSection(runId, "failure");
+  assert.ok(refusal.section === "failure" && refusal.payload.state === "available");
+  const { decision, retry } = refusal.payload.value;
+  assert.equal(retry, undefined);
+  assert.equal(decision?.context, "Ask support to check the earlier contact save");
+  assert.equal(decision?.earlierRun?.runId, ownerId);
+  const linked = await client.runSection(ownerId, "parked-write");
+  assert.ok(linked.section === "parked-write");
+  assert.equal(linked.payload.workflowUnavailable, true);
+  assert.deepEqual(linked.payload.actions, []);
+  assert.deepEqual(linked.payload.decision?.options, []);
+}
+
 it.each(["attempting", "parked", "terminal"] as const)("refuses a different contact when the %s save has no plan", async status => {
   const f = await world.memberFixture({ dryRun: true });
   const input = { ...contactExample, contact: { ...contactExample.contact, name: "Another Contact" } };
@@ -341,6 +355,7 @@ it("waits for a queued check and offers Answer again after an unclear read", asy
   await f.execution.execute(f.run, world.SIGNAL);
   expectStillParked(f, original, "inline-recovery-absent", 0);
   assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
+  await expectReadOnlyContact(f, second, runId);
 });
 
 it("links a corrected phone to the answerable save on a cancelled run", async () => {
@@ -353,6 +368,7 @@ it("links a corrected phone to the answerable save on a cancelled run", async ()
   assert.ok((await parkedDecision(f, runId)).options.some(option => option.id === "saved"));
   const second = await approveAgain(f, options);
   assert.equal(await expectRefusal(f, second, original), "Answer the earlier contact save before trying again");
+  await expectReadOnlyContact(f, second, runId);
   await queueAnswer(f, runId);
   assert.equal((await parkedDecision(f, runId)).answer?.optionId, "saved");
   assert.equal(await expectRefusal(f, second, original), "Wait for the earlier contact save to finish");
