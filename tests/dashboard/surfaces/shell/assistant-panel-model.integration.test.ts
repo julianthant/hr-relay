@@ -15,6 +15,8 @@ import { assistantHistoryServer } from '../../../support/helpers/dashboard/assis
 import { createAssistantHistory } from '../../../../src/dashboard/surfaces/assistant/assistant-history-model.js';
 import { ASSISTANT_UNKNOWN_NOTICE } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
 import type { FileProblem } from '../../../../src/dashboard/surfaces/shell/assistant-file-model.js';
+import { ComposerInput } from '../../../../src/dashboard/surfaces/shell/composer-input.js';
+import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useComposer } from '../../../../src/dashboard/surfaces/shell/composer-model.js';
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 let root: Root | undefined;
@@ -248,7 +250,13 @@ describe('assistant attachments', () => {
 });
 
 
-async function mountUnknownDelivery() {
+async function closeDelivery(server: ReturnType<typeof assistantHistoryServer>) {
+  await act(async () => root?.unmount());
+  root = undefined;
+  server.close();
+}
+
+async function mountUnknownDelivery(screen = false) {
   const server = assistantHistoryServer();
   const sent: AssistantTurnOperation[] = [];
   const uploaded: string[] = [];
@@ -283,6 +291,7 @@ async function mountUnknownDelivery() {
     const served = useAssistantController(client, server.profileId, { history, chatId: id, readModels: false, shellMounted: false });
     model = useAssistantPanel({ conversationPort, ports: {}, served });
     composer = useComposer({ initialText: 'yes', onSend: model.send });
+    if (screen) return createElement(TooltipProvider, null, createElement(ComposerInput, { draft: { initialText: 'yes' }, onSend: model.send, onAttachFile: model.attachFile }));
     return null;
   }
   host = document.createElement('div');
@@ -327,9 +336,7 @@ it.each(['text', 'same spreadsheet', 'different spreadsheet'])('reconciles the c
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -355,9 +362,7 @@ it('never uploads or sends a received message with its file a second time after 
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -386,9 +391,7 @@ it('keeps a text the operator changed while Relay confirms the earlier message, 
     expect(sent.map(operation => operation.operation === 'enqueue' ? operation.request.message : undefined)).toEqual(['yes', 'yes, both rows']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -414,9 +417,7 @@ it('never sends a message twice when its reply was lost after a refused file was
     expect(sent).toHaveLength(1);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -429,9 +430,7 @@ it('marks a queued message whose refused file never became an attachment', async
     expect(sent[0]).toMatchObject({ request: { message: 'yes', attachmentsLeftOut: true } });
     expect(dropFailed).toHaveBeenCalledTimes(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -483,9 +482,7 @@ it.each([
     expect(model.conversation.files.map(({ name }) => name)).toEqual(['kept.pdf', 'gone.pdf']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -511,9 +508,7 @@ it('retries an absent message with its uploaded file and edited text after readb
     expect(model.conversation.files.map(({ name }) => name)).toEqual(['kept.pdf']);
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(1);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -536,9 +531,7 @@ it('sends a replacement file with edited text after the earlier message arrived'
     expect(sent[1].request).not.toHaveProperty('attachmentsLeftOut');
     expect(server.repository.queueView(id, server.now())?.items).toHaveLength(2);
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
@@ -568,29 +561,32 @@ it('keeps a missing file with or without text until the operator removes it', as
     expect(composer.files).toEqual([]);
     expect(composer.text).toBe('');
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
 
 it('keeps a later refusal when Send confirms an earlier delivery', async () => {
-  const { server, sent, reads } = await mountUnknownDelivery();
+  const { server, sent, reads } = await mountUnknownDelivery(true);
   try {
+    const send = () => act(async () => host.querySelector<HTMLButtonElement>('button[type="submit"]')?.click());
     reads.failing = true;
-    await act(async () => { await composer.send(); });
+    await send();
     expect(model.error).toBe(ASSISTANT_UNKNOWN_NOTICE);
-    const later = { id: 'later', source: new File(['sample'], 'later.zip'), problem: { words: 'Type not supported', retry: false } };
-    await act(async () => composer.setPending(() => [later]));
+    const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+    assert.ok(input);
+    Object.defineProperty(input, 'files', { value: [new File(['sample'], 'later.zip')] });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+    const later = host.querySelector('[aria-label="Remove attachment later.zip"]');
+    assert.ok(later);
     reads.failing = false;
-    await act(async () => { await composer.send(() => []); });
+    await send();
     expect(sent).toHaveLength(1);
     expect(model.error).toBeNull();
-    expect(composer.text).toBe('');
-    expect(composer.pending).toEqual([later]);
+    expect(host.querySelector('textarea')?.value).toBe('');
+    expect(host.querySelectorAll('.hub-file')).toHaveLength(1);
+    expect(host.querySelector('[aria-label="Remove attachment later.zip"]')).toBe(later);
+    expect(host.textContent).toContain('Type not supported');
   } finally {
-    await act(async () => root?.unmount());
-    root = undefined;
-    server.close();
+    await closeDelivery(server);
   }
 });
