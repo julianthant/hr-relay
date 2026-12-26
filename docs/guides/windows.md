@@ -12,5 +12,7 @@ Running `relay.cmd` again reopens the existing app window. Failed commands print
 and keep the command window open until you press a key.
 
 The launcher stores its private stop capability and Edge profile under `%LOCALAPPDATA%\Relay\launcher`.
-Windows backups, restore, schema upgrades and account deletion remain unavailable. Use fresh state
-for schema trials and preserve existing folders.
+Wait for shutdown to finish the backup. If Relay cannot verify that the profile is closed, close
+programs using its files and start Relay again to retry. Live export, restore, schema upgrades,
+layout migration and account deletion remain unavailable. Use fresh state for schema trials and
+preserve existing folders.

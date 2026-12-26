@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { join } from "node:path";
@@ -162,8 +162,8 @@ async function runSession(runtime: string, folder: string, options: WindowsRun) 
         && message.type === "hrauto-dashboard-ready") child.send({ type: "relay-dashboard-stop" });
     });
   });
-  expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "backup-unavailable" }]);
-  expect(existsSync(backupDirectory)).toBe(false);
+  expect(messages).toEqual([{ type: "hrauto-dashboard-ready" }, { type: "relay-dashboard-stopped", state: "clean" }]);
+  expect(readdirSync(backupDirectory).filter(name => name.endsWith(".shutdown.sqlite.manifest.json"))).toHaveLength(1);
   const reacquired = await RuntimeLifetimeLock.acquire(rebuildRuntimeIsolation.lockPort);
   await reacquired.close();
 }

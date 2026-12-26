@@ -5,6 +5,7 @@ import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
 import { afterAll, beforeAll, describe, it, vi } from "vitest";
+import { backupRegisteredPeopleAtCleanShutdown } from "../../../../src/backend/app/composition/shutdown-backup.js";
 import { acquireEntrypointAdmission } from "../../../../src/backend/storage/admission/bootstrap-admission.js";
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -17,6 +18,9 @@ import { RegisteredPersonUpgradeRefusedError } from "../../../../src/backend/sto
 import { composeDashboardApplication } from "../../../../src/backend/app/composition/dashboard/compose.js";
 import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
 import { createProfileRegistry } from "../../../../src/backend/profiles/registry.js";
+import { captureNode } from "../../../support/helpers/owned-child.js";
+import { credentialKeychainTestEnvironment } from "../../../support/helpers/credential-keychain-fake.js";
+import { testProcessImport } from "../../../support/compiled-process.js";
 import { publishWindowsSeed } from "../../../support/helpers/fixture-onboarding.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture, boundProfileCredentials, registerBoundProfile, unregisterBoundProfile } from "../../../support/helpers/admission-fixture.js";
@@ -41,7 +45,6 @@ import { seedAtomicWriteOwner } from "../../../support/helpers/timeline-write-fi
 import { fenceWriteFixture } from "../../../support/helpers/write-fence-fixture.js";
 
 const clock = manualClock(new Date("2026-11-04T02:00:00.000Z"));
-
 
 function assertRefusal(error: unknown, operation: StorageMaintenanceOperation): boolean {
   assert.ok(error instanceof StorageMaintenanceCustodyUnavailableError);
@@ -177,7 +180,15 @@ async function openProfile(held?: RuntimeLifetimeLock) {
   };
 }
 
-describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusal", () => {
+function databaseFiles(root: string) {
+  return readdirSync(root).filter(name => /^(state|timeline|dashboard)\.db(?:-|$)/u.test(name)).sort().map(name => {
+    const path = join(root, name);
+    const { dev, ino, size, mtimeNs, ctimeNs } = lstatSync(path, { bigint: true });
+    return { name, dev, ino, size, mtimeNs, ctimeNs, digest: createHash("sha256").update(readFileSync(path)).digest("hex") };
+  });
+}
+
+describe.skipIf(process.platform !== "win32")("actual Windows maintenance custody", () => {
   beforeAll(async () => {
     seed = await createBoundProfileFixture({ pending: "onboarding" });
   });
@@ -203,43 +214,110 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     if (template) nativeFs.rmSync(template, { recursive: true, force: true });
   });
 
-  it.each(["NORMAL", "EXCLUSIVE"])("blocks a second writer but checkpoints the stopped WAL on close with %s locking", async mode => {
+  it.each(["copy", "prior writer", "new journal", "hot journal"])("preserves stopped Windows WAL files during %s", async scenario => {
+    const f = await openProfile();
+    const directory = join(f.stateRoot, "backups", "authority");
+    const donor = join(f.workspace, "donor.db");
+    const timestamp = "2026-11-04T02:00:01.000Z";
+    try {
+      f.admission.release();
+      f.machine.release();
+      copyFileSync(f.path, donor);
+      {
+        using database = new DatabaseSync(donor);
+        database.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0");
+        assert.notEqual(database.prepare("SELECT updated_at FROM database_states").get()?.updated_at, timestamp);
+        assert.equal(database.prepare("UPDATE database_states SET updated_at=? WHERE id=1").run(timestamp).changes, 1);
+        copyFileSync(donor, f.path);
+        copyFileSync(donor + "-wal", f.path + "-wal");
+      }
+      const journal = f.path + "-journal";
+      if (scenario === "hot journal") writePrivateStage(journal, Buffer.from("unsettled"));
+      const before = databaseFiles(f.stateRoot);
+      const open = nativeFs.openSync;
+      const writer = scenario === "prior writer" ? open(f.path, "r+") : undefined;
+      let held = false;
+      const spy = vi.spyOn(nativeFs, "openSync").mockImplementation((path, flags, mode) => {
+        if (!held && String(path).endsWith("authority.sqlite") && flags === "wx") {
+          held = true;
+          for (const source of [f.path, f.path + "-wal"]) {
+            assert.throws(() => nativeFs.closeSync(open(source, "r+")), { code: "EBUSY" });
+            assert.throws(() => renameSync(source, source + ".moved"));
+          }
+          if (scenario === "new journal") writePrivateStage(journal, Buffer.alloc(0));
+        }
+        return open(path, flags, mode);
+      });
+      syncBuiltinESMExports();
+      try {
+        const backup = backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
+        if (scenario === "copy") assert.deepEqual(await backup, new Set([seedProfileId]));
+        else await assert.rejects(backup);
+      } finally {
+        spy.mockRestore();
+        syncBuiltinESMExports();
+        if (writer !== undefined) nativeFs.closeSync(writer);
+      }
+      if (scenario === "new journal") {
+        assert.equal(lstatSync(journal).size, 0);
+        nativeFs.unlinkSync(journal);
+      }
+      assert.equal(held, scenario === "copy" || scenario === "new journal");
+      assert.deepEqual(databaseFiles(f.stateRoot), before);
+      const names = existsSync(directory) ? readdirSync(directory) : [];
+      if (scenario !== "copy") return assert.deepEqual(names, []);
+      const file = names.find(name => name.endsWith(".shutdown.sqlite"));
+      assert.ok(file);
+      assert.deepEqual(names.sort(), [file, file + ".manifest.json", file + ".timeline.db", file + ".dashboard.db"].sort());
+      const scratch = join(f.workspace, "recovered.db");
+      copyFileSync(join(directory, file), scratch);
+      using recovered = new DatabaseSync(scratch, { readOnly: true });
+      assert.equal(recovered.prepare("SELECT updated_at FROM database_states").get()?.updated_at, timestamp);
+      assert.deepEqual(databaseFiles(f.stateRoot), before);
+    } finally { await f.close(); }
+  });
+
+  it("reclaims a stopped copy after process exit before Windows publication", async () => {
     const f = await openProfile();
     try {
-      const path = join(f.workspace, "stopped.db");
-      const donor = join(f.workspace, "donor.db");
-      {
-        using seedDatabase = new DatabaseSync(donor);
-        seedDatabase.exec("PRAGMA journal_mode=WAL; PRAGMA wal_autocheckpoint=0; CREATE TABLE sample(value INTEGER); INSERT INTO sample VALUES(7)");
-        copyFileSync(donor, path);
-        copyFileSync(donor + "-wal", path + "-wal");
-      }
-      const original = readFileSync(path);
-      assert.ok(readFileSync(path + "-wal").length > 0);
-      {
-        using holder = new DatabaseSync(path);
-        holder.exec(`PRAGMA locking_mode=${mode}; BEGIN EXCLUSIVE`);
-        assert.equal(holder.prepare("SELECT value FROM sample").get()?.value, 7);
-        {
-          using contender = new DatabaseSync(path, { timeout: 0 });
-          assert.throws(() => contender.exec("BEGIN IMMEDIATE"), { code: "ERR_SQLITE_ERROR", errcode: 5 });
-        }
-        holder.exec("ROLLBACK");
-        assert.deepEqual(readFileSync(path), original);
-      }
-      assert.notDeepEqual(readFileSync(path), original);
-      assert.equal(existsSync(path + "-wal"), false);
-      using inspection = new DatabaseSync(path, { readOnly: true });
-      assert.equal(inspection.prepare("SELECT value FROM sample").get()?.value, 7);
-    } finally {
-      await f.close();
-    }
+      await f.closeController();
+      const directory = join(f.stateRoot, "backups", "authority");
+      createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
+      const before = databaseFiles(f.stateRoot);
+      writePrivateStage(join(directory, "unrelated"), Buffer.from("keep"));
+      const child = captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
+        import fs from "node:fs";
+        import { syncBuiltinESMExports } from "node:module";
+        import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+        import { backupRegisteredPeopleAtCleanShutdown } from "./src/backend/app/composition/shutdown-backup.ts";
+        const chmod = fs.chmodSync;
+        fs.chmodSync = (file, mode) => {
+          if (String(file).endsWith(".sqlite.tmp")) process.exit(73);
+          return chmod(file, mode);
+        };
+        syncBuiltinESMExports();
+        const lock = await RuntimeLifetimeLock.acquire(0);
+        try { await backupRegisteredPeopleAtCleanShutdown(process.argv[1], lock); }
+        finally { await lock.close(); }
+      `, f.workspace], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
+      await assert.rejects(child, { code: 73 });
+      assert.ok(readdirSync(directory).some(name => name.endsWith(".sqlite.tmp")));
+      assert.ok(readdirSync(directory).some(name => name.endsWith(".logs.tmp")));
+      assert.equal(readdirSync(directory).some(name => name.endsWith(".manifest.json")), false);
+      assert.deepEqual(databaseFiles(f.stateRoot), before);
+      const lifetime = await RuntimeLifetimeLock.acquire(0);
+      try { await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock); }
+      finally { await lifetime.close(); }
+      assert.deepEqual(readdirSync(directory), ["unrelated"]);
+      assert.deepEqual(databaseFiles(f.stateRoot), before);
+    } finally { await f.close(); }
   });
 
   it("refuses service and direct backup capture while preserving source and credentials", async () => {
     const f = await openProfile();
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-refusal" }, { clock, credentials: boundProfileCredentials(f.admission) });
     const credential = join(f.stateRoot, "credentials", "protected.json");
+    const sources = databaseFiles(f.stateRoot);
     const source = readFileSync(f.path), protectedBytes = readFileSync(credential), target = join(f.stateRoot, "refused-backup.sqlite");
     try {
       const service = new AuthorityBackupService(f.admission, database.backup, { directory: join(f.stateRoot, "backups", "authority") }, clock);
@@ -248,7 +326,9 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       await assert.rejects(database.backup.onlineBackupTo(target), StorageMaintenanceCustodyUnavailableError);
       assert.equal(existsSync(target), false);
       assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
-      assert.deepEqual(readFileSync(f.path), source); assert.deepEqual(readFileSync(credential), protectedBytes);
+      assert.deepEqual(databaseFiles(f.stateRoot), sources);
+      assert.deepEqual(readFileSync(f.path), source);
+      assert.deepEqual(readFileSync(credential), protectedBytes);
     } finally { database.close(); await f.close(); }
   });
 
@@ -265,7 +345,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     } finally { await f.close(); }
   });
 
-  it("boots current profiles and closes runtime before reporting the unavailable shutdown backup", async () => {
+  it("backs up current profiles on shutdown and releases the runtime", async () => {
     const f = await openProfile(), port = f.lifetime.port;
     f.admission.release(); f.machine.release();
     try {
@@ -274,13 +354,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       const application = await composeDashboardApplication({ lifetimeLock: f.lifetime, admission: machine,
         isolation: rebuildRuntimeIsolation, repoRoot: process.cwd(), backendPortOverride: 0, frontendPortOverride: 0,
         env: {}, clock, preflightRunnerFactory: healthyRuntimePreflightRunners });
-      await assert.rejects(application.stop(), StorageMaintenanceCustodyUnavailableError);
+      await application.stop();
       assert.throws(() => machine.assertLive());
       await assert.rejects(fetch(`http://127.0.0.1:${application.port}/api/v1/profile`));
       await f.lifetime.close();
       const restarted = await RuntimeLifetimeLock.acquire(port);
       try { restarted.assertHeld(); } finally { await restarted.close(); }
-      assert.equal(existsSync(join(f.stateRoot, "backups", "authority")), false);
+      assert.ok(readdirSync(join(f.stateRoot, "backups", "authority")).some(name => name.endsWith(".shutdown.sqlite.manifest.json")));
     } finally { await f.close(); }
   });
   it("refuses a readable public restore before payload capture and preserves UNKNOWN evidence", async () => {
@@ -315,7 +395,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
     } finally { reads?.close(); database.close(); operation?.release(); await f.close(); }
   });
 
-  it("preserves a valid pending backup retirement before reading or unlinking retained payload", async () => {
+  it("requires offline custody to finish a valid Windows retirement with three newer keepers", async () => {
     const f = await openProfile();
     const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 250, migrationOwner: "native-pending-retirement" },
       { clock, credentials: boundProfileCredentials(f.admission) });
@@ -334,7 +414,18 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance refusa
       reads.assertUnread(); reads.close(); reads = undefined;
       assert.deepEqual(workspaceSnapshot(f.workspace), before);
       assert.equal(existsSync(marker), true); assert.equal(existsSync(oldest.path), true);
-      f.admission.assertLive(); f.lifetime.assertHeld();
+      f.admission.assertLive();
+      f.lifetime.assertHeld();
+      f.admission.release();
+      f.machine.release();
+      const sources = databaseFiles(f.stateRoot);
+      await initializeRegisteredPersonStores(f.workspace, f.lifetime, { primaryDisplay: null }, clock);
+      assert.deepEqual(databaseFiles(f.stateRoot), sources);
+      assert.equal(existsSync(marker), false);
+      for (const path of oldest.files) assert.equal(existsSync(path), false);
+      for (const keeper of backups.slice(1)) {
+        for (const path of [...keeper.files, keeper.manifestPath]) assert.ok(existsSync(path));
+      }
     } finally { reads?.close(); database.close(); await f.close(); }
   });
 

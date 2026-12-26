@@ -5,6 +5,7 @@ import { CURRENT_AUTHORITY_SCHEMA_VERSION, OPENABLE_AUTHORITY_SCHEMA_VERSIONS, t
 import { SignUpOperationSchema, type ProfileDatabaseBinding } from "../../../../models/profiles/profile.js";
 import { ensureChildDirectory, noSymlinkAncestry, outermostOperationProof, readPrivateFile, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { assertMaintenanceCustodyAvailable } from "../../maintenance/custody-availability.js";
+import { createReadonlyAuthoritySnapshot } from "../../sqlite/readonly-authority-snapshot.js";
 import { readLiveAuthorityMeta } from "../../sqlite/live-authority-read.js";
 import { assertCanonicalProfileBinding, assertLiveProfileDatabaseBinding, assertProfileRestoreDatabaseBinding, readProfileDatabaseBinding } from "../../sqlite/profile-local-databases.js";
 import type { RuntimeAdmission } from "../admission.js";
@@ -113,7 +114,13 @@ function verifyProfileDatabase(machine: RuntimeAdmission, root: string, claim: P
     assertProfileRestoreDatabaseBinding(path, binding());
     return z.literal(OPENABLE_AUTHORITY_SCHEMA_VERSIONS).parse(readProfileDatabaseBinding(path).schemaVersion);
   } else if (!publication && claim.phase === "runtime") {
-    assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
+    if (process.platform === "win32" && stoppedPurpose === "backup") {
+      const image = createReadonlyAuthoritySnapshot(path);
+      try {
+        assertLiveProfileDatabaseBinding(image.path, binding(), true);
+        image.assertUnchanged();
+      } finally { image.dispose(); }
+    } else assertLiveProfileDatabaseBinding(path, binding(), maintenance !== undefined);
     if (!maintenance) requireStoreWitness(storeOwner(machine, claim.profileId), path, readLiveAuthorityMeta);
   } else if (!publication) {
     assertCanonicalProfileBinding(path, binding());

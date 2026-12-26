@@ -1,8 +1,10 @@
 import { spawn, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import { workerBootstrapEnvironment } from "../../../models/config/secrets.js";
 import { windowsObserverPolicyPrelude } from "../windows-observer-policy.js";
+import { dirname } from "node:path";
+import { windowsBackupScope } from "../maintenance/windows-backup-custody.js";
+import { copyWindowsBackup } from "./windows-backup-copy.js";
 
-// On POSIX, closing any descriptor for a file releases the process's POSIX locks on that file.
 const copySnapshotScript = `
 const { closeSync, constants, fstatSync, lstatSync, openSync, readSync, writeSync } = require("node:fs");
 const destinationPath = process.argv[1];
@@ -83,6 +85,13 @@ function copyArguments({ path, sources }: AuthorityFileCopy): string[] {
 }
 
 export function copyAuthorityFilesSync(copy: AuthorityFileCopy): AuthorityFileCopyResult {
+  const scope = windowsBackupScope();
+  const source = copy.sources[0].path;
+  if (scope && dirname(source) === scope.root) {
+    scope.sources.get(source)?.();
+    scope.sources.set(source, copyWindowsBackup(copy));
+    return { status: 0, signal: null, stdout: "copied", error: undefined };
+  }
   return spawnSync(process.execPath, copyArguments(copy), { encoding: "utf8", maxBuffer: OUTPUT_LIMIT, env: workerBootstrapEnvironment() });
 }
 

@@ -17,7 +17,8 @@ import { createReadonlyAuthoritySnapshot, withReusableReadonlyAuthoritySnapshots
 import { hasPendingShutdownBackupRetirement, resumeShutdownBackupRetirement } from "./clean-shutdown-backups.js";
 import { assertMaintenanceCustodyAvailable, maintenanceCustodyAvailable, StorageMaintenanceCustodyUnavailableError } from "./custody-availability.js";
 import { assertStoppedProfileResourcesClosed } from "./profile-custody.js";
-import { prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
+import { verifyWindowsBackup, windowsBackupScope, withWindowsBackupCustody } from "./windows-backup-custody.js";
+import { assertStoppedBackupClosure, prepareStoppedBackupClosure, type ProfileBrowserClosure } from "./profile-inventory.js";
 
 export const FINISH_SHUTDOWN_BACKUP = "finish-shutdown-backup";
 
@@ -101,14 +102,16 @@ function issueStartupReceipt({ machine, profileId, build }: StartupReceiptIssuer
   }
 }
 
-async function backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt }: Readonly<{
+type StoppedPerson = Readonly<{
   admission: RuntimeAdmission;
   operation: OfflineMaintenanceOperation;
   clock: Clock;
   processLockRoot: string;
   browserClosure: ProfileBrowserClosure;
   receipt: StartupReceiptIssuer;
-}>): Promise<void> {
+}>;
+
+async function backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt }: StoppedPerson): Promise<void> {
   const path = join(admission.stateRoot, "state.db");
   admission.upgrade.assertStoppedAuthorityBackup(path, processLockRoot);
   admission.checks.assertReadOnlyAuthorityDatabase(path);
@@ -124,9 +127,16 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
         source.assertUnchanged();
       },
     }, admission, operation, { clock, processLockRoot });
+    const scope = windowsBackupScope();
+    if (scope) scope.verify = () => {
+      assertStoppedBackupClosure(closure, admission, operation);
+      source.assertUnchanged();
+      assertStoppedProfileResourcesClosed(AuthorityDatabase.stopped.readProfileSessionLeases(admission));
+    };
     const { backupStoppedAuthority } = await import("./upgrade.js");
     source.assertUnchanged();
-    const report = await backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });
+    const capture = () => backupStoppedAuthority(closure, admission, { stateRoot: admission.stateRoot, clock, processLockRoot, restore: operation, trigger: "graceful-drain" });
+    const report = await (scope ? withReusableReadonlyAuthoritySnapshots(capture) : capture());
     const manifest = report.manifests.at(-1);
     if (manifest === undefined) throw new Error("shutdown-backup-result-missing");
     const backupPath = join(admission.stateRoot, "backups", "authority", manifest.backupFileName);
@@ -136,6 +146,7 @@ async function backupStoppedPerson({ admission, operation, clock, processLockRoo
     source.assertUnchanged();
     await retainCleanShutdownBackups(admission, clock, { manifestPath: `${backupPath}.manifest.json`, backupPath, manifest });
     source.assertUnchanged();
+    verifyWindowsBackup();
     inspectStoppedStore(storeOwner(receipt.machine, receipt.profileId), "stop");
     issueStartupReceipt(receipt, source, claim);
   } catch (error) {
@@ -154,6 +165,24 @@ type LaunchOptions = {
   readonly startupBuild: () => string;
 };
 
+async function backupOne(person: Omit<StartupReceiptIssuer, "build"> & { startupBuild: () => string }, owned: RuntimeAdmission[], browserClosure: ProfileBrowserClosure,
+  { workspace, clock }: { workspace: string; clock: Clock }) {
+  const { machine, profileId, startupBuild } = person;
+  assertMaintenanceCustodyAvailable("backup");
+  const operation = machine.machine.maintenanceOperation();
+  if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", profileId))) {
+    const repair = machine.profiles.admitStoppedProfileRepair(profileId, operation);
+    owned.push(repair);
+    await resumeShutdownBackupRetirement(repair, clock);
+  }
+  const admission = machine.profiles.admitStoppedProfileBackup(profileId, operation);
+  owned.push(admission);
+  const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
+  const capture = () => backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure, receipt: { machine, profileId, build: startupBuild() } });
+  await AuthorityDatabase.stopped.withUpgradeInspections(() => process.platform === "win32" ? capture() : withReusableReadonlyAuthoritySnapshots(capture),
+    join(admission.stateRoot, "state.db"));
+}
+
 function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, profileBrowserClosure, startupBuild }: LaunchOptions) {
   function shutdownBackupPeople(machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock) {
     return machine.readProfileRegistry().profiles.filter(profile => profile.lifecycle === "ready" && profile.credentialState === "saved" && !isStartupProfileHeld(lifetime, profile.profileId));
@@ -165,21 +194,13 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
     if (!existsSync(join(workspace, ".tracker", "control", "installation.json"))) throw new Error("shutdown-backup-installation-missing");
     try {
       return await withStoppedMachineStorage(workspace, lifetime, async (machine, owned) => {
-        const operation = machine.machine.maintenanceOperation(); operation.consume();
+        machine.machine.maintenanceOperation().consume();
         const ready = shutdownBackupPeople(machine, lifetime).filter(profile => only === undefined || only.has(profile.profileId));
-        if (ready.length !== 0) assertMaintenanceCustodyAvailable("backup");
         const registered = registeredPeople(machine);
         const settled = new Set([...only ?? []].filter(person => !registered.has(person)));
         for (const row of ready) {
-          if (hasPendingShutdownBackupRetirement(join(machine.stateRoot, "profiles", row.profileId))) {
-            const repair = machine.profiles.admitStoppedProfileRepair(row.profileId, operation); owned.push(repair);
-            await resumeShutdownBackupRetirement(repair, clock);
-          }
-          const admission = machine.profiles.admitStoppedProfileBackup(row.profileId, operation); owned.push(admission);
-          const processLockRoot = join(workspace, rebuildRuntimeIsolation.processLockRoot);
-          await AuthorityDatabase.stopped.withUpgradeInspections(() => withReusableReadonlyAuthoritySnapshots(() =>
-            backupStoppedPerson({ admission, operation, clock, processLockRoot, browserClosure: profileBrowserClosure,
-              receipt: { machine, profileId: row.profileId, build: startupBuild() } })), join(admission.stateRoot, "state.db"));
+          const person = { machine, profileId: row.profileId, startupBuild };
+          await withWindowsBackupCustody(machine, row.profileId, () => backupOne(person, owned, profileBrowserClosure, { workspace, clock }));
           settled.add(row.profileId);
         }
         return settled;
@@ -191,7 +212,7 @@ function registeredBackup({ withStoppedMachineStorage, isStartupProfileHeld, pro
   }
 
   function noteShutdownBackup(workspace: string, machine: RuntimeAdmission, lifetime: RuntimeLifetimeLock): void {
-    if (!maintenanceCustodyAvailable()) return;
+    if (process.platform !== "win32" && !maintenanceCustodyAvailable()) return;
     dropUnregisteredPeople(workspace, registeredPeople(machine));
     const people = shutdownBackupPeople(machine, lifetime).map(profile => profile.profileId);
     if (people.length > 0) addPendingShutdownBackup(workspace, people, true);
