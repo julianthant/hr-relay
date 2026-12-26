@@ -4,7 +4,7 @@ import { EMPLOYEE_REFERENCE_CHECK } from "../../models/processing/workbooks/refe
 import { WORKSHEET_ROW_CHOICE_GATE } from "../../models/processing/workbooks/reference-choice.js";
 
 import { STANDARD_WORKFLOW_ACTIONS } from "../../models/workflow/presentation.js";
-import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportCanonicalInput, OnbaseImportInputSchema } from "../../models/workflows/onbase-import/input.js";
+import { OnbaseImportCanonicalInput, OnbaseImportInputSchema } from "../../models/workflows/onbase-import/input.js";
 import { usesOcrProvider } from "../../models/workflows/ocr/input.js";
 import { PositiveIntSchema } from "../../rules/identity/ids.js";
 import { defineWorkflowRole } from "../../workflow-kit/validation/module-role.js";
@@ -12,7 +12,7 @@ import { defineWorkflow } from "../../workflow-kit/workflow-definition.js";
 import { onbaseImportPagesDefinition } from "./steps/members/step.js";
 
 export const onbaseImportWorkflow = defineWorkflow({
-  id: ONBASE_IMPORT_WORKFLOW_ID, version: 1, code: "oi", label: "OnBase Import", icon: "Upload", category: "documents",
+  id: "onbase-import", version: 1, code: "oi", label: "OnBase Import", icon: "Upload", category: "documents",
   summary: "Reviews Emergency Contact PDFs and files approved pages in OnBase.",
   requiredWorkbookFields: [...OCR_ROSTER_FIELDS], workbookReference: { id: OCR_ROSTER_TYPE_ID, keyFieldId: "eid", mode: "all", writableFields: [] },
   approvedOcrRecordsRefusal: onbaseApprovalRefusal, workbookCheck: EMPLOYEE_REFERENCE_CHECK,

@@ -1,6 +1,7 @@
+import { ONBASE_FILING_WORKFLOW_ID } from "../../../models/workflows/onbase/input.js";
 import { authenticateDelegationGroup, newDelegationAuthenticationMemo } from "../../storage/sqlite/delegation-authority.js";
 import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
-import { OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
+import { ONBASE_IMPORT_HOSTS, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
 import { savePreviewOf } from "./run-logs-dry-run.js";
 import { OcrApprovalReferenceSchema } from "../../../models/workflows/ocr/result.js";
 import { QueueRecordMembersSchema, UNAVAILABLE_WORKFLOW_LABEL, type QueueRecordMembers } from "../../../models/dashboard/projection.js";
@@ -84,7 +85,7 @@ function approvalSnapshot({ repositories, reader }: ApprovalContext, approval: u
 }
 
 function filingRecord(input: ReturnType<typeof OnbaseImportInputSchema.parse>, member: Member, ids: readonly string[] | undefined, source: ReturnType<typeof approvalSnapshot>) {
-  if (ids?.length !== 1 || member.child.envelope.workflow !== "onbase") throw new OcrReviewRefusedError();
+  if (ids?.length !== 1 || member.child.envelope.workflow !== ONBASE_FILING_WORKFLOW_ID) throw new OcrReviewRefusedError();
   const record = source.snapshot.records.find(entry => entry.recordId === ids[0]);
   if (record === undefined || input.readingId !== source.review.accounting.readingId) throw new OcrReviewRefusedError();
   const expected = approvedOnbasePage(input.document, record, source.review, source.snapshot.records);
@@ -95,7 +96,7 @@ function filingRecord(input: ReturnType<typeof OnbaseImportInputSchema.parse>, m
 function approvalBindings({ repositories }: ApprovalContext, parent: RunRecord,
   source: ReturnType<typeof approvalSnapshot>, approval: unknown) {
   const { snapshot } = source;
-  const direct = parent.envelope.workflow === "onbase-import" || parent.envelope.workflow === "onbase-import-members"
+  const direct = ONBASE_IMPORT_HOSTS.includes(parent.envelope.workflow)
     ? OnbaseImportInputSchema.parse(parent.input.parsed.value) : undefined;
   const groups = repositories.dependencies.groups(parent.envelope.runId)
     .filter(({ group }) => group.invocation.nodeId === "members" && group.invocation.edgeId === "approved-records");
@@ -183,7 +184,7 @@ function approvedRow({ repositories, resolve }: ApprovalContext, row: RecordRow,
         id => resolve(id)?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };
   }
   const { child, descriptor, status, statusLabel } = memberPresentation(repositories, member, resolve);
-  const held = child.envelope.workflow === "onbase" && child.lifecycle.state === "parked-write";
+  const held = child.envelope.workflow === ONBASE_FILING_WORKFLOW_ID && child.lifecycle.state === "parked-write";
   return { ...row, filing: filing?.filing, childRunIds, status: status === "done" || isStoppedMember(status) || held ? status : "running",
     statusLabel: held ? "Needs review" : statusLabel, ...memberPreview(repositories, status === "done" ? descriptor : undefined, member.terminal),
     target: { ...runLink(repositories, child, () => descriptor?.label ?? UNAVAILABLE_WORKFLOW_LABEL, false), section: "logs" } };

@@ -5,6 +5,7 @@ import { PDF_PAGE_LIMIT } from "../../processing/extraction/extract-pdf-pages.js
 import { bindCanonicalManualOcrReading } from "../ocr/page-accounting.js";
 import { OcrPageInputSchema, type OcrPageInput } from "../ocr/source-manifest.js";
 
+export const OCR_PAGE_WORKFLOW_ID = "ocr-page";
 const ManualAnswersSchema = z.array(z.strictObject({ path: OcrFieldPathSchema, answer: SubmittedAnswerSchema }))
   .refine(answers => new Set(answers.map(({ path }) => path)).size === answers.length, "Each field can appear once.");
 export const ManualOcrPageValuesSchema = SubmittedExtractionSchema.pick({ pageKind: true, readAt: true }).extend({

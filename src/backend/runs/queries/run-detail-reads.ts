@@ -1,3 +1,4 @@
+import { OCR_PAGE_WORKFLOW_ID } from "../../../models/workflows/ocr-page/input.js";
 import { RunIdSchema } from "../../../rules/identity/ids.js";
 import { readStoredRunWorkflow } from "./stored-run-read.js";
 import { readRunCaptureAvailability } from "./run-captures.js";
@@ -32,7 +33,7 @@ function pageRetry(deps: RunDetailQueryDeps, runId: string, version: number) {
   return canonical.database.withAuthorityReadSnapshot(() => {
     const { runs, failures } = canonical.database.authority;
     const page = requireTrustRun(canonical.reader, runId);
-    if (page.envelope.workflow !== "ocr-page" || standaloneOcrPageRoot(runs, page) === undefined) return;
+    if (standaloneOcrPageRoot(runs, page) === undefined) return;
     if (version !== page.version) throw new DashboardReadModelError();
     const { lifecycle } = page;
     if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return;
@@ -67,7 +68,7 @@ function withFailureRetry(section: RunDetailSectionResponse, proof: PageRetry) {
 }
 
 export function completeDetailBody(deps: RunDetailQueryDeps, runId: string, body: string) {
-  if (deps.canonical?.verifyOcrRerunPdf === undefined || deps.authority.getRun(runId)?.envelope.workflow !== "ocr-page") return body;
+  if (deps.canonical?.verifyOcrRerunPdf === undefined || deps.authority.getRun(runId)?.envelope.workflow !== OCR_PAGE_WORKFLOW_ID) return body;
   const detail = RunDetailWireSchema.parse(JSON.parse(body));
   const proof = pageRetry(deps, runId, detail.rowRevision);
   return proof === undefined ? body : JSON.stringify(withPageRetry(detail, proof));
@@ -139,13 +140,13 @@ type AvailablePanel = Extract<RunPanel, { state: "available" }>;
 
 function completePanel(deps: RunDetailQueryDeps, panel: AvailablePanel): AvailablePanel {
   const { runId, header, rowRevision } = panel.detail;
-  const proof = header.workflowId === "ocr-page" ? pageRetry(deps, runId, rowRevision) : undefined;
+  const proof = header.workflowId === OCR_PAGE_WORKFLOW_ID ? pageRetry(deps, runId, rowRevision) : undefined;
   if (proof === undefined) return panel;
   return { ...panel, detail: withPageRetry(panel.detail, proof), sections: panel.sections.map(section => withFailureRetry(section, proof)) };
 }
 
 function localPanelDeps(deps: RunDetailQueryDeps, runId: string) {
-  if (deps.canonical?.verifyOcrRerunPdf === undefined || deps.authority.getRun(runId)?.envelope.workflow !== "ocr-page") return deps;
+  if (deps.canonical?.verifyOcrRerunPdf === undefined || deps.authority.getRun(runId)?.envelope.workflow !== OCR_PAGE_WORKFLOW_ID) return deps;
   const { verifyOcrRerunPdf: _verify, ...canonical } = deps.canonical;
   return { ...deps, canonical };
 }

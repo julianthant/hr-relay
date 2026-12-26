@@ -5,6 +5,7 @@ import { ONBASE_EXAMPLE_INPUT, OnbaseInputSchema } from "../../systems/onbase/im
 import { OnbaseFilingPickSchema } from "../emergency-contact/input.js";
 import { ApprovedOcrRecordInputSchema } from "../ocr/approved-record.js";
 
+export const CONTACT_MEMBER_WORKFLOW_ID = "emergency-contact-member";
 export const EmergencyContactMemberInputSchema = z.strictObject({ approval: ApprovedOcrRecordInputSchema.shape.approval, record: ApprovedOcrRecordInputSchema.shape.record,
   document: OnbaseInputSchema.shape.document, sourcePage: OnbaseInputSchema.shape.sourcePage.nullable(), onbaseFiling: OnbaseFilingPickSchema })
   .superRefine(({ approval, record }, context) => {

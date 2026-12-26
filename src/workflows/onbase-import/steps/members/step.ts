@@ -4,7 +4,7 @@ import { ReadApprovedOcrSnapshot } from "../../../../models/processing/ocr/read-
 import { chooseOcrRoster } from "../../../../rules/spreadsheets/ocr-roster.js";
 import { approvedOnbasePage, onbaseApprovalRefusal } from "../../../../models/workflows/onbase-import/approved-page.js";
 import type { OnbaseImportInputSchema } from "../../../../models/workflows/onbase-import/input.js";
-import { OnbaseWorkflowInputSchema } from "../../../../models/workflows/onbase/input.js";
+import { ONBASE_FILING_WORKFLOW_ID, OnbaseWorkflowInputSchema } from "../../../../models/workflows/onbase/input.js";
 import { ReadOnbaseImportResult } from "../../../../models/workflows/onbase-import/read-result.js";
 import { OnbaseResultSchema } from "../../../../models/workflows/onbase/result.js";
 import { WorkflowIdSchema } from "../../../../rules/identity/ids.js";
@@ -36,7 +36,7 @@ const MEMBERS = { key: "members", label: "File approved pages in OnBase", system
 function buildImportPages(author: WorkflowAuthor<typeof OnbaseImportInputSchema>) {
   const graph = buildApprovedOcrRecords(author, {
     ocrInput: (input, choice) => ({ ...input, formType: "emergency-contact", roster: chooseOcrRoster(input, choice), rosterChoice: "not-required" }),
-    target: { id: WorkflowIdSchema.parse("onbase"), input: OnbaseWorkflowInputSchema, result: OnbaseResultSchema },
+    target: { id: WorkflowIdSchema.parse(ONBASE_FILING_WORKFLOW_ID), input: OnbaseWorkflowInputSchema, result: OnbaseResultSchema },
     memberSystem: MEMBERS.system,
     memberLabel: MEMBERS.label,
     filter: () => true,
