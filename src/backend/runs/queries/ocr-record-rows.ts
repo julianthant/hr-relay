@@ -4,6 +4,8 @@ import { ReadRetentionRow } from "../../../models/workflows/i9-check/read-retent
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
 import { ReadOcrSourcePages } from "../../../models/workflows/ocr/read-source-pages.js";
 import type { QueueMemberTarget, QueueRecordMembers } from "../../../models/dashboard/projection.js";
+import { ocrForm } from "../../../models/ocr/form-registry.js";
+import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { initialOcrReviewRecords, ocrRecordName } from "../../../models/ocr/review.js";
 import { ocrRecordSourcePages } from "../../../models/ocr/review-record.js";
 import type { RunRecord } from "../../../models/run/record.js";
@@ -59,6 +61,7 @@ export function pageFailureMembers(repositories: AuthorityRepositories, owner: R
 }
 
 type RowContext = {
+  resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined;
   repositories: AuthorityRepositories;
   owner: RunRecord;
   source: RecordSource;
@@ -128,7 +131,15 @@ function i9Pages(seed: RecordSource["seed"], current: CurrentRecord, sourcePage:
   return [{ sourcePage, pageKind }];
 }
 
-function retentionChecks({ owner, repositories }: RowContext, snapshotId: string) {
+function retentionTarget(group: AuthenticatedGroup, resolve: RowContext["resolve"]) {
+  const descriptor = resolve(group.parent.envelope.workflow);
+  if (descriptor === undefined) throw new OcrReviewRefusedError();
+  const node = descriptorRuntimeNodes(descriptor).find(entry => entry.id === group.invocation.nodeId);
+  if (node?.kind !== "child-run" || node.edgeId !== group.invocation.edgeId || node.target.id !== group.invocation.target.workflowId) throw new OcrReviewRefusedError();
+  return node.target.id;
+}
+
+function retentionChecks({ owner, repositories, resolve }: RowContext, snapshotId: string) {
   const checks = new Map<string, AuthenticatedGroup["children"][number]>();
   const parent = owner.envelope.parent;
   if (parent === undefined) throw new OcrReviewRefusedError();
@@ -136,11 +147,12 @@ function retentionChecks({ owner, repositories }: RowContext, snapshotId: string
   if (groups.length > 1) throw new OcrReviewRefusedError();
   const group = groups[0]?.group;
   if (group === undefined) return checks;
+  const workflow = retentionTarget(group, resolve);
   const { checkpoint } = originalCheckpoint(repositories, group, "read-requests");
   const { people } = ReadI9CheckRequests.output.parse(checkpoint.output.value);
   for (const [index, person] of people.entries()) {
     const member = group.children[index];
-    if (member?.child.envelope.workflow !== "i9-check") throw new OcrReviewRefusedError();
+    if (member?.child.envelope.workflow !== workflow) throw new OcrReviewRefusedError();
     for (const source of person.sources) {
       if (source.ocrRunId !== owner.envelope.runId) continue;
       if (source.snapshotId !== snapshotId) throw new OcrReviewRefusedError();
@@ -198,8 +210,9 @@ export function recordRows(context: RowContext, completed: Parameters<typeof ini
     sourcePage: ocrRecordSourcePages(source.seed.records, record)[0], assertedEid: record.assertedEid }));
   const separate = new Set<string>();
   if (i9?.checks !== undefined) {
+    const signerWorkflow = ocrForm("i9").lookup;
     for (const [id, { child }] of lookupChildren) {
-      if (child.envelope.workflow === "i9-lookup" && isStoppedMember(statusOf(child))) separate.add(id);
+      if (child.envelope.workflow === signerWorkflow && isStoppedMember(statusOf(child))) separate.add(id);
     }
   }
   const attached = source.bindings.filter(binding => !separate.has(binding.currentChildRunId));
