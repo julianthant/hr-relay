@@ -152,6 +152,9 @@ function refuseCancelOverUnresolvedWrite(
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;
       if (finishFencedWrite && actsOnNotSaved(repositories, target.run, intent)) continue;
+      if (intent.status === "parked" && intent.recheck !== undefined && repositories.commands.get(intent.recheck.commandId)?.type === "fail-read-back") {
+        reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
+      }
       const scope = runId === request.target.runId
         ? `run ${runId}`
         : `run ${runId}, a cascade-cancelled member of ${request.target.runId},`;

@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, it } from "vitest";
 import { assertCredentialCopyResourcesClosed, assertLogoutResourcesClosed, assertShutdownResourcesClosed } from "../../../../src/backend/storage/maintenance/profile-custody.js";
-import { CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { BulkRunCommandRequestSchema, deriveBulkRunCommandFingerprint, CommandResultSchema, WorkerBrowserCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { RunRecordSchema } from "../../../../src/models/run/record.js";
 import { WORKER_REQUEST_DEADLINE_MS } from "../../../../src/models/run/worker-control.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
@@ -11,7 +11,9 @@ import { authenticateDescendantHome } from "../../../../src/backend/storage/sqli
 import { unreadableWriteRun } from "../../../../src/backend/storage/sqlite/unreadable-write-run.js";
 import { createApplicationLifecycle } from "../../../../src/backend/runs/lifecycle/application-lifecycle.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { createDashboardCommandService } from "../../../../src/backend/runs/commands/command-service.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { createOperatorQueueProjection, operatorAuthority } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
 import { sqliteRunReader } from "../../../support/helpers/canonical-run-reader.js";
 import { boundProfileCredentials } from "../../../support/helpers/admission-fixture.js";
 import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
@@ -40,9 +42,11 @@ function waitingSave({ database }: Harness) {
     intentGeneration: intent.generation } };
 }
 
-async function lostSave() {
+async function lostSave(sessionId?: string) {
   const harness = await roundTrip();
-  await harness.park();
+  if (sessionId !== undefined) harness.database.authority.runSessions.insert({ sessionId, workflow: writeFixtureDescriptor.id,
+    origin: { kind: "start-plan", startPlanId: randomUUID(), actorId: "local-operator" }, startedAt: WRITE_FIXTURE_NOW, createdAt: WRITE_FIXTURE_NOW, groupInQueue: true });
+  await harness.park(true, sessionId);
   return { harness, events: [...harness.world.events], ...waitingSave(harness) };
 }
 
@@ -234,8 +238,8 @@ describe("Mark as failed on a waiting save", () => {
   });
 });
 
-async function recordedEnding() {
-  const save = await lostSave();
+async function recordedEnding(sessionId?: string) {
+  const save = await lostSave(sessionId);
   const lateAnswer = resolutionCommand("recheck-write", save.target, {});
   assert.equal(save.harness.kernel.execute(resolutionCommand("fail-read-back", save.target, {})).state, "applied");
   return { ...save, lateAnswer };
@@ -303,18 +307,19 @@ async function reopenDamaged(damage: (harness: Harness, commandId: string) => vo
   return refusal;
 }
 
-async function damagedEnding(paused = false) {
-  const { harness, events } = await recordedEnding();
+async function damagedEnding(paused = false, damage: (harness: Harness, commandId: string) => void = BROKEN_PROOFS[0][1], sessionId?: string) {
+  const { harness, events } = await recordedEnding(sessionId);
   if (paused) assert.equal(runCommand(harness, "pause").state, "applied");
   const { database } = harness;
   const run = queuedRun(database);
   const intent = parkedIntent(database);
   assert.ok(intent.status === "parked" && intent.recheck !== undefined);
-  BROKEN_PROOFS[0][1](harness, intent.recheck.commandId);
+  damage(harness, intent.recheck.commandId);
+  const damaged = parkedIntent(database);
   const attempts = database.authority.writeAttempts.listByIntent(intent.writeIntentId);
   const unchanged = () => {
     assert.deepEqual(queuedRun(database), run);
-    assert.deepEqual(parkedIntent(database), intent);
+    assert.deepEqual(parkedIntent(database), damaged);
     assert.deepEqual(database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
     assert.deepEqual(database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID), []);
     assert.deepEqual(harness.world.events, events);
@@ -322,17 +327,30 @@ async function damagedEnding(paused = false) {
   return { harness, run, unchanged };
 }
 
+function queueFor({ database, clock, profile }: Harness) {
+  const queue = createOperatorQueueProjection({ database, clock, stateRoot: profile.stateRoot, appVersion: "0.1.0", reader: sqliteRunReader(database, clock),
+    descriptors: { resolve: () => writeFixtureDescriptor }, descriptorSetHash: writeFixtureDescriptor.contractFingerprint, ledger: createTransactionHistory(database.authority) });
+  queue.rebuildFromAuthority();
+  return queue;
+}
+
 describe("claiming past a damaged Mark as failed record", () => {
   it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => {
-    const { harness, run, unchanged } = await damagedEnding();
+    const sessionId = randomUUID();
+    const { harness, run, unchanged } = await damagedEnding(false, BROKEN_PROOFS[0][1], sessionId);
     const { database, clock, profile } = harness;
     const runId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
     const { workflow, configFingerprint, configSnapshotId, contractFingerprint } = run.envelope;
     const eid = "10812346";
     const input = { ...next.input, raw: { eid }, parsed: { ...next.input.parsed, value: { eid } } };
-    assert.equal(database.authority.runs.enqueue({ ...next, input, envelope: { ...next.envelope,
+    assert.equal(database.authority.runs.enqueue({ ...next, sessionId, input, envelope: { ...next.envelope,
       traceId: "wf-090000-3333", configFingerprint, configSnapshotId, contractFingerprint } }).state, "inserted");
+    const projection = queueFor(harness);
+    const rows = projection.buildDashboardDayWire(clock.todayLocal()).queueSurfaces;
+    assert.equal(rows.filter(row => row.session.state === "present" && row.session.sessionId === sessionId).length, 2);
+    assert.equal(rows.find(row => row.runId === WRITE_FIXTURE_RUN_ID)?.status, "blocked");
+    assert.equal(rows.find(row => row.runId === runId)?.status, "queued");
     const worker = testWorkerPorts(database, clock, { path: profile.path, descriptor: writeFixtureDescriptor, poolIndex: 1 });
     const result = worker.claimNext({ commandId: randomUUID(), workflow, workerId: WRITE_FIXTURE_WORKER_ID });
     assert.ok(result.state === "applied" && "run" in result);
@@ -341,8 +359,23 @@ describe("claiming past a damaged Mark as failed record", () => {
     recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
   });
 
-  it("returns idle with only the damaged run and still refuses close and sign-out", async () => {
-    const { harness, run, unchanged } = await damagedEnding();
+  it.each(BROKEN_PROOFS)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
+    const { harness, run, unchanged } = await damagedEnding(false, damage);
+    const projection = queueFor(harness);
+    const day = projection.buildDashboardDayWire(harness.clock.todayLocal());
+    assert.equal(day.queueSurfaces[0]?.status, "blocked");
+    assert.equal(day.queueSurfaces[0]?.cardLine, "Mark as failed record is damaged");
+    assert.deepEqual(day.statusCounts, [{ status: "blocked", count: 1 }]);
+    const cancel = runCommand(harness, "cancel");
+    assert.ok(cancel.state === "rejected");
+    assert.equal(cancel.message, "Relay cannot stop this run while its save is unresolved.");
+    const bulkCommandId = randomUUID();
+    const request = BulkRunCommandRequestSchema.parse({ commandId: bulkCommandId, bulkCommandId, source: "dashboard", family: "run", type: "cancel",
+      requestedAt: harness.clock.now().toISOString(), requestedBy: "local-operator", mode: "best-effort", targets: [{ runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version }] });
+    harness.database.authority.commands.acceptBulk({ bulkCommandId, request, requestFingerprint: deriveBulkRunCommandFingerprint(request) });
+    const stop = await createDashboardCommandService({ kernel: harness.kernel, projection }).executeBulk(request);
+    assert.ok(stop.state === "vector" && stop.results[0]?.outcome === "refused");
+    assert.equal(stop.results[0].detail, cancel.message);
     const { database } = harness;
     assert.equal(database.withAuthorityReadSnapshot(() => authenticateDescendantHome(database.authority, run, run.envelope.workflow)), false,
       "the damaged run must not ask for a worker");
@@ -469,7 +502,9 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
 describe("an interruption between Mark as failed and the end of the run", () => {
   it("refuses a stop and still ends the run", async () => {
     const { harness, intent, events } = await recordedEnding();
-    assert.equal(runCommand(harness, "cancel").state, "rejected");
+    const cancel = runCommand(harness, "cancel");
+    assert.ok(cancel.state === "rejected");
+    assert.equal(cancel.message, "Relay cannot stop this run while its save is unresolved.");
     await harness.resume();
     assertEndedUnresolved(harness, intent, events);
   });

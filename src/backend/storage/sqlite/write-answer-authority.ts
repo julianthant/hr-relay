@@ -61,10 +61,12 @@ export function recordedFailure(repositories: AuthorityRepositories, run: RunRec
   const command = repositories.commands.get(intent.recheck.commandId);
   if (command?.family !== "run" || command.type !== "fail-read-back") return undefined;
   const answer = writeAnswerVersion(repositories, run, command.commandId);
-  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)) return undefined;
+  if (answer === false || canonicalJsonStringify(answer.intent) !== canonicalJsonStringify(intent)) {
+    throw new ParkedWriteAuditMismatchError("recorded-failure-proof-mismatch");
+  }
   const attempt = repositories.writeAttempts.get(intent.currentAttemptId);
-  return attempt?.outcome.state !== "parked" ? undefined
-    : { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
+  if (attempt?.outcome.state !== "parked") throw new ParkedWriteAuditMismatchError("recorded-failure-attempt-mismatch");
+  return { intent, commandId: command.commandId, reason: attempt.outcome.authorityReason };
 }
 
 export function readWriteAudit<T>(read: () => T) {

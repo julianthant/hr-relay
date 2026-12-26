@@ -392,6 +392,8 @@ digest. Superseded choices refuse before dispatch.
 Mark as failed is the last choice on every waiting save and is never recommended. It sends
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
+If the recorded ending is damaged, the Queue lists the run under Needs you with “Mark as failed record is damaged”.
+Stop and Cancel leave the run and its unresolved save in place.
 A failure after a write the run settled offers Mark as failed, which sends `annotate-failure`
 with the served resolution version and never runs, retries or files anything. Failure resolution
 commands accept no note; stored notes remain readable.

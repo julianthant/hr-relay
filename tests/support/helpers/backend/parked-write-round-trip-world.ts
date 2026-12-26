@@ -46,7 +46,7 @@ interface RoundTrip {
   readonly kernel: CommandKernel;
   readonly scheduler: ManualScheduler;
   readonly enqueue: (runId?: string, attempt?: number, stepOmissions?: StepOmissions, dryRun?: boolean) => void;
-  readonly park: (failCommit?: boolean) => Promise<WorkerLoopReport>;
+  readonly park: (failCommit?: boolean, sessionId?: string) => Promise<WorkerLoopReport>;
   readonly resume: (gateSources?: GateSourceRuntime, flushDiagnostics?: () => Promise<void>, beforeFence?: () => Promise<void>) => Promise<WorkerLoopReport>;
   readonly restart: (updated?: typeof writeFixtureDescriptor) => { database: AuthorityDatabase; resume: (gateSources?: GateSourceRuntime) => Promise<WorkerLoopReport> };
   readonly restoreBackup: () => Promise<{ database: AuthorityDatabase; resume: () => Promise<WorkerLoopReport> }>;
@@ -263,9 +263,10 @@ export function createParkedWriteRoundTripTestWorld() {
     commit?: Parameters<typeof buildWriteFixtureRegistry>[1]): Promise<RoundTrip> {
     const prepared = prepareWorker(await open(), resolutionDescriptor, resolutionHooks, commit);
     const { profile, database, clock, active, world, kernel, scheduler, recorded } = prepared;
+    let sessionId: string | undefined;
     const enqueue = (runId?: string, attempt = 1, stepOmissions?: StepOmissions, dryRun = false) => {
       const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, dryRun }));
-      const run = RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, attempt,
+      const run = RunRecordSchema.parse({ ...queued, ...(sessionId === undefined ? {} : { sessionId }), envelope: { ...queued.envelope, attempt,
         ...(stepOmissions === undefined ? {} : { stepOmissions }),
         ...(attempt === 1 ? {} : { traceId: "wf-090000-3333" }), contractFingerprint: executionDescriptor.contractFingerprint,
         configSnapshotId: active.configSnapshotId, configFingerprint: active.configFingerprint } });
@@ -273,7 +274,8 @@ export function createParkedWriteRoundTripTestWorld() {
       createTimelineEmitter({ repository: database.authority.timelineEvents, clock }).emit(
         runQueuedSpanEvent({ run, actorId: LOCAL_OPERATOR_ACTOR_ID, title: "Synthetic write-resolution rehearsal" }));
     };
-    const park = async (failCommit = true) => {
+    const park = async (failCommit = true, batchId?: string) => {
+      sessionId = batchId;
       enqueue();
 
       world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
