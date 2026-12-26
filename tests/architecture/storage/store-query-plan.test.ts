@@ -56,6 +56,24 @@ describe("store query plans", () => {
     expect(unused).toEqual([]);
   });
 
+  it("uses the status index for one bound unresolved contact lookup", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() =>
+        fixture.database.authority.writeIntents.listBySystem("ucpath", "unresolved", "ucpath/save-emergency-contact"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM write_intents"));
+      assert.equal(reads.length, 1);
+      const [read] = reads;
+      assert.ok(read);
+      assert.match(read.sql, /json_extract\(payload_json, '\$\.taskId'\) = \?/u);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN ${read.sql}`).all("ucpath", "ucpath/save-emergency-contact");
+      assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);

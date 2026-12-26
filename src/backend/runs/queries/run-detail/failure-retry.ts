@@ -9,7 +9,8 @@ import { LocalDateSchema } from "../../../../rules/identity/ids.js";
 import { UcpathCreateHire } from "../../../../models/systems/ucpath/create-hire.js";
 import { OnboardingWritePlanSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
 import { ucpathHireKey } from "../../../../models/ui/ucpath-hire.js";
-import { subjectMatches, UnreadableWrite } from "../../../storage/sqlite/subject-writes.js";
+import { earlierContact, subjectMatches, UnreadableWrite } from "../../../storage/sqlite/subject-writes.js";
+import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { checkEarlierSaves } from "../../../storage/sqlite/earlier-save.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
@@ -19,7 +20,7 @@ import type { RunDetailQueryDeps } from "../run-detail-types.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
-export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
+export type EarlierSave = Readonly<{ sentence: string; instruction?: string; run?: RunDecisionWire["earlierRun"] }>
   & (Readonly<{ state: "attempting" | "settled" | "unavailable" }> | Readonly<{ state: "waiting"; next?: string }> | Readonly<{ state: "ended"; next: string }>);
 
 type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
@@ -129,7 +130,30 @@ function damagedHistory(canonical: SaveReader, failure: SaveFailure): EarlierSav
   return historyUnavailable(canonical);
 }
 
-export function earlierSaveOf(canonical: SaveReader | undefined, failure: SaveFailure): EarlierSave | undefined {
+const contactSupport = "Ask support to check the earlier contact save";
+
+function canAnswerCancelledContact({ database }: SaveReader, save: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>) {
+  const owner = database.authority.runs.get(save.runId);
+  return owner !== undefined && cancelledSave(database.authority, owner)?.intent.writeIntentId === save.writeIntentId;
+}
+
+function contactDecision(canonical: SaveReader, save: WriteIntentRecord | undefined, shown: EarlierSave | undefined) {
+  if (save?.taskId !== "ucpath/save-emergency-contact" || (save.status !== "attempting" && save.status !== "parked") || shown === undefined) return shown;
+  const support = { state: "unavailable", sentence: contactSupport, run: shown.run } as const;
+  if (shown.run === undefined || shown.state === "unavailable") return support;
+  if (shown.run.runId !== save.runId) return shown;
+  try {
+    const target = earlierContact(canonical.database.authority, save);
+    if (shown.state === "ended" && (target === undefined || !canAnswerCancelledContact(canonical, save))) return support;
+    if (target === undefined) return { ...shown, instruction: "Check the earlier record because Relay cannot tell whose save it was" };
+    const instruction = shown.state === "attempting" ? "Wait for the earlier contact save to finish" : "Answer the earlier contact save before trying again";
+    return { ...shown, instruction };
+  } catch {
+    return support;
+  }
+}
+
+export function earlierSaveOf(canonical: SaveReader | undefined, failure: SaveFailure, detail = true): EarlierSave | undefined {
   if (failure.code === "EARLIER_SAVE_UNREADABLE") return { state: "unavailable", sentence: operatorFailureSentence(failure.code) };
   if (canonical === undefined || (failure.earlierWriteIntentId === undefined && failure.code !== "EARLIER_HIRE_UNREADABLE")) return undefined;
   return canonical.database.withAuthorityReadSnapshot(() => {
@@ -138,7 +162,8 @@ export function earlierSaveOf(canonical: SaveReader | undefined, failure: SaveFa
       const primary = failure.earlierWriteIntentId === undefined ? undefined : authority.writeIntents.get(failure.earlierWriteIntentId);
       if (primary === undefined && failure.code !== "EARLIER_HIRE_UNREADABLE") return unknownOwner;
       const run = failure.runId === undefined ? undefined : authority.runs.get(failure.runId);
-      return describeSaves(canonical, run, primary, failure);
+      const shown = describeSaves(canonical, run, primary, failure);
+      return detail ? contactDecision(canonical, primary, shown) : shown;
     } catch {
       return hireFailure(failure) ? damagedHistory(canonical, failure) : unknownOwner;
     }
@@ -183,10 +208,11 @@ export function earlierSaveBlocksRetry(earlier: EarlierSave | undefined): boolea
 export function memberEarlierSave(canonical: SaveReader, { lifecycle }: RunRecord): EarlierSave | undefined {
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return undefined;
   const failure = canonical.database.authority.failures.get(lifecycle.failureId);
-  return failure === undefined ? undefined : earlierSaveOf(canonical, failure);
+  return failure === undefined ? undefined : earlierSaveOf(canonical, failure, false);
 }
 
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
+  if (earlier.instruction !== undefined) return earlier.instruction;
   const answer = failure.retry === undefined ? "Answer the save in that run." : "Answer the save in that run, then retry.";
   const next = earlier.state === "attempting" ? "Wait for that run to finish saving."
     : earlier.state === "ended" || earlier.state === "waiting" ? earlier.next ?? answer : undefined;
