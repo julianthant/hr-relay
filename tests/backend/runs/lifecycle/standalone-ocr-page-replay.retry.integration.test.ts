@@ -6,7 +6,7 @@ import { CHATGPT_OCR_MODEL } from "../../../../src/backend/processing/providers/
 import { childRunControls } from "../../../../src/backend/runs/queries/emergency-contact-filing-presentation.js";
 import { failureRetry } from "../../../../src/backend/runs/queries/run-detail/failure-retry.js";
 import { createOperatorRunDetail } from "../../../../src/backend/app/composition/dashboard/run-detail.js";
-import { readStandaloneOcrPageReplay, standaloneOcrPageRetryRoot, standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
+import { admitStandaloneOcrRetry, readStandaloneOcrPageReplay, standaloneOcrPageRetryRoot, standaloneOcrRetryRefusal } from "../../../../src/backend/runs/lifecycle/standalone-ocr-page-replay.js";
 import { inspectArtifactDeletionFile } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createTimelineEmitter } from "../../../../src/backend/storage/events/timeline-emitter.js";
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
@@ -22,7 +22,7 @@ import { RunRecordSchema, type RunRecord } from "../../../../src/models/run/reco
 import { terminalEvidenceResult } from "../../../../src/models/run/result.js";
 import { RunCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import { lifecycleCommandId } from "../../../../src/rules/identity/identifiers.js";
-import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
+import { PositiveIntSchema, IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import { READING_ID, sourceFixture, submittedPage } from "../../../support/fixtures/ocr/source-pages.js";
 import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { prepareReview } from "../../../support/helpers/backend/ocr-review-runtime.js";
@@ -344,5 +344,41 @@ it("refuses a later direct replacement claim with missing extract history", asyn
   const claimed = RunRecordSchema.parse({ ...replacement, claimGeneration: 2, lifecycle: {
     state: "claimed", workerId: page.completion.claim.workerId, claimedAt: now, heartbeatAt: now } });
   assert.throws(() => readStandaloneOcrPageReplay(authority, { root, page: claimed, nodeId: "extract" }), /Page 2 has no confirmed reading/u);
+  assert.equal(f.ocrCalls(), 1);
+});
+
+it.each(["before claim cursor", "before claim time", "after termination", "reversed"] as const)(
+  "refuses disconnected extract evidence %s for both document and page Retry", async damage => {
+    const f = await fixture();
+    const source = await settleSource(f, "failed");
+    const { authority } = f.database, { runStateFacts } = authority;
+    const [page] = authority.runs.listByWorkflow("ocr-page");
+    assert.ok(page);
+    assert.equal(admitStandaloneOcrRetry(authority, page, f.resolve, f.verifyOcrRerunPdf), undefined);
+    assert.equal(standaloneOcrRetryRefusal(authority, source, f.resolve), undefined);
+    const rows = runStateFacts.list(page.envelope.runId);
+    const last = rows.at(-1);
+    assert.ok(last);
+    const damaged = rows.map(row => {
+      const { fact } = row;
+      if (damage === "before claim cursor" && fact.kind === "claimed") return { ...row, cursor: PositiveIntSchema.parse(last.cursor + 1) };
+      if (!("execution" in fact) || !fact.execution.includes("/extract#")) return row;
+      if (damage === "before claim cursor") return row;
+      const late = damage === "after termination" || damage === "reversed" && fact.kind === "step-started";
+      return { ...row, fact: { ...fact, at: IsoInstantSchema.parse(late ? "2099-01-01T00:00:00.000Z" : "2000-01-01T00:00:00.000Z") } };
+    }).sort((a, b) => a.cursor - b.cursor);
+    const altered = { ...authority, runStateFacts: { ...runStateFacts,
+      list: (id: string) => id === page.envelope.runId ? damaged : runStateFacts.list(id) } };
+    const refusal = { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Rerun" };
+    assert.partialDeepStrictEqual(admitStandaloneOcrRetry(altered, page, f.resolve, f.verifyOcrRerunPdf), refusal);
+    assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(altered, source, f.resolve), refusal);
+    assert.equal(f.ocrCalls(), 0);
+  });
+
+it.each(["artifact-deletion-custody-changed", "storage unavailable"])("propagates %s during Retry proof", async message => {
+  const { f, page, authority } = await failedSibling("changed PDF");
+  const fault = new Error(message);
+  const verify = () => { throw fault; };
+  assert.throws(() => admitStandaloneOcrRetry(authority, page, f.resolve, verify), error => error === fault);
   assert.equal(f.ocrCalls(), 1);
 });

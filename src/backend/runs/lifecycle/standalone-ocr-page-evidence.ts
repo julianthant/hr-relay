@@ -37,6 +37,18 @@ export function claimFacts(repositories: AuthorityRepositories, run: RunRecord, 
   return { claim: claim.fact, steps: facts.filter(row => row.cursor > claim.cursor && (next === undefined || row.cursor < next.cursor)) };
 }
 
+export function failedExtractStep(run: RunRecord, proof: ReturnType<typeof claimFacts> & { endedAt: string },
+  [first, last]: ReturnType<typeof claimFacts>["steps"]) {
+  if (!first || !last || first.cursor >= last.cursor) return false;
+  const start = proof.steps.find(row => row.cursor === first.cursor)?.fact;
+  const end = proof.steps.find(row => row.cursor === last.cursor)?.fact;
+  return start?.kind === "step-started" && end?.kind === "step-finished"
+    && start.execution === `${run.envelope.traceId}/extract#${run.claimGeneration}.1`
+    && end.execution === start.execution && end.outcome === "failed" && end.notRunReason === null
+    && Date.parse(proof.claim.at) <= Date.parse(start.at) && Date.parse(start.at) <= Date.parse(end.at)
+    && Date.parse(end.at) <= Date.parse(proof.endedAt);
+}
+
 function successfulStep(repositories: AuthorityRepositories, run: RunRecord, checkpoint: RunCheckpointRecord) {
   const { claim, steps } = claimFacts(repositories, run, checkpoint.claimGeneration);
   const matching = steps.filter(({ fact }) => {

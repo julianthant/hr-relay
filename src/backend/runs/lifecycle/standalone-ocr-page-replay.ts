@@ -18,19 +18,15 @@ import type { AuthorityRepositories } from "../../storage/sqlite/authority-repos
 import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { runSettingsAvailable } from "../settings/run-settings.js";
-import { claimFacts, checkpointPublication, UnprovedPageReading } from "./standalone-ocr-page-evidence.js";
-import { verifyInterruptedStandaloneOcrPdf, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
+import { claimFacts, checkpointPublication, failedExtractStep, UnprovedPageReading } from "./standalone-ocr-page-evidence.js";
+import { StandaloneOcrRerunRefusedError, verifyInterruptedStandaloneOcrPdf, type VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 
 type PageNode = "extract" | "read-page-reading";
 type StoredReading = NonNullable<ReturnType<AuthorityRepositories["ocrExtractions"]["get"]>>;
 
-function same(left: unknown, right: unknown) {
-  return canonicalJsonStringify(left) === canonicalJsonStringify(right);
-}
+const same = (left: unknown, right: unknown) => canonicalJsonStringify(left) === canonicalJsonStringify(right);
 
-function refuse() {
-  return new RunContinuationRefusedError("standalone-ocr-page-replay-unproved");
-}
+const refuse = () => new RunContinuationRefusedError("standalone-ocr-page-replay-unproved");
 
 export function standaloneOcrPageRoot(runs: Pick<AuthorityRepositories["runs"], "get">, page: RunRecord) {
   const { envelope } = page;
@@ -86,8 +82,8 @@ function assertPageIdentity(child: RunRecord, page: RunRecord) {
 
 function assertReadingBeforeFailure(repositories: AuthorityRepositories, child: RunRecord, finishedAt: string) {
   if (child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return;
-  const failure = currentUnwrittenFailure(repositories, child);
-  if (failure === undefined || Date.parse(finishedAt) > Date.parse(failure.occurredAt)) throw refuse();
+  const proof = currentUnwrittenFailure(repositories, child);
+  if (proof === undefined || Date.parse(finishedAt) > Date.parse(proof.failure.occurredAt)) throw refuse();
 }
 
 function previousPage(repositories: AuthorityRepositories, root: RunRecord, page: RunRecord) {
@@ -159,7 +155,7 @@ function publishedReading(repositories: AuthorityRepositories, child: RunRecord,
   return { extract, "read-page-reading": readingCheckpoint, reading };
 }
 
-function disconnectedBeforeDispatch(failure: ReturnType<typeof currentUnwrittenFailure>) {
+function disconnectedBeforeDispatch(failure: ReturnType<typeof unwrittenFailureRecord>) {
   return failure?.nodeId === "extract" && failure.taskId === ExtractFormPage.id && failure.code === "PROVIDER_UNAVAILABLE"
     && failure.causeChain.length === 2 && failure.causeChain[0]?.role === "primary"
     && failure.causeChain[0].code === failure.code && failure.causeChain[1]?.role === "secondary"
@@ -171,11 +167,10 @@ function assertNoPendingRead(repositories: AuthorityRepositories, child: RunReco
   const steps = repositories.runStateFacts.list(runId).filter(({ fact }) =>
     "execution" in fact && fact.attempt === attempt && fact.execution.startsWith(`${traceId}/extract#`));
   if (steps.length === 0 && (child.claimGeneration === 0 || child.lifecycle.state === "claimed" && child.claimGeneration === 1)) return;
-  const start = steps[0]?.fact, end = steps[1]?.fact;
-  if (child.claimGeneration !== 1 || steps.length !== 2 || start?.kind !== "step-started" || end?.kind !== "step-finished"
-    || start.execution !== `${traceId}/extract#${child.claimGeneration}.1` || end.execution !== start.execution
-    || end.outcome !== "failed" || end.notRunReason !== null
-    || !disconnectedBeforeDispatch(currentUnwrittenFailure(repositories, child))) throw new UnprovedPageReading(child);
+  if (child.claimGeneration !== 1 || steps.length !== 2) throw new UnprovedPageReading(child);
+  const proof = currentUnwrittenFailure(repositories, child);
+  if (proof === undefined || !disconnectedBeforeDispatch(proof.failure)
+    || !failedExtractStep(child, proof, steps)) throw new UnprovedPageReading(child);
 }
 
 function unfinishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember, page: RunRecord, stored: StoredReading | undefined) {
@@ -315,9 +310,9 @@ function currentUnwrittenFailure(repositories: AuthorityRepositories, run: RunRe
     || Number(completion.claim.claimGeneration) !== Number(run.claimGeneration)) return;
   const failure = unwrittenFailureRecord(repositories, envelope, lifecycle.failureId);
   if (failure === undefined || !hasCurrentFailedResult(repositories, run, failure)) return;
-  const { claim } = claimFacts(repositories, run, run.claimGeneration);
+  const { claim, steps } = claimFacts(repositories, run, run.claimGeneration);
   if (claim.workerId === completion.claim.workerId && Date.parse(failure.occurredAt) >= Date.parse(claim.at)
-    && Date.parse(failure.occurredAt) <= Date.parse(lifecycle.endedAt)) return failure;
+    && Date.parse(failure.occurredAt) <= Date.parse(lifecycle.endedAt)) return { failure, claim, steps, endedAt: lifecycle.endedAt };
 }
 
 function retryRuntimeCurrent(repositories: AuthorityRepositories, envelope: RunRecord["envelope"]): boolean {
@@ -327,14 +322,8 @@ function retryRuntimeCurrent(repositories: AuthorityRepositories, envelope: RunR
   return repositories.runtimeConfig.matchesClaim({ generation, settingsRevision, settingsFingerprint, configFingerprint });
 }
 
-function interruptedRetryRefusal(): RunRecordRefusal {
-  return { reason: "illegal-transition", from: "terminal", to: "queued",
-    message: "Open Rerun to review unfinished steps" };
-}
-
-function completedRetryRefusal(): RunRecordRefusal {
-  return { reason: "illegal-transition", from: "terminal", to: "queued",
-    message: "Use Rerun to confirm a new reading" };
+function retryRefusal(message: string): RunRecordRefusal {
+  return { reason: "illegal-transition", from: "terminal", to: "queued", message };
 }
 
 function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, root: RunRecord,
@@ -350,17 +339,14 @@ function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecor
     }
     const failed = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed";
     if (failed) {
-      const failure = currentUnwrittenFailure(repositories, run);
-      if (failure === undefined) return { reason: "policy-refused" };
-      if (failure.code === "RUN_INTERRUPTED_BY_CRASH") return interruptedRetryRefusal();
+      const proof = currentUnwrittenFailure(repositories, run);
+      if (proof === undefined) return { reason: "policy-refused" };
+      if (proof.failure.code === "RUN_INTERRUPTED_BY_CRASH") return retryRefusal("Open Rerun to review unfinished steps");
     }
     const allPagesWithoutRecords = hasSettledRecordlessPages(repositories, run, resolveDescriptor?.("ocr-page"));
-    if (failed && allPagesWithoutRecords) {
-      return { reason: "illegal-transition", from: "terminal", to: "queued",
-        message: "No records found · Use Rerun" };
-    }
+    if (failed && allPagesWithoutRecords) return retryRefusal("No records found · Use Rerun");
   } catch (error) {
-    if (error instanceof UnprovedPageReading) return { reason: "illegal-transition", from: "terminal", to: "queued", message: error.message };
+    if (error instanceof UnprovedPageReading) return retryRefusal(error.message);
     if (error instanceof RunContinuationRefusedError || error instanceof OcrReviewRefusedError) return { reason: "policy-refused" };
     throw error;
   }
@@ -371,14 +357,14 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
   const { envelope, lifecycle } = run;
   if (envelope.workflow !== "standalone-ocr" || envelope.parent !== undefined) return;
   const outcome = lifecycle.state === "terminal" ? lifecycle.outcome : undefined;
-  if (outcome === "interrupted") return interruptedRetryRefusal();
-  if (outcome === "done") return completedRetryRefusal();
+  if (outcome === "interrupted") return retryRefusal("Open Rerun to review unfinished steps");
+  if (outcome === "done") return retryRefusal("Use Rerun to confirm a new reading");
   if (outcome !== "failed" && outcome !== "cancelled") return { reason: "policy-refused" };
   if (!retryRuntimeCurrent(repositories, envelope)) return { reason: "runtime-stale" };
   const item = { workflow: envelope.workflow, itemId: envelope.itemId };
   if (repositories.runs.nextItemAttempt(item) !== envelope.attempt + 1) return { reason: "policy-refused" };
   if (repositories.runs.listByItem(item).some(attempt => attempt.lifecycle.state === "terminal" && attempt.lifecycle.outcome === "done")) {
-    return completedRetryRefusal();
+    return retryRefusal("Use Rerun to confirm a new reading");
   }
   return retryEvidenceRefusal(repositories, run, run, resolveDescriptor);
 }
@@ -392,9 +378,15 @@ export function admitStandaloneOcrRetry(repositories: AuthorityRepositories, run
   const descriptor = resolve?.(root.envelope.workflow);
   if (descriptor === undefined) return { reason: "policy-refused" };
   try {
-    verifyInterruptedStandaloneOcrPdf(repositories, root, descriptor, verifyPdf);
+    verifyInterruptedStandaloneOcrPdf(repositories, root, descriptor, verifyPdf && (ref => {
+      try { verifyPdf(ref); }
+      catch (error) {
+        if (error instanceof Error && error.message === `artifact ${ref.id} content digest does not match ${ref.sha256}`) throw new StandaloneOcrRerunRefusedError();
+        throw error;
+      }
+    }));
   } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    return { reason: "illegal-transition", from: "terminal", to: "queued", message: "Could not verify the original PDF" };
+    if (!(error instanceof StandaloneOcrRerunRefusedError)) throw error;
+    return retryRefusal("Could not verify the original PDF");
   }
 }
