@@ -1,7 +1,4 @@
-import type { AuthoritySession } from "./session.js";
-import { assertSettledLogoutSource } from "./pending-logout-custody.js";
-import { fileStatus } from "../../file-identity.js";
-import { privatePathRejects } from "../../private-path.js";
+import { assertSettledLogoutSource } from "../database-identity.js";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
@@ -125,17 +122,7 @@ export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: Of
   return reclaimProfileDiagnostics(admission, operation);
 }
 
-export function reclaimShutdownDiagnostics(
-  session: Pick<AuthoritySession, "admission" | "database" | "path" | "openedFileIdentity" | "assertOpen">,
-  owner: RuntimeAdmission, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation,
-) {
-  const { database, path, openedFileIdentity } = session;
-  admission.checks.assertExclusive();
-  session.assertOpen();
-  const file = fileStatus(path);
-  if (session.admission !== owner || path !== join(admission.stateRoot, "state.db") || database.isTransaction || openedFileIdentity === undefined
-    || !file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(path, file, "owner")
-    || file.dev !== openedFileIdentity.device || file.ino !== openedFileIdentity.inode) throw new Error("profile-shutdown-source-changed");
+export function reclaimDatabaseDiagnostics(database: DatabaseSync, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) {
   return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
 }
 
@@ -152,7 +139,7 @@ export function reclaimProfileDiagnostics(admission: RuntimeAdmission, operation
     }
     const binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
-    return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
+    return reclaimDatabaseDiagnostics(database, admission, operation);
   });
 }
 

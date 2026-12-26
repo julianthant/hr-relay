@@ -8,8 +8,7 @@ import { deriveCanonicalPerson } from "../../../../rules/runs/summary-derivation
 import { deepFreeze } from "../../../../rules/validation/immutability.js";
 import { isDuoCeremonyLeaseLive, type DuoCeremonyLeaseRecord, DuoCeremonyLeaseRecordSchema } from "../../../../rules/sessions/duo-ceremony-lease.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
-import { reclaimShutdownDiagnostics } from "./stopped-upgrades.js";
-import { RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
+import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import type { AuthorityRepositories } from "../authority-repositories.js";
 import { readIntPragma } from "../authority-connection.js";
 import { readAuthorityUpgradeRecords } from "../authority-upgrades.js";
@@ -182,11 +181,8 @@ export function bindProfileCustodyConnection(session: SessionReader<"activityRea
   };
 }
 
-export function bindCustody(session: SessionReader<"admission" | "database" | "nativeRows" | "profileCustodyConnection"
-  | "readManagedArtifactReferences" | "repositories" | "transactionConnection" | "assertOpen" | "openedFileIdentity" | "path">) {
+export function bindCustody(session: SessionReader<"admission" | "database" | "nativeRows" | "profileCustodyConnection" | "readManagedArtifactReferences" | "repositories" | "transactionConnection">) {
   return {
-    reclaimShutdownDiagnostics: (owner: RuntimeAdmission, admission: RuntimeAdmission, operation: OfflineMaintenanceOperation) =>
-      reclaimShutdownDiagnostics(session(), owner, admission, operation),
     readProfileResourceCustody: () => readProfileResourceCustody(session().profileCustodyConnection),
     readManagedArtifactReferences: (candidate?: ArtifactRef): readonly ArtifactRef[] => readManagedArtifactReferences(session().profileCustodyConnection, candidate),
     sweepOrdinaryDiagnostics: (now: string): Readonly<{ purged: readonly string[]; retainedBytes: number }> => sweepOrdinaryDiagnostics({
