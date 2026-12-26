@@ -171,15 +171,21 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
   const { state, readState } = connection;
   const database = connection.database();
   let result: Result;
+  const failures: unknown[] = [];
   try {
     result = commitWrite(connection, input);
   } catch (error) {
+    failures.push(error);
     try { if (database.isTransaction) database.exec("ROLLBACK"); }
-    catch (rollback) { connection.failNativeClosure([error, rollback]); }
+    catch (rollback) { failures.push(rollback); }
     state.commitCallbacks.splice(0);
     throw error;
   } finally {
-    if (input.mode === "authority") releaseFenceRows(database);
+    let closureFailed = failures.length > 1;
+    if (input.mode === "authority") {
+      try { releaseFenceRows(database); }
+      catch (cleanup) { failures.push(cleanup); closureFailed = true; }
+    }
     clearOperationProofSlots();
     state.depth = 0;
     state.mode = undefined;
@@ -187,8 +193,8 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     readState.snapshotExternalDataVersion = undefined;
     state.dirty = false;
     slow.settled();
+    if (closureFailed) connection.failNativeClosure(failures);
   }
-  const failures: unknown[] = [];
   for (const callback of state.commitCallbacks.splice(0)) {
     try { callback(); }
     catch (error) { failures.push(error); }

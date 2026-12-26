@@ -1,5 +1,5 @@
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
-import { prepareFenceCommit, readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { closeFenceWriter, prepareFenceCommit, readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { hash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
@@ -592,7 +592,9 @@ it.each(["finish", "gap", "abort"])("releases captured keys at the 8192-leaf bud
     assert.equal(expected.root?.leaves, 8192);
     assert.equal(next.digest, expected.digest);
   });
-  if (outcome === "abort") assert.throws(write, error => error === abort);
-  else write();
-  for (const map of changes) assert.equal(map.size, 0);
+  try {
+    if (outcome === "abort") assert.throws(write, error => error === abort);
+    else write();
+    for (const map of changes) assert.equal(map.size, 0);
+  } finally { closeFenceWriter(db); }
 });

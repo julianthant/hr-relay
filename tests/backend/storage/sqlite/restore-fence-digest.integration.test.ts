@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { it, vi } from "vitest";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
 import * as witness from "../../../../src/backend/storage/admission/stopped-store-witness.js";
 import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
 import * as snapshot from "../../../../src/backend/storage/sqlite/readonly-authority-snapshot.js";
-import { readFenceTree } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { closeFenceWriter, prepareFenceCommit, readFenceTree, releaseFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { changeLogHighWater } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
 import { Tables } from "../../../../src/backend/storage/sqlite/restore-write-fences.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
@@ -74,4 +75,156 @@ it("clears each rolled-back trigger capture before the enclosing operation proof
       });
     } finally { begin.mockRestore(); }
   } finally { await profile.close(); }
+});
+
+function observedSave(save: () => void) {
+  const readers = [vi.spyOn(StatementSync.prototype, "get"), vi.spyOn(StatementSync.prototype, "iterate"), vi.spyOn(StatementSync.prototype, "all")];
+  try {
+    save();
+    return readers.flatMap(reader => reader.mock.contexts.flatMap(statement => {
+      assert.ok(statement instanceof StatementSync);
+      const sql = statement.sourceSQL;
+      return [...Tables, "exclusive_session_leases"].some(table => sql.startsWith(`SELECT * FROM ${table} `)) ? [sql] : [];
+    }));
+  } finally { for (const reader of readers) reader.mockRestore(); }
+}
+
+it.each([32, 2048, 8191, 8192, 8193])("updates only changed paths on an enrolled writer with %i retained leaves", async count => {
+  const profile = await createBoundProfileFixture({ sharedMachine: true });
+  const { admission, path } = profile;
+  try {
+    using database = new DatabaseSync(path);
+    const input = { admission, path, database };
+    const store = witness.storeOwner(admission, admission.profileBinding.profileId);
+    const save = (sql: string, gap = false) => {
+      database.exec("BEGIN IMMEDIATE");
+      const capture = witness.beginStoreWitness(input, changeLogHighWater(database), Number(database.prepare("PRAGMA data_version").get()?.data_version));
+      assert.ok(capture);
+      try {
+        database.exec(`${sql};
+          UPDATE database_states SET authority_generation=authority_generation+1,search_state='invalid',search_generation=NULL WHERE id=1`);
+        witness.commitWithStoreWitness({ ...input, capture, high: gap ? undefined : changeLogHighWater(database) }, () => database.exec("COMMIT"));
+      } finally {
+        if (database.isTransaction) database.exec("ROLLBACK");
+        releaseFenceRows(database);
+      }
+    };
+    const check = () => {
+      const digest = witness.requireStoreWitness(store, path).fences;
+      assert.equal(digest, readFenceTree(database).digest);
+      return digest;
+    };
+    const insert = (start: number, end: number) => `WITH RECURSIVE n(i) AS (VALUES(${start}) UNION ALL SELECT i+1 FROM n WHERE i<${end})
+      INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
+      SELECT CAST(i AS TEXT),'generated',CAST(i AS TEXT),1,'{}','2026-11-02T12:00:00.000Z' FROM n`;
+    try {
+      const existing = readFenceTree(database).root?.leaves ?? 0;
+      assert.ok(existing < count);
+      save(insert(1, count - existing));
+      let prior = check();
+      const point = 'SELECT * FROM artifacts WHERE "id"=?';
+      for (const sql of [insert(count + 1, count + 1), "UPDATE artifacts SET version=2 WHERE id='1'",
+        "UPDATE artifacts SET version=3 WHERE id='1'", "DELETE FROM artifacts WHERE id='2'"]) {
+        assert.deepEqual(observedSave(() => save(sql)), [point]);
+        const next = check();
+        assert.notEqual(next, prior);
+        prior = next;
+      }
+      assert.deepEqual(observedSave(() => save(`SAVEPOINT nested;
+        UPDATE artifacts SET id='discarded' WHERE id='1'; ROLLBACK TO nested; RELEASE nested;
+        UPDATE artifacts SET id='moved' WHERE id='1'`)), [point, point, point]);
+      check();
+      const edit = "UPDATE artifacts SET version=version+1 WHERE id='moved'";
+      if (count === 8193) {
+        for (const gap of [true, false]) {
+          const reads = vi.spyOn(database, "prepare");
+          try {
+            save(edit, gap);
+            assert.ok(reads.mock.calls.some(([sql]) => sql === 'SELECT * FROM artifacts ORDER BY "id" LIMIT 256'));
+          } finally { reads.mockRestore(); }
+          check();
+        }
+      }
+      assert.deepEqual(observedSave(() => save(edit)), [point]);
+      check();
+    } finally { closeFenceWriter(database); }
+  } finally { await profile.close(); }
+});
+
+function syntheticHistory() {
+  const db = new DatabaseSync(":memory:");
+  for (const name of Tables) db.exec(`CREATE TABLE ${name}(id TEXT PRIMARY KEY) STRICT`);
+  db.exec(`INSERT INTO deleted_runs VALUES ('protected');
+    WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2048)
+    INSERT INTO run_batches SELECT CAST(i AS TEXT) FROM n`);
+  return db;
+}
+
+it.each(["rollback", "unsettled commit"])("discards modified paths after %s and refuses stale settlement", outcome => {
+  using db = syntheticHistory();
+  try {
+    const original = prepareFenceCommit(db, 0, 1);
+    original.finish(1).settled("original");
+    db.exec("BEGIN IMMEDIATE");
+    const write = prepareFenceCommit(db, 1, 1);
+    assert.equal(write.publication, "original");
+    db.exec("UPDATE run_batches SET id='changed' WHERE id='1'");
+    const next = write.finish(2);
+    assert.equal(next.digest, readFenceTree(db).digest);
+    db.exec(outcome === "rollback" ? "ROLLBACK" : "COMMIT");
+    releaseFenceRows(db);
+    assert.throws(() => next.settled("late"), /restore-fence-custody-lost/u);
+    const rebuilt = prepareFenceCommit(db, 1, 1);
+    assert.equal(rebuilt.publication, undefined);
+    assert.equal(rebuilt.digest, readFenceTree(db).digest);
+  } finally { closeFenceWriter(db); }
+});
+
+it("rejects substituted path summaries and retains failed writer index closure", () => {
+  using db = syntheticHistory();
+  const create = snapshot.createRestoreFenceIndex;
+  const closure = new AuthoritySourceClosureUnprovedError([new Error("synthetic writer index close failure")]);
+  const index = vi.spyOn(snapshot, "createRestoreFenceIndex").mockImplementation(() => {
+    const actual = create();
+    return { ...actual, readPath: () => "[]", dispose() { actual.dispose(); throw closure; } };
+  });
+  try {
+    const original = prepareFenceCommit(db, 0, 1);
+    original.finish(1).settled("original");
+    const capture = prepareFenceCommit(db, 1, 1);
+    db.exec("DELETE FROM run_batches WHERE id='1'");
+    assert.throws(() => capture.finish(2), /restore-fence-path-invalid/u);
+    assert.throws(() => releaseFenceRows(db), error => error === closure && hasUnprovedSourceClosure(error));
+  } finally { index.mockRestore(); closeFenceWriter(db); }
+});
+
+it("keeps sealed evidence immutable through the path operations", () => {
+  const index = snapshot.createRestoreFenceIndex();
+  try {
+    index.writePath("a", "prior");
+    index.seal();
+    assert.throws(() => index.writePath("a", "changed"));
+    assert.throws(() => index.deletePath("a"));
+    assert.equal(index.readPath("a"), "prior");
+  } finally { index.dispose(); }
+});
+
+it.each(["peer", "cursor", "restart", "trigger"])("rereads indexed history after losing %s custody", loss => {
+  using db = syntheticHistory();
+  try {
+    const first = prepareFenceCommit(db, 0, 1);
+    first.finish(1).settled("first");
+    if (loss === "restart") closeFenceWriter(db);
+    const reads = vi.spyOn(db, "prepare");
+    try {
+      const write = prepareFenceCommit(db, loss === "cursor" ? 2 : 1, loss === "peer" ? 2 : 1);
+      assert.equal(write.publication, loss === "trigger" ? "first" : undefined);
+      if (loss === "trigger") db.exec("DROP TRIGGER temp.relay_fence_run_batches_DELETE");
+      db.exec("DELETE FROM run_batches WHERE id='1'");
+      const next = write.finish(3);
+      assert.equal(reads.mock.calls.filter(([sql]) => sql === 'SELECT * FROM run_batches ORDER BY "id" LIMIT 256').length, 1);
+      assert.equal(next.digest, readFenceTree(db).digest);
+      next.settled("next");
+    } finally { reads.mockRestore(); }
+  } finally { closeFenceWriter(db); }
 });

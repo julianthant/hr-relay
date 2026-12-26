@@ -1,4 +1,4 @@
-import { hash } from "node:crypto";
+import { FencePaths, sha, type Node } from "./restore-fence-tree.js";
 import type { readMetaRow } from "./authority-connection.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
@@ -12,44 +12,17 @@ import {
 type FenceWriter = FenceSource & Pick<Parameters<typeof readMetaRow>[0], "exec" | "function">;
 type Key = string | number;
 type Row = Readonly<Record<string, unknown>>;
-type Node = Readonly<{ leaves: number; prefix: string; digest: string; protected: boolean; children?: readonly Node[] }>;
 type Table = Readonly<{ name: FenceTable; key: string }>;
-type Tree = Readonly<{ spilled: boolean; root: Node | undefined; digest: string; tables: readonly Table[] }>;
+type Tree = Readonly<{ paths: FencePaths | undefined; spilled: boolean; root: Node | undefined; digest: string; tables: readonly Table[] }>;
 const cacheBytes = 8 * 1024 * 1024;
 const bytesPerLeafAndBranch = 1024;
 const leafLimit = cacheBytes / bytesPerLeafAndBranch;
+const writerLeafLimit = leafLimit / 4;
+const keyBudget = cacheBytes / 8;
+const memory = new FencePaths();
 const rowKey = z.union([z.string(), z.number().int()]);
 const primary = z.tuple([z.strictObject({ name: z.string() })]);
-const sha = (input: string) => hash("sha256", input);
 const empty = sha("restore-fences:v2:empty");
-
-function branch(prefix: string, children: Node[]): Node | undefined {
-  if (children.length < 2) return children[0];
-  children.sort((a, b) => a.prefix < b.prefix ? -1 : 1);
-  const digest = sha("branch:" + children.map(child => child.digest).join(""));
-  return { prefix, children, digest, leaves: children.reduce((sum, child) => sum + child.leaves, 0), protected: children.some(child => child.protected) };
-}
-
-function replace(root: Node | undefined, path: string, leaf: Node | undefined, ordered = false): Node | undefined {
-  if (!root || root.prefix === path) return leaf;
-  if (!path.startsWith(root.prefix)) {
-    if (!leaf) return root;
-    let split = 0;
-    while (root.prefix[split] === path[split]) split++;
-    return branch(path.slice(0, split), [ordered ? closeBranch(root) : root, leaf]);
-  }
-  if (!root.children) throw new Error("restore-fence-tree-invalid");
-  const depth = root.prefix.length;
-  const child = root.children.find(item => item.prefix[depth] === path[depth]);
-  const updated = replace(child, path, leaf, ordered);
-  const children = root.children.filter(item => item !== child);
-  if (ordered && !child) {
-    const last = children.pop();
-    if (last) children.push(closeBranch(last));
-  }
-  if (updated) children.push(updated);
-  return branch(root.prefix, children);
-}
 
 function rowLeaf(name: FenceTable, path: string, row: Row | undefined): Node | undefined {
   const lease = name === "exclusive_session_leases";
@@ -58,11 +31,11 @@ function rowLeaf(name: FenceTable, path: string, row: Row | undefined): Node | u
   return { prefix: path, digest, leaves: 1, protected: lease || protectsHistory(name, row) };
 }
 
-function tree(tables: readonly Table[], root: Node | undefined): Tree {
+function tree(tables: readonly Table[], root: Node | undefined, paths?: FencePaths): Tree {
   const names = tables.filter(table => table.name !== "exclusive_session_leases").map(table => table.name);
   const digest = root?.protected ? sha("restore-fences:v2:" + JSON.stringify(names) + root.digest) : empty;
-  const spilled = (root?.leaves ?? 0) > leafLimit;
-  return { tables, root: spilled ? undefined : root, digest, spilled };
+  const spilled = !paths && (root?.leaves ?? 0) > leafLimit;
+  return { paths, tables, root: spilled ? undefined : root, digest, spilled };
 }
 
 type Index = ReturnType<typeof createRestoreFenceIndex>;
@@ -73,35 +46,36 @@ function spill(index: Index, node: Node) {
   } else index.append(0, Number(node.protected), node.prefix + node.digest);
 }
 
-function closeBranch({ prefix, digest, leaves, protected: retained }: Node): Node {
-  return { prefix, digest, leaves, protected: retained };
-}
-
 function orderedRoot(index: Index) {
   index.seal();
   let root: Node | undefined;
   for (const { key, canonical } of index.orderedRows(0)) {
     const prefix = canonical.slice(0, 64);
     const leaf = { prefix, digest: canonical.slice(64), protected: key === 1, leaves: 1 };
-    root = replace(root, prefix, leaf, true);
+    root = memory.replace(root, prefix, leaf, true);
   }
   return root;
 }
 
-type FenceBuild = { root?: Node | undefined; index?: Index };
+function update(root: Node | undefined, path: string, leaf: Node | undefined, paths?: FencePaths) {
+  const next = (paths ?? memory).replace(root, path, leaf);
+  return paths && next?.children && next.leaves > writerLeafLimit ? paths.promote(next) : next;
+}
+
+type FenceBuild = { paths: FencePaths | undefined; root?: Node | undefined; index?: Index };
 
 function appendLeaf(build: FenceBuild, leaf: Node | undefined) {
   if (!leaf) return;
   if (build.index) return spill(build.index, leaf);
-  build.root = replace(build.root, leaf.prefix, leaf);
-  if (build.root && build.root.leaves > leafLimit) {
+  build.root = update(build.root, leaf.prefix, leaf, build.paths);
+  if (!build.paths && build.root && build.root.leaves > leafLimit) {
     build.index = createRestoreFenceIndex();
     spill(build.index, build.root);
     build.root = undefined;
   }
 }
 
-export function readFenceTree(source: FenceSource): Tree {
+export function readFenceTree(source: FenceSource, paths?: FencePaths): Tree {
   const evidence = evidenceTable(sql => source.prepare(sql).iterate());
   const names = Tables.map((name): FenceTable => name === "run_evidence" ? evidence : name);
   if (source.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='exclusive_session_leases'").get()) {
@@ -109,7 +83,7 @@ export function readFenceTree(source: FenceSource): Tree {
   }
   const column = source.prepare("SELECT name FROM pragma_table_info(?) WHERE pk > 0");
   const tables = names.map(name => ({ name, key: primary.parse(column.all(name))[0].name }));
-  const build: FenceBuild = {};
+  const build: FenceBuild = { paths };
   let result: Tree;
   try {
     for (const { name, key } of tables) {
@@ -118,7 +92,7 @@ export function readFenceTree(source: FenceSource): Tree {
         appendLeaf(build, rowLeaf(name, path, row));
       }
     }
-    result = tree(tables, build.index ? orderedRoot(build.index) : build.root);
+    result = tree(tables, build.index ? orderedRoot(build.index) : build.root, paths);
   } catch (error) {
     try { build.index?.dispose(); }
     catch (cleanup) { throw new AggregateError([error, cleanup], "restore-fence-digest-failed", { cause: cleanup }); }
@@ -186,21 +160,20 @@ function advance(source: FenceSource, prior: Tree, changes: Changes) {
     const lookup = source.prepare(`SELECT * FROM ${name} WHERE ${column}=?`);
     for (const value of keys) {
       const path = sha(JSON.stringify([name, value]));
-      root = replace(root, path, rowLeaf(name, path, lookup.get(value)));
-      if (root && root.leaves > leafLimit) return readFenceTree(source);
+      root = update(root, path, rowLeaf(name, path, lookup.get(value)), prior.paths);
+      if (!prior.paths && root && root.leaves > leafLimit) return readFenceTree(source);
     }
   }
-  return tree(prior.tables, root);
+  return tree(prior.tables, root, prior.paths);
 }
 
 export function releaseFenceRows(db: FenceWriter) {
   const capture = captures.get(db);
-  if (!capture) return;
-  capture.release();
-  const proof = outermostOperationProof();
-  if (!proof) return;
-  const index = proof.release.indexOf(capture.release);
-  if (index >= 0) proof.release.splice(index, 1);
+  if (capture) {
+    capture.release();
+    unregister(capture.release);
+  }
+  discardPending(db);
 }
 
 export function trackFenceRows(db: FenceWriter, prior: Tree) {
@@ -209,7 +182,7 @@ export function trackFenceRows(db: FenceWriter, prior: Tree) {
   const capture = cached && cached.schema === cookie(db, "main") && cached.temp === cookie(db, "temp")
     ? cached : install(db, prior.tables);
   capture.changes.clear();
-  capture.remaining = prior.spilled ? -1 : cacheBytes - (prior.root?.leaves ?? 0) * bytesPerLeafAndBranch;
+  capture.remaining = prior.paths ? keyBudget : prior.spilled ? -1 : cacheBytes - (prior.root?.leaves ?? 0) * bytesPerLeafAndBranch;
   const proof = outermostOperationProof();
   if (proof && !proof.release.includes(capture.release)) proof.release.push(capture.release);
   return (source: FenceSource = db, gap = false) => {
@@ -217,7 +190,8 @@ export function trackFenceRows(db: FenceWriter, prior: Tree) {
       if (gap || capture.remaining < 0 || capture.schema !== cookie(db, "main") || capture.temp !== cookie(db, "temp")
         || db.prepare("PRAGMA recursive_triggers").get()?.recursive_triggers !== 1) {
         capture.release();
-        return readFenceTree(source);
+        prior.paths?.dispose();
+        return readFenceTree(source, prior.paths);
       }
       return advance(source, prior, capture.changes);
     } finally { capture.release(); }
@@ -227,21 +201,65 @@ export function trackFenceRows(db: FenceWriter, prior: Tree) {
 type Committed = Readonly<{ publication: string; high: number; dataVersion: number; schema: number; tree: Tree }>;
 const committed = new WeakMap<FenceWriter, Committed>();
 
+type Pending = { paths: FencePaths; release(): void };
+const pending = new WeakMap<FenceWriter, Pending>();
+
+function unregister(release: () => void) {
+  const proof = outermostOperationProof();
+  if (!proof) return;
+  const index = proof.release.indexOf(release);
+  if (index >= 0) proof.release.splice(index, 1);
+}
+
+function stage(db: FenceWriter, paths: FencePaths) {
+  const owner = { paths, release() { if (pending.get(db) === owner) discardPending(db); } };
+  pending.set(db, owner);
+  outermostOperationProof()?.release.push(owner.release);
+  return owner;
+}
+
+function discardPending(db: FenceWriter) {
+  const owner = pending.get(db);
+  if (!owner) return;
+  pending.delete(db);
+  unregister(owner.release);
+  if (committed.get(db)?.tree.paths !== owner.paths) owner.paths.dispose();
+}
+
+export function closeFenceWriter(db: FenceWriter) {
+  releaseFenceRows(db);
+  const cache = committed.get(db);
+  committed.delete(db);
+  cache?.tree.paths?.dispose();
+}
+
 export function prepareFenceCommit(db: FenceWriter, cursor: number, dataVersion: number) {
+  discardPending(db);
   const schema = cookie(db, "main"), cache = committed.get(db);
   const reusable = cache && cache.high === cursor && cache.dataVersion === dataVersion && cache.schema === schema;
-  const before = reusable ? cache.tree : readFenceTree(db);
+  if (!reusable) closeFenceWriter(db);
+  const paths = reusable ? cache.tree.paths : new FencePaths();
+  if (!paths) throw new Error("restore-fence-paths-missing");
+  const owner = stage(db, paths);
+  const before = reusable ? cache.tree : readFenceTree(db, paths);
   const finish = trackFenceRows(db, before);
+  let finished = false;
   return {
     publication: reusable ? cache.publication : undefined,
     digest: before.digest,
     finish(high: number | undefined) {
+      if (finished || pending.get(db) !== owner) throw new Error("restore-fence-custody-lost");
+      finished = true;
+      committed.delete(db);
       const next = finish(db, high === undefined);
       return {
         digest: next.digest,
         settled(publication: string) {
-          if (high === undefined) committed.delete(db);
-          else committed.set(db, { publication, high, dataVersion, schema, tree: next });
+          if (pending.get(db) !== owner) throw new Error("restore-fence-custody-lost");
+          if (high === undefined) return discardPending(db);
+          pending.delete(db);
+          unregister(owner.release);
+          committed.set(db, { publication, high, dataVersion, schema, tree: next });
         },
       };
     },

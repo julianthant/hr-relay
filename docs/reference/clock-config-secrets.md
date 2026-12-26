@@ -1071,6 +1071,14 @@ The writer reads each changed key once and updates its path through the tree. A 
 or uncertain trigger coverage requires a full read. Reuse requires the authenticated publication,
 digest, schema, data version and change cursor. The new tree becomes reusable after settlement.
 
+The writer reserves 1 MiB of its 8 MiB budget for changed keys. Each in-memory tree holds up to
+2,048 leaves. When a save crosses that boundary, the writer moves the branch summaries into its
+private SQLite evidence index without rereading authority rows. The budget allows two trees during
+the transition, a 2 MiB SQLite page cache and 1 MiB for path updates. Each parent authenticates its
+child summaries up to the root held by the writer. The writer checks each summary before using it.
+It discards modified paths after rollback or failed settlement and closes the index with the writer.
+A restart rebuilds from authority. Sealed restore proofs remain read-only.
+
 Under stopped custody Relay verifies a version 1 witness against the original sorted rows
 before publishing version 2 and marking enrollment with the new format. Replaying the old
 witness and pin against that marker fails. Readable restore journals retain their sorted-row

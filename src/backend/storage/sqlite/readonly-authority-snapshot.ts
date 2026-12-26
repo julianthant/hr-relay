@@ -393,10 +393,8 @@ export function withReadonlyAuthoritySnapshot<Result>(pathInput: string, read: (
  return result.value;
 }
 
-const RestoreFenceIndexRow = z.strictObject({
-  row_key: z.union([z.string(), z.number()]),
-  canonical: z.custom<Uint8Array>(isUint8Array),
-});
+const RestoreFenceIndexRow = z.strictObject({ row_key: z.union([z.string(), z.number()]), canonical: z.custom<Uint8Array>(isUint8Array) });
+
 export function createRestoreFenceIndex() {
   const prefix = join(realpathSync(tmpdir()), `${readonlyAuthorityCopyPrefix}${process.pid}-fences-`);
   const path = process.platform === "win32" ? `${prefix}${randomUUID()}` : mkdtempSync(prefix);
@@ -419,18 +417,20 @@ export function createRestoreFenceIndex() {
       PRAGMA cache_size=-2048;
       PRAGMA cache_spill=ON;
       PRAGMA temp_store=MEMORY;
-      CREATE TABLE evidence (
-        table_id INTEGER NOT NULL,
-        canonical BLOB NOT NULL,
-        row_key ANY NOT NULL,
-        PRIMARY KEY(table_id,canonical)
-      ) STRICT, WITHOUT ROWID;
+      CREATE TABLE evidence (table_id INTEGER NOT NULL, canonical BLOB NOT NULL, row_key ANY NOT NULL,
+        PRIMARY KEY(table_id,canonical)) STRICT, WITHOUT ROWID;
       BEGIN;
     `);
     const insert = index.prepare("INSERT INTO evidence (table_id,canonical,row_key) VALUES (?,?,?)");
     const rows = index.prepare("SELECT row_key, canonical FROM evidence WHERE table_id=? ORDER BY canonical");
+    const read = index.prepare("SELECT row_key FROM evidence WHERE table_id=-1 AND canonical=?");
+    const write = index.prepare("INSERT OR REPLACE INTO evidence(table_id,canonical,row_key) VALUES(-1,?,?)");
+    const remove = index.prepare("DELETE FROM evidence WHERE table_id=-1 AND canonical=?");
     let sealed = false;
     return Object.freeze({
+      readPath(prefix: string) { return read.get(Buffer.from(prefix))?.row_key; },
+      writePath(prefix: string, value: string) { write.run(Buffer.from(prefix), value); },
+      deletePath(prefix: string) { remove.run(Buffer.from(prefix)); },
       append(tableId: number, rowKey: string | number, canonical: string) {
         insert.run(tableId, Buffer.from(canonical, "utf16le").swap16(), rowKey);
       },
