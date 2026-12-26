@@ -1,3 +1,4 @@
+import { emergencyContactVerdict } from "../../../src/backend/systems/ucpath/contact-verdict.js";
 import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
 import { contactExample } from "../../../src/models/workflows/emergency-contact-member/contact-plan.js";
 import { example } from "../../../src/models/systems/ucpath/contact-contract.js";
@@ -210,6 +211,19 @@ it.each<{ change: (f: Fixture) => void; message: string }>([
   assert.equal((await parkedDecision(f, runId)).context, expected);
 });
 
+it.each([
+  ["RENE\u0301 Example", "UCPath shows this contact with a different phone"],
+  ["Rene Example", "UCPath does not show this contact, and the contact list changed since the save"],
+] as const)("compares the accent in %s when explaining a different contact read", (name, reason) => {
+  const input = { ...contactExample, contact: { ...contactExample.contact, name: "René Example" } };
+  const effect = contactEffect(input);
+  const plan = planEmergencyContact(example.contacts, effect);
+  const result = emergencyContactVerdict({ ...input, plan }, { ...example.contacts,
+    rows: [{ kind: "contact", rowIndex: 0, effect: { ...effect, name, phone: "2025550123" } }] });
+  assert.ok(result.state === "unknown");
+  assert.equal(result.reason, `${reason}. Check UCPath, then answer again.`);
+});
+
 it("keeps a name-only formatting change unknown without blaming other contacts", async () => {
   const { f, runId, original } = await unclearSave("save-after");
   changeSavedContact(f, row => ({ name: row.name.toUpperCase() }));
@@ -263,7 +277,7 @@ it.each(["attempting", "parked", "terminal"] as const)("refuses a different cont
   const next = f.execution.start(compiled.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
   await f.execution.execute(next, world.SIGNAL);
   const context = await expectRefusal(f, next.envelope.runId, prior);
-  assert.equal(context, status === "terminal" ? "Ask support to check the earlier contact save" : "Open the earlier record to check whose contact Relay tried to save");
+  assert.equal(context, status === "terminal" ? "Ask support to check the earlier contact save" : "Check the earlier record because Relay cannot tell whose save it was");
 });
 
 function expectSingleSave(f: Fixture, runId: string, total: number) {
@@ -296,9 +310,11 @@ it.each(["Saved", "resolve-write-absent"] as const)("releases the contact after 
 });
 
 it("keeps the contact blocked after Mark as failed ends the earlier run", async () => {
-  const { f, options, runId, original } = await unclearSave("save-before");
+  const { f, runId, original } = await unclearSave("save-before");
   await answerSave(f, runId, "fail-read-back");
   assert.equal(f.database.authority.runs.get(runId)?.lifecycle.state, "terminal");
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
-  assert.equal(await expectRefusal(f, await approveAgain(f, options), original), "Ask support to check the earlier contact save");
+  const next = f.execution.start(compiled.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
+  await f.execution.execute(next, world.SIGNAL);
+  assert.equal(await expectRefusal(f, next.envelope.runId, original), "Ask support to check the earlier contact save");
 });

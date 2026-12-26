@@ -10,8 +10,7 @@ import { createBoundProfileFixture } from "../admission-fixture.js";
 import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.js";
 import { startOwnedChild } from "../owned-child.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
-import { contactControls } from "./contact-journey.js";
-import { journeyWorkerControls } from "./journey-worker-controls.js";
+import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
 import { editStoredProof } from "./stored-proof-edit.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");

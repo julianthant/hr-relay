@@ -5,7 +5,7 @@ import { operatorOcrFields } from "../../../../../src/models/ocr/review.js";
 import { OcrOperatorPagesSchema } from "../../../../../src/models/ocr/review-record.js";
 import { systemClock } from "../../../../../src/rules/time/clock.js";
 import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/source-pages.js";
-import { onbaseFilingFixture } from "../../../../support/helpers/backend/onbase-filing-fixture.js";
+import { PDFDocument } from "@cantoo/pdf-lib";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
@@ -330,7 +330,10 @@ async function approveContacts(relay: ContactRelay, name: string, phone = "20255
   vi.stubGlobal("crypto", webcrypto);
   await relay.client.readProfileSession();
   const roster = await relay.importSpreadsheet({ name: crypto.randomUUID(), sheet: "People", fields: ["eid", "fullName"], rows: [["10800001", "Example, Manual"]] });
-  const { bytes } = await onbaseFilingFixture(copies);
+  const pdf = await PDFDocument.create({ updateMetadata: false });
+  pdf.setTitle(crypto.randomUUID());
+  for (let page = 0; page < copies; page++) pdf.addPage([100, 200]);
+  const bytes = await pdf.save();
   const fileName = "Contacts.pdf";
   const { artifact } = await relay.client.uploadOcrSource({ fileName, bytes });
   const seen = new Set(relay.stored.reviews());
@@ -361,11 +364,16 @@ async function linkedContactRefusal(relay: ContactRelay, status: string) {
 }
 
 describe("Emergency Contact approvals", () => {
-  it("links a corrected phone approval to the unclear save before another submit", async () => {
+  it.each(["parked", "marked failed"])("links a corrected phone approval to the %s save before another submit", async state => {
     const relay = await world.open();
     relay.contact.loseResponse();
     await approveContacts(relay, "Robin Example");
-    await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "parked"), "the first unclear save");
+    const first = await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "parked"), "the first unclear save");
+    await relay.waitingOnAnswer(first.runId, "parked-write");
+    if (state === "marked failed") {
+      await relay.markFailed(first.runId);
+      await relay.ends(first.runId, "failed");
+    }
     await approveContacts(relay, "ROBIN   Example", "2025550123");
     await linkedContactRefusal(relay, "parked");
   }, 180_000);
