@@ -138,6 +138,20 @@ describe("Settings > Account Security group", () => {
     assert.ok(!document.querySelector('[data-slot="toast"]'));
     assert.doesNotMatch(text(), /Finish or cancel it/u);
     assert.ok(button("Set up again"));
+    assert.equal(duoRow()?.textContent, "DuoDuo setup is still open for this profile");
+    assert.equal(duoRow()?.querySelector<HTMLElement>('.truncate[data-hover-label="Duo setup is still open for this profile"]')?.tabIndex, 0);
+  });
+
+  it("keeps the setup check and Retry in the Duo value until confirmed", async () => {
+    const begin = vi.fn(async () => undefined);
+    await mount({ checkingStart: true, onDuoSetup: begin });
+    assert.equal(duoRow()?.textContent, "DuoCould not confirm setup");
+    assert.equal(button("Set up again")?.disabled, true);
+    const retry = duoRow()?.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+    assert.ok(retry);
+    assert.equal(retry.textContent, "");
+    await act(async () => { retry.click(); });
+    assert.equal(begin.mock.calls.length, 1);
   });
 
   it("offers no Set up again where no served re-enrolment exists", async () => {

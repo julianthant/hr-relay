@@ -36,6 +36,25 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     await page.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.getByText("Could not confirm the save")).toBeVisible();
     expect(await heading.boundingBox()).toEqual(before);
+
+    await show("settings/action/duo-not-opened");
+    const card = page.getByRole("group", { name: "Duo security keys" });
+    const duo = card.locator('[data-settings-path="security.duo"]');
+    await expect(duo.getByText("Set up", { exact: true })).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const layout = async () => Promise.all([duo.boundingBox(), card.boundingBox(), heading.boundingBox()]);
+    const quiet = await layout();
+    if (!quiet[0] || !quiet[1]) throw new Error("Missing Duo row or card");
+    expect(quiet[0].y - quiet[1].y).toBeLessThan(16);
+    await duo.getByRole("button", { name: "Set up again" }).click();
+    await expect(duo.getByRole("alert")).toHaveText("Could not open Duo setup");
+    expect(await layout()).toEqual(quiet);
+    await show("settings/action/setup-unknown");
+    await expect(duo.getByRole("alert")).toHaveText("Could not confirm setup");
+    await expect(duo.getByRole("button", { name: "Retry" })).toBeEnabled();
+    await expect(card.getByText("Work security key")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await layout()).toEqual(quiet);
   });
 
   test(`Run check yields to a password failure and returns after Retry at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {

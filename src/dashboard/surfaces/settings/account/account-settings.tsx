@@ -134,14 +134,14 @@ function FirstDuoSetup({ ready, begin, checking }: { checking: boolean | undefin
 
 type KeyDialog = { readonly owner: DuoKeysPort; readonly kind: DuoKeyChange["kind"]; readonly key: SecurityKey; readonly trigger: HTMLButtonElement };
 
-function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry, disabled }: {
-  loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
+function DuoRowValue({ problem, loaded, unavailable, failedRead, ready, setupRef, onSetup, onRetry, disabled }: {
+  problem: ReactNode; loaded: boolean; unavailable: boolean; failedRead: boolean; ready: boolean;
   setupRef: RefObject<HTMLButtonElement | null>; onSetup: (() => void) | undefined; onRetry: () => void; disabled: boolean;
 }) {
-  return <span className="inline-flex items-center justify-end gap-3">
-    {loaded ? <span>{ready ? "Set up" : "Not set up"}</span>
+  return <span className="inline-flex max-w-full items-center justify-end gap-3">
+    {problem ?? (loaded ? <span>{ready ? "Set up" : "Not set up"}</span>
       : unavailable ? <span>Duo keys unavailable</span>
-      : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>}
+      : <span role="status" aria-label="Loading Duo security keys"><Skeleton className="h-3 w-16" /></span>)}
     {loaded && onSetup !== undefined && <IconButton ref={setupRef} label={ready ? "Set up again" : "Set up"} variant="ghost" size="sm" disabled={disabled}
       icon={ready ? <RefreshCw aria-hidden className={dsIcon.sm} /> : <Plus aria-hidden className={dsIcon.sm} />} onClick={onSetup} />}
     {failedRead && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={onRetry} />}
@@ -167,9 +167,11 @@ function selectedKey(selected: KeyDialog | undefined, port: DuoKeysPort | undefi
   return !readOnly && selected?.owner === port ? selected : undefined;
 }
 
-function SetupFailure({ failure, retry }: { failure?: string; retry?: () => void }) {
-  return <div className="h-11">{(failure || retry) && <FailureNotice form="row" sentence={failure ?? "Could not confirm setup"}
-    action={retry ? { label: "Retry", onClick: retry } : undefined} />}</div>;
+function SetupFailure({ message, retry }: { message: string; retry?: () => void }) {
+  return <span role="alert" className="inline-flex h-7 min-w-0 items-center rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">
+    <Tooltip content={message} whenCut variant="wrap"><span tabIndex={0} className="truncate">{message}</span></Tooltip>
+    {retry && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw className={dsIcon.sm} />} onClick={retry} />}
+  </span>;
 }
 
 function keyState(list: KeyList | undefined, port: DuoKeysPort | undefined) {
@@ -200,8 +202,8 @@ function DuoSecurityKeys({ port, onSetup, checking }: { checking: boolean | unde
   const openSetup = onSetup && (() => void start(present));
   return <>
     <UnclearDuoChange shown={unclear} />
-    <SetupFailure failure={failure} retry={checking ? openSetup : undefined} />
     <div ref={row} data-settings-path={DUO_SECURITY_TARGET} tabIndex={-1}><ResultRow label="Duo" value={<DuoRowValue loaded={snapshot !== undefined} unavailable={failedRead || port === undefined}
+      problem={failure || checking ? <SetupFailure message={failure ?? "Could not confirm setup"} retry={checking ? openSetup : undefined} /> : null}
       failedRead={failedRead} ready={keys.length > 0} setupRef={setup} onSetup={openSetup} onRetry={refresh} disabled={readOnly || opening || !!checking} />} /></div>
     {port !== undefined && keys.map(key => <DuoKeyRow key={key.id} securityKey={key} disabled={readOnly} onSelect={(kind, trigger) => select({ owner: port, kind, key, trigger })} />)}
     {dialog !== undefined && snapshot !== undefined && <DuoKeyDialog active={dialog} close={() => select(current => current === dialog ? undefined : current)}

@@ -13,8 +13,8 @@ type Name = Parameters<Editor["protectedEditor"]["update"]>[0];
 
 type Stored = Extract<Extract<Editor["editor"], { state: "loaded" }>["document"]["protectedSettings"], { state: "available" }>["entries"][Name] | undefined;
 
-function sameUsername(name: Name, stored: Stored, typed: string): boolean {
-  return name === "ucpathUserId" && stored !== undefined && typed === formatSetting(stored.value);
+function changedCredential(name: Name, stored: Stored, typed: string): boolean {
+  return typed !== "" && (name !== "ucpathUserId" || stored === undefined || typed !== formatSetting(stored.value));
 }
 
 function shownCredential(name: Name, stored: Stored, waiting: string | undefined): string {
@@ -53,10 +53,13 @@ export function ProtectedPencilRow({ editor, name, label }: {
   const stored = authority.state === "available" ? authority.entries[name] : undefined;
   const disabled = readOnly || credentials.locked || authority.state !== "available" || editor.readProblem !== undefined;
   const typed = operation?.kind === "set" ? operation.raw.trim() : "";
-  const changed = typed !== "" && !sameUsername(name, stored, typed);
+  const changed = changedCredential(name, stored, typed);
   const waiting = pendingUsername(name, open, typed, credentials.deferredField === name || credentials.savingNames.includes(name));
   const shown = authority.state === "unknown" ? "Unavailable" : shownCredential(name, stored, waiting);
-  const close = (): void => { credentials.reset(name); setOpen(false); };
+  const close = (): void => {
+    credentials.reset(name);
+    setOpen(false);
+  };
   return <div data-settings-path={`protected.${name}`}>
     <ResultRow label={label} value={<span className="inline-flex items-center justify-end gap-3">
       <span>{shown}</span>
