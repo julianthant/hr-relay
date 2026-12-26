@@ -69,7 +69,7 @@ export function recordedSkipLookup(repositories: AuthorityRepositories, descript
   const { runId, traceId, workflow, descriptorVersion, contractFingerprint } = run.envelope;
   let records: ReturnType<typeof readTimelineRecords>["records"] | undefined;
   let facts: ReturnType<AuthorityRepositories["runStateFacts"]["list"]> | undefined;
-  return (node: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord | undefined, outputs: Record<string, JsonValue>): boolean => {
+  return (node: RuntimeFlowNode | undefined, checkpoint: RunCheckpointRecord | undefined, outputs: Record<string, JsonValue>): boolean | { at: string } => {
     if (node?.kind === "task" && node.when !== undefined && checkpoint !== undefined) {
       facts ??= repositories.runStateFacts.list(runId);
       return recordedTaskSkip({ descriptor, run, checkpoint, facts }, node, outputs);
@@ -105,7 +105,7 @@ function recordedTaskSkip({ descriptor, run, checkpoint, facts }: Pick<Transacti
   const execution = taskSpanPath(traceId, node.id, 1, checkpoint.claimGeneration);
   const last = facts.findLast(({ fact }) => fact.kind === "step-finished" && fact.attempt === checkpoint.attempt
     && fact.execution === execution && Date.parse(fact.at) <= Date.parse(checkpoint.writtenAt))?.fact;
-  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false";
+  return last?.kind === "step-finished" && last.outcome === "skipped" && last.notRunReason === "condition-false" ? last : false;
 }
 
 function recordedSkip(facts: ReturnType<AuthorityRepositories["runStateFacts"]["list"]>,
@@ -139,6 +139,7 @@ function dependencyOutputs(input: TransactionEvidence, nodes: ReturnType<typeof 
   const { repositories, descriptor, run, node, checkpoint, checkpoints, gates, schemaReader,
     wasSkipped = recordedSkipLookup(repositories, descriptor, run) } = input;
   const outputs: Record<string, JsonValue> = {};
+  const taskSkips: { at: string }[] = [];
   for (const id of node.dependsOn) {
     const dependency = nodes.find(candidate => candidate.id === id), stored = checkpoints.get(id);
     if (stored !== undefined) {
@@ -149,7 +150,9 @@ function dependencyOutputs(input: TransactionEvidence, nodes: ReturnType<typeof 
     if (gate === undefined) {
       const delegated = rerunDelegationOutput(repositories, run, dependency, { historical: true, schemaReader });
       if (delegated !== undefined) { outputs[id] = delegated; continue; }
-      if (wasSkipped(dependency, checkpoint, outputs) || orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, node.id, id)) continue;
+      const skip = wasSkipped(dependency, checkpoint, outputs);
+      if (typeof skip === "object") taskSkips.push(skip);
+      if (skip || orderOnlyOmission(descriptor.stepOmissions, run.envelope.stepOmissions, node.id, id)) continue;
       throw new RerunRefusedError("invalid-value", "Rerun transaction dependency is unavailable");
     }
     if (dependency?.kind !== "gate" || (schemaReader?.({ kind: "gate-result", id: canonicalJsonStringify([gate.runId, gate.gateId]) }, gate,
@@ -157,7 +160,7 @@ function dependencyOutputs(input: TransactionEvidence, nodes: ReturnType<typeof 
       || !dependency.result.safeParse(gate.result.value).success) throw new RerunRefusedError("schema-mismatch", "Rerun transaction gate is invalid");
     outputs[id] = gate.result.value;
   }
-  return outputs;
+  return { outputs, taskSkips };
 }
 
 function checkpointOutput(dependency: RuntimeFlowNode | undefined, stored: RunCheckpointRecord, schemaReader?: EvidenceSchemaReader) {
@@ -185,12 +188,13 @@ export function validateRerunTransactionEvidence(input: TransactionEvidence) {
   try { projectTransactionOutcome(node.commit.uses, checkpoint.output.value, "Rerun transaction source", { checkpoint, schemaReader }); }
   catch { throw new RerunRefusedError("schema-mismatch", "Rerun transaction proof is invalid"); }
   const outcome = TransactionOutcomeSchema.parse(checkpoint.output.value), nodes = descriptorRuntimeNodes(descriptor);
-  const outputs = dependencyOutputs(input, nodes);
+  const { outputs, taskSkips } = dependencyOutputs(input, nodes);
   const { system, key, digest } = boundNaturalKey(node, run.input.parsed.value, outputs, { ...input, retired });
   const intents = repositories.writeIntents.listByBusinessKey(system, digest).filter(intent => {
     if (intent.taskId !== node.commit.uses.id || intent.workflowId !== descriptor.id || intent.itemId !== run.envelope.itemId
       || !matchesKey(intent, { system, key, digest }) || intent.status !== "committed" && intent.status !== "observed-present") return false;
     if (outcome.disposition === "committed" && (intent.status !== "committed" || intent.runId !== run.envelope.runId
+      || taskSkips.some(skip => Date.parse(skip.at) > Date.parse(intent.fencedAt))
       || intent.bindingProof.afterPrepareSpanPath !== `${run.envelope.traceId}/${node.id}/prepare`)) return false;
     return canonicalJsonStringify(validateRerunWriteProof(node.commit.uses, intent, schemaReader)) === canonicalJsonStringify(outcome.proof);
   });
