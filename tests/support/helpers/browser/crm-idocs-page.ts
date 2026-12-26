@@ -18,7 +18,8 @@ export async function createCrmIdocsFixturePage(options: {
     frames: () => frames,
     async waitForEvent() { throw new Error("fixture viewer missing"); },
     context: () => ({ request: { async get(url: string, config: { maxRedirects: number }) {
-      const record = { url, maxRedirects: config.maxRedirects, disposed: false }; requests.push(record);
+      const record = { url, maxRedirects: config.maxRedirects, disposed: false };
+      requests.push(record);
       return { status: () => options.status ?? 200, ok: () => options.status === undefined || options.status >= 200 && options.status < 300,
         url: () => options.redirect === undefined ? url : options.redirect,
         body: async () => Buffer.from(requests.length === 2 && options.secondBody !== undefined ? options.secondBody : options.body ?? crmPdf("fixture document").toString("ascii")),

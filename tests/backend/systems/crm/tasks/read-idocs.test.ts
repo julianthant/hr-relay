@@ -94,9 +94,16 @@ it.each(["identity", "search"] as const)("retains every %s problem when no searc
 
 it("stops searching immediately on confirmed session loss", async () => {
   const f = fixture();
-  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async () => { throw new CrmSessionLost(); } };
-  await assert.rejects(searchDocumentRecordsTask.impl.run({ input: { subjects: [located.subject] }, ctx: f.recordCtx() }),
+  let calls = 0;
+  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async () => {
+    calls++;
+    throw new CrmSessionLost();
+  } };
+  const subjects = [located.subject, { kind: "email" as const, value: "other@example.test" }];
+  await assert.rejects(searchDocumentRecordsTask.impl.run({ input: { subjects }, ctx: f.recordCtx() }),
     error => error instanceof TaskRefusal && error.code === "CRM_DOCUMENT_SOURCE_UNAVAILABLE");
+  assert.equal(calls, 1);
+  assert.deepEqual(f.causes, [undefined]);
   assert.deepEqual(f.records, []);
 });
 
