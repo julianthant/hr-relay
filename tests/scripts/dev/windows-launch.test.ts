@@ -12,6 +12,7 @@ import { LAUNCHER_STOP_MS } from "../../../src/backend/app/bootstrap/stop-limit.
 import { runtimeProfiles } from "../../../src/models/config/define-runtime-isolation.js";
 import { forceLauncherStop } from "../../../scripts/dev/launcher-stop.js";
 
+const seeded = { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 };
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn<(_command: string, _args: readonly string[], _options: SpawnOptions) => Child>(),
   git: vi.fn(), marker: vi.fn(), workspace: vi.fn(), create: vi.fn(), release: vi.fn(), unlock: vi.fn(),
@@ -155,21 +156,27 @@ it("finishes a Windows spawn failure without waiting for a nonexistent exit", as
   expect(child.kill).not.toHaveBeenCalled();
 });
 
-it("forces the job at one deadline and waits for exit even when its status is zero", async () => {
+it.each(["exit", "later interrupt"])("waits after one successful force for a zero-status exit or escalation via %s", async end => {
   vi.useFakeTimers();
-  const { child, close, processes } = fixture();
+  const { child, close, processes, signals } = fixture();
   const backend = launch(processes, []);
   const stopped = haltDashboard(processes);
   const settled = vi.fn();
   void stopped.then(settled);
-  await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS);
+  vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+  if (end === "later interrupt") signals.emit("SIGINT");
+  await vi.advanceTimersByTimeAsync(0);
   expect(close).toHaveBeenCalledOnce();
   expect(child.kill).toHaveBeenCalledTimes(1);
   expect(settled).not.toHaveBeenCalled();
   expect(vi.getTimerCount()).toBe(0);
-  child.finish();
+  if (end === "exit") child.finish();
+  else signals.emit("SIGINT");
   expect(await stopped).toBe(false);
   expect(await backend.closed).toBe(false);
+  expect(signals.listenerCount("SIGINT")).toBe(0);
+  expect(close).toHaveBeenCalledOnce();
+  if (end !== "exit") child.finish();
 });
 
 it.each([["darwin", true], ["win32", false]] as const)("handles a late error followed by successful exit on %s", async (platform, expected) => {
@@ -200,10 +207,7 @@ it("holds the seeded folders and launcher port after the deadline until job and 
   vi.useFakeTimers();
   const { child, close } = fixture();
   const signals = new EventEmitter();
-  const done = launchDashboard({
-    profile: "development", signals, webArgs: [], writeError: vi.fn(),
-    seeded: { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 },
-  });
+  const done = launchDashboard({ profile: "development", signals, webArgs: [], writeError: vi.fn(), seeded });
   await Promise.resolve();
   expect(mocks.spawn).toHaveBeenCalledOnce();
   signals.emit("SIGTERM");
@@ -271,10 +275,7 @@ it.each(["deadline", "second interrupt"])("ends an incomplete seeded dashboard s
   const { child, close } = permanentFailure();
   const signals = new EventEmitter();
   const writeError = vi.fn();
-  const done = launchDashboard({
-    profile: "development", signals, webArgs: [], writeError,
-    seeded: { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 },
-  });
+  const done = launchDashboard({ profile: "development", signals, webArgs: [], writeError, seeded });
   await Promise.resolve();
   signals.emit("SIGINT");
   child.finish();
@@ -309,8 +310,7 @@ it.each(["deadline", "interrupt", "deadline interrupted"])("records an incomplet
 
 it("cleans up when the seeded server receives IPC stop before the same console interrupt", async () => {
   const { child, signals, close } = fixture();
-  const binding = { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 };
-  Object.defineProperty(process, "argv", { value: ["node", "serve", "bundle", JSON.stringify(binding), "development"] });
+  Object.defineProperty(process, "argv", { value: ["node", "serve", "bundle", JSON.stringify(seeded), "development"] });
   Object.defineProperty(process, "connected", { value: false });
   const done = import("../../../scripts/dev/seeded-serve.js");
   await vi.waitFor(() => expect(signals.listenerCount("message")).toBe(1));

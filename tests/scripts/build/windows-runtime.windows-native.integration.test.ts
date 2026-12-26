@@ -168,8 +168,10 @@ it.skipIf(process.platform !== "win32")("runs the packaged Windows observers off
     expect(fixture.root).toBe(realpathSync.native(fixture.root));
     const resources = join(fixture.root, "Relay 東京");
     await captureWindowsTree(["--import", "tsx", "tests/electron/bundle/windows-runtime-prepare.ts", resources], {
-      executable: process.execPath, cwd: process.cwd(), env: process.env, timeoutMs: 230_000, deadline, custody,
+      executable: process.execPath, cwd: process.cwd(), env: { ...process.env, npm_config_offline: "true", npm_config_cache: join(fixture.root, "empty-cache") },
+      timeoutMs: 230_000, deadline, custody,
     });
+    expect(existsSync(join(fixture.root, "empty-cache"))).toBe(false);
     reportSize(resources, "Windows resources");
     reportSize(join(resources, "relay", "node_modules"), "Runtime packages");
     reportSize(join(resources, "relay", "src"), "Dashboard identity sources");

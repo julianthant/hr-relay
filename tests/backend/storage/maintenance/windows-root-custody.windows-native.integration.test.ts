@@ -157,9 +157,11 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       [0, "clear output"], [1, "PowerShell invocation"], [10, "decode input"], [11, "empty root"],
       [12, "query drive"], [13, "drive count"], [14, "drive type"], [15, "drive provider"],
       [16, "list processes"], [17, "process name"], [18, "process identity"], [19, "read session"],
-      [20, "owner lookup threw"], [21, "owner result"], [22, "missing SID"], [23, "own command unavailable"],
+      [20, "owner lookup threw"], [21, "owner result"], [22, "missing SID"], [23, "other same-user command unavailable"],
       [24, "refresh processes"], [25, "refresh incomplete"], [26, "compare command"], [27, "command match"],
       [28, "query process missing"], [29, "write result"], [30, "read user SID"],
+      [31, "query command unavailable"], [32, "parent command unavailable"], [33, "same-user command visible on refresh"],
+      [34, "same-user Node command unavailable"], [35, "same-user console host command unavailable"],
     ]);
     try {
       run(() => undefined);
@@ -399,7 +401,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     assert.throws(() => run(() => assert.fail()), /windows-root-changed/u);
   });
 
-  it.each([0, 1])("refuses incomplete process output without disclosing the root at exit %i", async status => {
+  it.each([0, 1, 23, 31, 32, 33, 34, 35])("refuses incomplete process output without disclosing the root at exit %i", async status => {
     await using resources = new AsyncDisposableStack();
     const { file, run, lifetime } = await setup(resources);
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
