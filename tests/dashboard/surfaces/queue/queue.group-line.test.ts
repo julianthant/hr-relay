@@ -53,6 +53,14 @@ it("counts a partial result as ended without claiming both people succeeded", as
 
 const session = { state: "present", itemScope: "session", sessionId: uuid(90), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
 
+it.each([false, true])("explains a closed batch once when the first save also needs an answer=%s", async first => {
+  const save = { session, needsSaveAnswer: true, cardLine: "Save unclear" };
+  await render([run(12, "Ann", "cancelled", first ? save : { session }), run(13, "Ben", "cancelled", save)]);
+  const line = host.querySelector("[data-queue-line]");
+  assert.equal(line?.textContent, "Save unclear · 2 of 2 ended · 2 cancelled");
+  assert.equal(line?.getAttribute("data-hover-label"), line?.textContent);
+});
+
 it.each([
   { shape: "mixed parked batch", rows: [run(1, "Ann", "blocked", { session }), run(2, "Ben", "awaiting-approval", { session })],
     matches: ["awaiting-approval", "blocked", "needsYou"], waiting: true },
