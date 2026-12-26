@@ -4,33 +4,62 @@ import { PACIFIC_TIME_ZONE } from "../../../../models/dashboard/search-calendar.
 import { systemClock } from "../../../../rules/time/clock.js";
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { formatLocalDay } from "../../../lib/date-format.js";
+import type { DashboardClient } from "../../../client/index.js";
+import { createPause } from "../../../state/row-wait.js";
 import { ServedClockContext, useClockView } from "../../../state/served-clock.js";
 
 const pacificDay = (instant: string) => formatLocalDay(instant, PACIFIC_TIME_ZONE);
 
-export function useRecordsQuery() {
+const RECORDS_SEARCH_PAUSE_MS = 250;
+const typedSearches = new WeakMap<DashboardClient, string>();
+
+function useRecordsSearch(client: DashboardClient, fresh: boolean) {
+  const [text, setText] = useState(() => {
+    if (fresh) typedSearches.delete(client);
+    return typedSearches.get(client) ?? "";
+  });
+  const [search, setSearch] = useState(() => ({ text: text.trim() }));
+  const [pause] = useState(() => createPause(RECORDS_SEARCH_PAUSE_MS));
+  const commit = (next: string) => setSearch(current => current.text === next ? current : { text: next });
+  const type = (next: string) => {
+    pause.stop();
+    typedSearches.set(client, next);
+    setText(next);
+    const words = next.trim();
+    if (words === "") commit("");
+    else pause.start(() => commit(words));
+  };
+  return { text, type, committed: search };
+}
+
+export function useRecordsQuery(client: DashboardClient) {
   const clock = useContext(ServedClockContext);
   const today = useClockView(clock, systemClock.now().toISOString(), pacificDay);
   const [selection, setSaved] = useViewState("dailyRecords", undefined, "replace");
   const [initial] = useState<NonNullable<typeof selection>>(() => ({ month: today.slice(0, 7), from: today, to: today }));
   const [opened] = useState(() => selection === undefined ? initial.from : undefined);
+  const { text, type, committed } = useRecordsSearch(client, opened !== undefined);
   const { month, from, to, workflow, outcome } = selection ?? initial;
   const saved = useMemo(() => ({ month, from, to, workflow, outcome }), [month, from, to, workflow, outcome]);
   const saveDefault = useCallback(() => setSaved(current => current ?? initial), [initial, setSaved]);
-  const [local, setLocal] = useState<{ saved: typeof saved; query: DailyRecordsQuery }>();
+  const [local, setLocal] = useState<{ saved: typeof saved; committed: typeof committed; query: DailyRecordsQuery }>();
   const draft: DailyRecordsQuery = local?.saved === saved ? local.query : saved;
+  const paged = local?.committed === committed;
+  const search = committed.text || undefined;
+  const offset = paged ? draft.offset : undefined;
+  const selectionDigest = paged ? draft.selectionDigest : undefined;
   const query = useMemo<DailyRecordsQuery>(() => ({
     month: draft.month, from: draft.from, to: draft.to, workflow: draft.workflow, outcome: draft.outcome,
-    offset: draft.offset, selectionDigest: draft.selectionDigest,
-  }), [draft.month, draft.from, draft.to, draft.workflow, draft.outcome, draft.offset, draft.selectionDigest]);
+    search, offset, selectionDigest,
+  }), [draft.month, draft.from, draft.to, draft.workflow, draft.outcome, search, offset, selectionDigest]);
   const change = (patch: Partial<typeof saved>) => {
-    const { offset: _offset, selectionDigest: _digest, ...selection } = query;
+    const { offset: _offset, selectionDigest: _digest, search: _search, ...selection } = query;
     const next = { ...selection, ...patch };
     const parsed = DailyRecordsViewSchema.safeParse(next);
-    setLocal({ saved, query: parsed.success ? parsed.data : next });
+    setLocal({ saved, committed, query: parsed.success ? parsed.data : next });
     if (parsed.success) setSaved(parsed.data);
   };
   const page = (offset: number, selectionDigest: DailyRecordsQuery["selectionDigest"]) =>
-    setLocal({ saved, query: { ...saved, offset, selectionDigest } });
-  return { query, today, opened, change, page, saveDefault };
+    setLocal({ saved, committed, query: { ...saved, offset, selectionDigest } });
+  return { query, searchField: { text, type }, today, opened, change, page, saveDefault };
 }

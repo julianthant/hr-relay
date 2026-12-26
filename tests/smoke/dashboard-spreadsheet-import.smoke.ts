@@ -77,7 +77,7 @@ async function importRoster(page: Page, dashboard: DashboardPage, file: Locator,
   await page.keyboard.press("Escape");
   await file.setInputFiles({ name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) });
   await expect(page.getByRole("textbox", { name: "Name", exact: true })).toHaveValue(name);
-  await expect(page.getByText("Not in the library yet", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Add to library", exact: true })).toBeVisible();
   await expect(page.getByRole("listitem", { name, exact: true })).toHaveCount(0);
 
   await saveRoster(page, name);
@@ -173,8 +173,6 @@ for (const wide of [false, true]) test(`preserves pointer selection and focus th
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
   await page.getByRole("searchbox", { name: "Search this sheet" }).click();
   await page.keyboard.press("Tab");
-  await expect(page.getByRole("button", { name: "Ask Relay", exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
   await expect(grid).toBeFocused();
   const refresh = await holdMappingRequest(page, compatibility);
   const save = await holdMappingRequest(page, mappingSave);
@@ -207,7 +205,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   const field = await openMappingWorkbook(page, dashboard, "Unconfirmed keyboard mapping", false);
   const failure = await failMappingReadback(page, (pattern, reason) => failures.allow(pattern, reason));
   const updated = page.getByRole("button", { name: "Employee ID column, Alternate key", exact: true });
-  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  const reload = page.getByRole("button", { name: "Reload columns", exact: true });
   try {
     await field.press("Enter");
     await page.getByRole("menuitemradio", { name: /^Alternate key\b/u }).press("Enter");
@@ -217,7 +215,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
     failure.release();
   }
   await expect(updated).toHaveCount(0);
-  await expect(page.getByRole("alert").getByText(/Column save unconfirmed\./u)).toBeVisible();
+  await expect(page.getByRole("alert").getByText(/Save not confirmed/u)).toBeVisible();
   await expect(reload).toBeEnabled();
   await expect(reload).toBeInViewport();
   await expect(reload).toBeFocused();
@@ -226,7 +224,7 @@ test("focuses Reload when a keyboard mapping loses its save reply and readback",
   await expect(page.getByText("Column save confirmed", { exact: true })).toBeVisible();
   await expect(reload).toHaveCount(0);
   await expect(updated).toBeEnabled();
-  await expect(page.getByRole("button", { name: "Back", exact: true })).toBeFocused();
+  await expect(page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button")).toBeFocused();
 });
 
 for (const { wide, moveToSearch } of [
@@ -251,7 +249,7 @@ for (const { wide, moveToSearch } of [
   } finally {
     failure.release();
   }
-  const reload = page.getByRole("button", { name: "Reload saved columns", exact: true });
+  const reload = page.getByRole("button", { name: "Reload columns", exact: true });
   await expect(reload).toBeEnabled();
   await expect(reload).not.toBeFocused();
   await expect(focused).toBeFocused();

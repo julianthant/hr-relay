@@ -70,8 +70,8 @@ test("Settings show edits immediately, persist on reload, and recover from a ref
   const path = page.locator('[data-settings-path="paths.downloadsDir"] .ds-path-value');
   const day = page.locator('[data-settings-path$=".jobEndDate"] [role="spinbutton"][data-type="day"]');
   const toasts = page.locator('[data-slot="toast-title"]');
-  const saved = (name: string) => toasts.filter({ hasText: new RegExp(`^Saved ${name}(?:\\. Restart to use them\\.)?$`, "u") });
-  const failure = toasts.filter({ hasText: "Settings weren't saved. The previous value is back." });
+  const saved = (name: string) => toasts.filter({ hasText: new RegExp(`^Saved ${name}(?:, restart to use them)?$`, "u") });
+  const failure = page.locator('.settings-content').getByRole("alert").filter({ hasText: "Settings weren't saved. The previous value is back." });
 
   await checkSleepSave(switchControl, failure, whileReplyIsHeld, saved);
 
@@ -137,6 +137,12 @@ async function checkSleepSave(switchControl: Locator, failure: Locator, whileRep
   }, true);
   await expect(failure).toBeVisible();
   await expect(failure).toHaveCount(1);
+  const scrolled = await switchControl.page().locator("#dashboard-settings-content").evaluate(content => {
+    content.scrollTo({ top: content.scrollHeight, behavior: "instant" });
+    return content.scrollTop;
+  });
+  expect(scrolled, "General is longer than the window").toBeGreaterThan(0);
+  await expect(failure).toBeInViewport({ ratio: 1 });
   await expect(switchControl).toBeChecked();
   await expect(switchControl).toBeEnabled();
   await whileReplyIsHeld(async () => {

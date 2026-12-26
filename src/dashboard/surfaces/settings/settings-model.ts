@@ -22,6 +22,7 @@ export type SettingsNavIcon =
   | "keyboard"
   | "unrendered"
   | "spreadsheets"
+  | "records"
   | "explorer"
   | "activity";
 
@@ -83,7 +84,7 @@ export interface SettingsNavGroup {
 export const SETTINGS_KEYBOARD_SECTION_ID = "keyboard";
 
 export const SETTINGS_UI_CATALOG_SECTION_ID = "ui-catalog";
-export const SETTINGS_DATA_SECTION_IDS: ReadonlySet<string> = new Set(["explorer", "activity"]);
+export const SETTINGS_DATA_SECTION_IDS: ReadonlySet<string> = new Set(["records", "explorer", "activity"]);
 
 export const SETTINGS_GEAR_ID = "settings-gear";
 
@@ -103,6 +104,7 @@ export function buildSettingsNav(
   if (advanced.length > 0) groups.push({ id: "advanced", heading: "Advanced", entries: advanced });
   groups.push({ id: "data", heading: "Data", entries: [
     clientEntry("spreadsheets", "Spreadsheets", "spreadsheets"),
+    clientEntry("records", "Records", "records"),
     clientEntry("explorer", "Explorer", "explorer"),
     clientEntry("activity", "Analytics", "activity"),
   ] });
@@ -141,4 +143,4 @@ export type { SystemHostPresentation } from "./general/settings-hosts-model.js";
 export { storageNeedsAttention } from "./storage/storage-settings-model.js";
 export type { StorageHealthSummary } from "./storage/storage-settings-model.js";
 
-export const CREDENTIALS_UNAVAILABLE = "Credentials unavailable; reopen Settings to try again.";
+export const CREDENTIALS_UNAVAILABLE = "Could not load credentials";

@@ -1,7 +1,9 @@
 import type { ReactNode } from "react";
-import { ArrowLeft, RotateCcw } from "lucide-react";
+import { ArrowLeft, Info, RotateCcw, TriangleAlert } from "lucide-react";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/projection.js";
-import { Badge, Button, IconButton, Notice } from "../../../ds/ui.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { Banner, EmptyState, IconButton, Notice, Spinner, Tooltip } from "../../../ds/ui.js";
+import { dsIcon } from "../../../ds/theme/tokens.js";
 import { formatDuration } from "../../../lib/date-format.js";
 import { useServedView } from "../../../state/served-clock.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
@@ -9,11 +11,11 @@ import { elapsedSecondsBetween } from "../../shared/status/format.js";
 import type { LinkedRunWire } from "../../queue/queue-model.js";
 import { RunStateChips } from "../run-state-chips.js";
 import { LogActionButton } from "./log-action-button.js";
+import { CommandNote } from "./log-decision.js";
+import type { LogDecisionCommand, UnconfirmedAnswer } from "./log-feed-model.js";
 import { FilingAttemptLinks, MemberRunControls } from "./log-member-controls.js";
 import type { LogSelection } from "./log-selection-model.js";
 import type { RunCommands, RunDetail, RunResource } from "./log-sample-model.js";
-
-const WRAPPED = "h-auto min-h-[var(--ds-h-xs)] max-w-full shrink py-px leading-4! whitespace-normal [overflow-wrap:anywhere]";
 
 type Row = LogSelection["row"];
 
@@ -38,35 +40,55 @@ export function RunStatus({ row }: { row: Row }) {
 
 export function RunToolbar({ runId, parentRun, onOpenLinked, filingAttempts }: { runId: string; parentRun: Row["parent"]; onOpenLinked?: (target: LinkedRunWire) => void; filingAttempts?: RunDetail["filingAttempts"] }) {
   return <>{parentRun !== null && onOpenLinked !== undefined && <LogActionButton variant="ghost" label={`Back to ${parentRun.title}`}
-    aria-label={`Back to ${parentRun.title}`} title={`Back to ${parentRun.title}`}
-    className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
-    text={<span className="min-w-0 truncate">{parentRun.title}</span>} onClick={() => onOpenLinked(parentRun)} />}
+    aria-label={`Back to ${parentRun.title}`}
+    className="log-group-back shrink" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />}
+    text={<span className="grid min-w-8 grid-cols-[minmax(0,max-content)]">
+      <Tooltip content={`Back to ${parentRun.title}`} whenCut><span className="min-w-0 truncate">{parentRun.title}</span></Tooltip>
+    </span>} onClick={() => onOpenLinked(parentRun)} />}
     {filingAttempts !== undefined && <FilingAttemptLinks history={filingAttempts} runId={runId} />}</>;
 }
 
-export function RunFeedback({ command, replay, state, snapshot }: {
-  command?: Pick<NonNullable<RunResource["command"]>, "state" | "feedback">; replay?: RunResource["replay"];
-  state: RunResource["state"]; snapshot?: Pick<NonNullable<RunResource["snapshot"]>, "unavailableEvidence">;
-}) {
-  const refreshFailed = state === "failed" && snapshot !== undefined && <Badge role="alert" tone="warning">Couldn't refresh logs</Badge>;
-  if (command) return <>{refreshFailed}
-    <Badge tone="neutral" className={WRAPPED}>{command.state === "pending" ? "Pending" : command.feedback}</Badge>
-    {replay && <Button size="sm" onClick={replay}>Replay exact decision</Button>}</>;
-  if (refreshFailed) return refreshFailed;
-  if (state === "loading" && snapshot) return <Badge tone="neutral">Refreshing</Badge>;
-  return <>{snapshot?.unavailableEvidence.map(message => <Badge key={message} tone="neutral" className={WRAPPED}>{message}</Badge>)}</>;
+function RunFact({ icon, children }: { icon?: ReactNode; children: ReactNode }) {
+  return <span className="flex min-w-0 items-center gap-2 text-[13px] leading-6 text-ui-secondary [&>svg]:size-3.5 [&>svg]:shrink-0">{icon}{children}</span>;
 }
 
-export function RunActionControls({ selection, onAction, filingAttempts, detail, retry, feedback }: {
-  selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetail["filingAttempts"]; detail?: RunDetail; retry: RetryControls; feedback: ReactNode;
+export function RunNotices({ setupProblem, evidence = [], command }: {
+  setupProblem?: string; evidence?: readonly string[]; command?: LogDecisionCommand;
 }) {
-  return <>
+  const answer = command === undefined || command.state === "refused" ? undefined : command;
+  return <div data-run-notices className="flex flex-wrap items-center gap-x-4 empty:hidden">
+    {setupProblem !== undefined && <Banner tone="warning" title={setupProblem} className="basis-full" />}
+    {answer && <CommandNote command={answer} className={answer.state === "settled" ? "sr-only" : "basis-full text-ui-secondary"} />}
+    {evidence.length > 0 && <RunFact icon={<Info aria-hidden className="text-ui-muted" />}>{evidence.join(" · ")}</RunFact>}
+  </div>;
+}
+
+export function LogsNotLoaded({ sentence = ERROR_CATALOG.LOGS_READ_FAILED_TITLE.text }: { sentence?: string }) {
+  return <div className="grid h-full flex-1 place-content-center">
+    <div role="alert"><EmptyState icon={<TriangleAlert aria-hidden />} title={sentence} /></div>
+  </div>;
+}
+
+export function LogNotices({ unconfirmed }: { unconfirmed?: UnconfirmedAnswer }) {
+  if (unconfirmed === undefined) return null;
+  return <div data-log-notices className="shrink-0 border-b border-ui-stroke px-4 py-1.5">
+    <div className="flex min-h-[var(--ds-h-sm)] items-center justify-between gap-2">
+      <RunFact icon={unconfirmed.replaying && <Spinner />}><span role="status">{unconfirmed.replaying ? "Pending" : "Answer not confirmed yet"}</span></RunFact>
+      {unconfirmed.replay && !unconfirmed.replaying && <IconButton size="sm" variant="ghost" label="Send the same answer again"
+        icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={unconfirmed.replay} />}
+    </div>
+  </div>;
+}
+
+export function RunActionControls({ selection, onAction, filingAttempts, detail, retry }: {
+  selection: LogSelection; onAction?: DashboardActionHandler; filingAttempts?: RunDetail["filingAttempts"]; detail?: RunDetail; retry: RetryControls;
+}) {
+  return <span role="group" aria-label="Run actions" className="flex items-center gap-[inherit] empty:hidden">
     <MemberRunControls selection={selection} onAction={onAction} filingAttempts={filingAttempts} controlsReady={retry.enabled} />
-    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" description="Review the new values." />}
+    {detail?.ocrReviewChanges !== undefined && <Notice sticky tone="warning" title="Earlier review changes no longer apply" />}
     {detail?.childRetry !== undefined && <IconButton size="md" label={detail.childRetry.label}
       icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onChild === undefined} onClick={retry.onChild} />}
     {retry.batch !== undefined && <IconButton size="md" label={retry.batch.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={retry.onBatchMember === undefined} onClick={retry.onBatchMember} />}
     {retry.action !== undefined && onAction !== undefined && <IconButton size="md" label={retry.action.label} icon={<RotateCcw aria-hidden className="size-4" />} disabled={!retry.enabled} onClick={retry.run} />}
-    {feedback}
-  </>;
+  </span>;
 }

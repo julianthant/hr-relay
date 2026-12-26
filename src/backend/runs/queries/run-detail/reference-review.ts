@@ -46,10 +46,12 @@ function referenceDecision(deps: RunDetailQueryDeps, authority: RunRecord,
   const privateValue = runCanaryValueTest(authority, id => deps.authority.getRun(id));
   const show = (value: string) => privateValue(value) ? "Protected value" : value;
   if (check === undefined) return undefined;
-  const mismatch = check.mismatches[0];
-  if (mismatch !== undefined) {
-    const source = referenceWorkbookName(deps, authority, mismatch.source);
-    return referenceReviewDecision(deps, authority, arms, { gateId, ...referenceMismatchDetail({ ...mismatch, source }, check.mismatches.length, show) });
+  if (check.mismatches.length > 0) {
+    const mismatches = [...Map.groupBy(check.mismatches, ({ source }) => source)].flatMap(([source, found]) => {
+      const workbook = referenceWorkbookName(deps, authority, source);
+      return found.map(mismatch => ({ ...mismatch, workbook }));
+    });
+    return referenceReviewDecision(deps, authority, arms, { gateId, ...referenceMismatchDetail(mismatches, show) });
   }
   const lines = referenceLines(check, authority, show);
   if (lines.length === 0) return undefined;
@@ -68,12 +70,15 @@ function referenceLines(check: z.infer<typeof CompareReferenceFields.output>, au
   return lines;
 }
 
-function referenceMismatchDetail(mismatch: ReferenceMismatch, count: number, show: (value: string) => string) {
-  const label = spreadsheetField(mismatch.field).label;
+function referenceMismatchDetail(mismatches: readonly (ReferenceMismatch & Readonly<{ workbook: string }>)[], show: (value: string) => string) {
+  const label = ({ field }: ReferenceMismatch) => spreadsheetField(field).label;
+  const byRow = Map.groupBy(mismatches, ({ source, sheet, row }) => JSON.stringify([source, sheet, row]));
   return {
-    title: count === 1 ? `${label} differs from the spreadsheet` : `${String(count)} values differ from the spreadsheet`,
-    context: `${show(mismatch.source)} › ${show(mismatch.sheet)}, row ${String(mismatch.row)}`,
-    strip: { label, value: show(mismatch.actual), outcome: `Spreadsheet: ${show(mismatch.expected) || "Blank"}` },
+    title: mismatches.length === 1 ? `${label(mismatches[0])} differs from the spreadsheet` : `${String(mismatches.length)} values differ from the spreadsheet`,
+    spreadsheetDifferences: [...byRow.values()].map(found => ({
+      source: `${show(found[0].workbook)} › ${show(found[0].sheet)}, row ${String(found[0].row)}`,
+      rows: found.map(mismatch => ({ label: label(mismatch), run: show(mismatch.actual), spreadsheet: show(mismatch.expected) })),
+    })),
   };
 }
 
@@ -92,7 +97,7 @@ function referenceWorkbookName(deps: RunDetailQueryDeps, run: RunRecord, source:
 }
 
 function referenceReviewDecision(deps: RunDetailQueryDeps, authority: RunRecord, arms: readonly Readonly<{ value: string; label: string; hint?: string }>[],
-  { gateId, ...detail }: Readonly<{ gateId: string } & Pick<RunDecisionWire, "title" | "context" | "strip">>): RunDecisionWire {
+  { gateId, ...detail }: Readonly<{ gateId: string } & Pick<RunDecisionWire, "title" | "context" | "spreadsheetDifferences">>): RunDecisionWire {
   const send = (arm: string) => ({ via: "gate-arm" as const, gateNodeId: gateId, expectedVersion: authority.version, arm });
   return projectDecision("review-before-write", [
     ...arms.map(arm => ({ id: arm.value, label: arm.label, hint: arm.hint, send: send(arm.value) })),

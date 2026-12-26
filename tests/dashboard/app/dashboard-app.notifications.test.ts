@@ -20,7 +20,7 @@ import { CommandResultSchema, NotificationCommandRequestSchema, RunCommandReques
 import { CrossDateSearchPageSchema, type CrossDateSearchQueryInput } from "../../../src/models/dashboard/search.js";
 import { zeroMatchSearchPage } from "../../support/helpers/dashboard/search-page-fixtures.js";
 import { notificationTargetUnavailable } from "../../../src/dashboard/app/navigation/run-navigation.js";
-import { notificationMounts, rowAction } from "../../support/helpers/dashboard/notification-mounts.js";
+import { notificationMounts } from "../../support/helpers/dashboard/notification-mounts.js";
 
 let root: Root | undefined;
 function createHost() {
@@ -51,7 +51,7 @@ it("opens canonical historical run detail while the run's workflow is served", a
   assert(section.section === "failure" && section.payload.state === "available");
   assert(host.querySelector(`section[aria-labelledby$="${section.payload.value.failureId}"]`));
   assert.equal(host.textContent?.includes("Source order · cross-source chronology unavailable"), false);
-  assert.equal(host.textContent?.includes("Run unavailable"), false);
+  assert.equal(host.textContent?.includes("Could not open this run"), false);
 });
 it("opens a stored command result on the run's own day, not the displayed day", async () => {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
@@ -63,7 +63,7 @@ it("opens a stored command result on the run's own day, not the displayed day", 
   const params = new URLSearchParams(location.search);
   assert.equal(params.get("run"), runId);
   assert.equal(params.get("day"), FIXTURE_DAY_WIRE.day);
-  assert.equal(host.textContent?.includes("Run unavailable"), false);
+  assert.equal(host.textContent?.includes("Could not open this run"), false);
 });
 function storedCommandResult() {
   const runId = RunIdSchema.parse(FIXTURE_IDS.failedRun);
@@ -97,7 +97,7 @@ it("opens a stored bulk row on its own day through validated navigation, and ref
   assert.equal(rows().length, 2);
   await act(async () => { rows()[1].click(); await new Promise(resolve => setTimeout(resolve, 30)); });
   assert.equal(new URLSearchParams(location.search).get("run"), null); assert.equal(viewParam().preview, "separations");
-  assert(document.body.textContent?.includes("Run unavailable"));
+  assert(document.body.textContent?.includes("Could not open this run"));
 }, 15_000);
 it("opens the exact failure step through the existing Logs initial focus input", async () => {
   const section = FIXTURE_FAILURE_SECTIONS[FIXTURE_IDS.failedRun].failure;
@@ -116,7 +116,7 @@ it("opens the exact failure step through the existing Logs initial focus input",
   assert.equal(host.textContent?.includes(notificationTargetUnavailable()), false);
 });
 const notificationsDialog = () => document.querySelector('[role="dialog"][aria-label="Notifications"]');
-const OPEN_ERROR = "Couldn't open this run";
+const OPEN_ERROR = "Could not open this run";
 
 it("retries the same notification immediately after keeping unsaved Settings changes", async () => {
   requested.target = { kind: "run", runId: RunIdSchema.parse(FIXTURE_IDS.failedRun), day: FIXTURE_DAY_WIRE.day };
@@ -278,6 +278,7 @@ it("mounts served inbox controls and reports only the served search authority to
     const path = new URL(url).pathname;
     if (path === "/api/v1/notifications") return Response.json(rows);
     if (path.endsWith("/target")) return Response.json({ kind: "storage" });
+    if (path.endsWith("/collection")) return Response.json({ actorId: rows[0].actorId, members: [{ notificationId: "00000000-0000-4000-8000-000000000111", expectedVersion: 1 }], matchingCount: 1 });
     if (path === "/api/v1/commands") {
       const body = init?.body; if (typeof body !== "string") throw new Error("command body must be JSON text");
       const command = NotificationCommandRequestSchema.parse(JSON.parse(body)); writes.push(command);
@@ -297,8 +298,9 @@ it("mounts served inbox controls and reports only the served search authority to
   await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp, { workflowComposition: () => PRODUCT_WORKFLOW_COMPOSITION }) })); await new Promise(resolve => setTimeout(resolve, 20)); });
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 1 unread"]'); assert(bell);
   await act(async () => bell.click());
-  assert(document.body.textContent?.includes("Storage degraded")); assert.equal(document.body.textContent?.includes("Canonical history"), false);
-  const read = rowAction("Storage degraded", "Mark as read");
+  assert.deepEqual(["Relay could not save everything", "Canonical history"].map(text => document.body.textContent?.includes(text)), [true, false]);
+  const read = document.querySelector<HTMLButtonElement>('button[aria-label="Mark all read"]');
+  assert(read);
   await act(async () => { read.click(); await new Promise(resolve => setTimeout(resolve, 20)); });
   assert.equal(writes.length, 1); assert(host.querySelector('button[aria-label="Notifications, 0 unread"]'));
   assert.equal(queries.length, 0);
@@ -332,12 +334,10 @@ it("shows a storage notice as dismiss-only text that opens nothing", async () =>
   const bell = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(bell);
   await act(async () => bell.click());
   const row = document.querySelector<HTMLElement>("li.notice-row"); assert(row);
-  assert.equal(row.querySelector(".notice-count")?.textContent, "213 times213", "the count is a badge beside a one-line title");
-  assert.equal(row.querySelector(".notice-title")?.textContent, "Storage needs attention", "a storage notice leads with its title");
+  assert.deepEqual([".notice-title", ".notice-detail"].map(line => row.querySelector(line)?.textContent), ["Relay made a fresh backup", "213 times"], "a storage notice leads with what happened");
   assert.ok(row.querySelector("button.notice-main") === null, "a storage notice is not a button");
-  assert.equal(row.querySelector(".notice-detail")?.textContent, "Relay made a fresh backup.");
   assert.equal(new URLSearchParams(location.search).get("settings"), null);
-  assert.ok(row.querySelector('button[aria-label="Clear notification"]'), "it can be dismissed");
+  assert.ok(row.querySelector('button[aria-label="Erase"]'), "it can be dismissed");
   assert.equal(document.body.textContent?.includes(notificationTargetUnavailable()), false);
 });
 
@@ -395,6 +395,6 @@ it("refreshes the destination inbox after a delayed cross-day mark-read settles"
   assert(days.length > before, "settlement must read current destination authority");
   const read = host.querySelector<HTMLButtonElement>('button[aria-label="Notifications, 0 unread"]'); assert(read, "the bell count follows the read");
   await act(async () => read.click());
-  assert(rowAction("Historical subject", "Mark as unread"));
+  assert(document.querySelector("li.notice-row:not([data-unread]) .notice-detail")?.textContent?.startsWith("Historical subject in "), "the row is read");
   assert.equal(writes, 1);
 });

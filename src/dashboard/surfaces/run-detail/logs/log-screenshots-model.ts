@@ -28,3 +28,8 @@ export async function captureSourceDimensions(src: string): Promise<{ width: num
   await image.decode();
   return { width: image.naturalWidth, height: image.naturalHeight };
 }
+
+export const FULL_FORM_HINT = "Full form · open to scroll";
+
+export const submitPresentation = (screenshots: readonly LogScreenshot[]) =>
+  screenshots.some(shot => shot.boundary === "before-submit" || shot.boundary === "after-submit") ? "submit" as const : undefined;

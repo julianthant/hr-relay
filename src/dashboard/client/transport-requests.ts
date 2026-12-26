@@ -15,9 +15,6 @@ export interface TransportContext {
 type BoundedRead = Readonly<{ code: ErrorCatalogCode; deadline: number; attempts: number }>;
 type FailureReport = Readonly<{ path: string; body: unknown; status?: number; method?: string | undefined; reason?: string }>;
 
-const EXPECTED_REFUSALS: Readonly<Record<string, readonly number[]>> = Object.freeze({
-  "POST /api/v1/preflight/rerun": Object.freeze([429]),
-});
 const XLSX_ACCEPT = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 export const unansweredReason = (error: unknown): string => readDeadlineExpired(error) ? "read-deadline"
   : error instanceof DashboardClientError && error.kind === "http" ? "response-json-invalid" : "network-failed";
@@ -89,9 +86,10 @@ function readDeadline(accountStatus: boolean, accountCompletion: boolean): numbe
   return accountStatus ? CHATGPT_ACCOUNT_READ_DEADLINE_MS : SETTINGS_READ_DEADLINE_MS;
 }
 
+const canReadBounded = (method: string, retry: boolean): boolean => method === "GET" || retry && method === "POST";
+
 function boundedRead(path: string, init: RequestInit | undefined, retry: boolean): BoundedRead | undefined {
-  const method = init?.method?.toUpperCase() ?? "GET";
-  if (method !== "GET") return undefined;
+  if (!canReadBounded(init?.method?.toUpperCase() ?? "GET", retry)) return undefined;
   const route = path.split("?")[0] ?? "";
   const accountStatus = route === "/api/v1/settings/chatgpt-account";
   const accountCompletion = /^\/api\/v1\/settings\/chatgpt-account\/sign-in\/[^/]+$/u.test(route);
@@ -101,9 +99,8 @@ function boundedRead(path: string, init: RequestInit | undefined, retry: boolean
   return { code, deadline: readDeadline(accountStatus, accountCompletion), attempts: retried ? BOUNDED_READ_ATTEMPTS : 1 };
 }
 
-function finalResponse(response: JsonResponse, last: boolean): boolean {
-  return last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
-}
+const finalResponse = (response: JsonResponse, last: boolean): boolean =>
+  last || response.status !== 503 || WIRE_ERROR_BODY.safeParse(response.body).data?.retryable !== true;
 
 function finalFailure(error: unknown, last: boolean): boolean {
   return last || !(error instanceof DashboardClientError && error.kind === "network");
@@ -129,18 +126,20 @@ async function readBounded(context: TransportContext, path: string, init: Reques
   }
 }
 
-function superseded(status: number, body: unknown): boolean {
+function expectedRefusal(status: number, body: unknown, method: string, path: string): boolean {
+  if (status === 429) return method === "POST" && path.split("?")[0] === "/api/v1/preflight/rerun";
   if (status !== 409) return false;
   const parsed = WIRE_ERROR_BODY.safeParse(body);
   return parsed.success && parsed.data.code === "READ_SUPERSEDED";
 }
 
 function reportFailure(context: TransportContext, { path, body, status = 200, method = "GET", reason }: FailureReport): void {
-  if (path === "/api/v1/debug/errors" || superseded(status, body)) return;
-  if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
+  if (path === "/api/v1/debug/errors" || expectedRefusal(status, body, method.toUpperCase(), path)) return;
   if (unreportedRefusal(body)) return;
   const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
-  for (const failure of debugFailureOutcomes(body, status, readRoute)) context.input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
+  for (const failure of debugFailureOutcomes(body, status, readRoute)) {
+    context.input.onFailure?.({ ...failure, ...(status >= 400 && { status }), ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
+  }
 }
 
 export async function send(context: TransportContext, path: string, init?: RequestInit, retry = false): Promise<JsonResponse> {

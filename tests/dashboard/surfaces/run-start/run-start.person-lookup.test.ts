@@ -28,7 +28,7 @@ describe("served Person Lookup Run and Rerun", () => {
       steps: descriptor.timeline.map(step => ({ key: step.key, state: "unfinished", nodes: step.nodes.map(node => ({ nodeId: node.id, state: "unfinished", reason: "not-recorded" })) })),
       values: [], transactions: [] });
     const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }), { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.disabled("Next"), true);
     assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
   });
@@ -67,7 +67,8 @@ describe("served Person Lookup Run and Rerun", () => {
     const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async input => { request = input; return h.planResponse("5a000000-0000-4000-8000-000000000001"); } }),
       { workflows: [{ ...workflow, inputRun: { state: "present", surface: supplied } }], panelWorkflowId: descriptor.id });
     assert.match(dialog.text(), /Identity method/u); assert.match(dialog.text(), /By identity/u);
-    assert.match(dialog.text(), /Identifiers to inspect\./u);
+    assert.equal(dialog.typedInput().getAttribute("aria-label"), "Identifiers to inspect");
+    assert.equal(dialog.text().includes("Identifiers to inspect"), false);
     assert.match(dialog.text(), /Cross-check CRM records/u);
     assert.equal(dialog.typedInput().placeholder, "10000001|10000002");
     await dialog.type("10000001|10000002"); await dialog.press("Next"); await dialog.press("Start run");
@@ -109,7 +110,7 @@ describe("served Person Lookup Run and Rerun", () => {
       steps: descriptor.timeline.map(step => ({ key: step.key, state: "completed", nodes: step.nodes.map(node => ({ nodeId: node.id, state: "completed", reason: "checkpoint" })) })), values: [], transactions: [] });
     const dialog = await h.openDialog(h.stubClient({ rerunValues: async () => ({ state: "available", snapshot }) }),
       { workflows: [workflow], panelWorkflowId: descriptor.id, rerunSource: source });
-    assert.match(dialog.text(), /The original input can't be reused; use Start run\./u);
+    assert.match(dialog.text(), /The original input cannot be reused; use Start run\./u);
     assert.equal(dialog.stage(), "Steps");
     assert.equal(document.querySelector(".launch-dialog textarea") === null, true);
     assert.equal(dialog.disabled("Next"), true);

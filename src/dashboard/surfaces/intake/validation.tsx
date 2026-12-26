@@ -5,7 +5,7 @@ import type { RowRejectSchema } from "../../../models/intake/manifest.js";
 import type { IntakeSessionWire } from "../../../models/intake/wire.js";
 import {
   Badge, Button, EmptyState, Field, Input, MetaLine, Panel, SectionLabel, Switch,
-  Table, TBody, TD, TH, THead, TR, Well,
+  Table, TableScroll, TBody, TD, TH, THead, TR, Well,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { formatTime } from "../../lib/date-format.js";
@@ -55,7 +55,7 @@ function RejectRow({ reject, locked, correctionLocked, labelOf, opener, onEdit }
   );
   return (
     <TR>
-      <TD numeric align="right">{String(sourceRow)}</TD>
+      <TD align="right">{String(sourceRow)}</TD>
       <TD>
         <Badge tone={reject.kind === "duplicate-identity" || reject.kind === "cross-field" ? "warning" : "danger"}>
           {REJECT_KIND_LABEL[reject.kind]}
@@ -142,8 +142,8 @@ function RejectedRowsTable({ rejects, locked, correctionLocked, pending, labelOf
   };
   return (
     <div className="flex flex-col gap-[var(--ds-space-cozy)]">
-      <div className="overflow-x-auto">
-        <Table label={INTAKE_REVIEW_COPY.tableLabel}>
+      <TableScroll>
+        <Table label={INTAKE_REVIEW_COPY.tableLabel} on="page">
           <THead>
             <TR>
               {INTAKE_REVIEW_COPY.columns.map((column, index) => (
@@ -157,7 +157,7 @@ function RejectedRowsTable({ rejects, locked, correctionLocked, pending, labelOf
             ))}
           </TBody>
         </Table>
-      </div>
+      </TableScroll>
       {editing !== null && (
         <ReviewEditor key={editKey(editing)} editing={editing} locked={locked} correctionLocked={correctionLocked} pending={pending} labelOf={labelOf} onChange={setEditing}
           onCorrect={onCorrect} onExclude={onExclude}

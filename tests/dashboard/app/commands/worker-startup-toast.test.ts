@@ -15,14 +15,14 @@ function startup(state: "refused" | "unknown", message = MESSAGE): RunWorkerStar
 
 const refused = startup("refused");
 const unknown = startup("unknown");
-const refusedToast = { tone: "warning", title: "Run queued, but no worker is available." };
+const refusedToast = { tone: "warning", title: "Run queued, but no worker is available" };
 
 describe("applied worker startup toast", () => {
   it("uses Start's warning for an applied Resume or Retry", () => {
     for (const type of ["resume", "retry"]) {
       assert.deepEqual(appliedWorkerStartupToast({ family: "run", type }, { state: "applied", workerStartup: refused }), refusedToast);
       assert.deepEqual(appliedWorkerStartupToast({ family: "run", type }, { state: "applied", workerStartup: unknown }), {
-        tone: "warning", title: "Run queued; worker not confirmed yet.",
+        tone: "warning", title: "Run queued; worker not confirmed yet",
       });
     }
   });
@@ -32,7 +32,7 @@ describe("applied worker startup toast", () => {
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "retry" }, { state: "already-applied" }), undefined);
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "recover-run" }, { state: "applied", workerStartup: refused }), undefined);
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "pause" }, { state: "applied", workerStartup: refused }), undefined);
-    assert.equal(runLaunchAppliedToast({ label: "Separations", count: 1, rerun: false }).title, "Run started");
+    assert.equal(runLaunchAppliedToast({ count: 1, rerun: false }).title, "Run started");
   });
 
   it("repeats the warning for an already-applied queueing command", () => {
@@ -47,10 +47,10 @@ describe("applied worker startup toast", () => {
       { outcome: "refused" },
     ];
     assert.deepEqual(appliedWorkerStartupToast({ family: "run", type: "resume", targets: [{}, {}, {}, {}] }, { state: "vector", results }), {
-      tone: "warning", title: "2 runs queued, but no worker is available.",
+      tone: "warning", title: "2 runs queued, but no worker is available",
     });
     assert.deepEqual(appliedWorkerStartupToast({ family: "run", type: "resume", targets: [{}] }, { state: "vector", results: [{ outcome: "applied", workerStartup: unknown }] }), {
-      tone: "warning", title: "1 run queued; worker not confirmed yet.",
+      tone: "warning", title: "1 run queued; worker not confirmed yet",
     });
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "resume", targets: [{}, {}] }, { state: "vector", results: [{ outcome: "applied" }, { outcome: "applied" }] }), undefined);
     assert.equal(appliedWorkerStartupToast({ family: "run", type: "cancel", targets: [{}] }, { state: "vector", results: [{ outcome: "applied", workerStartup: refused }] }), undefined);
@@ -59,7 +59,7 @@ describe("applied worker startup toast", () => {
   it("warns for applied Resume all runs when another run keeps the batch unconfirmed", () => {
     const request = { family: "run", type: "resume", targets: [{}, {}] };
     const reply = { state: "vector", results: [{ outcome: "applied", workerStartup: refused }, { outcome: "refused" }] };
-    const warning = { tone: "warning" as const, title: "1 run queued, but no worker is available." };
+    const warning = { tone: "warning" as const, title: "1 run queued, but no worker is available" };
     assert.deepEqual(unconfirmedBulkWorkerToast(request, reply, false), warning);
     assert.equal(unconfirmedBulkWorkerToast(request, reply, true), undefined);
     assert.deepEqual(appliedWorkerStartupToast(request, reply), warning);
@@ -71,7 +71,7 @@ describe("applied worker startup toast", () => {
       { outcome: "applied", workerStartup: startup("unknown", "Worker unknown.") },
     ];
     assert.deepEqual(appliedWorkerStartupToast({ family: "run", type: "retry", targets: [{}, {}] }, { state: "vector", results }), {
-      tone: "warning", title: "2 runs queued; worker not confirmed yet.",
+      tone: "warning", title: "2 runs queued; worker not confirmed yet",
     });
   });
 });
@@ -86,8 +86,8 @@ describe("stopped worker toast", () => {
 
   it("names the stopped worker while its workflow has queued runs no worker can take", () => {
     assert.ok(topLevel.length > 1 && children.length > 0);
-    assert.deepEqual(stoppedWorkerToasts(day("crashed"), label), [{ tone: "warning", title: "Person Lookup worker crashed. Retry it in Sessions." }]);
-    assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", title: "Person Lookup worker stopped by you. Retry it in Sessions." }]);
+    assert.deepEqual(stoppedWorkerToasts(day("crashed"), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker crashed, open Sessions" }]);
+    assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker stopped by you, open Sessions" }]);
   });
 
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
@@ -104,7 +104,7 @@ describe("stopped worker toast", () => {
       workerCards: FIXTURE_DAY_WIRE.workerCards.filter(card => card.workflowId !== "person-lookup"),
       workerAuthority: { ...FIXTURE_DAY_WIRE.workerAuthority, state: authority, members: FIXTURE_DAY_WIRE.workerAuthority.members.filter(member => member.workflow !== "person-lookup"),
         ...(authority === "present" ? {} : { reason: "Worker membership is unavailable." }) } });
-    assert.deepEqual(stoppedWorkerToasts(none(), label), [{ tone: "warning", title: "Person Lookup has no worker. Open Sessions." }]);
+    assert.deepEqual(stoppedWorkerToasts(none(), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup has no worker, open Sessions" }]);
     assert.deepEqual(stoppedWorkerToasts(none(queued.filter(row => row.surfaceKind === "preview")), label), []);
     assert.deepEqual(stoppedWorkerToasts(none(queued, "unavailable"), label), []);
   });
@@ -115,5 +115,6 @@ describe("stopped worker toast", () => {
       workerAuthority: { ...FIXTURE_DAY_WIRE.workerAuthority, state: "present", members: FIXTURE_DAY_WIRE.workerAuthority.members.filter(member => member.workflow !== "person-lookup") } });
     assert.deepEqual(stoppedWorkerToasts(none, label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", children), label), []);
+    assert.deepEqual(stoppedWorkerToasts(day("operator", children), label), []);
   });
 });

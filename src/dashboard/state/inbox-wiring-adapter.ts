@@ -5,9 +5,10 @@ import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
 import type { HeldNotificationStatus } from "../client/subscriptions/row-store.js";
 import type { NotificationItem, NotificationsState } from "../surfaces/notifications/notifications-view-model.js";
-import { clearAllNotices, clearNotice, type ClearedRows, type InboxAction, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
-import { controlNotice, openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
+import { clearAllNotices, clearNotice, type ClearedRows, type InboxLive, type InboxRequest, type InboxSession } from "./inbox-commands.js";
+import { openNotice, readAllNotices, type NoticeNavigation } from "./inbox-control.js";
 import { foldRows, inboxMessage, inboxProjection, notificationItem, notificationTargetMatches, shownRows } from "./inbox-rows.js";
+import type { RunModes } from "./notice-events.js";
 
 export { foldRows, inboxMessage, inboxProjection, notificationPolicy, notificationTargetMatches } from "./inbox-rows.js";
 
@@ -16,11 +17,10 @@ export type InboxArrival = Readonly<{ sourceId: string; item: NotificationItem }
 export interface InboxWiring {
   readonly state: NotificationsState;
   readonly notice: string;
-  control(id: string, action: InboxAction): Promise<boolean>;
   canAct(id: string): boolean;
   canClear(id: string): boolean;
   readAll(): Promise<void>;
-  clear(id: string): Promise<boolean>;
+  clear(...ids: readonly string[]): Promise<boolean>;
   clearAll(show: "all" | "unread"): Promise<void>;
   onPublication(listener: (arrival: InboxArrival) => void): () => void;
   open(item: NotificationItem, navigation: NoticeNavigation): void;
@@ -75,13 +75,36 @@ function statusNotice({ list, status }: InboxRows): string {
 
 function inboxNotice(served: InboxRows, enabled: boolean, notices: readonly (string | undefined)[]): string {
   const pending = enabled && served.rows !== undefined && served.status === undefined ? inboxMessage("NOTIFICATION_REFRESH_PENDING") : "";
-  return [pending, enabled ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
+  const covered = served.rows === undefined && served.list?.unavailable === true;
+  return [pending, enabled && !covered ? statusNotice(served) : "", ...notices].filter(Boolean).join(" ");
 }
 
-function inboxState({ list, rows }: InboxRows, { authority }: DashboardCommandBinding, gone: ReadonlySet<string> | undefined, cleared: ClearedRows | undefined): NotificationsState {
-  if (rows !== undefined) return inboxProjection(rows, authority.now(), gone, cleared).state;
-  return authority.dayState.day.state === "failed" || list?.unavailable === true ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
+function useInboxState({ list, rows }: InboxRows, { authority: { now, dayState } }: DashboardCommandBinding, { groups, modes }: InboxGroups, gone?: ReadonlySet<string>): NotificationsState {
+  const loaded = rows !== undefined, failed = dayState.day.state === "failed" || list?.unavailable === true;
+  return useMemo<NotificationsState>(() => {
+    if (loaded) return inboxProjection(groups, now(), { gone, modes }).state;
+    return failed ? { state: "unavailable", reason: inboxMessage("DASHBOARD_READ_FAILED") } : { state: "loading" };
+  }, [loaded, failed, groups, modes, gone, now]);
 }
+
+type DayView = DashboardCommandBinding["authority"]["dayState"]["day"];
+
+function useRunModes(day: DayView): RunModes {
+  const held = useRef<{ modes: RunModes; day?: Extract<DayView, { state: "loaded" }>["value"] }>({ modes: new Map() });
+  if (day.state === "loaded" && held.current.day !== day.value) {
+    const { modes } = held.current;
+    const changed = day.value.queueSurfaces.map(run => [run.runId, run.dryRun ? "dry-run" : "live"] as const).filter(([run, mode]) => modes.get(run) !== mode);
+    held.current = { day: day.value, modes: changed.length === 0 ? modes : new Map([...modes, ...changed]) };
+  }
+  return held.current.modes;
+}
+
+function useInboxGroups(rows: readonly NotificationWire[] | undefined, cleared: ClearedRows | undefined, day: DayView) {
+  const modes = useRunModes(day);
+  return useMemo(() => ({ groups: foldRows(shownRows(rows ?? NO_UPSERTS, cleared), modes), modes }), [rows, cleared, modes]);
+}
+
+type InboxGroups = ReturnType<typeof useInboxGroups>;
 
 function useArrivals(request: InboxRequest, live: InboxSession["live"], subscribePublications: DashboardCommandBinding["authority"]["dayState"]["subscribePublications"]) {
   const listeners = useRef(new Set<(arrival: InboxArrival) => void>());
@@ -99,13 +122,25 @@ function useArrivals(request: InboxRequest, live: InboxSession["live"], subscrib
       if (!notificationTargetMatches(row, target)) updateNotice(() => inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE"));
     });
   }, [request, live, subscribePublications, updateNotice]);
-  const onPublication = (listener: (arrival: InboxArrival) => void) => {
+  const onPublication = useCallback((listener: (arrival: InboxArrival) => void) => {
     listeners.current.add(listener);
     return () => {
       listeners.current.delete(listener);
     };
-  };
+  }, []);
   return { notice, onPublication };
+}
+
+function useInboxActions(session: InboxSession, { state, notice, usable, clearsNow, onPublication }: Pick<InboxWiring, "state" | "notice" | "onPublication"> & Pick<InboxLive, "usable" | "clearsNow">): InboxWiring {
+  return useMemo<InboxWiring>(() => ({
+    state, notice, onPublication,
+    canAct: () => usable,
+    canClear: () => clearsNow,
+    clear: (...ids) => clearNotice(session, ids),
+    clearAll: show => clearAllNotices(session, show),
+    readAll: () => readAllNotices(session),
+    open: (item, navigation) => openNotice(session, item, navigation),
+  }), [session, state, notice, usable, clearsNow, onPublication]);
 }
 
 export function useInboxWiring({ client, enabled, binding }: { client: DashboardClient; enabled: boolean; binding: DashboardCommandBinding }): InboxWiring {
@@ -116,25 +151,17 @@ export function useInboxWiring({ client, enabled, binding }: { client: Dashboard
   const [commandNotice, updateCommandNotice] = useRequestState<string>(request);
   const [gone, updateGone] = useRequestState<ReadonlySet<string>>(request);
   const [cleared, updateCleared] = useRequestState<ClearedRows>(request);
+  const grouped = useInboxGroups(served.rows, cleared, dayState.day);
   const usable = inboxUsable(served, enabled), clearsNow = usable && scope.readOnlyReason === undefined && inboxCurrent(served, dayState);
   const state: InboxLive = { request, binding, usable, clearsNow, rows: served.rows, cleared };
   const live = useRef(state);
   live.current = state;
 
   const arrivals = useArrivals(request, live, dayState.subscribePublications);
-  const session: InboxSession = { request, live, groups: foldRows(shownRows(served.rows ?? [], cleared)), refresh: () => dayState.refresh(),
-    notify: text => updateCommandNotice(() => text), overlay: served.overlay, setCleared: next => updateCleared(() => next),
-    markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) };
-  return {
-    state: inboxState(served, binding, gone, cleared),
-    notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]),
-    control: (id, action) => controlNotice(session, id, action),
-    canAct: () => usable,
-    canClear: () => clearsNow,
-    clear: id => clearNotice(session, id),
-    clearAll: show => clearAllNotices(session, show),
-    onPublication: arrivals.onPublication,
-    readAll: () => readAllNotices(session),
-    open: (item, navigation) => openNotice(session, item, navigation),
-  };
+  const { overlay } = served;
+  const session = useMemo<InboxSession>(() => ({ request, live, ...grouped, refresh: () => live.current.binding.authority.dayState.refresh(),
+    notify: text => updateCommandNotice(() => text), overlay, setCleared: next => updateCleared(() => next),
+    markGone: id => updateGone(previous => new Set([...(previous ?? []), id])) }), [request, grouped, overlay, updateCommandNotice, updateCleared, updateGone]);
+  return useInboxActions(session, { state: useInboxState(served, binding, grouped, gone), usable, clearsNow,
+    notice: inboxNotice(served, enabled, [commandNotice, arrivals.notice]), onPublication: arrivals.onPublication });
 }

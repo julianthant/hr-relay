@@ -12,7 +12,7 @@
 .hub-onboarding .skip { position:absolute; top:var(--ds-space-cozy); left:var(--ds-space-cozy); padding:var(--ds-space-base) var(--ds-space-loose); transform:translateY(-200%); z-index:90; }
 .hub-onboarding .skip:focus-visible { transform:none; }
 .hub-onboarding :is(.skip,button):focus-visible { outline:var(--ds-focus-ring-w) solid var(--ds-focus-ring); outline-offset:var(--ds-focus-ring-offset); }
-.hub-onboarding .brand { position:absolute; top:var(--ds-space-section); left:var(--ds-space-page); display:flex; align-items:center; gap:var(--ds-space-base); font-size:var(--ds-text-section); line-height:1.5; font-weight:500; }
+.hub-onboarding .brand { position:absolute; top:var(--ds-space-section); left:var(--ds-space-page); display:flex; align-items:center; gap:var(--ds-space-base); font-size:var(--ds-text-section); line-height:1.5; }
 .hub-onboarding .brand svg { display:block; width:24px; height:24px; }
 .hub-onboarding main { min-height:100dvh; box-sizing:border-box; padding:clamp(88px,18dvh,180px) var(--ds-space-page) var(--ds-space-page); display:flex; justify-content:center; align-items:flex-start; }
 .hub-onboarding .auth-layout { position:relative; width:var(--form-width); max-width:100%; }
@@ -23,8 +23,8 @@
 .hub-onboarding .form-error :focus-visible { outline:2px solid var(--ds-accent); outline-offset:4px; }
 .hub-onboarding .form-error:empty { display:none; }
 .hub-onboarding .icon { width:16px; height:16px; flex:none; stroke-width:1.8; }
-.hub-onboarding .method-list { list-style:none; margin:0; padding:0; border:1px solid var(--ui-stroke); border-radius:var(--ds-radius-lg); background:var(--ui-panel); }
-.hub-onboarding .method-list>li { display:flex; align-items:center; justify-content:space-between; gap:var(--ds-space-cozy); min-height:48px; padding:var(--ds-space-base) var(--ds-space-loose); }
+.hub-onboarding .method-list { list-style:none; margin:0; padding:0; border-block:1px solid var(--ui-stroke); }
+.hub-onboarding .method-list>li { display:flex; align-items:center; justify-content:space-between; gap:var(--ds-space-cozy); min-height:48px; padding-block:var(--ds-space-base); }
 .hub-onboarding .method-list>li+li { border-top:1px solid var(--ui-stroke); }
 .hub-onboarding .method-name { display:inline-flex; align-items:center; gap:var(--ds-space-base); font-weight:500; color:var(--ui-primary); }
 .hub-onboarding .method-list .duo-method-pill { border:0; background:none; padding:0; }

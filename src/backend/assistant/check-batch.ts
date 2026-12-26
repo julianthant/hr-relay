@@ -1,4 +1,4 @@
-import { ASSISTANT_START_ROWS_MAX, type AssistantAcceptedTurn, type AssistantFailureCode, type AssistantM1ConversationWire } from "../../models/dashboard/assistant.js";
+import { ASSISTANT_START_ROWS_MAX, type AssistantAcceptedTurn, type AssistantFailureCode } from "../../models/dashboard/assistant.js";
 import type { RunRecord } from "../../models/run/record.js";
 import type { createAssistantSessionAuthorization } from "./authorization.js";
 import { AssistantToolRefusal } from "./plugins/plugin.js";
@@ -18,7 +18,6 @@ export type CheckTurn = Readonly<{
   stopped(): boolean;
   assertOwner(): void;
   assertCurrent(): void;
-  progress(read: (() => NonNullable<AssistantM1ConversationWire["crossCheck"]>) | undefined): void;
 }>;
 export type CheckBatchInput<Row, Result> = Readonly<{
   rows: readonly Row[];
@@ -29,7 +28,6 @@ export type CheckBatchInput<Row, Result> = Readonly<{
   signal: AbortSignal;
   operatorStopped(): boolean;
   assertOwner(): void;
-  progress(completed: number): void;
 }>;
 type Failed<Row> = Readonly<{ row: Row; run: RunRecord }>;
 type Settled<Row, Result> = Readonly<{ observation: CheckObservation<Row, Result> }> | Readonly<{ failed: Failed<Row> }> | undefined;
@@ -61,7 +59,7 @@ function admittedRow<Row, Result>(input: CheckBatchInput<Row, Result>, admitted:
 }
 
 async function observeCheck<Row, Result>(input: CheckBatchInput<Row, Result>, admitted: RunRecord, members: Map<string, Row>,
-  counts: { completed: number; stopUnconfirmed: number }): Promise<Settled<Row, Result>> {
+  counts: { stopUnconfirmed: number }): Promise<Settled<Row, Result>> {
   const { runs, signal, operatorStopped } = input;
   const row = admittedRow(input, admitted, members);
   const runId = admitted.envelope.runId;
@@ -73,7 +71,6 @@ async function observeCheck<Row, Result>(input: CheckBatchInput<Row, Result>, ad
     current = runs.read(runId);
   }
   if (current?.lifecycle.state !== "terminal" || current.lifecycle.outcome === "cancelled") return undefined;
-  input.progress(++counts.completed);
   if (current.lifecycle.outcome !== "done") return { failed: { row, run: current } };
   try {
     const result: CheckObservation<Row, Result>["result"] = runs.result(runId, current.version) ?? { state: "unavailable", code: "ASSISTANT_READ_UNAVAILABLE" };
@@ -87,7 +84,7 @@ async function observeCheck<Row, Result>(input: CheckBatchInput<Row, Result>, ad
 export async function runCheckBatch<Row, Result>(input: CheckBatchInput<Row, Result>) {
   const { rows, signal, operatorStopped } = input, observations: CheckObservation<Row, Result>[] = [], failed: Failed<Row>[] = [];
   const limit = ASSISTANT_START_ROWS_MAX;
-  const counts = { completed: 0, stopUnconfirmed: 0 };
+  const counts = { stopUnconfirmed: 0 };
   let startRefusal: AssistantFailureCode | undefined;
   for (let offset = 0; offset < rows.length && !signal.aborted; offset += limit) {
     const wave = rows.slice(offset, offset + limit), members = new Map(wave.map(row => [input.key(row), row]));

@@ -6,7 +6,6 @@ type ActionCommand = z.infer<typeof ActionCommandKeySchema>;
 
 export type DeclaredSend =
   | Readonly<{ via: "action" | "row-action"; command: ActionCommand }>
-  | Readonly<{ via: "row-action"; navigation: "rerun" }>
   | Readonly<{ via: "gate-arm" }>
   | Readonly<{ via: "start-plan" }>
   | Readonly<{ via: "command"; family: string; type: string }>;
@@ -61,7 +60,7 @@ export const savedRecordSystem = (taskId: string): string => PARKED_WRITE_RECORD
 
 export const manualFinish = (taskId: string): string => {
   const system = savedRecordSystem(taskId), saved = PARKED_WRITE_RECORDS[taskId];
-  return saved?.byHand === undefined ? `Check and finish it in ${system}.`
+  return saved?.byHand === undefined ? `Check and finish it in ${system}. Relay cannot save this record again.`
     : `Check ${system}. If nothing was saved, ${saved.byHand}. If it was saved, file any other ${saved.record} for this person there.`;
 };
 
@@ -70,8 +69,9 @@ export const finishByHand = (system: string): string => `Finish this record in $
 export const otherTransactionHoldMessage = (taskId: string): string =>
   `${savedRecordSystem(taskId)} shows another transaction for this person. Check it, then choose ${MARK_READ_BACK_FAILED.label}.`;
 
-export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save"): string {
+export function notSavedHoldMessage(taskId: string, unproved: "earlier-read" | "earlier-results" | "new-save" | "earlier-save"): string {
   const system = savedRecordSystem(taskId);
+  if (unproved === "earlier-save") return `An earlier run may already have saved this record, so nothing was saved again in ${system}. Open the earlier run.`;
   if (unproved === "earlier-read") return `Relay could not check the earlier results of this run, so nothing was saved again in ${system}. Try again.`;
   if (unproved === "new-save") return `Relay found no saved record in ${system}, but it could not start the new save. Nothing was saved again. Try again.`;
   return `Relay cannot confirm the earlier results of this run, so nothing was saved again. ${finishByHand(system)}`;
@@ -81,10 +81,6 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
   "identity-mismatch": { choiceLabel: "Next step", title: "Is this the right person?", recommended: ["approve"], options: [
     { id: "approve", label: "Approve match", send: { via: "action", command: "resolve-gate" } },
     { id: "reject", label: "Reject match", hint: "Stops the run.", send: { via: "action", command: "resolve-gate" } },
-  ] },
-  "pick-person": { title: "Pick the person", recommended: ["confirm"], options: [
-    { id: "confirm", label: "Confirm", send: { via: "action", command: "resolve-gate" } },
-    cancelRun,
   ] },
   "pick-row": { title: "Pick a row", recommended: ["confirm"], options: [
     { id: "confirm", label: "Confirm row", send: { via: "action", command: "resolve-workbook-reference-row" } },
@@ -122,17 +118,13 @@ export const DECISION_CATALOG: Readonly<Record<RunDecisionType, DecisionDeclarat
     { id: "resume", label: "Resume", send: { via: "row-action", command: "resume" } },
     cancelRun,
   ] },
-  stalled: { title: "Run interrupted", recommended: ["rerun"], options: [
-    { id: "rerun", label: "Rerun", send: { via: "row-action", navigation: "rerun" } },
-    cancelRun,
-  ] },
+  stalled: { title: "Run interrupted", recommended: [], options: [] },
   refused: { title: "Request refused", recommended: [], projected: false, options: [] },
   cancelling: { title: "Cancelling", recommended: [], options: [] },
 });
 
 export const IDENTITY_REVIEW_TEXT = Object.freeze({
   reason: {
-    "several-people": "Several UCPath people match this name.",
     name: "Form name differs from UCPath.",
     eid: "No matching Employee ID on the form; found by name.",
     "eid-entered": "Using the Employee ID you entered.",
@@ -148,8 +140,6 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
   origin: {
     "name-resolved": "Name",
     "operator-entered": "Entered ID",
-    "name-search": "Name search",
-    manual: "Also in name search",
   },
   value: {
     noFormEid: "Not on the form",
@@ -158,12 +148,6 @@ export const IDENTITY_REVIEW_TEXT = Object.freeze({
     noActiveJob: "No active job",
     unknownJob: "Unknown job status",
     noMatch: "No match",
-    unnamed: "No name in UCPath",
-  },
-  lookup: {
-    title: "Look up this Employee ID",
-    body: "You confirm the person before anything is filed.",
-    confirmLabel: "Look up",
   },
   confirm: {
     agreed: "Files the rest of this separation.",

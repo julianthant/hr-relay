@@ -2,7 +2,7 @@ import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { ErrorCatalogCodeSchema } from "../../models/failures/error-catalog.js";
 import { ASSISTANT_FAILURES, type AssistantFailureCode, type AssistantInline, type AssistantReplyPart } from "../../models/dashboard/assistant.js";
 import { assistantFailurePart } from "./replies.js";
-import { checkRunLink } from "./separations-cross-check-reply.js";
+import { checkRunLink, counted, stopUnconfirmedText } from "./separations-cross-check-reply.js";
 import type { CrossCheckReply } from "./separations-cross-check.js";
 import type { WorksheetCheckOutcome, WorksheetCheckRow } from "./worksheet-check.js";
 import type { CheckFollowUp } from "./worksheet-check-intent.js";
@@ -40,8 +40,8 @@ export function renderWorksheetCheck(outcome: WorksheetCheckOutcome): CrossCheck
   const wording = CHECK_WORDING[outcome.source], inState = (state: WorksheetCheckRow["state"]) => outcome.rows.filter(row => row.state === state);
   const found = inState("found"), missing = inState("not-found"), uncertain = inState("uncertain"), failed = inState("failed"), unchecked = inState("unchecked");
   const total = outcome.rows.length, checked = total - unchecked.length;
-  const checkedCount = checked === total ? String(checked) : `${String(checked)} of ${String(total)}`;
-  const lead = `${outcome.stopped ? "Stopped. " : ""}Checked ${checkedCount} employees from ${String(outcome.sourceRows)} rows `
+  const checkedCount = `${checked === total ? "" : `${String(checked)} of `}${counted(total, "employee", "employees")}`;
+  const lead = `${outcome.stopped ? "Stopped. " : ""}Checked ${checkedCount} from ${counted(outcome.sourceRows, "row", "rows")} `
     + `in worksheet ${String(outcome.worksheet)} against ${wording.against}.`;
   const parts: AssistantReplyPart[] = [sentence("plain", lead), worksheetCheckSourcePart(outcome), sentence("plain", `${String(found.length)} ${wording.found}.`)];
   appendSection(parts, `${String(missing.length)} ${wording.missing}.`, missing.map(rowItem));
@@ -49,14 +49,14 @@ export function renderWorksheetCheck(outcome: WorksheetCheckOutcome): CrossCheck
   appendSection(parts, `${String(uncertain.length)} uncertain. Open each run to review it.`, uncertain.map(rowItem));
   appendSection(parts, `${String(failed.length)} failed to check.`, failed.map(rowItem));
   appendSection(parts, `${String(unchecked.length)} unchecked.`, unchecked.map(rowItem));
-  if (outcome.invalid.length > 0) parts.push(sentence("plain", `Skipped rows without a valid Employee ID: ${positions(outcome.invalid)}.`));
+  if (outcome.invalid.length > 0) parts.push(sentence("plain", `Skipped, no valid Employee ID: ${positions(outcome.invalid)}.`));
   if (outcome.startRefusal !== undefined) {
     parts.push(sentence("plain", `Could not start the remaining checks. ${ASSISTANT_FAILURES[outcome.startRefusal]}`));
     if (outcome.startRefusal === "ASSISTANT_PROPOSAL_REFUSED") {
       parts.push(sentence("plain", "If one person already has a lookup running, that group and any later groups remain unchecked."));
     }
   }
-  const unconfirmed = outcome.stopUnconfirmed === 0 ? "" : ` Stop could not be confirmed for ${String(outcome.stopUnconfirmed)} runs.`;
+  const unconfirmed = outcome.stopUnconfirmed === 0 ? "" : ` ${stopUnconfirmedText(outcome.stopUnconfirmed)}`;
   if (unconfirmed !== "") parts.push(sentence("plain", unconfirmed.trim()));
   const counts = [`${String(found.length)} ${wording.found}.`, `${String(missing.length)} ${wording.missing}.`, `${String(uncertain.length)} uncertain.`,
     `${String(failed.length)} failed.`, `${String(outcome.invalid.length)} skipped.`];

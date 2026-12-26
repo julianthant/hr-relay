@@ -1,5 +1,6 @@
 import { readBack } from "../../app/commands/command-readback.js";
-import { FAILED, label, type SessionPreviewOperation, type SessionPreviewCommandPort, type SessionPreviewRequest, type SessionPreviewResult } from "./session-preview-contract.js";
+import { toastSentence } from "../../ds/primitives/toast-model.js";
+import { FAILED, UNPROVEN, label, type SessionPreviewOperation, type SessionPreviewCommandPort, type SessionPreviewRequest, type SessionPreviewResult } from "./session-preview-contract.js";
 import type { SessionsViewState } from "./sessions-view-model.js";
 
 type Ref<T> = { current: T };
@@ -41,6 +42,10 @@ async function abandonUnproven(deps: PreviewDeps, request: SessionPreviewRequest
   });
 }
 
+function refusedWords({ action }: SessionPreviewRequest, { code, message }: Exclude<SessionPreviewResult, { state: "confirmed" }>): string {
+  return code === "COMMAND_REFUSED" || action === "retry" ? FAILED[action] : toastSentence(message, FAILED[action]);
+}
+
 function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: SessionPreviewResult | undefined, answered: boolean): void {
   if (proven?.state === "confirmed") {
     if (request.action === "refresh") deps.idle.current?.(request, proven.data);
@@ -53,7 +58,11 @@ function applyProven(deps: PreviewDeps, request: SessionPreviewRequest, proven: 
     return;
   }
   deps.drop(request);
-  deps.onRefused.current?.(proven === undefined || request.action === "retry" ? FAILED[request.action] : proven.message);
+  if (proven === undefined) {
+    deps.onRefused.current?.(UNPROVEN[request.action]);
+    return;
+  }
+  deps.onRefused.current?.(refusedWords(request, proven));
 }
 
 async function settleOperation(deps: PreviewDeps, request: SessionPreviewRequest, sent: SessionPreviewResult | undefined, { attemptEpoch, snapshot }: Origin): Promise<void> {
@@ -74,7 +83,7 @@ export function finishPending(deps: PreviewDeps, request: SessionPreviewRequest,
   if (!holdsOperation(deps, request)) return;
   if (next?.state === "refused" && request.action === "remove") {
     deps.drop(request);
-    deps.onRefused.current?.(next.message);
+    deps.onRefused.current?.(toastSentence(next.message, FAILED.remove));
     return;
   }
   if (next?.state === "confirmed" || next?.state === "refused") {

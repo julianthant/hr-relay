@@ -1,18 +1,22 @@
-import { useDashboardReadOnlyReason } from "../../state/client-context-model.js";
-import { useId, type ReactNode } from "react";
-import { Ban, Check, Circle, CircleAlert, Hourglass, X } from "lucide-react";
-import type { AssistantDataTarget, AssistantInline, AssistantM1ConversationWire, AssistantPlanStepState, AssistantReplyPart, AssistantSessionView } from "../../../models/dashboard/assistant.js";
+import { Fragment, memo, useId, useState, type MouseEvent } from "react";
+import { Ban, Check, ChevronRight, CircleAlert, Copy } from "lucide-react";
+import type { AssistantDataTarget, AssistantInline, AssistantProposalFact, AssistantReplyPart } from "../../../models/dashboard/assistant.js";
 import { formatTime } from "../../lib/date-format.js";
-import { AssistantReply } from "../shell/assistant-thread.js";
-import { isRefusal, replyBlocks, SESSION_CHIP_STATE, sessionStatus, splitProposal, type ReplyProposal, type SaidPart, type SessionStop } from "./assistant-reply-parts-model.js";
+import { systemClock } from "../../../rules/time/clock.js";
+import { Tooltip } from "../../ds/ui.js";
+import { AssistantReply, AssistantText, SentMessage } from "../shell/assistant-thread.js";
+import { approvalView, type ApprovalBlock } from "./assistant-approval-model.js";
+import { startedRunIds } from "./assistant-chat-reads-model.js";
+import type { AssistantMessage } from "./assistant-model.js";
+import { originLabel, type AssistantOrigin } from "./assistant-origin-model.js";
+import { isHeading, isRefusal, replyBlocks, splitProposal, type ReplyProposal, type SplitProposal } from "./assistant-reply-parts-model.js";
+import { replyFacts, replyTable, startedTables, type ReplyFact, type ReplyTable, type Sessions } from "./assistant-table-model.js";
+import { lastAnswer, turnTime, turnViews } from "./assistant-turns-model.js";
 import "./assistant-reply-parts.css";
 
-interface ReplyActions {
-  readonly onOpen: (target: AssistantDataTarget) => void;
-  readonly onStop: (stop: SessionStop) => void;
-}
+type OnOpen = (target: AssistantDataTarget) => void;
 
-function Run({ run, onOpen }: { run: AssistantInline; onOpen: ReplyActions["onOpen"] }) {
+function Run({ run, onOpen }: { run: AssistantInline; onOpen: OnOpen }) {
   switch (run.kind) {
     case "plain": return <>{run.text}</>;
     case "bold": return <strong className="reply-bold">{run.text}</strong>;
@@ -23,91 +27,172 @@ function Run({ run, onOpen }: { run: AssistantInline; onOpen: ReplyActions["onOp
   }
 }
 
-function Runs({ runs, onOpen }: { runs: readonly AssistantInline[]; onOpen: ReplyActions["onOpen"] }) {
+function Runs({ runs, onOpen }: { runs: readonly AssistantInline[]; onOpen: OnOpen }) {
   return <>{runs.map((run, index) => <Run key={index} run={run} onOpen={onOpen} />)}</>;
 }
 
-const SESSION_MARK: Partial<Record<AssistantSessionView["state"], typeof Check>> = { done: Check, partial: CircleAlert, failed: X, interrupted: X, cancelled: Ban };
+type Bullets = Extract<AssistantReplyPart, { kind: "bullets" }>;
 
-const STEP_STATE = {
-  pending: { icon: Circle, label: "Not started" }, running: { icon: null, label: "Running" }, done: { icon: Check, label: "Done" },
-  failed: { icon: X, label: "Failed" }, skipped: { icon: Ban, label: "Skipped" }, "waiting-for-yes": { icon: Hourglass, label: "Waiting for your yes" },
-} as const satisfies Record<AssistantPlanStepState, { icon: unknown; label: string }>;
-
-function PlanSteps({ part, onOpen }: { part: Extract<AssistantReplyPart, { kind: "plan" }>; onOpen: ReplyActions["onOpen"] }) {
-  return <ol className="reply-plan">{part.steps.map((step, index) => {
-    const { icon: Icon, label } = STEP_STATE[step.state];
-    return <li key={index} className="reply-step" data-state={step.state}>
-      {Icon ? <Icon className="reply-step-icon" aria-hidden /> : <span className="reply-spinner reply-step-icon" aria-hidden />}
-      <span className="sr-only">{label}: </span><span className="reply-step-text"><Runs runs={step.runs} onOpen={onOpen} /></span>
-    </li>;
-  })}</ol>;
+function Facts({ facts, onOpen }: { facts: readonly ReplyFact[]; onOpen: OnOpen }) {
+  return <dl className="reply-facts">{facts.map(({ label, value }, row) => <Fragment key={row}><dt>{label}</dt><dd><Runs runs={value} onOpen={onOpen} /></dd></Fragment>)}</dl>;
 }
 
-function SessionChip({ label, status, state, outcome, stop }: {
-  label: string; status: string; state: string | undefined; outcome?: AssistantSessionView["state"] | undefined; stop?: (() => void) | undefined;
-}) {
+const FIRST_ROWS = 8;
+
+type ServedFacts = readonly AssistantProposalFact[];
+const NO_FACTS: ServedFacts = [];
+
+function FactRows({ facts, columns, below }: { facts: ServedFacts; columns: number; below: boolean }) {
   const id = useId();
-  const Mark = outcome && SESSION_MARK[outcome];
-  return <div className="reply-session" data-state={state}>
-    {state === "running" || state === "stopping" ? <span className="reply-spinner" aria-hidden /> : Mark ? <Mark className="reply-session-mark" data-outcome={outcome} aria-hidden /> : null}
-    <span className="reply-session-copy" role="status"><span id={`${id}-label`}>{label}</span><small id={`${id}-meta`}>{status}</small></span>
-    {stop ? <button type="button" className="reply-stop" aria-describedby={`${id}-label ${id}-meta`} onClick={stop}>Stop</button> : null}
+  return <>{facts.map(({ label, value, saves }, row) => <tr key={label} className="ds-table-row reply-fact" data-first={(below && row === 0) || undefined} data-saves={saves}>
+    <th scope="row" id={`${id}${String(row)}`} className="ds-table-cell ds-table-held">{label}</th>
+    <td headers={`${id}${String(row)}`} className="ds-table-cell" data-align="right" colSpan={Math.max(1, columns - 1)}><span className="reply-fact-value">{value}</span></td>
+  </tr>)}</>;
+}
+
+function FactTable({ facts }: { facts: ServedFacts }) {
+  return <div className="reply-list"><table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
+    <tbody className="ds-table-body"><FactRows facts={facts} columns={2} below={false} /></tbody>
+  </table></div>;
+}
+
+function AnswerRow({ cells: [first, ...others], wide, onOpen }: { cells: ReplyTable["rows"][number]; wide: number | undefined; onOpen: OnOpen }) {
+  const target = first.find(run => run.kind === "link")?.target;
+  const open = target && ((event: MouseEvent) => { if (!event.defaultPrevented) onOpen(target); });
+  const arrow = target && <ChevronRight aria-hidden className="reply-open" />;
+  return <tr className="ds-table-row" data-interactive={target && ""} onClick={open}>
+    <th scope="row" colSpan={wide} className="ds-table-cell ds-table-held"><Runs runs={first} onOpen={onOpen} />{others.length === 0 && arrow}</th>
+    {others.map((value, column) => <td key={column} className="ds-table-cell"><Runs runs={value} onOpen={onOpen} />{column === others.length - 1 && arrow}</td>)}
+  </tr>;
+}
+
+type AnswerTableProps = { table: ReplyTable; facts?: ServedFacts; whole?: boolean; onOpen: OnOpen };
+
+function AnswerTable({ table: { title, note, names, rows }, facts = NO_FACTS, whole = false, onOpen }: AnswerTableProps) {
+  const id = useId(), [all, setAll] = useState(false);
+  const shown = whole || all ? rows : rows.slice(0, FIRST_ROWS), valued = facts.length > 0, wide = valued && names.length === 1 ? 2 : undefined;
+  const more = shown.length < rows.length && <button type="button" className="reply-more" onClick={() => setAll(true)}>Show all {rows.length}</button>;
+  return <div className="reply-list">
+    {title !== undefined && <p className="reply-text"><span id={id} className="reply-heading">{title}</span>{note && ` ${note}`}</p>}
+    <div className="reply-table">
+      <div className="ds-table-scroll" role="region" {...(title === undefined ? { "aria-label": `Table: ${names.join(", ")}` } : { "aria-labelledby": id })} tabIndex={0}>
+        <table className="ds-table" data-kind="sheet" data-on="panel" data-density="tight">
+          <thead className="ds-table-header"><tr className="ds-table-row">{names.map((name, column) =>
+            <th key={column} scope="col" colSpan={wide} className={column === 0 ? "ds-table-cell ds-table-held" : "ds-table-cell"}>{name}</th>)}</tr></thead>
+          <tbody className="ds-table-body">
+            {shown.map((cells, row) => <AnswerRow key={row} cells={cells} wide={wide} onOpen={onOpen} />)}
+            {valued && more && <tr className="ds-table-row"><td className="ds-table-cell reply-more-cell" colSpan={Math.max(2, names.length)}>{more}</td></tr>}
+            <FactRows facts={facts} columns={names.length} below />
+          </tbody>
+        </table>
+      </div>
+    </div>
+    {!valued && more}
   </div>;
 }
 
-export function ThreadNotice({ role, children }: { role: "alert" | "status"; children: ReactNode }) {
-  return <p role={role} className="reply-text reply-refusal"><CircleAlert aria-hidden /><span>{children}</span></p>;
+function Bullets({ part, whole, onOpen }: { part: Bullets; whole: boolean; onOpen: OnOpen }) {
+  const { items, start } = part;
+  const rows = items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
+  if (start !== undefined) return <ol className="reply-bullets" start={start} data-wide={start + items.length > 10 || undefined}>{rows}</ol>;
+  const facts = replyFacts(items), table = replyTable(part);
+  if (facts) return <Facts facts={facts} onOpen={onOpen} />;
+  return table ? <AnswerTable table={table} whole={whole} onOpen={onOpen} /> : <ul className="reply-bullets">{rows}</ul>;
 }
 
-function Said({ part, onOpen }: { part: SaidPart; onOpen: ReplyActions["onOpen"] }) {
-  if (part.kind === "plan") return <PlanSteps part={part} onOpen={onOpen} />;
-  if (part.kind === "bullets") {
-    const items = part.items.map((runs, item) => <li key={item}><Runs runs={runs} onOpen={onOpen} /></li>);
-    return part.start === undefined ? <ul className="reply-bullets">{items}</ul> : <ol className="reply-bullets" start={part.start}>{items}</ol>;
-  }
-  if (isRefusal(part)) return <p className="reply-text reply-refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
-  return <p className="reply-text"><Runs runs={part.runs} onOpen={onOpen} /></p>;
+function Said({ part, whole = false, onOpen }: { part: ApprovalBlock; whole?: boolean; onOpen: OnOpen }) {
+  if (part.kind === "table") return <AnswerTable table={part.table} facts={part.facts} whole={whole} onOpen={onOpen} />;
+  if (part.kind === "facts") return <FactTable facts={part.facts} />;
+  if (part.kind === "bullets") return <Bullets part={part} whole={whole} onOpen={onOpen} />;
+  if (isRefusal(part)) return <p className="reply-text reply-marked" data-mark="refusal"><CircleAlert aria-hidden /><span><Runs runs={part.runs} onOpen={onOpen} /></span></p>;
+  return <p className={isHeading(part) ? "reply-text reply-heading" : "reply-text"}><Runs runs={part.runs} onOpen={onOpen} /></p>;
 }
 
-function SaidParts({ parts, onOpen }: { parts: readonly SaidPart[]; onOpen: ReplyActions["onOpen"] }) {
-  return <>{parts.map((part, at) => <Said key={at} part={part} onOpen={onOpen} />)}</>;
+function SaidParts({ parts, whole = false, onOpen }: { parts: readonly ApprovalBlock[]; whole?: boolean; onOpen: OnOpen }) {
+  return <>{parts.map((part, at) => <Said key={at} part={part} whole={whole} onOpen={onOpen} />)}</>;
 }
 
-const PROPOSAL_ICON = { open: Hourglass, answered: Check, superseded: Ban } as const satisfies Record<ReplyProposal["state"], unknown>;
 const repliedYes = (at: string) => `You replied yes · ${formatTime(at)}`;
 
-function Proposal({ said, request, proposal, onOpen }: { said: readonly SaidPart[]; request: SaidPart | undefined; proposal: ReplyProposal; onOpen: ReplyActions["onOpen"] }) {
-  const Icon = PROPOSAL_ICON[proposal.state];
-  const line = proposal.state === "open" ? request && <Said part={request} onOpen={onOpen} />
-    : <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p>;
-  return <AssistantReply><div className="reply-proposal" data-state={proposal.state}>
-    {said.length > 0 && <div className="reply-proposal-said"><SaidParts parts={said} onOpen={onOpen} /></div>}
-    {line && <div className="reply-proposal-confirm"><Icon aria-hidden />{line}</div>}
-  </div></AssistantReply>;
+function Approval({ split, proposal, sessions, onOpen }: {
+  split: SplitProposal; proposal: ReplyProposal; sessions: Sessions | undefined; onOpen: OnOpen;
+}) {
+  const { blocks, linked } = approvalView(split, proposal, sessions), Icon = proposal.state === "answered" ? Check : Ban;
+  return <AssistantReply>
+    <SaidParts parts={blocks} whole={proposal.state === "open"} onOpen={onOpen} />
+    {proposal.state !== "open" && !linked && <div className="reply-marked" data-mark={proposal.state}><Icon aria-hidden />
+      <p className="reply-text">{proposal.state === "answered" ? repliedYes(proposal.answer.at) : "Closed without a yes"}</p></div>}
+  </AssistantReply>;
 }
 
-export function AssistantReplyParts({ parts, proposal, sessions, crossCheck, onOpen, onStop }: ReplyActions & {
-  parts: readonly AssistantReplyPart[]; proposal?: ReplyProposal | undefined; sessions?: ReadonlyMap<string, AssistantSessionView>;
-  crossCheck?: NonNullable<AssistantM1ConversationWire["crossCheck"]> & { onStop: (() => void) | undefined };
+export function AssistantReplyParts({ parts, proposal, sessions, onOpen }: {
+  parts: readonly AssistantReplyPart[]; proposal?: ReplyProposal | undefined; sessions?: Sessions; onOpen: OnOpen;
 }) {
-  const writable = useDashboardReadOnlyReason() === undefined;
-  const { before, said, request } = splitProposal(parts, proposal);
-  return <>{crossCheck && <AssistantReply><SessionChip label={crossCheck.label} state={crossCheck.stopping ? "stopping" : "running"}
-    status={`${String(crossCheck.completed)} of ${String(crossCheck.total)} rows${crossCheck.stopping ? " · Stopping" : ""}`}
-    stop={crossCheck.stopping ? undefined : crossCheck.onStop} /></AssistantReply>}{replyBlocks(before).map((block, index) => {
-    if (Array.isArray(block)) return <AssistantReply key={index}><SaidParts parts={block} onOpen={onOpen} /></AssistantReply>;
+  const split = splitProposal(parts, proposal), { before, said, request } = split;
+  return <>{replyBlocks(before).map((block, index) => {
     switch (block.kind) {
-      case "session": {
-        const view = sessions?.get(block.runId), stop = view?.stop;
-        return <AssistantReply key={index}><SessionChip label={view?.label ?? block.label}
-          state={view === undefined ? undefined : SESSION_CHIP_STATE[view.state]} outcome={view?.state}
-          status={view === undefined ? block.meta : sessionStatus(view)}
-          stop={stop && writable ? () => onStop(stop) : undefined} /></AssistantReply>;
-      }
+      case "said": return <AssistantReply key={index}><SaidParts parts={block.parts} onOpen={onOpen} /></AssistantReply>;
+      case "runs": return <AssistantReply key={index}>{startedTables(block.parts, sessions).map((table, at) => <AnswerTable key={at} table={table} onOpen={onOpen} />)}</AssistantReply>;
       case "answered": return block.attribution.kind === "assistant"
         ? <p key={index} className="reply-answered"><Check aria-hidden />{repliedYes(block.at)}</p> : null;
       default: return block satisfies never;
     }
-  })}{proposal && (request !== undefined || said.length > 0) && <Proposal said={said} request={request} proposal={proposal} onOpen={onOpen} />}</>;
+  })}{proposal && (request !== undefined || said.length > 0) && <Approval split={split} proposal={proposal} sessions={sessions} onOpen={onOpen} />}</>;
+}
+
+type ReplyContext = Readonly<{ sessions: Sessions; currentOrigin: AssistantOrigin; onOpen: OnOpen }>;
+
+function OriginNote({ label }: { label: string | undefined }) {
+  return label === undefined ? null : <span className="hub-caption block" data-assistant-origin="">{label}</span>;
+}
+
+type ReplyProps = ReplyContext & { message: AssistantMessage };
+
+const sameReply = (shown: ReplyProps, next: ReplyProps) => shown.message === next.message && shown.currentOrigin === next.currentOrigin && shown.onOpen === next.onOpen
+  && startedRunIds(next.message).every(runId => shown.sessions.get(runId) === next.sessions.get(runId));
+
+const Reply = memo(function Reply({ message, sessions, currentOrigin, onOpen }: ReplyProps) {
+  const origin = <OriginNote label={originLabel(message.origin, currentOrigin)} />;
+  if (message.code !== undefined) return message.code === "ASSISTANT_CANCELLED"
+    ? <AssistantReply>{origin}<p role="status" className="reply-text reply-marked"><Ban aria-hidden />{message.text}</p></AssistantReply> : null;
+  if (message.parts === undefined) return <>{origin}<AssistantText text={message.text} /></>;
+  if (message.parts.length === 0) return null;
+  return <>{origin}<AssistantReplyParts parts={message.parts} proposal={message.proposal} sessions={sessions} onOpen={onOpen} /></>;
+}, sameReply);
+
+const Asked = memo(function Asked({ asked, currentOrigin }: { asked: AssistantMessage; currentOrigin: AssistantOrigin }) {
+  return <SentMessage files={asked.attachments}><OriginNote label={originLabel(asked.origin, currentOrigin)} />{asked.text}</SentMessage>;
+});
+
+const COPY_WORDS = { idle: "Copy", copied: "Copied", failed: "Could not copy" } as const;
+
+function CopyReply({ text }: { text: string }) {
+  const [state, setState] = useState<keyof typeof COPY_WORDS>("idle");
+  const reset = () => setState("idle");
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setState("copied");
+    } catch {
+      setState("failed");
+    }
+  };
+  return <div className="hub-reply-actions">
+    <Tooltip content={COPY_WORDS[state]}><button type="button" className="hub-icon" aria-label="Copy" onClick={() => { void copy(); }} onPointerLeave={reset} onBlur={reset}>
+      {state === "copied" ? <Check aria-hidden /> : <Copy aria-hidden />}</button></Tooltip>
+    <span role="status" className="hub-sr-only">{state === "idle" ? "" : COPY_WORDS[state]}</span>
+  </div>;
+}
+
+export function AssistantTranscript({ messages, active, ...context }: ReplyContext & { messages: readonly AssistantMessage[]; active: boolean }) {
+  const turns = turnViews(messages, new Date(systemClock.nowMs()));
+  const copied = active ? undefined : lastAnswer(messages);
+  return <>
+    {turns.map(({ key, asked, startedAt, replies }) => <Fragment key={key}>
+      {startedAt && <time className="hub-turn-time" dateTime={startedAt}>{turnTime(startedAt)}</time>}
+      {asked && <Asked asked={asked} currentOrigin={context.currentOrigin} />}
+      {replies.map(message => <Reply key={message.id} message={message} {...context} />)}
+    </Fragment>)}
+    {copied !== undefined && <CopyReply key={messages.at(-1)?.id} text={copied} />}
+  </>;
 }

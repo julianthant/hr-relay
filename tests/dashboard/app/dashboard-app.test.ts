@@ -226,6 +226,33 @@ describe("closing a route-backed takeover restores its toolbar door", () => {
       "the toolbar's Import spreadsheet door is retired — the Run Modal carries the handoff",
     );
   });
+
+  it("leaves the focus in the Quit dialog when the start dialog under it closes", async () => {
+    await mountDashboard("");
+    await press(buttonNamed("Start run"));
+    await settleHistory();
+    assert.ok(document.querySelector(".launch-dialog"), "the start dialog is open");
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "q", metaKey: true, cancelable: true }));
+    });
+    const quitDialog = buttonNamed("Keep working").closest('[role="dialog"]');
+    const focused = document.activeElement;
+    assert.equal(quitDialog?.contains(focused), true, "the Quit dialog has the focus");
+    const errors: string[] = [];
+    const captureError = (event: ErrorEvent) => {
+      errors.push(event.message);
+      event.preventDefault();
+    };
+    window.addEventListener("error", captureError);
+    try {
+      await moveHistory("back");
+    } finally {
+      window.removeEventListener("error", captureError);
+    }
+    assert.ok(document.querySelector(".launch-dialog") === null, "the start dialog closed");
+    assert.deepEqual(errors, []);
+    assert.equal(document.activeElement === focused, true, "the focus did not move");
+  });
 });
 
 describe("Settings exits share the page-owned draft guard", () => {
@@ -295,6 +322,17 @@ describe("Settings exits share the page-owned draft guard", () => {
     await press(discard);
     assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
     assert.ok(document.getElementById("dashboard-main-region"));
+  });
+
+  it("keeps the focus in the open discard dialog and returns it to the Settings button after the page closes", async () => {
+    await mountDashboard("?settings=display");
+    await dirtyBrowserSettings();
+    await press(buttonNamed("Close settings"));
+    const dialog = document.querySelector('[role="dialog"]');
+    assert.equal(dialog?.contains(document.activeElement), true);
+    await press(buttonNamed("Discard changes"));
+    assert.equal(document.querySelector('section[aria-label="Settings"]') === null, true);
+    assert.equal(document.activeElement?.id, "settings-gear");
   });
 
   it("allows persistent rail navigation immediately when the Settings draft is clean", async () => {

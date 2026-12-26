@@ -11,7 +11,7 @@ Installation admission owns the active storage roots. None of these authorities 
 | Wall time, monotonic elapsed time, local dates, and fiscal years | `src/rules/time/clock.ts` |
 | Configuration grammar and defaults | `src/models/config/schema.ts` |
 | Route keys, endpoint schemas and path fields | `src/models/config/config-fields.ts` |
-| Settings membership and source classification | `src/models/config/catalog.ts` |
+| Settings membership and source classification | `src/models/config/catalog-rows.ts` defines the rows. `src/models/config/catalog.ts` validates them. |
 | Settings resolution, provenance, and fingerprint | `src/backend/app/config/resolve.ts` |
 | Filesystem defaults | `src/backend/app/config/runtime-paths.ts` |
 | Saved settings, command and audit authentication | `src/backend/storage/sqlite/settings-storage.ts` |
@@ -226,13 +226,42 @@ mismatch, not a requirement on every ordinary save.
 
 ### Assistant model choice
 
-On development and staging copies, **Settings › ChatGPT › Assistant access** switches the next
-Assistant turn and OCR operation between Subscription and API key. At startup the dashboard reads `OPENAI_API_KEY` from the
-operator's `openai-api-key.env` under `~/.config/relay/`. The file must have mode `600`.
+On development and staging copies, **Settings › General › Assistant › Connection** switches the next
+Assistant turn and OCR operation between Subscription and API key. `OPENAI_API_KEY` in the
+operator's `openai-api-key.env` under `~/.config/relay/` is the key's only home. The file must have mode `600`.
 Each restart selects API key when the file contains a usable key and Subscription otherwise.
 The choice stays in dashboard process memory. A copy worker reads the current choice over its
 parent IPC channel and reads the key file locally when it needs the API key. The key stays in
 the process using it. Production uses the ChatGPT account service.
+
+`POST /api/v1/settings/chatgpt-account/assistant-key` saves, replaces or removes the key. It is
+write-only: replies carry the current choice, whether a usable key exists and whether the key file is refused, never
+the key, a part of it or a hash. A save trims both ends and refuses text with white space inside
+without a request to OpenAI. It then lists the models with the new key. A refused key (`CHATGPT_KEY_REFUSED`) and a check without
+an answer (`CHATGPT_KEY_UNCHECKED`) keep the earlier key. `CHATGPT_KEY_UNSAVED` means that the change was not
+confirmed. The earlier key stays when the write fails before the rename. When the folder sync or the readback
+fails after it, the file already holds the change. A body that is not JSON or is over 8 KiB gets status 400.
+
+`apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED"` in the choice means that Relay cannot use the key file or its folder, so it
+never looks like a missing key. A linked or unsafe folder gives this code even when it holds no key file. A save then
+stops before the new key is checked. Removing works when the file is the operator's own regular file with one name,
+whatever its mode. Other lines move to a new file with mode `600`. A failed removal leaves the old file and its mode as
+they were, so Relay still refuses that key. The reply is then `CHATGPT_KEY_NOT_REMOVED`, and the operator deletes the key
+in `~/.config/relay/openai-api-key.env` by hand or repairs the folder.
+
+The file is replaced in one rename and keeps its other lines. The key line keeps its `export` and loses a comment
+after the key. A save stops when another copy changed the key during
+the check. When two copies write at the same moment, the last rename wins. A crash before the rename can leave the
+new key in a hidden draft with mode `600` beside the file, and the next save or removal deletes it. A key that runs
+over more than one line, and a file with bare carriage returns, are refused and stay unchanged, because an edit could
+leave a part of the key behind. Linked files, linked folders and other owners are
+refused, and a file with wider permissions can only have its key removed. A new folder gets mode `700`. An existing folder is accepted unless others can write to it.
+Saving selects API key and removing selects Subscription.
+
+The dashboard and its workers read the file at the start of each turn and OCR operation, so a change needs
+no restart and reaches every running copy. Work already running finishes with the key it started with. A copy using
+the API key moves to Subscription when the key is removed elsewhere, and refuses new work when the
+file exists but cannot be trusted.
 
 The `assistant_model_preference` singleton is separate from Settings, grants and account
 credentials. Its repository authenticates the current row against command/audit history. Only a
@@ -814,12 +843,12 @@ Each spreadsheet stores one current content revision, an immutable creation reco
 
 Fresh workbook storage contains one General type seed. Incomplete-profile inventory reports that row and treats only its exact initial payload as pristine, alongside either bare authority or authenticated Settings initialization. Extra or edited types and workbook masters, creations, operations or named versions remain activity that blocks withdrawal.
 
-The supported READY bound-profile upgrade sources are schemas 8 through 62, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
+The supported READY bound-profile upgrade sources are schemas 8 through 63, as listed in `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`. The existing stopped READY issuer, exact source/credential binding, backup and source-closure checks govern that upgrade. Preference writes require the operator-only command, request-local trusted profile/epoch/account/catalog preparation, exact expected revision and command/audit authentication. Same-command replay returns its authenticated historical result and never rewinds a newer preference. With the trusted producer absent the command is unavailable.
 
 Each schema bump moves the previous current version into `UPGRADEABLE_AUTHORITY_SCHEMA_VERSIONS`
 and adds its forward migration. The version-list and migration tests check that these stay aligned.
 
-`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 63` and
+`src/models/config/authority-schema-versions.ts` defines `CURRENT_AUTHORITY_SCHEMA_VERSION = 64` and
 `AUTHORITY_APPLICATION_ID = 1217249861`. `AuthorityDatabase` accepts only that current native layout.
 An existing database must match its application ID, `user_version`, metadata, and registered shape.
 `AuthoritySchemaVersionError` reports unsupported versions. Existing databases do not migrate during
@@ -864,7 +893,10 @@ and leaves Open assistant unassigned where another action already uses Command-J
 
 Schema 58 admits the original write intent and confirmation publication IDs on a checkpoint that reuses a committed write. The stopped upgrade preserves existing checkpoint and receipt bytes.
 Before an upgrade from a supported split-log schema, stopped backup sealing verifies the copied log pair against the predecessor authority. Ordinary backup sealing checks the current schema.
-Stopped inspection recognizes schemas 1 through 62 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
+Schema 64 marks stores whose finished-step records may carry Queue facts. It changes no table and
+adds no fact to an earlier run, and it keeps an older build from opening records it cannot read.
+
+Stopped inspection recognizes schemas 1 through 63 and the current layout. Ordinary readers use the current layout. Stopped inspection projects the absent pre-v15 pause column as null only
 after validating the predecessor's registered schema, including run/search/timeline/result owners.
 The native layout includes the pause scalar and its JSON-equality triggers, plus immutable OCR source uploads, review revisions and approved snapshots. The forward v18 migration adds library catalogue state, immutable named snapshots and action receipts under the same verified-backup upgrade boundary. The v19 guard checks every captured workbook reference in runs and retained start plans, including terminal runs and consumed plans, against the current derived output-schema hash. A mismatch refuses with `workbook_reference_schema_upgrade_unproved` before migration effects and preserves retained references, proofs and the source schema; it never rehashes or rebinds evidence. The v27 migration moves the assistant effort preference to light|medium|high|xhigh|max: a stored `low` becomes `light` in the preference, its commands (request digest recomputed) and their audits, with the audit and preference triggers dropped and recreated around the conversion. The v29 migration drops the empty `assistant_grants` table; a store that still holds a grant, an assistant action, or a command or audit carrying `assistantPermission` refuses the upgrade with `assistant-grant-history-unsupported` and keeps its version. The v30 migration marks every library state and recorded library action result unpinned with no manual tags, with the action-journal update trigger dropped and recreated around the conversion; stopped inspection of an earlier store reads its states as unpinned and untagged. The v31 migration adds the `authority_changes` log, the `run_references` link from JSON run ids to their source rows, their capture triggers and the indexes the scoped store check reads through; it backfills the links and rewrites no existing row. The v35 migration adds the assistant send shortcut (`preferences.sendShortcut`, `enter` by default) to every stored settings snapshot and moves settings rows, settings-initialization commands and their audits to the current settings schema, with the snapshot and audit triggers dropped and recreated around the conversion; stopped inspection of an earlier store reads its settings rows through the same conversion. The v36 migration adds a nullable `sync_json` column to `workbook_library_state` holding the last finished SharePoint sync of each entry (its link, finish time, result and failure catalog code); every existing row starts with no recorded sync, and stopped inspection of an earlier store validates no sync record.
 

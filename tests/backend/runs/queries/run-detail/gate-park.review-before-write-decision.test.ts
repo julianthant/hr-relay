@@ -31,12 +31,21 @@ function readGate(run: RunRecord, descriptor: AnyWorkflowDescriptor, mismatches:
   return GateDecisionWireSchema.parse(buildRunGate(deps, runId, undefined, run));
 }
 
+const SOURCE = "Sample roster › Spring 2026, row 14";
+const dateRow = { label: "Start date", run: "09/01/2026", spreadsheet: "08/25/2026" };
+const nameMismatch = { ...dateMismatch, field: "fullName", expected: "Example A", actual: "Example B" };
+const nameRow = { label: "Legal name", run: "Example B", spreadsheet: "Example A" };
+
 it.each([
-  { mismatches: [dateMismatch], title: "Start date differs from the spreadsheet", expected: "08/25/2026" },
-  { mismatches: [dateMismatch, { ...dateMismatch, field: "fullName", expected: "Example A", actual: "Example B" }],
-    title: "2 values differ from the spreadsheet", expected: "08/25/2026" },
-  { mismatches: [{ ...dateMismatch, expected: "" }], title: "Start date differs from the spreadsheet", expected: "Blank" },
-])("serves $title with the spreadsheet value $expected", ({ mismatches, title, expected }) => {
+  { shows: "one field", mismatches: [dateMismatch], title: "Start date differs from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow] }] },
+  { shows: "every field of one row", mismatches: [dateMismatch, nameMismatch], title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow, nameRow] }] },
+  { shows: "one field that differs twice in one row", mismatches: [nameMismatch, { ...nameMismatch, actual: "Example C" }],
+    title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [nameRow, { ...nameRow, run: "Example C" }] }] },
+  { shows: "each worksheet row by itself", mismatches: [dateMismatch, { ...nameMismatch, sheet: "Fall 2026", row: 3 }],
+    title: "2 values differ from the spreadsheet", differences: [{ source: SOURCE, rows: [dateRow] }, { source: "Sample roster › Fall 2026, row 3", rows: [nameRow] }] },
+  { shows: "an empty spreadsheet value", mismatches: [{ ...dateMismatch, expected: "" }], title: "Start date differs from the spreadsheet",
+    differences: [{ source: SOURCE, rows: [{ ...dateRow, spreadsheet: "" }] }] },
+])("serves $shows as typed differences", ({ mismatches, title, differences }) => {
   const gateId = "reference-field-review-crm-source";
   const { descriptor } = onboardingModule;
   const run = runRecordOf({ seed: 1, workflow: descriptor.id, descriptor, claimGeneration: 1, version: 3,
@@ -44,8 +53,8 @@ it.each([
   const gate = readGate(run, descriptor, mismatches);
   assert.equal(gate.state, "open");
   assert.equal(gate.decision?.title, title);
-  assert.equal(gate.decision?.context, "Sample roster › Spring 2026, row 14");
-  assert.deepEqual(gate.decision?.strip, { label: "Start date", value: "09/01/2026", outcome: `Spreadsheet: ${expected}` });
+  assert.equal(gate.decision?.context, undefined);
+  assert.deepEqual(gate.decision?.spreadsheetDifferences, differences);
   assert.deepEqual(gate.decision?.options.map(option => [option.label, option.send]), [
     ["Continue anyway", { via: "gate-arm", gateNodeId: gateId, expectedVersion: 3, arm: "continue" }],
     ["Cancel run", { via: "row-action", actionKey: "cancel" }],
@@ -61,7 +70,7 @@ it("refuses a stored workbook source with no retained name", () => {
   assert.throws(() => readGate(run, descriptor, [mismatch]), { name: "WorkbookLibraryError", code: "WORKBOOK_NOT_FOUND" });
 });
 
-it("withholds bound values in both the spreadsheet location and value strip", () => {
+it("withholds bound values in both the spreadsheet location and the differing values", () => {
   const referenceGate = descriptorRuntimeNodes(personLookupDescriptor).find(node =>
     node.kind === "gate" && referenceComparisonForGate(node.id) !== undefined);
   assert.ok(referenceGate);
@@ -75,9 +84,12 @@ it("withholds bound values in both the spreadsheet location and value strip", ()
   const gate = readGate(run, personLookupDescriptor, [{ ...dateMismatch, field: "eid", source: `Sample ${boundValue}`,
     sheet: boundValue, expected: `Example ${boundValue}`, actual: boundValue }]);
   assert.equal(gate.state, "open");
-  assert.equal(gate.decision?.context, "Protected value › Protected value, row 14");
-  assert.deepEqual(gate.decision?.strip, { label: "Employee ID", value: "Protected value", outcome: "Spreadsheet: Protected value" });
+  assert.deepEqual(gate.decision?.spreadsheetDifferences, [{ source: "Protected value › Protected value, row 14",
+    rows: [{ label: "Employee ID", run: "Protected value", spreadsheet: "Protected value" }] }]);
   assert.equal(JSON.stringify(gate).includes(boundValue), false);
+  const twoSources = readGate(run, personLookupDescriptor, ["First", "Second"].map(name => ({ ...dateMismatch, source: `${name} ${boundValue}` })));
+  assert.equal(twoSources.state, "open");
+  assert.equal(twoSources.decision?.spreadsheetDifferences?.length, 2, "two workbooks that read the same stay two tables");
 });
 
 const ARMS = gateDecisionFor("onboarding", "hire-review").arms;
@@ -122,6 +134,7 @@ describe("hireReviewDecision", () => {
     assert.ok(existing?.input?.kind === "candidate");
     assert.equal(existing.input.table.title, "UCPath matches");
     assert.equal(existing.input.table.typed, undefined);
+    assert.deepEqual(existing.input.table.columns.map(({ id }) => id), ["name", "check", "eid"]);
     assert.deepEqual(existing.input.table.rows.map(row => [row.id, row.cells]), [[sameName.emplId, [
       { columnId: "name", value: sameName.name }, { columnId: "eid", value: "••••0002" }, { columnId: "check", value: "No Person Org record", tone: "attention" }]]]);
     assert.equal(existing.confirm?.tone, "destructive");

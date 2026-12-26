@@ -5,10 +5,10 @@ recorded error and write state, and diagnostic captures bind their metadata to v
 Local evidence can contain complete HR values. Provider requests and desktop notifications are
 separate boundaries; a local classification does not authorize sending a value outside Relay.
 
-This reference owns evidence, diagnostics, receipts, and notification trust. [Write safety](write-safety.md)
+This reference owns evidence, diagnostics, receipts, and notification trust, including a cancelled run’s later answer. [Write safety](write-safety.md)
 owns external-write admission and recovery. [Clock, config, and secrets](clock-config-secrets.md)
-owns credentials and runtime authority. [Dashboard surfaces](dashboard-surfaces.md) owns the rendered
-operator views. [Workflow model](workflow-model.md) owns the registered workflow definition.
+owns credentials and runtime authority. [Dashboard surfaces](dashboard-surfaces.md) owns the rendered operator views, including Logs after Cancel.
+[Workflow model](workflow-model.md) owns the registered workflow definition.
 
 ## Local evidence and redaction
 
@@ -241,7 +241,7 @@ output, reuse, warnings, confidence, and result.
 
 `src/backend/runs/provenance/evidence-receipt.ts` derives those facts from the canonical run,
 immutable terminal result or failure, checkpoints and provenance, durable gate results, write
-intents, and write attempts. `src/backend/runs/trust/receipt-service.ts` supplies these records
+intents, and write attempts. `src/backend/runs/trust/receipt-service.ts` supplies these records and verifies a cancelled run’s original receipt after a later answer.
 inside an authority transaction. It uses the run's retained contract and config fingerprints.
 It does not claim the current checkout executed an older run.
 
@@ -257,6 +257,10 @@ changes can change a receipt even when a descriptor’s contract fingerprint doe
 The compatibility checks compare workflow identity, descriptor version, canonical input, evidence
 graph, terminal dependency set, and declared evidence. Each reports `held`, `moved`, or
 `not-evaluated`; no waiver authorizes replacing an incompatible receipt.
+
+A cancelled run keeps the receipt issued before a later save answer. Relay authenticates the
+[answer and its evidence](write-safety.md#attempt-attribution) before comparing the original
+intent, attempts and checkpoints. The answer and its time appear in Logs.
 
 ### Facts, decisions, and write proof
 
@@ -381,8 +385,11 @@ queue; it does not make the external address query local evidence.
 
 ## Notifications and delivery
 
-`src/rules/notifications/notification-triggers.ts` validates events with `NotificationTriggerEventSchema`
-and projects them with `projectNotificationTrigger`. Events carry IDs, closed codes, counts and typed storage concerns.
+`src/rules/notifications/notification-triggers.ts` validates events with
+`NotificationTriggerEventSchema` and projects them with `projectNotificationTrigger`.
+Standing parks come from
+`src/rules/notifications/notification-run-park.ts`, which keeps a save notice while a cancelled run
+still holds the unresolved intent. Events carry IDs, closed codes, counts and typed storage concerns.
 `src/rules/notifications/notification-content.ts` derives the event identity, title and summary.
 The projection accepts no captured form prose.
 The event-to-inbox mapping is:
@@ -469,8 +476,8 @@ and observation recipes. Verification records name both fixture and read-only li
 `src/models/ui/driver.ts` defines the typed driver boundary, and
 each system's semantic UI registry declares effects and sensitivity.
 Tasks use registered driver operations instead of inventing selectors. The system driver owns raw
-browser access. [Task contract](task-contract.md) and [write safety](write-safety.md) own the task
-context and commit capability.
+browser access. [Task contract](task-contract.md) and [write safety](write-safety.md) own the task context
+and commit capability, including a cancelled save answer.
 
 `src/backend/systems/ui-task-links.ts` derives Explorer links from the semantic registries.
 There is no generated UI catalog, catalog endpoint, or selector-search command.

@@ -14,11 +14,13 @@ import { FIXTURE_DAY_WIRE, FIXTURE_IDS } from '../../support/helpers/dashboard/m
 import { CommandResultSchema, DashboardCommandRequestSchema, type DashboardCommandRequest } from '../../../src/rules/commands/commands.js';
 import { MOCK_WORKFLOW_COMPOSITION, servedLogsComposition } from '../../support/helpers/dashboard/mock-world/workflow-composition.js';
 import { serveRunPanel, streamingRunPanel } from '../../support/helpers/dashboard/serve-run-panel.js';
+import { spokenText } from '../../support/helpers/dashboard/spoken-text.js';
 import { createFixtureBff } from '../../support/helpers/dashboard/fixture-bff.js';
 import { FIXTURE_DUO_KEYS } from '../../support/helpers/dashboard/profiles/fixture-profile-setup.js';
 
 Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 Reflect.set(globalThis, 'ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+Reflect.set(globalThis, 'IntersectionObserver', class { observe() {} disconnect() {} });
 let root: Root | undefined;
 function textOf(node: Element | null): string { return node?.textContent ?? ''; }
 afterEach(async () => { await act(async () => root?.unmount()); root = undefined; document.body.replaceChildren(); localStorage.clear(); window.history.replaceState(null, '', '/'); });
@@ -128,10 +130,10 @@ it('shows the day-loading failure for a selected run instead of calling the run 
   assert(panel);
   const text = panel.textContent ?? '';
   assert.ok(text.includes('No run open'), text);
-  assert.ok(text.includes('Select a run once the queue loads.'), text);
-  assert.equal(text.includes('Run unavailable'), false);
-  assert.ok((host.textContent ?? '').includes("Couldn't load the queue."), 'the queue column says the day failed');
-  assert.equal(text.includes('is not in the loaded queue'), false);
+  assert.equal(text.includes('Select a run'), false);
+  assert.equal(text.includes('Could not open this run'), false);
+  assert.ok((host.textContent ?? '').includes("Could not load the queue"), 'the queue column says the day failed');
+  assert.equal(text.includes('is not in the queue'), false);
 });
 
 type QueueRun = (typeof FIXTURE_DAY_WIRE.queueSurfaces)[number];
@@ -188,7 +190,7 @@ function assertGateAnswer(envelope: DashboardCommandRequest, run: QueueRun, oneC
 }
 
 function assertSampleRefusalToast(host: HTMLElement, bell: Element | null, previousCount: string | null | undefined): void {
-  const message = 'Sample run: nothing runs.';
+  const message = 'Sample run: nothing runs';
   assert.deepEqual([...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent), [message]);
   assert.ok(!host.querySelector('.dashboard-log-column')?.textContent?.includes(message), 'Logs does not retain the sample refusal');
   assert.ok(bell);
@@ -222,7 +224,7 @@ for (const destination of ['confirm', 'other-run', 'no-run', 'sample-refused'] a
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: 'http://fixture.test', fetchImpl: async (url, init) => app.request(url, init) });
   const sent: DashboardCommandRequest[] = [];
-  const oneClick = IdentityGateDetailWireSchema.parse({ ...FIXTURE_IDENTITY_GATE, approvalShape: 'one-click' });
+  const oneClick = IdentityGateDetailWireSchema.parse(FIXTURE_IDENTITY_GATE);
   const client: DashboardClient = { ...transport,
     runDetail: async (runId, signal) => ({ ...await transport.runDetail(runId, signal), captures: { state: 'absent', reason: 'not-captured' } }),
     runSection: async (runId, section, page) => runId === run.runId && section === 'identity-gate'
@@ -280,13 +282,13 @@ for (const catchesUp of [false, true]) it(`retains stale Logs while the streamed
   await lagPanelBehindRow(subscriptions, run, nextRevision);
   assert.equal(subscriptions.length, 1, 'a lagging panel asks for no day refresh');
   assert.equal(host.querySelector('form[aria-label="Is this the right person?"]') === block, true, 'the loaded Logs mount survives loading');
-  assert.ok(host.querySelector('.dashboard-log-column')?.textContent?.includes('Refreshing'));
+  assert.ok(spokenText(host.querySelector('.dashboard-log-column')).includes('Refreshing'));
   assert.equal(approve.disabled, true, 'stale authority cannot approve a gate');
   await act(async () => approve.click());
   assert.equal(sent.length, 0);
 
   await settleLaggingPanel({ catchesUp, markAhead: () => { ahead = true; }, subscriptions, client, run });
-  const text = host.querySelector('.dashboard-log-column')?.textContent ?? '';
+  const text = spokenText(host.querySelector('.dashboard-log-column'));
   assert.equal(subscriptions.length, 1, 'no day refresh starts');
   assert.equal(text.includes('Refreshing'), !catchesUp, text);
   assert.equal(approve.disabled, !catchesUp);

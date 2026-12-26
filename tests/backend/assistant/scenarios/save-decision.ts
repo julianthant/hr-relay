@@ -97,7 +97,7 @@ function decisionService(account: Account, storage: Storage, scenario: Scenario,
     const store = createAssistantChainRepository({ database: storage.database, profileId: storage.profileId,
       read: work => work(), mutate: (_table, work) => storage.outer(() => work().result) });
     const proposals = storage.proposals();
-    Object.assign(fixture.ports, { chainStore: store, chainAnswerTurn: proposals.answerTurn });
+    Object.assign(fixture.ports, { chainStore: store, chainAnswerTurn: proposals.answerTurn, chainHistory: storage.history });
     chains = createAssistantChains({ store, proposals: fixture.owner, readClaim: id => proposals.sessions.byAction(id),
       runs: { read: id => id === checked.run.envelope.runId ? { state: "present", disposition: "live", run: checked.run } : fixture.ports.runs.read(id) },
       session: { async start(_turn, request) { assert.equal(request.workflowId, identity.id); sessions++; return [checked.run]; } },
@@ -174,7 +174,7 @@ async function assertAnswer(decision: Decision) {
 }
 
 function refusalText(scenario: Scenario) {
-  if (scenario === "unbound") return "I can’t prove which UCPath transaction belongs to this decision.";
+  if (scenario === "unbound") return "I cannot prove which UCPath transaction belongs to this decision.";
   if (scenario === "no-proof" || scenario === "failed-check") return "I don’t have a finished check that proves this record saved in UCPath.";
   if (scenario === "conflicting-proof" || scenario === "Error" || scenario === "Pushed Back" || scenario === "wrong-person")
     return "The UCPath check conflicts with the waiting record. I left the decision unanswered.";

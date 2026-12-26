@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type {
-  AssistantScreen, AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, AssistantReplyPart, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier,
+  AssistantScreen, AssistantAcceptedTurn, AssistantFailureCode, AssistantInline, AssistantReplyPart, AssistantProposalFact, AssistantProposalOptions, AssistantProposalRow, AssistantToolTier,
 } from "../../../models/dashboard/assistant.js";
 import type { JsonValue } from "../../../rules/validation/canonical-json.js";
 import type { AssistantReferenceKind, AssistantReferenceTable } from "../references.js";
@@ -13,6 +13,7 @@ export interface AssistantToolContext {
   readonly actorId: string;
   readonly conversationId: string;
   readonly operatorText: string;
+  readonly pdfChoiceSource?: string;
   readonly selectWorkflow?: (value: string) => string;
   readonly editReads?: Map<string, string>;
   assertCurrent(): void;
@@ -39,7 +40,8 @@ export type AssistantProposalDraft = Readonly<{
   dryRun: boolean;
   options: AssistantProposalOptions | null;
   rows: readonly Omit<AssistantProposalRow, "id" | "ordinal">[];
-  effect: string;
+  effect: AssistantProposalFact | null;
+  pdfReview?: Readonly<{ filesToOnbase: boolean; roster: readonly string[] }>;
   skipped?: readonly (readonly AssistantInline[])[];
   preview?: readonly (readonly AssistantInline[])[];
   reply?: readonly AssistantReplyPart[];

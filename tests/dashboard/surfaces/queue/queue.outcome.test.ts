@@ -33,7 +33,7 @@ it('preserves every other lifecycle badge even when supplied a business outcome'
   }
 });
 
-it('describes the lifecycle done count as completed without claiming receipt verification', async () => {
+it('describes the lifecycle done count as done without claiming receipt verification', async () => {
   Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
   const run = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(run);
   const surface = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
@@ -41,8 +41,9 @@ it('describes the lifecycle done count as completed without claiming receipt ver
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   const selected: string[] = [];
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true } })));
-    assert.match(host.textContent ?? '', /Finished today\s*1\s*Today:\s*1 completed/u);
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() },
+      handlers: { onSelect(id) { selected.push(id); } }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup' } })));
+    assert.match(host.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Done\s*1$/u);
     assert.doesNotMatch(host.textContent ?? '', /1 verified/u);
     assert.equal(host.querySelectorAll('[data-demo-row-id]').length, 1);
     await act(async () => host.querySelector<HTMLElement>('[data-demo-row-id]')?.click());
@@ -55,15 +56,14 @@ it('updates an outcome-only QueuePanel change and preserves partial warning fact
   const parent = seedMockRuns().find(run => run.workflowId === 'person-lookup'); assert(parent);
   const surface = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(parent, '2026-08-03T16:10:00.000Z'), status: 'partial', warnings: { state: 'present', count: 3, first: 'Three observations need review' } });
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
-  const props = { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03' } };
+  const props = { surfaces: [surface], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup'} };
   try {
     await act(async () => root.render(createElement(QueuePanel, { ...props, outcomes: new Map([[String(surface.runId), { label: 'Active', tone: 'success' as const }]]) })));
     assert(host.textContent?.includes('Active'));
     await act(async () => root.render(createElement(QueuePanel, { ...props, outcomes: new Map([[String(surface.runId), { label: 'Undetermined', tone: 'warning' as const }]]) })));
     assert(host.textContent?.includes('Undetermined')); assert(!host.textContent?.includes('Active'));
-    assert.equal(host.querySelector('[title="Three observations need review"]')?.textContent, '3');
-    const outcome = [...host.querySelectorAll('span')].find(node => node.textContent === 'Undetermined' && node.parentElement?.getAttribute('data-slot') === 'badge');
-    assert(outcome); assert(outcome.parentElement?.className.includes('--ds-status-done-warnings-bg'));
+    assert.equal(host.querySelector('[data-queue-line]')?.textContent, 'Person Lookup · Undetermined · 3 warnings: Three observations need review');
+    assert(host.querySelector('[data-queue-mark="doneWarnings"] svg')?.getAttribute('class')?.includes('--ds-status-done-warnings-fg'));
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 it('says one thing on an empty day: a title and a Start run button, with no finished-today box', async () => {
@@ -71,7 +71,8 @@ it('says one thing on an empty day: a title and a Start run button, with no fini
   const host = document.createElement('div'); document.body.append(host); const root = createRoot(host);
   let started = 0;
   try {
-    await act(async () => root.render(createElement(QueuePanel, { surfaces: [], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', day: '2026-08-03', isToday: true, onStartRun: () => { started += 1; } } })));
+    await act(async () => root.render(createElement(QueuePanel, { surfaces: [], state: { nowIso: '2026-08-03T20:00:00.000Z', openWells: new Set<string>() },
+      handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', panel: { panelLabel: 'Person Lookup', onStartRun: () => { started += 1; } } })));
     assert.match(host.textContent ?? '', /No runs on this day/u);
     assert.doesNotMatch(host.textContent ?? '', /simply nothing|Today:/u);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Start run')?.click());
@@ -83,12 +84,13 @@ it('names a past day plainly and totals finished runs only without a filter', ()
   const surface = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
   const draw = (listing?: { filter: { kind: 'status'; word: string } }) => {
     const host = document.createElement('div');
-    host.innerHTML = renderToStaticMarkup(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-04T20:00:00.000Z', openWells: new Set<string>() }, handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', listing, panel: { panelLabel: 'Person Lookup', day: '2026-08-03' } }));
+    host.innerHTML = renderToStaticMarkup(createElement(QueuePanel, { surfaces: [surface], state: { nowIso: '2026-08-04T20:00:00.000Z', openWells: new Set<string>() },
+      handlers: { onSelect() {} }, workflowLabelOf: () => 'Person Lookup', listing, panel: { panelLabel: 'Person Lookup' } }));
     return host;
   };
   const all = draw();
-  assert.match(all.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Finished\s*1$/u);
-  assert.equal(all.querySelectorAll('[data-queue-digest]').length, 1);
+  assert.match(all.querySelector('[data-queue-band="finished"]')?.textContent ?? '', /^Done\s*1$/u);
+  assert.equal(all.querySelectorAll('[data-queue-digest]').length, 0);
   const filtered = draw({ filter: { kind: 'status', word: 'done' } });
   assert.equal(filtered.querySelectorAll('[data-queue-band="finished"]').length, 1);
   assert.equal(filtered.querySelectorAll('[data-queue-digest]').length, 0);
@@ -102,4 +104,19 @@ it('omits the member table and member count on a plain run card', () => {
   const body = host.querySelector('[data-queue-body]');
   assert(body);
   assert.equal(body.querySelectorAll('[data-queue-member-count]').length, 0);
+});
+
+it("shows a failed start without offering a run to open", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(QueuePanel, {
+    surfaces: [], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() },
+    handlers: { onSelect: assert.fail }, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup" },
+    listing: { failedStarts: [{ commandId: "test-start", workflowId: "person-lookup", people: ["Sky Example", "Lake Example"] }] },
+  }));
+  assert.ok(host.querySelector('[data-queue-band="failed"]'));
+  assert.ok(host.querySelector('[data-queue-mark="failed"]'));
+  assert.match(host.textContent, /Sky Example, Lake Example/u);
+  assert.match(host.querySelector("[data-queue-body]")?.textContent ?? "", /Person Lookup/u);
+  assert.doesNotMatch(host.textContent, /No runs on this day/u);
+  assert.ok(host.querySelector("[data-queue-open]") === null);
 });

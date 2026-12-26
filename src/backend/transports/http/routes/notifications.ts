@@ -1,14 +1,11 @@
 import { etag } from "hono/etag";
 import { z } from "zod";
 import { NotificationWireSchema } from "../../../../models/dashboard/notification-wire.js";
-import { NotificationCollectionOperationSchema, NotificationCollectionTargetSchema } from "../../../../models/notifications/notifications.js";
 import { NotificationTargetSchema } from "../../../../models/notifications/notification-target.js";
 import { SectionUnavailableError } from "../../../runs/commands/refusals.js";
 import { createPositionedReadResponse } from "../read-reuse.js";
 import type { DashboardApp, DashboardAppDeps } from "./api-types.js";
-import { rawRouteQuery } from "./request-parameters.js";
 
-const CollectionQuerySchema = z.strictObject({ operation: NotificationCollectionOperationSchema });
 const laneJson = (body: string) => new Response(body, { headers: { "Content-Type": "application/json", "Cache-Control": "no-store" } });
 
 export function registerNotificationRoutes(app: DashboardApp, deps: Pick<DashboardAppDeps, "notifications">): void {
@@ -21,13 +18,6 @@ export function registerNotificationRoutes(app: DashboardApp, deps: Pick<Dashboa
     if (deps.notifications.withSnapshot) return deps.notifications.withSnapshot(actor, snapshotResponse);
     c.header("Cache-Control", "no-store");
     return c.json(rows.parse(deps.notifications.snapshot(actor)));
-  });
-  app.get("/api/v1/notifications/collection", async c => {
-    if (deps.notifications?.collection === undefined) throw new SectionUnavailableError("Notification collection is unavailable");
-    const { operation } = CollectionQuerySchema.parse(rawRouteQuery(c.req.url));
-    if (deps.notifications.lane !== undefined) return laneJson(await deps.notifications.lane.collection(c.get("requestActorId"), operation));
-    c.header("Cache-Control", "no-store");
-    return c.json(NotificationCollectionTargetSchema.parse(deps.notifications.collection(c.get("requestActorId"), operation)));
   });
   app.get("/api/v1/notifications/:notificationId/target", async c => {
     if (deps.notifications === undefined) throw new SectionUnavailableError("Notification destinations are unavailable");

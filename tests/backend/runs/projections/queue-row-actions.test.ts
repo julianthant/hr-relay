@@ -4,21 +4,10 @@ import { describe,it } from "vitest";
 import { z } from "zod";
 import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { PHASE1_ACTIVE_COMMAND_ARMS } from "../../../../src/backend/runs/commands/command-arms.js";
-import {
-queueRowActions,
-type QueueRowActionFacts,
-} from "../../../../src/backend/runs/projections/queue-row-actions.js";
-import {
-ActionCommandKeySchema
-} from "../../../../src/models/dashboard/actions.js";
-import {
-QueueStatusSchema,
-QueueSurfaceWireSchema,
-} from "../../../../src/models/dashboard/projection.js";
-import {
-STANDARD_WORKFLOW_ACTIONS,
-WorkflowActionPolicySchema,
-} from "../../../../src/models/workflow/presentation.js";
+import { queueRowActions, type QueueRowActionFacts } from "../../../../src/backend/runs/projections/queue-row-actions.js";
+import { ActionCommandKeySchema } from "../../../../src/models/dashboard/actions.js";
+import { QueueStatusSchema, QueueSurfaceWireSchema } from "../../../../src/models/dashboard/projection.js";
+import { STANDARD_WORKFLOW_ACTIONS, WorkflowActionPolicySchema } from "../../../../src/models/workflow/presentation.js";
 
 type Status = z.infer<typeof QueueStatusSchema>;
 
@@ -277,23 +266,26 @@ describe("queue-row action descriptors — the per-status set", () => {
     assert.equal(cancel?.label, "Cancel group");
     assert.ok(cancel?.kind === "command");
     assert.match(cancel.confirm?.body ?? "", /12 delegated members/);
+    assert.deepEqual(keysFor("blocked", { damaged: true, memberCount: 12 }), ["rename"]);
   });
-
 
   it("opens the source-bound modal for live and rehearsal sources; blocks uncertain writes", () => {
     const real = queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor("failed"))[0];
     const rehearsal = queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor("failed", { dryRun: true }))[0];
     assert.ok(real?.kind === "navigation" && real.navigate.kind === "rerun");
     assert.ok(rehearsal?.kind === "navigation" && rehearsal.navigate.kind === "rerun");
-    assert.equal(real.navigate.expectedVersion, 7); assert.equal(rehearsal.navigate.expectedVersion, 7);
+    assert.equal(real.navigate.expectedVersion, 7);
+    assert.equal(rehearsal.navigate.expectedVersion, 7);
     assert.equal(keysFor("failed", { parkedWrite: true }).includes("rerun"), false);
 
 
     const parked = queueRowActions(STANDARD_WORKFLOW_ACTIONS, factsFor("blocked", { parkedWrite: true }));
-    assert.deepEqual(parked.map(action => action.key), ["rename"]);
-    assert.ok(!parked.some(action => action.kind === "command" && action.command === "cancel"));
-    assert.ok(!parked.some(action => action.kind === "command" && action.confirm !== undefined && action.confirm.tone === "destructive"));
-    assert.ok(!parked.some(action => action.placement.includes("footer")));
+    assert.deepEqual(parked.map(action => action.key), ["cancel", "rename"]);
+    const cancel = parked.find(action => action.kind === "command" && action.command === "cancel");
+    assert.ok(cancel?.kind === "command" && cancel.confirm?.tone === "destructive" && cancel.placement.includes("footer"));
+    assert.ok(cancel.confirm.body);
+    assert.match(cancel.confirm.body, /Logs/u);
+    assert.doesNotMatch(cancel.confirm.body, /cannot save this record again/u);
     assert.ok(!parked.some(action => action.key === "recover-run"));
   });
 
@@ -332,7 +324,10 @@ describe("queue-row action descriptors — the CAS binding", () => {
         assert.equal(action.navigate.kind, "rerun");
         if (action.navigate.kind !== "rerun") throw new Error("unexpected navigation");
         assert.equal(action.navigate.expectedVersion, revision);
-      } else { assert.ok(action.kind === "command"); assert.equal(action.expectedVersion, revision, `${status}/${action.key}`); }
+      } else {
+        assert.ok(action.kind === "command");
+        assert.equal(action.expectedVersion, revision, `${status}/${action.key}`);
+      }
     }
   }
 
@@ -368,7 +363,11 @@ describe("queue-row action descriptors — every served verb has a command behin
     assert.ok(served.length > 0, "the sweep collected no descriptors at all");
     const active: readonly string[] = PHASE1_ACTIVE_COMMAND_ARMS.run;
     for (const action of served) {
-      if (action.kind === "navigation") { assert.equal(action.key, "rerun"); assert.equal(action.navigate.kind, "rerun"); continue; }
+      if (action.kind === "navigation") {
+        assert.equal(action.key, "rerun");
+        assert.equal(action.navigate.kind, "rerun");
+        continue;
+      }
       assert.ok(action.kind === "command", `${action.key} is not a command descriptor`);
       assert.ok(
         (ActionCommandKeySchema.options as readonly string[]).includes(action.command),
@@ -390,8 +389,8 @@ it("offers Rerun for a blocked row only when it is interrupted and can run on it
   assert.ok(!keysFor("blocked", { interrupted: true, isChild: true }).includes("rerun"));
 });
 
-it("withholds every retry, Rerun and Delete from an ended run whose save is unresolved", () => {
+it("offers Rerun and withholds every retry and Delete from an ended run whose save is unresolved", () => {
   const retries = { unresolvedWrite: true, batchMemberRetryAvailable: true };
-  assert.deepEqual(keysFor("failed", retries), ["rename"]);
+  assert.deepEqual(keysFor("failed", retries), ["rerun", "rename"]);
   assert.deepEqual(keysFor("failed", { ...retries, isChild: true, aggregateMemberRetryAvailable: true }), ["rename"]);
 });

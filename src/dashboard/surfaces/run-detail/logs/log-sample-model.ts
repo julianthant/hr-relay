@@ -1,16 +1,16 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { WorkerSetupRefusalCodeSchema } from "../../../../models/run/worker-control.js";
 import type { ActionDescriptorWire } from "../../../../models/dashboard/actions.js";
 import { batchMemberRetryAction } from "../../../app/commands/command-dispatch.js";
 import { formatTimeWithSeconds } from "../../../lib/date-format.js";
 import { useDashboardClient, useDashboardCommandBinding } from "../../../state/client-context-model.js";
-import { projectRunLogs, useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
-import type { RunLogSnapshot } from "../../../state/run-log-adapter.js";
+import { useRunWiring, type RunWiringConfirm } from "../../../state/run-wiring-adapter.js";
+import type { RunLogProjection, RunLogSnapshot } from "../../../state/run-log-adapter.js";
 import type { DashboardActionHandler } from "../../shared/actions/actions.js";
 import { SYSTEM_NAME } from "../../../../models/dashboard/status-vocabulary.js";
 import { linkedRunEntries } from "../linked-runs-model.js";
-import { withoutRepeatedFacts, type LogStep } from "./log-feed-model.js";
-import type { LogDecisionHandler } from "./log-feed.js";
+import { withoutRepeatedFacts, type LogDecisionCommand, type LogStep, type UnconfirmedAnswer } from "./log-feed-model.js";
+import type { LogDecisionHandler } from "./log-feed-entry.js";
 import { isCancelOption } from "./log-decision-model.js";
 import { claimedLogView, type ClaimedLogView } from "./duo-wait-model.js";
 import { rerunAction, type LogSelection } from "./log-selection-model.js";
@@ -21,7 +21,6 @@ export type RunDetail = RunLogSnapshot["detail"];
 export type DryRunPreview = NonNullable<RunLogSnapshot["logs"]["dryRunPreview"]>;
 type Row = LogSelection["row"];
 type Binding = ReturnType<typeof useDashboardCommandBinding>;
-type Client = ReturnType<typeof useDashboardClient>;
 
 export const dryRunPreviewShown = (preview: DryRunPreview | undefined): preview is DryRunPreview =>
   preview?.state === "available" || preview?.state === "unavailable" && preview.reason !== "preview-not-completed";
@@ -34,9 +33,8 @@ function withoutConfirm(action: ActionDescriptorWire): ActionDescriptorWire {
   return direct;
 }
 
-function projectRun(snapshot: RunLogSnapshot | undefined, client: Client, row: Row): ReturnType<typeof projectRunLogs> {
-  if (snapshot === undefined) return { steps: [], timeline: [] };
-  const logs = projectRunLogs(snapshot, client);
+function shownRun({ snapshot, projection: logs }: Pick<RunResource, "snapshot" | "projection">, row: Row): RunLogProjection {
+  if (snapshot === undefined || logs === undefined) return { steps: [], timeline: [] };
   const { pauseControl, interrupt, status } = row;
   return { ...logs, steps: withoutRepeatedFacts(logs.steps), timeline: runStatusTimeline(pauseTimeline(logs.timeline, pauseControl?.state, interrupt), status, snapshot.detail.decision?.type) };
 }
@@ -57,14 +55,15 @@ export function useRunLogData(selection: LogSelection, confirm: RunWiringConfirm
   const searchNotes = useMemo(() => client.searchRunLogs?.bind(client, row.runId), [client, row.runId]);
   const binding = useDashboardCommandBinding();
   const resource = useRunWiring(client, selection, binding, confirm);
-  const projection = useMemo(() => projectRun(resource.snapshot, client, row), [resource.snapshot, client, row]);
+  const { snapshot, projection: logs } = resource;
+  const projection = useMemo(() => shownRun({ snapshot, projection: logs }, row), [snapshot, logs, row]);
   const setupProblem = setupProblemOf(row);
   const duoWait = setupProblem === undefined && row.operatorWait.state === "present" ? row.operatorWait : undefined;
   const claimed = row.status === "running" || row.status === "awaiting-approval";
-  const shown = useMemo((): ClaimedLogView => resource.snapshot === undefined || !claimed && duoWait === undefined
+  const shown = useMemo((): ClaimedLogView => snapshot === undefined || !claimed && duoWait === undefined
     ? projection
     : claimedView(projection, { updatedAt: row.updatedAt, status: row.status }, duoWait),
-    [resource.snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
+    [snapshot, claimed, duoWait, projection, row.updatedAt, row.status]);
   const failureMissing = resource.missing === true
     || resource.state === "loaded" && initialStepId !== undefined && !projection.steps.some(step => step.id === initialStepId);
   return { binding, resource, searchNotes, projection, shown, setupProblem, duoWait, failureMissing };
@@ -94,6 +93,42 @@ function disableRetry(steps: readonly LogStep[], id: string | undefined): readon
     entry.kind === "decision" && entry.id === id ? { ...entry, disabled: true } : entry) });
 }
 
+function placeCommand(steps: readonly LogStep[], entryId: string | undefined, command: LogDecisionCommand | undefined) {
+  if (command === undefined) return { steps, loose: undefined };
+  let placed = false;
+  const marked = steps.map(step => ({ ...step, entries: step.entries.map(entry => {
+    if (entry.kind !== "decision" || entry.id !== entryId || entry.decision.served === undefined || entry.decision.answered !== undefined) return entry;
+    placed = true;
+    return { ...entry, command };
+  }) }));
+  return placed ? { steps: marked, loose: undefined } : { steps, loose: command };
+}
+
+function unconfirmedAnswer(command: RunResource["command"], replay: RunResource["replay"]): UnconfirmedAnswer | undefined {
+  return command?.state === "uncertain" || command?.replaying ? { replay, replaying: command.replaying } : undefined;
+}
+
+function cancelRunOf(row: Row, writable: boolean, onAction: DashboardActionHandler | undefined, target: { runId: string; expectedVersion: number }) {
+  const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
+  return writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined;
+}
+
+export function useFailedRefresh(runId: string, { state, snapshot }: Pick<RunResource, "state" | "snapshot">): boolean {
+  const [failed, setFailed] = useState(state === "failed" ? { runId, snapshot } : undefined);
+  const same = failed?.runId === runId && failed.snapshot === snapshot;
+  const unread = state === "failed" || state === "loading" && same;
+  if (unread && !same) setFailed({ runId, snapshot });
+  if (!unread && failed !== undefined) setFailed(undefined);
+  return unread && snapshot !== undefined;
+}
+
+function useStable<A extends unknown[]>(run: ((...args: A) => void) | undefined) {
+  const latest = useRef(run);
+  latest.current = run;
+  const stable = useCallback((...args: A) => latest.current?.(...args), []);
+  return run && stable;
+}
+
 export function useRunCommands({ selection, resource, binding, onAction, steps }: {
   selection: LogSelection; resource: RunResource; binding: Binding; onAction?: DashboardActionHandler; steps: readonly LogStep[];
 }) {
@@ -101,14 +136,18 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
   const writable = binding?.scope.readOnlyReason === undefined;
   const target = useMemo(() => ({ runId: row.runId, expectedVersion: row.rowRevision }), [row.runId, row.rowRevision]);
   const retry = retryActionOf(row, resource);
-  const cancel = row.actions.find(action => action.kind === "command" && action.command === "cancel");
   const batchRetry = batchMemberRetryAction(row);
   const failure = row.parent === null && batchRetry === undefined && resource.failure?.decision?.type === "failed-retryable" ? resource.failure : undefined;
   const rerun = useMemo(() => failureRerun(failure, selection, onAction), [failure, selection, onAction]);
   const blocked = rerun === undefined ? failure?.failureId : undefined;
   const visibleSteps = useMemo(() => writable ? disableRetry(steps, blocked) : disableCommands(steps, rerun === undefined ? undefined : failure?.failureId),
     [steps, blocked, writable, rerun, failure?.failureId]);
-  const decide = useCallback<LogDecisionHandler>((id, option, answer) => {
+  const { command, commandEntryId, replay } = resource;
+  const unconfirmed = useMemo(() => unconfirmedAnswer(command, replay), [command, replay]);
+  const shown = useMemo(() => placeCommand(visibleSteps, commandEntryId, command === undefined || command.state === "uncertain" || command.replaying ? undefined
+    : { state: command.state, feedback: command.feedback }),
+    [visibleSteps, commandEntryId, command]);
+  const decide = useStable<Parameters<LogDecisionHandler>>((id, option, answer) => {
     if (failure?.failureId === id) {
       if (option.send.via === "action" && option.send.actionKey === failure.retry?.key) rerun?.run();
       return;
@@ -118,13 +157,14 @@ export function useRunCommands({ selection, resource, binding, onAction, steps }
     const key = option.send.actionKey;
     const action = row.actions.find(candidate => candidate.key === key);
     if (action !== undefined) void onAction?.(isCancelOption(option) ? withoutConfirm(action) : action, target);
-  }, [failure, rerun, resource, row.actions, onAction, target, writable]);
+  });
   const retryRun = useCallback(() => {
     if (retry !== undefined) void onAction?.(retry, { runId: row.runId, expectedVersion: row.rowRevision });
   }, [retry, onAction, row.runId, row.rowRevision]);
   return {
-    decide, navigationDecision: !writable && rerun !== undefined, steps: visibleSteps, retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
-    cancelRun: writable && cancel !== undefined && onAction !== undefined ? () => onAction(withoutConfirm(cancel), target) : undefined,
+    decide, navigationDecision: !writable && rerun !== undefined, steps: shown.steps, looseCommand: shown.loose, unconfirmed,
+    retry, retryRun, batchRetry, retryEnabled: writable && retryEnabledOf(resource, binding, onAction),
+    cancelRun: useStable(cancelRunOf(row, writable, onAction, target)),
   };
 }
 

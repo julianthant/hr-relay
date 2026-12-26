@@ -81,7 +81,7 @@ export function hireReviewDecision(mode: "new-hire" | "rehire", match: z.infer<t
       hint: arm.hint,
       input: { kind: "candidate" as const, table: {
         title: unconfirmed ? "UCPath matches" : "Confirmed UCPath matches",
-        columns: [{ id: "name", label: protectedRoster ? "Candidate" : "Name" }, { id: "eid", label: "Employee ID" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : []],
+        columns: [{ id: "name", label: protectedRoster ? "Candidate" : "Name" }, ...unconfirmed ? [{ id: "check", label: "UCPath check" }] : [], { id: "eid", label: "Employee ID" }],
         rows: choices.existing.map((person, index) => {
           const name = protectedRoster ? `Candidate ${String(index + 1)}` : person.name;
           return { id: person.emplId, name, eid: person.emplId, cells: [

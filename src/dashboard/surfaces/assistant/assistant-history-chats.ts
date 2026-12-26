@@ -1,4 +1,5 @@
 import type { AssistantHistoryView } from '../../../models/dashboard/assistant.js';
+import type { AssistantChanges } from '../../../models/dashboard/subscription.js';
 import { systemClock } from '../../../rules/time/clock.js';
 import type { HubChat, HubChatsPort } from '../shell/hub-shell-model.js';
 import { changed, refresh, reload, requireRevision, write, type HistoryStore } from './assistant-history-store.js';
@@ -12,19 +13,35 @@ function chatOf({ id, title, createdAt }: AssistantHistoryView['chats'][number],
   return { id, title, minutes, group: days <= 0 ? 'Today' : days === 1 ? 'Yesterday' : 'Earlier' };
 }
 
-export async function createChat(store: HistoryStore): Promise<string> {
+type ServedChanges = () => AssistantChanges | undefined;
+
+export async function createChat(store: HistoryStore, served?: ServedChanges): Promise<string> {
   const id = crypto.randomUUID();
   await write(store, { operation: 'create', conversationId: id, title: 'New chat' });
+  const changes = served?.();
   await reload(store);
+  store.fresh.set(id, { changes });
   return id;
 }
 
-export function historyChats(store: HistoryStore): HubChatsPort {
-  const target = (id: string) => ({ conversationId: id, expectedRevision: requireRevision(store, id) });
+export function historyChats(store: HistoryStore, served?: ServedChanges): HubChatsPort {
+  const target = (id: string) => {
+    const listed = store.view.chats.find(chat => chat.id === id)?.revision ?? 0;
+    return { conversationId: id, expectedRevision: Math.max(requireRevision(store, id), listed) };
+  };
+  const selectedId = () => store.view.selectedId ?? store.view.chats[0]?.id;
   return {
     source: 'local',
-    read: () => store.view.chats.map(chat => chatOf(chat, systemClock.nowMs())),
-    selectedId: () => store.view.selectedId ?? store.view.chats[0]?.id,
+    read: () => {
+      const now = systemClock.nowMs();
+      return store.view.chats.filter(({ id, expiresAt }) => id === selectedId() || Date.parse(expiresAt) > now).map(chat => chatOf(chat, now));
+    },
+    subscribe(listener) {
+      store.listeners.add(listener);
+      return () => { store.listeners.delete(listener); };
+    },
+    version: () => store.view,
+    selectedId,
     async select(id) {
       if (store.readOnlyReason === undefined) await write(store, { operation: 'select', ...target(id) });
       else if (!store.view.chats.some(chat => chat.id === id)) throw Error('HUB_CHAT_UNAVAILABLE');
@@ -33,7 +50,7 @@ export function historyChats(store: HistoryStore): HubChatsPort {
       changed(store);
     },
     async create() {
-      const id = await createChat(store);
+      const id = await createChat(store, served);
       const created = store.view.chats.find(chat => chat.id === id);
       if (created === undefined) throw Error('HUB_CHAT_UNAVAILABLE');
       return chatOf(created, systemClock.nowMs());

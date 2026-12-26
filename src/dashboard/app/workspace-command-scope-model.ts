@@ -1,11 +1,12 @@
+import { toastSentence } from "../ds/primitives/toast-model.js";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { usePersonPreferences } from "../lib/person-preferences.js";
 import { useDashboardCommandExecutor, useDashboardReadOnlyReason } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
-import { settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
+import { settingsProblemToast, settingsSaveFailure } from "../surfaces/settings/editor/settings-attempt-model.js";
 import type { CommandExecutionScope, CommandExecutor, CommandOutcome, RetainedCommandRequest } from "./commands/command-executor.js";
 import { commandAttemptView } from "./commands/command-outcome.js";
-import { runStartRefusalToast, sampleRunRefusalToast } from "./commands/command-result.js";
+import { sampleRunRefusalToast } from "./commands/command-result.js";
 import { appliedWorkerStartupToast } from "./commands/worker-startup-toast.js";
 import type { DashboardAuthority, DashboardCommandBinding } from "./dashboard-app-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
@@ -21,9 +22,11 @@ export type WorkspaceScope = ReturnType<typeof useWorkspaceScope>;
 
 function unlandedToast(request: RetainedCommandRequest | undefined, outcome: Exclude<CommandOutcome, { kind: "confirmed" }>): Parameters<ShowToast>[0] | undefined {
   if (request?.type === "apply-settings" || request?.type === "apply-protected-settings") return undefined;
+  if (request?.family === "start") return undefined;
   if (outcome.kind === "refused" && outcome.feedback.code === "SAMPLE_RUN_REFUSED") return sampleRunRefusalToast();
-  if (request?.family === "start" && (outcome.kind === "refused" || outcome.kind === "conflict")) return runStartRefusalToast(outcome.feedback.text);
-  return { tone: outcome.kind === "conflict" ? "warning" : "danger", title: outcome.feedback.text };
+  if (outcome.kind === "conflict") return { tone: "warning", title: "A newer change conflicts with this" };
+  const fallback = outcome.kind === "failed" ? "Could not send this action" : "Relay refused this action";
+  return { tone: "danger", title: outcome.feedback.code === "COMMAND_REFUSED" ? fallback : toastSentence(outcome.feedback.text, fallback) };
 }
 
 function useCommandFeedback(executor: CommandExecutor, toast: ShowToast): (outcome: CommandOutcome) => void {
@@ -61,7 +64,8 @@ export function useWorkspaceScope({ authority: { epoch, catalog, profileTarget, 
   return { epoch, client, executor, scope, currentScope, feedback, binding, inboxBinding };
 }
 
-export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay, toast: ShowToast) {
+export function usePreferenceConnection(preferences: PersonPreferencesOwner, { client, epoch, scope, binding }: WorkspaceScope, { state }: WorkspaceDay,
+  { settingsOpen, toast }: { settingsOpen: boolean; toast: ShowToast }) {
   const currentBinding = useRef(binding);
   currentBinding.current = binding;
   useEffect(() => {
@@ -70,6 +74,8 @@ export function usePreferenceConnection(preferences: PersonPreferencesOwner, { c
   }, [preferences, client, epoch, scope]);
   useEffect(() => { preferences.streamChanged(); }, [preferences, state.rows, state.connection.state]);
   const { value, problem } = usePersonPreferences();
-  useEffect(() => { if (problem) toast({ ...settingsSaveFailure(), title: problem }); }, [problem, toast]);
+  const shownInSettings = useRef(settingsOpen);
+  shownInSettings.current = settingsOpen;
+  useEffect(() => { if (problem && !shownInSettings.current) toast(settingsProblemToast(settingsSaveFailure())); }, [problem, toast]);
   return value;
 }

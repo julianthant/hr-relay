@@ -14,7 +14,8 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
-import { applied, applyAdministrative, rollbackSettings, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
+import { applied, applyAdministrative, rollbackSettings, failedStart, unexpectedStartFailure, bulkChildFailure,
+  commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
@@ -124,7 +125,7 @@ function dispatchRun(dependencies: CommandKernelDependencies, repositories: Auth
     case "recheck-write":
     case "resolve-write-absent":
     case "fail-read-back":
-      return executeWriteResolution(dependencies, repositories, request, { now, auditId });
+      return executeWriteResolution(dependencies, repositories, request, { now, auditId, receipt: dependencies.ensureReceipt, auditFor: cancelledAnswerAudit });
   }
   throw new Error("command dispatch fell through an exhaustive family/action switch");
 }
@@ -210,9 +211,8 @@ const failCommand = (dependencies: CommandKernelDependencies, error: unknown, re
     throw error;
   }
   try {
-    settleUnsettled(dependencies, request, refusal ?? (parentCommandId === undefined ? undefined
-      : bulkChildFailure(request)),
-    parentCommandId);
+    const outcome = refusal ?? unexpectedStartFailure(request, error);
+    settleUnsettled(dependencies, request, outcome ?? (parentCommandId === undefined ? undefined : bulkChildFailure(request)), parentCommandId);
   } catch (settlementError) {
     throw new AggregateError([error, settlementError], `command ${request.commandId} failed and its outcome could not be recorded`, { cause: settlementError });
   }
@@ -242,6 +242,7 @@ const applyCommand = (dependencies: CommandKernelDependencies, request: CommandR
         completedAt: now,
         versionChanges: application.versionChanges,
         affectedDependencyIds: application.affectedDependencyIds,
+        ...(application.cancelledSave === undefined ? {} : { cancelledSave: application.cancelledSave }),
         ...(application.writeResolution === undefined ? {} : {writeResolution:application.writeResolution}),
       });
       preferenceCurrent?.();
@@ -292,6 +293,16 @@ const settleUnsettled = (dependencies: CommandKernelDependencies, request: Comma
     }
   });
 };
+
+export function refuseInterruptedStarts(repositories: AuthorityRepositories, clock: Clock) {
+  for (const request of repositories.commands.listStarts("admitted")) {
+    if (!isAdmittedUnsettled(repositories, request)) continue;
+    repositories.commandAudits.insert({
+      auditId: lifecycleCommandId("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
+      completedAt: clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [],
+    });
+  }
+}
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
   return {
@@ -378,4 +389,8 @@ export function createCommandKernel(dependencies: CommandKernelDependencies): Co
       (request, parent, current) => executeSync(dependencies, request, parent, current)),
     ...workerCommands(dependencies, serialize),
   });
+}
+
+export function cancelledAnswerAudit(repositories: AuthorityRepositories, commandId: string) {
+  return repositories.commandAudits.findByCommand(commandId);
 }

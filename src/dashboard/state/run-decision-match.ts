@@ -1,10 +1,10 @@
 import type { FailureDetailWire, ParkedWriteDetailWire, RunDetailWire, RunWorkbookWritesWire } from "../../models/dashboard/run-detail.js";
 import type { DashboardCommandRequest } from "../../rules/commands/commands.js";
 import { canonicalJsonStringify } from "../../rules/validation/canonical-json.js";
-import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext } from "../app/commands/command-dispatch.js";
-import type { IdentityGateAvailable } from "../surfaces/run-detail/identity/identity-ceremony.js";
+import { batchMemberRetryAction, batchMemberRetrySourceMatches, childRetrySourceMatches, composeCommandRequest, type CommandAction, type CommandContext, type IdentityGatePayload } from "../app/commands/command-dispatch.js";
 import type { LogSelection } from "../surfaces/run-detail/logs/log-selection-model.js";
-import { workbookReferenceMatchesReplay, workbookWriteMatchesReplay, type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
+import { workbookReferenceChoiceId, workbookReferenceMatchesReplay, workbookWriteMatchesReplay,
+  type WorkbookReferenceChoice, type WorkbookWrite } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import type { CorrectionLaunches, RunCommandAttempt } from "./run-command-model.js";
 import { sameHeldOccurrence, type RunLogSnapshot } from "./run-log-adapter.js";
 
@@ -15,7 +15,7 @@ export interface RunDecisionFacts {
   readonly detail: RunDetailWire | undefined;
   readonly workflowAvailable: boolean;
   readonly batchRetry: CommandAction | undefined;
-  readonly gate: IdentityGateAvailable | undefined;
+  readonly gate: Extract<IdentityGatePayload, { state: "available" }> | undefined;
   readonly parked: ParkedWriteDetailWire | undefined;
   readonly failure: FailureDetailWire | undefined;
   readonly workbook: RunWorkbookWritesWire | undefined;
@@ -116,11 +116,10 @@ function matchesResolution({ row, failure }: RunDecisionFacts, envelope: FamilyR
     && failure.decision?.options.some(({ send }) => send.via === "command" && send.family === envelope.family && send.type === envelope.type) === true;
 }
 
-function matchesCorrection({ row, failure, gate, corrections }: RunDecisionFacts, envelope: FamilyRequest<"start">): boolean {
+function matchesCorrection({ row, failure, corrections }: RunDecisionFacts, envelope: FamilyRequest<"start">): boolean {
   const prepared = corrections?.get(row.runId);
   if (prepared === undefined || prepared.sourceVersion !== row.rowRevision) return false;
-  const source = failure?.recovery !== undefined ? failure.failureId
-    : gate?.value.correction?.expectedVersion === row.rowRevision ? gate.value.gateRef : undefined;
+  const source = failure?.recovery === undefined ? undefined : failure.failureId;
   return prepared.source === source && canonicalJsonStringify(prepared.envelope) === canonicalJsonStringify(envelope);
 }
 
@@ -133,6 +132,30 @@ export function matchesDecision(facts: RunDecisionFacts, envelope: DashboardComm
     case "start": return matchesCorrection(facts, envelope);
     case "worker-browser": return envelope.type === "check-parked-write" && matchesParkedWrite(facts, envelope);
     default: return false;
+  }
+}
+
+function gateEntryId({ detail, gate }: RunDecisionFacts, envelope: FamilyRequest<"gate">): string | undefined {
+  if (envelope.type !== "answer-gate-arm") return gate?.value.gateRef;
+  const open = detail?.gate;
+  return open?.state === "open" && open.nodeId?.valueOf() === envelope.target.gateId.valueOf() ? open.gateId : undefined;
+}
+
+function runEntryId({ detail, batchRetry, failure, workbook }: RunDecisionFacts, envelope: FamilyRequest<"run">): string | undefined {
+  if ("writeIntentId" in envelope.target) return envelope.target.writeIntentId;
+  if (envelope.type === "retry") return detail?.childRetry === undefined && batchRetry === undefined ? failure?.failureId : undefined;
+  const choice = workbook?.referenceChoices?.find(resolvesTarget(envelope));
+  return choice === undefined ? workbook?.operations.find(resolvesTarget(envelope))?.native.eventId : workbookReferenceChoiceId(choice);
+}
+
+export function decisionEntryId(facts: RunDecisionFacts, envelope: DashboardCommandRequest): string | undefined {
+  switch (envelope.family) {
+    case "gate": return gateEntryId(facts, envelope);
+    case "run": return runEntryId(facts, envelope);
+    case "failure-resolution": return envelope.target.failureId;
+    case "worker-browser": return envelope.type === "check-parked-write" ? envelope.target.writeIntentId : undefined;
+    case "start": return facts.corrections?.get(facts.row.runId)?.source;
+    default: return undefined;
   }
 }
 

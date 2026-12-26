@@ -6,24 +6,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3192#issuecomment-7678177443"
   },
   {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > refuses a pinned file Vitest no longer lists",
-    "line": "expect(() => selectCiFiles(portable, \"integration\", \"ubuntu\", 1, 1, durations)).toThrow(/does not list/u);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/2865#issuecomment-7643584426"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > refuses a Windows-only proof with no eligible native or serial runner",
-    "line": ".toThrow(`No eligible Windows runner for ${orphan}`);",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
-  },
-  {
-    "path": "tests/scripts/test/ci-files.test.ts",
-    "title": "CI file selection > selects the Windows native and serial proofs together on Windows",
-    "line": "expect(selectCiFiles(listed, \"integration\", \"windows\", 1, 1, durations).sort()).toEqual([",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3078#issuecomment-7671996934"
-  },
-  {
     "path": "tests/backend/storage/maintenance/upgrade.test.ts",
     "title": "native authority backup > plans a fresh native root without creating authority and initializes only behind stopped admission",
     "line": "await expect(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, {stateRoot:root,processLockRoot,plan:true}, clock, operation))).resolves.toMatchObject({state:\"planned\",fromSchemaVersion:0,toSchemaVersion:CURRENT_AUTHORITY_SCHEMA_VERSION});",
@@ -78,9 +60,33 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
   },
   {
-    "path": "tests/backend/runs/queries/daily-records.integration.test.ts",
-    "title": "serves Pacific day worksheets from native retained rows and invalidates the selection after deletion",
-    "line": "expect(wire.workflows[0]?.days).toContainEqual(expect.objectContaining({ day: \"2026-08-03\" }));",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3561#issuecomment-7980236084"
+    "path": "tests/dashboard/surfaces/run-detail/review/review.test.ts",
+    "title": "marks an unconfirmed card and identifies each blocking record beside the disabled Approve",
+    "line": "expect(markup).toContain(\"Record 1 · Page 3: No UCPath match\");",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "shows, edits and removes the Open assistant shortcut",
+    "line": "expect(byLabel(host, 'Edit Search shortcut 1')).toBeTruthy();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "shows, edits and removes the Open assistant shortcut",
+    "line": "expect(byLabel(host, 'Edit Start run shortcut 1')).toBeTruthy();",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/dashboard/surfaces/settings/navigation/settings-keyboard.test.ts",
+    "title": "disables sample keyboard changes and emits no saved notice",
+    "line": "expect(remove.disabled).toBe(true);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-8037654311"
+  },
+  {
+    "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",
+    "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
+    "line": "expect(unchanged.collections).toBe(first.collections);",
+    "ruling": "https://github.com/julianthant/hr-relay/issues/3831#issuecomment-8084636991"
   }
 ]

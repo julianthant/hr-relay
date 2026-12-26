@@ -119,7 +119,7 @@ it("delivers applied Cancel before the awakened chain waiter settles its reply",
   assert.deepEqual(events, ["observed cancellation", "stop chain", "settled reply"]);
 });
 
-it('serves chain progress and stops the whole chain through the chip’s guarded Cancel', async () => {
+it('serves the run a chain started and stops the whole chain through the guarded Cancel of that run', async () => {
   await withServedAssistant(async ({ context, transport, origin, originalFetch, clock, post }) => {
     const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), abort = new AbortController();
     assert.equal(AssistantHistoryResultSchema.parse(await client.assistantHistoryWrite?.({ operation: 'create', conversationId, title: 'Chat' })).state, 'saved');
@@ -136,17 +136,19 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
     });
     const sending = client.assistantRespond({ conversationId, expectedRevision: 1, messageId: randomUUID(), message: `Look up ${EXECUTOR_EID} and then look up someone else.` }, abort.signal);
     try {
-      const chip = await vi.waitFor(async () => {
+      const started = await vi.waitFor(async () => {
         const view = await client.assistantConversation?.(conversationId);
         assert.ok(view);
         assert.equal(view?.chain?.state, 'running');
-        const chip = view.sessions[0];
-        assert.ok(chip?.stop);
-        assert.match(chip.meta, /^Step 1 of 2$/u);
-        return chip;
+        const [run] = view.sessions;
+        assert.equal(run?.workflow, 'Person Lookup');
+        assert.equal(run.target.runId, run.runId);
+        return run;
       }, { timeout: 30_000, interval: 50 });
+      const queued = context.database.authority.runs.get(started.runId);
+      assert.ok(queued);
       const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: LOCAL_OPERATOR_ACTOR_ID,
-        source: 'queue', family: 'run', type: 'cancel', target: { runId: chip.runId, expectedVersion: chip.rowRevision } };
+        source: 'queue', family: 'run', type: 'cancel', target: { runId: started.runId, expectedVersion: queued.version } };
       const foreign = await originalFetch(`${origin}/api/v1/commands`, { method: 'POST', headers: { Origin: 'https://foreign.invalid', 'Content-Type': 'application/json' },
         body: JSON.stringify(command) });
       assert.equal(foreign.status, 403);
@@ -159,11 +161,11 @@ it('serves chain progress and stops the whole chain through the chip’s guarded
       assert.equal(chain?.state, 'stopped');
       assert.deepEqual(chain.steps.map(step => step.state), ['stopped', 'pending']);
       assert.equal(calls, 1);
-      const record = context.database.authority.runs.get(chip.runId);
+      const record = context.database.authority.runs.get(started.runId);
       assert.ok(record?.lifecycle.state === 'terminal' && record.lifecycle.outcome === 'cancelled');
       await vi.waitFor(async () => {
         const history = await client.assistantHistory?.();
-        assert.deepEqual(history?.watchEvents?.map(event => [event.conversationId, event.target.runId, event.state]), [[conversationId, chip.runId, 'finished']]);
+        assert.deepEqual(history?.watchEvents?.map(event => [event.conversationId, event.target.runId, event.state]), [[conversationId, started.runId, 'finished']]);
         assert.equal((await client.assistantConversation?.(conversationId))?.messages.filter(row => row.payload.recording.kind === 'run-watch').length, 1);
       }, { timeout: 10_000, interval: 50 });
       assert.equal(calls, 1);

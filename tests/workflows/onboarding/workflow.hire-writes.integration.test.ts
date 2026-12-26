@@ -22,6 +22,7 @@ import { deriveEvidenceEntryId, evidenceEntryRef } from "../../../src/models/tru
 import { buildRunDetail, buildRunSection, readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
+import { snapshotOfPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
 import { projectRunLogs } from "../../../src/dashboard/state/run-wiring-adapter.js";
 import { logPlainText } from "../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { preselectionBadge, sourceBadge, startRowsOf } from "../../../src/dashboard/surfaces/run-start/run-steps-model.js";
@@ -111,7 +112,7 @@ function operatorRunDetail(h: Awaited<ReturnType<typeof world.executionFixture>>
 async function logsFor(h: Awaited<ReturnType<typeof world.executionFixture>>, runId: string) {
   using logs = bindFixtureLogFiles(h.database, { path: h.profilePath, stateRoot: h.stateRoot, admission: boundProfileAdmission(h.profilePath) }, true);
   const panel = await readRunPanel(operatorRunDetail(h, { ...h.database.authority.timelineEvents, ...logs.reader }), runId, signal());
-  return projectRunLogs({ ...panel, unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps;
+  return projectRunLogs(snapshotOfPanel(panel), { artifactUrl: () => "unused" }).steps;
 }
 
 describe("public onboarding write execution", () => {

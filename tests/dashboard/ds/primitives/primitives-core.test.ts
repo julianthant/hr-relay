@@ -38,6 +38,11 @@ describe("Chip and Kbd", () => {
     assert.match(out, /aria-label="Remove UCPath"/u);
   });
 
+  it("gives a clipped chip value its full text on hover when no title is passed", () => {
+    const out = html(createElement(Chip, { label: "ticket", children: "filed after signing" }));
+    assert.match(out, /data-hover-label="filed after signing"/u);
+  });
+
   it("draws a keycap with a border and a corner under the pill radius", () => {
     const out = html(createElement(Kbd, null, "⌘J"));
     assert.match(out, /border/u);

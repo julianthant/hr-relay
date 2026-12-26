@@ -131,7 +131,7 @@ export const NotificationObservationStatusSchema = z.strictObject({
   pending: z.number().int().nonnegative(),
 });
 
-export const NotificationCollectionOperationSchema = z.enum(["read", "unread", "snooze", "unsnooze"]);
+const NotificationCollectionOperationSchema = z.enum(["read", "unread", "snooze", "unsnooze"]);
 export type NotificationCollectionOperation = z.infer<typeof NotificationCollectionOperationSchema>;
 export const NotificationCollectionTargetSchema = z.strictObject({
   actorId: ActorIdSchema,
@@ -143,8 +143,8 @@ export const NotificationCollectionTargetSchema = z.strictObject({
   }
 });
 export type NotificationCollectionTarget = z.infer<typeof NotificationCollectionTargetSchema>;
-export const NotificationClearTargetSchema = NotificationCollectionTargetSchema.refine(
-  target => target.members.length > 0 && target.matchingCount === target.members.length, "notification-clear-members-invalid");
+export const NotificationListedTargetSchema = NotificationCollectionTargetSchema.refine(
+  target => target.members.length > 0 && target.matchingCount === target.members.length, "notification-listed-members-invalid");
 
 export type NotificationPark = Readonly<{ trigger: "gate-waiting" | "write-parked"; id: string }>;
 export type NotificationStandingSources = Readonly<{
@@ -173,6 +173,7 @@ export function notificationMatchesCollection(row: NotificationRecord, operation
     : operation === "unsnooze" ? row.snooze.state === "snoozed" : true;
 }
 export function notificationCollectionTarget(records: readonly NotificationRecord[], actorId: string, operation: NotificationCollectionOperation): NotificationCollectionTarget {
+  NotificationCollectionOperationSchema.parse(operation);
   const rows = records.map(row => NotificationRecordSchema.parse(row)).filter(row => row.clearedAt === undefined);
   if (rows.some(row => row.actorId !== actorId)) throw new Error("notification-collection-actor-mismatch");
   return NotificationCollectionTargetSchema.parse({ actorId,

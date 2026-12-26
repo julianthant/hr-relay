@@ -10,7 +10,7 @@ import { AssistantQueueFilterSchema } from "../../../models/dashboard/assistant.
 
 const identity = z.string().max(200);
 const stage = z.enum(["Input", "Steps", "Start"]);
-const retiredViewKeys = ["bumpScope", "bumpSelection", "bumpReview", "preflightScope", "capabilitiesQuery"];
+const retiredViewKeys = ["bumpScope", "bumpSelection", "bumpReview", "preflightScope", "capabilitiesQuery", "spreadsheetsView"];
 export const ViewRouteCoordinatesSchema = z.object({
   queueMember: QueueMemberSelectionSchema.optional(),
   logFailure: z.strictObject({ runId: RunIdSchema, failureId: FailureIdSchema }).optional(),
@@ -19,13 +19,14 @@ export const ViewRouteCoordinatesSchema = z.object({
   reviewPages: z.record(identity, z.number().int().min(0).max(10000)).refine(value => Object.keys(value).length <= 200).optional(),
   queueOpen: z.array(identity).max(200).optional(),
   queueFilter: z.array(AssistantQueueFilterSchema).max(12).optional(), queueSort: z.enum(["attention", "newest", "oldest", "longest"]).optional(), queueOrder: z.enum(["newest", "oldest", "longest"]).optional(),
+  queueGroup: z.union([z.enum(["none", "status", "run-type", "started-by"]), z.templateLiteral(["fact:", z.string().min(1).max(200)])]).optional(),
 
   workerWorkflow: identity.optional(), sessions: z.boolean().optional(), addWorkers: z.boolean().optional(),
   search: z.boolean().optional(), searchQuery: z.string().max(500).optional(), settingsQuery: z.string().max(500).optional(),
   spreadsheetImport: z.boolean().optional(), spreadsheetMapping: identity.optional(), spreadsheetImportView: z.enum(["mapping", "preview", "columns"]).optional(), spreadsheetType: identity.nullable().optional(),
   spreadsheetImportSheet: identity.optional(), spreadsheetImportColumnPage: z.number().int().min(0).max(100000).optional(),
   spreadsheetTab: z.enum(["registered", "types"]).optional(), spreadsheetQuery: z.string().max(500).optional(), spreadsheet: identity.nullable().optional(),
-  spreadsheetsView: z.enum(["references", "records"]).optional(), dailyRecords: DailyRecordsViewSchema.optional(),
+  dailyRecords: DailyRecordsViewSchema.optional(),
   spreadsheetSheet: identity.optional(), spreadsheetPage: z.number().int().min(0).max(100000).optional(), spreadsheetRowsQuery: z.string().max(500).optional(), spreadsheetColumnPage: z.number().int().min(0).max(100000).optional(),
   explorerSource: z.object({ field: identity, step: z.number().int().min(1).max(10000), form: identity.optional() }).optional(), explorerWorkflow: identity.optional(), explorerOpen: z.record(z.string().max(200), z.boolean()).refine(value => Object.keys(value).length <= 200).optional(),
   keyboardQuery: z.string().max(500).optional(),
@@ -47,6 +48,9 @@ export const ViewRouteSchema = z.preprocess(decoded => {
 export const LAUNCH_CLEARED: Readonly<Partial<ViewRoute>> = Object.freeze({
   launchRerun: undefined, launchServed: undefined, launchWorkflow: undefined, launchSource: undefined, launchStage: undefined, launchCustomize: undefined,
 });
+export function routeWithWorkflow(route: AppRouteState, workflow: string | undefined): AppRouteState {
+  return !workflow || route.viewInvalid || route.view?.workflow !== undefined ? route : { ...route, view: { ...route.view, workflow } };
+}
 export function routeWithoutLaunch(route: AppRouteState): AppRouteState {
   const returning = route.settingsFrom === "run" ? { settings: undefined, settingsTarget: undefined, settingsFrom: undefined } : {};
   return { ...route, ...returning, start: false, view: route.view === undefined ? undefined : { ...route.view, ...LAUNCH_CLEARED } };

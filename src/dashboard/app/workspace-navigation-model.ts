@@ -1,4 +1,5 @@
 import { useCallback } from "react";
+import { usePersonPreferences } from "../lib/person-preferences.js";
 import { DUO_SECURITY_TARGET } from "../surfaces/settings/preflight/preflight-remedy-model.js";
 import { DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
 import { queueMemberSelection } from "../surfaces/queue/queue-members-model.js";
@@ -15,9 +16,15 @@ export type WorkspaceLaunch = ReturnType<typeof useWorkspaceLaunch>;
 
 const ASIDE_RUN_NOTICE = {
   tone: "info" as const,
-  title: "Finish or close the run you started first.",
+  title: "Finish or close the run you started first",
   key: "run-aside-finish-first",
 };
+
+export function sectionView({ settings, view }: AppRouteState, next: string): AppRouteState["view"] {
+  if (settings === next) return view;
+  if (next === "records" && view?.dailyRecords) return { ...view, dailyRecords: undefined };
+  return next === "spreadsheets" && view?.spreadsheet ? { ...view, spreadsheet: undefined } : view;
+}
 
 export function settingsArrival(route: AppRouteState, revealed: boolean) {
   const linkedDuo = route.settings === "account" && route.settingsTarget === DUO_SECURITY_TARGET;
@@ -57,8 +64,9 @@ export function useWorkspaceLaunch({ route, setRoute }: WorkspaceNavigationInput
   return { controller: { ...controller, openRerun }, openStart, openStartFor, aside };
 }
 
-export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, showingDuoSetup: boolean) {
-  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup });
+export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeHistory }: WorkspaceNavigationInput, { day, served }: WorkspaceDay, activeWorkflowId: string, showingDuoSetup: boolean) {
+  const workflow = usePersonPreferences().state === "loading" ? undefined : activeWorkflowId;
+  const { leaveSettings, onSettingsExitGuardChange, popstateRevision } = useDashboardNavigation({ route, onPopstateRef, nativeHistory, showingDuoSetup, workflow });
   const openRunAt = useCallback((runId: string, partitionDay: string, section = "logs") => {
     leaveSettings(() => setRoute(current => {
       const next = routeForCrossDateSearchResult(current, { runId, partitionDay });
@@ -76,7 +84,7 @@ export function useWorkspaceNavigation({ route, setRoute, onPopstateRef, nativeH
   }, [setRoute, day, served, leaveSettings]);
   const openSettings = useCallback((section = "", settingsTarget?: string): void => {
     setRoute(current => ({ ...routeWithoutTakeovers(current), archiveBrowse: current.archiveBrowse, archiveBrowseInvalid: current.archiveBrowseInvalid,
-      settingsFrom: current.settingsFrom, settings: section, settingsTarget }));
+      settingsFrom: current.settingsFrom, settings: section, settingsTarget, view: sectionView(current, section) }));
   }, [setRoute]);
   return { leaveSettings, onSettingsExitGuardChange, popstateRevision, openRunAt, selectRun, openQueueMember, openSettings };
 }

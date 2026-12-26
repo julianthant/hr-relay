@@ -1,4 +1,4 @@
-import { useMemo, type MouseEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, type MouseEvent, type ReactNode } from "react";
 import { dsLayer } from "../ds/theme/tokens.js";
 import { SessionRailControls } from "../surfaces/sessions/session-rail-controls.js";
 import { DASHBOARD_LOGS_REGION_ID, DASHBOARD_MAIN_REGION_ID } from "../surfaces/settings/settings-model.js";
@@ -35,6 +35,9 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
   const { workflowCatalog, canStartRun } = catalog;
   const { activeWorkflowId } = rows;
   const { openStartFor } = launch;
+  const latestSelect = useRef(select);
+  latestSelect.current = select;
+  const onSelect = useCallback((id: string) => { latestSelect.current(id); }, []);
   const profile = useMemo(() => ({
     onSettings: () => openSettings(),
     sessionControls: <SessionRailControls open={sessionsOpen} onOpenChange={setSessionsOpen} />,
@@ -43,10 +46,10 @@ export function WorkspaceNavigationRail({ workspace }: { workspace: Workspace })
     workflows: workflowCatalog,
     counts: servedCounts,
     active: activeWorkflowId,
-    onSelect: (id: string) => { select(id); },
+    onSelect,
     onStart: openStartFor,
     canStart: canStartRun,
-  }), [workflowCatalog, servedCounts, activeWorkflowId, select, openStartFor, canStartRun]);
+  }), [workflowCatalog, servedCounts, activeWorkflowId, onSelect, openStartFor, canStartRun]);
   const notificationScope = useMemo(() => ({ route: workspace.route, scope: workspace.commandScope.scope }),
     [workspace.route, workspace.commandScope.scope]);
   return <WorkspaceRail rail={rail} profile={profile} settingsOpen={workspace.pageCovered}
@@ -65,7 +68,7 @@ export function WorkspaceAssistant({ workspace }: { workspace: Workspace }) {
   const subjectRef = servedSelected ? `run_${selectedRow.runId}_${selectedRow.rowRevision}` : undefined;
   const runLabel = servedSelected ? runDisplayId(selectedRow.runId, selectedRow.traceId) : undefined;
   const view = assistantViewOf({ takeover, route, dayValid: dayView.valid, logShown: logRow !== undefined, aside });
-  return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Couldn't open the assistant." className="fixed bottom-2 right-2 z-50">
+  return <PanelBoundary resetKey={`${activeWorkflowId}:${workspace.assistantIsOpen}`} sentence="Could not open the assistant" className="fixed bottom-2 right-2 z-50">
     <HubShell subjectRef={subjectRef} runLabel={runLabel} view={view} commands={commandScope.binding} authority={commandScope.epoch} onOpenSettings={navigation.openSettings}
       runAside={runAside}
       onOpenTarget={workspace.openAssistantTarget} settingsOpen={takeover === "archive" || takeover === "settings" && route.settings !== "spreadsheets"} />

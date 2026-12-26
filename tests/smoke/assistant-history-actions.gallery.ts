@@ -19,3 +19,20 @@ for (const [story, enabled, opacity] of [["listed", true, "1"], ["read-only", fa
     for (const name of [/^Rename chat /u, /^Delete chat /u]) await shows(row.getByRole("button", { name }));
   });
 }
+
+test("chat dialogs show the name without a subtitle and keep the deletion warning", async ({ mount, page }) => {
+  await mount("assistant/chats/listed");
+  await page.getByRole("button", { name: "History", exact: true }).click();
+  const row = page.locator(".hub-chat-row").first();
+  await row.hover();
+  await row.getByRole("button", { name: /^Rename chat /u }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toHaveAccessibleName("Rename chat");
+  await expect(dialog).toHaveAccessibleDescription("");
+  await expect(dialog.getByLabel("Chat title")).toHaveValue("Look up Avery Sample");
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await row.hover();
+  await row.getByRole("button", { name: /^Delete chat /u }).click();
+  await expect(dialog).toHaveAccessibleDescription("“Look up Avery Sample” cannot be restored");
+  await expect(dialog.getByText("“Look up Avery Sample” cannot be restored", { exact: true })).toBeVisible();
+});

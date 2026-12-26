@@ -20,7 +20,7 @@ import { referenceFieldRows } from "./evidence-classification/reference-fields.j
 import { separationsFixtureRows } from "./evidence-classification/separations-fixtures.js";
 import { separationsReferenceRows } from "./evidence-classification/separations-reference.js";
 import { separationsRows } from "./evidence-classification/separations.js";
-import { evidenceScopeKey } from "./evidence-classification/support/row-builders.js";
+import { evidenceScopeKey, taskOutput } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
 import { ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
 
@@ -77,6 +77,11 @@ export function classifyEvidenceLeaf(
     }]);
   }
   return entry;
+}
+
+export function keepsEvidenceLeaf(taskId: string, path: string): boolean {
+  const declared = BY_SCOPE_AND_PATH.get(`${evidenceScopeKey(taskOutput(taskId))}\u0000${path}`);
+  return declared !== undefined && declared.transform !== "drop";
 }
 
 export function redactEvidenceLeaf(

@@ -1,14 +1,17 @@
 import type { QueueRecordMember } from "../../../models/dashboard/projection.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
-import { bandOf, queueDisplayGroups, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import type { QueueGrouping } from "./queue-grouping-model.js";
+import { bandOf, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { partition } from "./queue-items-model.js";
-import { queueMemberLines } from "./queue-members-model.js";
+import { queueBands } from "./queue-lines-model.js";
+import { memberLineStatus, queueMemberLines } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
 type QueueKeyboardEntry = Readonly<{ key: string; status: QueueSurfaceWire["status"] } & (
   { kind: "run"; runId: string } | { kind: "record"; member: QueueRecordMember })>;
 
+type QueuePlacing = Readonly<{ order?: QueueOrder; group?: QueueGrouping }>;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 
 function runEntries(surface: QueueSurfaceWire, item: QueueItemGroup, membersOf: MembersOf): QueueKeyboardEntry[] {
@@ -17,7 +20,7 @@ function runEntries(surface: QueueSurfaceWire, item: QueueItemGroup, membersOf: 
   if (surface.surfaceKind !== "operation") return own;
   return [...own, ...queueMemberLines(surface, membersOf.get(surface.runId) ?? [], membersOf).flatMap((line): QueueKeyboardEntry[] =>
     line.kind === "run" ? runEntries(line.item.representative, line.item, membersOf)
-      : [{ kind: "record", key: line.key, member: line.member, status: line.member.status }])];
+      : [{ kind: "record", key: line.key, member: line.member, status: memberLineStatus(line) }])];
 }
 
 function displayEntries(surface: QueueSurfaceWire | QueueBatch, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): QueueKeyboardEntry[] {
@@ -28,18 +31,18 @@ function displayEntries(surface: QueueSurfaceWire | QueueBatch, itemByRunId: Rea
 }
 
 export function queueKeyboardEntries(
-  surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), order: QueueOrder = "newest",
+  surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), placing: QueuePlacing = {},
 ): readonly QueueKeyboardEntry[] {
   const { top, membersOf } = partition(surfaces);
   const { displayTop, itemByRunId } = queueItemLayout(top);
-  return queueDisplayGroups(displayTop, sort, nowIso, order)
+  return queueBands(displayTop, membersOf, { sort, ...placing, nowIso })
     .flatMap(group => group.rows.flatMap(surface => displayEntries(surface, itemByRunId, membersOf)));
 }
 
-export function visibleQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), order: QueueOrder = "newest"): readonly string[] {
-  return queueKeyboardEntries(surfaces, sort, nowIso, order).map(entry => entry.key);
+export function visibleQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), placing: QueuePlacing = {}): readonly string[] {
+  return queueKeyboardEntries(surfaces, sort, nowIso, placing).map(entry => entry.key);
 }
 
-export function attentionQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), order: QueueOrder = "newest"): readonly string[] {
-  return queueKeyboardEntries(surfaces, sort, nowIso, order).filter(entry => bandOf(dsStatusOf(entry.status)) === "attention").map(entry => entry.key);
+export function attentionQueueKeys(surfaces: readonly QueueSurfaceWire[], sort: QueueSortKey = "attention", nowIso: string = new Date(0).toISOString(), placing: QueuePlacing = {}): readonly string[] {
+  return queueKeyboardEntries(surfaces, sort, nowIso, placing).filter(entry => ["attention", "failed"].includes(bandOf(dsStatusOf(entry.status)))).map(entry => entry.key);
 }

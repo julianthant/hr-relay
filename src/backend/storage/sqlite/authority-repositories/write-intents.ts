@@ -220,6 +220,13 @@ function listWriteIntents(connection: WriteIntentConnection, where: string, valu
   return Object.freeze(rows.map((row) => connection.parseNativeRow("write_intents",row,WriteIntentRecordSchema)));
 }
 
+function listUnresolved(connection: WriteIntentConnection) {
+  return listWriteIntents(connection, "status IN ('attempting', ?)", "parked").map(intent => {
+    if (intent.status !== "attempting" && intent.status !== "parked") throw new Error("unresolved intent index disagrees with its record");
+    return intent;
+  });
+}
+
 function countDryRunEvidenceByRun(connection: WriteIntentConnection, runId: string) {
   const parsedRunId = RunIdSchema.parse(runId);
   const count = (sql: string): number => CountRowSchema.parse(
@@ -273,7 +280,7 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       recorded: "system = ?",
     }[settlement], BrowserSystemIdSchema.parse(system)),
     listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
-    listParked: () => listWriteIntents(connection, "status = ?", "parked"),
+    listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });
 }

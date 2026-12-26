@@ -12,6 +12,7 @@ import { FingerprintSchema } from "../../../rules/identity/ids.js";
 import { storedRunFailure } from "../../storage/sqlite/authority-errors.js";
 import { DailyRecordsRunUnreadableError, DashboardSnapshotOvertakenError, SectionUnavailableError } from "../commands/refusals.js";
 import { dailyRecordsRangeLimit, readDailyRecordRows } from "./daily-records-population.js";
+import { searchDailyRecords } from "./daily-records-search.js";
 import { dailyRecordsExportRows } from "../exports/daily-records-table.js";
 import { finishActivityRead } from "./activity-summaries.js";
 
@@ -42,33 +43,48 @@ function selectDailyRecordRows(population: readonly DailyRecord[], { workflow, o
     .sort((a, b) => b.day.localeCompare(a.day) || Date.parse(b.queuedAt) - Date.parse(a.queuedAt) || a.id.localeCompare(b.id));
 }
 
-export function checkedDailyRecordsSelection(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
+function checkedRows(source: Pick<SelectionSource, "sourceIdentity" | "generation" | "personKey">, query: DailyRecordsQuery,
   population: readonly DailyRecord[]) {
-  const { from, to, workflow, outcome, month } = query;
+  const { from, to, workflow, outcome, month, search } = query;
   const selection = DailyRecordsSelectionSchema.parse({ from, to, ...(workflow === undefined ? {} : { workflow }), ...(outcome === undefined ? {} : { outcome }) });
   const rows = selectDailyRecordRows(population, query);
   const selectionDigest = createHmac("sha256", source.personKey).update(canonicalJsonStringify({
-    domain: "daily-records-v1", sourceIdentity: source.sourceIdentity, generation: source.generation, month, selection, rows,
+    domain: "daily-records-v1", sourceIdentity: source.sourceIdentity, generation: source.generation, month, selection, ...(search === undefined ? {} : { search }), rows,
   })).digest("hex");
   if (query.selectionDigest !== undefined && query.selectionDigest !== selectionDigest) throw new DashboardSnapshotOvertakenError();
   return { selection, selectionDigest, rows };
 }
 
+export function checkedDailyRecordsSelection(...args: Parameters<typeof checkedRows>) {
+  const checked = checkedRows(...args);
+  const people = new Set<string>();
+  let restricted = 0, olderFormat = 0, notVerified = 0, identified = 0;
+  for (const row of checked.rows) {
+    if (row.identityRestricted === true) {
+      restricted++;
+      continue;
+    }
+    if (row.unavailableReason === "older-evidence-format") olderFormat++;
+    if (row.unavailableReason === "identity-not-verified") notVerified++;
+    if (row.person !== null) {
+      identified++;
+      people.add(row.person.key);
+    }
+  }
+  const records = checked.rows.length;
+  return { ...checked, totals: { records, distinctPeople: people.size, identified,
+    unidentified: records - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified } };
+}
+
 export function readDailyRecordsSelection(source: SelectionSource, query: DailyRecordsQuery,
   selected: ReturnType<typeof checkedDailyRecordsSelection>, counts: readonly RunCount[]): DailyRecordsWire {
   const { month, offset = 0 } = query;
-  const { selection, selectionDigest, rows } = selected;
-  const people = new Set(rows.flatMap(row => row.identityRestricted === true || row.person === null ? [] : [row.person.key]));
+  const { selection, selectionDigest, rows, totals } = selected;
   const nextOffset = offset + DAILY_RECORDS_PAGE_SIZE;
-  const restricted = rows.filter(row => row.identityRestricted === true).length;
-  const olderFormat = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "older-evidence-format").length;
-  const notVerified = rows.filter(row => row.identityRestricted !== true && row.unavailableReason === "identity-not-verified").length;
-  const identified = rows.filter(row => row.identityRestricted !== true && row.person !== null).length;
   return DailyRecordsWireSchema.parse({
     schemaVersion: 1, today: source.today, coverage: source.coverage, selection, selectionDigest, month,
     workflows: worksheets(counts, source), offset,
-    totals: { records: rows.length, distinctPeople: people.size, identified,
-      unidentified: rows.length - identified - restricted - olderFormat - notVerified, restricted, olderFormat, notVerified },
+    totals,
     nextOffset: nextOffset < rows.length ? nextOffset : null,
     rows: rows.slice(offset, nextOffset),
   });
@@ -97,6 +113,8 @@ function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, reco
 type SelectedSnapshot = {
   records: WorkflowRecords;
   key: string;
+  filter: string;
+  population: readonly DailyRecord[];
   selected: ReturnType<typeof checkedDailyRecordsSelection>;
   navigation: ReturnType<AuthorityDatabase["dashboard"]["readDailyRecordsNavigation"]>;
 };
@@ -106,16 +124,23 @@ const selectedSnapshots = new WeakMap<AuthorityDatabase, SelectedSnapshot>();
 export function* readDailyRecords(deps: ReaderDeps, query: DailyRecordsQuery, chunked: boolean) {
   const { database } = deps;
   const snapshot = dailyRecordsSnapshot(deps, query);
-  const { today, records, sourceIdentity } = snapshot;
-  const { month, from, to, workflow, outcome, selectionDigest } = query;
+  const { today, records, sourceIdentity, keyOf } = snapshot;
+  const { month, from, to, workflow, outcome, search, selectionDigest } = query;
   const key = canonicalJsonStringify([database.changeKey(), sourceIdentity, deps.personKey, today, month, from, to,
-    workflow ?? null, outcome ?? null]);
+    workflow ?? null]);
+  const filter = canonicalJsonStringify([outcome ?? null, search ?? null]);
   let saved = selectedSnapshots.get(database);
-  if (saved === undefined || saved.records !== records || saved.key !== key || saved.selected.selectionDigest !== selectionDigest) {
+  if (saved === undefined || saved.records !== records || saved.key !== key
+    || search === undefined && saved.selected.selectionDigest !== selectionDigest) {
     const navigation = database.dashboard.readDailyRecordsNavigation({ month, today, edges: records.edges });
     if (chunked) yield;
     const population = yield* readDailyRecordRows(database, { from, to, workflow }, snapshot, chunked);
-    saved = { key, records, navigation, selected: checkedDailyRecordsSelection(snapshot, query, population) };
+    const selected = checkedDailyRecordsSelection(snapshot, query, searchDailyRecords(population, search, keyOf));
+    saved = { key, filter, records, navigation, population, selected };
+    selectedSnapshots.set(database, saved);
+  } else if (saved.filter !== filter || saved.selected.selectionDigest !== selectionDigest) {
+    const selected = checkedDailyRecordsSelection(snapshot, query, searchDailyRecords(saved.population, search, keyOf));
+    saved = { ...saved, filter, selected };
     selectedSnapshots.set(database, saved);
   }
   return readDailyRecordsSelection({ ...snapshot, coverage: saved.navigation.coverage, workbooks: records.workbooks,
@@ -129,14 +154,14 @@ function exportedRows(deps: ReaderDeps, rows: readonly DailyRecord[]) {
 
 export function* readDailyRecordsExportRows(deps: ReaderDeps, { selection, scope }: DailyRecordsExportRequest, chunked: boolean) {
   const snapshot = dailyRecordsSnapshot(deps, selection);
-  const { from, to, workflow } = selection;
+  const { from, to, workflow, search } = selection;
   try {
-    const visible = checkedDailyRecordsSelection(snapshot, selection,
-      yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked)).rows;
+    const population = yield* readDailyRecordRows(deps.database, { from, to, workflow }, snapshot, chunked);
+    const visible = checkedRows(snapshot, selection, searchDailyRecords(population, search, snapshot.keyOf)).rows;
     if (scope !== "workbook") return exportedRows(deps, visible);
-    const workbook = yield* readDailyRecordRows(deps.database,
-      { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked);
-    checkedDailyRecordsSelection(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
+    const workbook = searchDailyRecords(yield* readDailyRecordRows(deps.database,
+      { from: "0000-01-01", to: snapshot.today, workflow }, snapshot, chunked), search, snapshot.keyOf);
+    checkedRows(snapshot, selection, workbook.filter(row => row.day >= from && row.day <= to));
     return exportedRows(deps, selectDailyRecordRows(workbook, selection));
   } catch (error) {
     if (error instanceof SectionUnavailableError && error.message === dailyRecordsRangeLimit) {

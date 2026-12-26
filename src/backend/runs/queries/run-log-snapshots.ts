@@ -14,32 +14,54 @@ export interface RunNoteScanCache {
   resume(runId: string, snapshotId: string): RunLogSnapshot;
 }
 
+export const LOGS_PAGE_SIZE = 200;
+
+type Held = { runId: string; length: number; snapshot?: RunLogSnapshot };
+
+function snapshotIdOf(runId: string, entries: readonly RunLogScanEntry[]) {
+  return sha256Hex(
+    `hrauto:run-log-snapshot:v1\0${runId}\0${entries.map((entry) => `${logIdOf(entry)}\0${entry.line.text}`).join("\n")}`,
+  );
+}
+
+function recoverPrefix(held: Held, id: string, snapshots: Map<string, Held>): RunLogSnapshot | undefined {
+  for (const candidate of snapshots.values()) {
+    if (candidate.runId !== held.runId || candidate.snapshot === undefined || candidate.length < held.length) continue;
+    const entries = candidate.snapshot.entries.slice(0, held.length);
+    if (snapshotIdOf(held.runId, entries) === id) return Object.freeze({ id, entries: Object.freeze(entries) });
+  }
+  return undefined;
+}
+
 export function createRunNoteScanCache(): RunNoteScanCache {
-  const snapshots = new Map<string, Readonly<{ runId: string; snapshot: RunLogSnapshot }>>();
-  const hold = (runId: string, entries: readonly RunLogScanEntry[]): RunLogSnapshot => {
-    const id = sha256Hex(
-      `hrauto:run-log-snapshot:v1\0${runId}\0${entries.map((entry) => `${logIdOf(entry)}\0${entry.line.text}`).join("\n")}`,
-    );
-    const snapshot = Object.freeze({ id, entries: Object.freeze([...entries]) });
-    snapshots.delete(id);
-    snapshots.set(id, Object.freeze({ runId, snapshot }));
-    const oldest = snapshots.size > 128 ? snapshots.keys().next().value : undefined;
-    if (oldest !== undefined) snapshots.delete(oldest);
-    return snapshot;
-  };
+  const snapshots = new Map<string, Held>();
   return Object.freeze({
     start(runId: string, scan: () => readonly RunLogScanEntry[]): RunLogSnapshot {
-      return hold(runId, scan());
+      const entries = scan();
+      const id = snapshotIdOf(runId, entries);
+      const snapshot = Object.freeze({ id, entries: Object.freeze([...entries]) });
+      snapshots.delete(id);
+      const previous = [...snapshots.values()].filter(held => held.runId === runId && held.snapshot !== undefined);
+      const oldest = previous[0];
+      if (previous.length >= 2 && oldest.snapshot !== undefined) {
+        if (oldest.length > LOGS_PAGE_SIZE) delete oldest.snapshot;
+        else snapshots.delete(oldest.snapshot.id);
+      }
+      snapshots.set(id, { runId, length: entries.length, snapshot });
+      const expired = snapshots.size > 128 ? snapshots.keys().next().value : undefined;
+      if (expired !== undefined) snapshots.delete(expired);
+      return snapshot;
     },
     resume(runId: string, snapshotId: string): RunLogSnapshot {
       const held = snapshots.get(snapshotId);
-      if (held === undefined) {
-        throw new Error(`log snapshot ${snapshotId} for run ${runId} is unavailable or expired; restart from the first page`);
-      }
-      if (held.runId !== runId) {
+      if (held !== undefined && held.runId !== runId) {
         throw new Error(`log snapshot ${snapshotId} belongs to run ${held.runId}, not requested run ${runId}`);
       }
-      return held.snapshot;
+      const snapshot = held === undefined ? undefined : held.snapshot ?? recoverPrefix(held, snapshotId, snapshots);
+      if (snapshot === undefined) {
+        throw new Error(`log snapshot ${snapshotId} for run ${runId} is unavailable or expired; restart from the first page`);
+      }
+      return snapshot;
     },
   });
 }
@@ -55,7 +77,7 @@ export function logSnapshotsFor(deps: RunDetailQueryDeps, provided?: RunNoteScan
   return created;
 }
 
-export function logIdOf(entry: RunLogScanEntry): string {
+export function logIdOf(entry: Pick<RunLogScanEntry, "line">): string {
   return logIdAt(entry.line);
 }
 

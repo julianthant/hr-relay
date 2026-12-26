@@ -29,7 +29,7 @@ it('shows a busy region and no guessed rows while the spreadsheet list loads', a
   await render();
   const loading = host.querySelector('[role="status"][aria-busy="true"][aria-label="Loading spreadsheets"]');
   assert.ok(loading, 'a labelled loading region');
-  assert.equal(loading.querySelector('[data-slot="skeleton"]') === null, true, 'no guessed rows');
+  assert.equal(host.querySelector('li[data-sheet]') === null, true, 'no guessed rows');
   assert.doesNotMatch(host.textContent ?? '', /Loading spreadsheets…/u);
 });
 
@@ -39,6 +39,6 @@ it('shows a skeleton while an opened spreadsheet loads', async () => {
   const row = host.querySelector<HTMLElement>('li[aria-label="Roster.xlsx"]'); assert.ok(row);
   await act(async () => row.click());
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Roster.xlsx"]'), 'a labelled loading region');
-  assert.ok([...host.querySelectorAll('button')].some(node => node.textContent?.trim() === 'Back'));
+  assert.ok([...host.querySelectorAll('button')].some(node => node.textContent?.trim() === 'Spreadsheets'));
   assert.doesNotMatch(host.textContent ?? '', /Opening…/u);
 });

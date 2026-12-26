@@ -4,6 +4,7 @@ import type { DeletedRunRecord } from "../../../models/run/deleted-run.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { RunLifecycleCommandAuditRecordSchema } from "../../../rules/commands/commands.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
+import { earlierSaveChecker } from "../../storage/sqlite/earlier-save.js";
 import { RunDeletionRefusedError } from "../../storage/sqlite/native-run-deletion.js";
 import { CanonicalDeleteRequestSchema, CanonicalPurgeRequestSchema } from "../../storage/sqlite/run-store-contracts.js";
 import { refused } from "./run-lifecycle-outcome.js";
@@ -137,6 +138,8 @@ export abstract class RunHistory extends RunJournal {
       collect(run);
       const active = leaves.find(member => member.lifecycle.state !== "terminal");
       if (active !== undefined) return refused({ reason: "tree-non-terminal", runId: active.envelope.runId });
+      const earlier = earlierSaveChecker(repositories);
+      if (leaves.some(member => earlier(member).state === "unresolved")) return refused({ reason: "unresolved-write" });
       const now = this.dependencies.clock.now().toISOString();
       const requests = leaves.map(member => ({ runId: member.envelope.runId, commandId: request.commandId,
         now, cascadeRunIds: leaves.map(member => member.envelope.runId), origin: "queue" as const }));

@@ -9,7 +9,11 @@ import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admi
 import { fileURLToPath } from "node:url";
 import { it } from "vitest";
 import { createDiagnosticCaptureService } from "../../../../src/backend/logs/diagnostics/diagnostic-capture.js";
-import { createContentAddressedArtifactWriter,pendingDiagnosticArtifacts,reclaimDiagnosticStages } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import {
+  closeArtifactWrites, createContentAddressedArtifactWriter, pendingDiagnosticArtifacts, reclaimDiagnosticStages,
+} from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { enumerateProfileCredentialMembership } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
 import { deriveDiagnosticContentDigest } from "../../../../src/models/trust/diagnostic-capture.js";
 import { DiagnosticAttachmentSchema,DiagnosticBundleSchema,type DiagnosticBundle } from "../../../../src/models/trust/diagnostic.js";
 import { failure,foundationFixture,terminalizeFixtureFailure } from "../../../support/helpers/database-foundation/fixtures.js";
@@ -66,6 +70,64 @@ it("keeps rollback publication budget-accounted, preserves generic reuse, and re
     assert.deepEqual(f.service.persist(prepared), stored);
     assert.equal(f.db.authority.diagnosticBundles.listByRun(f.run.envelope.runId).length, 1);
     assert.deepEqual(f.inventory(), [`${shared.sha256}.artifact`]);
+  } finally { await f.dispose(); }
+});
+
+it("ends the shutdown wait after discard but refuses the retained links from a rolled-back publication", async () => {
+  const f = await fixture();
+  try {
+    const prepared = await f.service.prepare(f.request());
+    assert.throws(() => f.db.withAuthorityTransaction(() => {
+      f.service.persist(prepared);
+      throw new Error("rollback-after-publication");
+    }), /rollback-after-publication/u);
+    f.service.discard(prepared);
+    await closeArtifactWrites(f.admission);
+    assert.equal(f.inventory().length, 2);
+    const custody = f.db.custody.readProfileResourceCustody();
+    assert.throws(() => enumerateProfileCredentialMembership(f.admission, custody, f.snapshot.config.paths.browserProfileRoot, profileBrowserClosure),
+      (error: unknown) => error instanceof Error && error.message === "profile-inventory-path-unsafe"
+        && error.cause instanceof Error && error.cause.message === "profile-inventory-link-count");
+  } finally { await f.dispose(); }
+});
+
+it("ends a stage wait when publication throws after linking without a caller cleanup", async () => {
+  const f = await fixture();
+  try {
+    const writer = createContentAddressedArtifactWriter({
+      admission: f.admission,
+      injectFault(step) {
+        if (step === "published") throw new Error("publication-interrupted");
+      },
+    });
+    const stage = await writer.stageDiagnostic(Buffer.from("linked"), { mediaType: "application/json" }, "ordinary");
+    assert.throws(() => stage.publish(), /publication-interrupted/u);
+    await closeArtifactWrites(f.admission);
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), [stage.ref]);
+    assert.equal(f.inventory().length, 2);
+  } finally { await f.dispose(); }
+});
+
+it("ends both stage waits when the second attachment fails after linking", async () => {
+  const f = await fixture();
+  try {
+    let publications = 0;
+    const artifacts = createContentAddressedArtifactWriter({
+      admission: f.admission,
+      injectFault(step) {
+        if (step !== "published") return;
+        publications++;
+        if (publications === 2) throw new Error("second-publication-failed");
+      },
+    });
+    const service = createDiagnosticCaptureService({ authority: f.db.authority, artifacts, clock: f.clock, ids: { uuid: randomUUID } });
+    const request = f.request();
+    await assert.rejects(service.capture({ ...request, attachments: [...request.attachments, ...f.request("second").attachments] }), /second-publication-failed/u);
+    await closeArtifactWrites(f.admission);
+    assert.equal(publications, 2);
+    assert.equal(pendingDiagnosticArtifacts(f.admission).length, 2);
+    assert.equal(f.inventory().length, 4);
+    assert.deepEqual(f.db.authority.diagnosticBundles.listByRun(f.run.envelope.runId), []);
   } finally { await f.dispose(); }
 });
 
@@ -153,6 +215,7 @@ it("disposes failed pre-publication writes and refuses replaced stage custody wi
     const path = join(f.admission.artifactRoot, name), held = `${path}.held`;
     const bytes = readFileSync(path); renameSync(path, held); writeFileSync(path, bytes, { mode: 0o600 });
     assert.throws(() => stage.dispose(), /custody-changed/u);
+    await closeArtifactWrites(f.admission);
     assert.deepEqual(readFileSync(path), bytes); assert.deepEqual(readFileSync(held), bytes);
     assert.throws(() => stage.publish(), /custody-changed/u);
     assert.equal(f.inventory().filter(entry => entry.endsWith(".artifact")).length, 0);
@@ -233,4 +296,61 @@ it("lists managed artifact references by sha256 regardless of row order, so stop
     assert.notDeepEqual(captured, sorted, "fixture must capture files out of sha256 order");
     assert.deepEqual(f.db.custody.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
   } finally { await f.dispose(); }
+});
+
+it("keeps the diagnostic stage if its published file disappears before disposal", async () => {
+  const f = await fixture();
+  try {
+    const stage = await f.writer.stageDiagnostic(Buffer.from("synthetic"), { mediaType: "application/json" }, "ordinary");
+    const ref = stage.publish();
+    rmSync(join(f.admission.artifactRoot, `${ref.sha256}.artifact`));
+    assert.throws(() => stage.dispose(), { code: "ENOENT" });
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), [ref]);
+  } finally {
+    await f.dispose();
+  }
+});
+
+it.each(["missing", "replaced", "rewritten"])("keeps the stage and both errors when the shared publication is %s during readback", async scenario => {
+  const f = await fixture();
+  try {
+    const request = f.request();
+    const winner = await f.writer.put(request.attachments[0].bytes, { mediaType: "application/json" });
+    const path = join(f.admission.artifactRoot, `${winner.sha256}.artifact`);
+    const bundles = f.db.authority.diagnosticBundles;
+    const readError = new Error("committed-read-failed");
+    const service = createDiagnosticCaptureService({
+      artifacts: f.writer, clock: f.clock, ids: { uuid: randomUUID },
+      authority: { diagnosticBundles: { ...bundles, get(id) {
+        assert.equal(bundles.get(id)?.attachments[0]?.artifactId, winner.id);
+        if (scenario === "missing") rmSync(path);
+        if (scenario === "replaced") {
+          writeFileSync(`${path}.replacement`, readFileSync(path), { mode: 0o600 });
+          renameSync(`${path}.replacement`, path);
+        }
+        if (scenario === "rewritten") writeFileSync(path, " ", { flag: "a" });
+        throw readError;
+      } } },
+    });
+    const prepared = await service.prepare(request);
+    const pending = pendingDiagnosticArtifacts(f.admission);
+    assert.equal(pending.length, 1);
+    assert.throws(() => service.persist(prepared), (error: unknown) => {
+      assert.ok(error instanceof AggregateError);
+      assert.equal(error.cause, readError);
+      assert.equal(error.errors.length, 2);
+      assert.equal(error.errors[0], readError);
+      const cleanup: unknown = error.errors[1];
+      assert.ok(cleanup instanceof AggregateError);
+      assert.equal(cleanup.message, "diagnostic-stage-disposal-failed");
+      const disposalError: unknown = cleanup.errors[0];
+      assert.ok(disposalError instanceof Error);
+      if (scenario === "missing") assert.ok("code" in disposalError && disposalError.code === "ENOENT");
+      else assert.match(disposalError.message, /custody-changed/u);
+      return true;
+    });
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), pending);
+  } finally {
+    await f.dispose();
+  }
 });

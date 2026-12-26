@@ -59,9 +59,10 @@ export const AssistantFunctionNamespaceSchema = z.strictObject({ type: z.literal
   description: z.string().min(1).max(4000), tools: z.array(AssistantFunctionDefinitionSchema).min(1).max(ASSISTANT_MAX_TOOLS),
 });
 export type AssistantFunctionNamespace = z.infer<typeof AssistantFunctionNamespaceSchema>;
+export const ASSISTANT_INPUT_ITEMS_MAX = 128;
 export const AssistantInferenceRequestSchema = z.strictObject({ model: AssistantModelSlugSchema,
   reasoning: z.strictObject({ effort: z.enum(["low", "medium", "high", "xhigh", "max"]) }),
-  input: z.array(AssistantInputItemSchema).min(1).max(128), tools: z.array(AssistantFunctionNamespaceSchema).max(8),
+  input: z.array(AssistantInputItemSchema).min(1).max(ASSISTANT_INPUT_ITEMS_MAX), tools: z.array(AssistantFunctionNamespaceSchema).max(8),
 }).superRefine((value, context) => {
   const namespaces = new Set<string>();
   for (const namespace of value.tools) {
@@ -113,5 +114,5 @@ export {
   AssistantM1ConversationWireSchema, type AssistantM1ConversationWire, type AssistantM1ConversationView,
   AssistantM1SettlementSchema, type AssistantM1Settlement, ASSISTANT_M1_READ_RETRY_FAILURES,
   AssistantM1RespondEnvelopeSchema, type AssistantM1RespondEnvelope,
-  AssistantProposalMarkSchema, type AssistantProposalMark,
+  AssistantProposalMarkSchema, type AssistantProposalMark, type AssistantProposalPlan,
 } from "./message-delivery.js";

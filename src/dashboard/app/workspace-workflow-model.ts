@@ -1,4 +1,4 @@
-import { useCallback, useMemo } from "react";
+import { useCallback, useMemo, useRef } from "react";
 import type { DashboardDayWire } from "../../models/dashboard/projection.js";
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../models/dashboard/projection.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
@@ -24,9 +24,17 @@ function rowLabels(row: QueueSurfaceWire): readonly (readonly [string, string])[
   return [...parent, ...row.linkedRuns.map(link => [link.workflowId, link.label] as const), ...members.map(({ target }) => [target.workflowId, target.label] as const)];
 }
 
-function workflowLabels(catalog: WorkspaceCatalog["servedWorkflowCatalog"], rows: readonly QueueSurfaceWire[]): ReadonlyMap<string, string> {
-  return new Map<string, string>([...catalog.map(workflow => [workflow.id, workflow.label] as const), ...rows.flatMap(rowLabels),
+function workflowLabels(catalog: WorkspaceCatalog["servedWorkflowCatalog"], rows: readonly QueueSurfaceWire[], unavailable: ReadonlySet<string>): ReadonlyMap<string, string> {
+  const labels = new Map<string, string>([...catalog.map(workflow => [workflow.id, workflow.label] as const), ...rows.flatMap(rowLabels),
     ...rows.filter(row => row.workflowUnavailable === true).map(row => [row.workflowId, UNAVAILABLE_WORKFLOW_LABEL] as const)]);
+  for (const id of unavailable) labels.set(id, UNAVAILABLE_WORKFLOW_LABEL);
+  return labels;
+}
+
+function useSteadyLabels(labels: ReadonlyMap<string, string>): ReadonlyMap<string, string> {
+  const held = useRef(labels);
+  if (held.current.size !== labels.size || [...labels].some(([id, label]) => held.current.get(id) !== label)) held.current = labels;
+  return held.current;
 }
 
 function dayNamesWorkflow(day: DashboardDayWire | undefined, id: string): boolean {
@@ -43,11 +51,11 @@ export function queueFilterScope(filter: readonly StatusBucket[]): QueueFilterSc
 export function useWorkspaceWorkflow({ catalog, dayView, rows, setRoute, toast }: WorkflowInput) {
   const { servedWorkflowCatalog, dataSources } = catalog, { served, shown } = dayView;
   const { runRows, activeWorkflowId, unavailableScopes, chooseWorkflow } = rows;
-  const labels = useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? []), [servedWorkflowCatalog, runRows]);
+  const labels = useSteadyLabels(useMemo(() => workflowLabels(servedWorkflowCatalog, runRows ?? [], unavailableScopes), [servedWorkflowCatalog, runRows, unavailableScopes]));
   const labelOf = useCallback((workflowId: string): string => labels.get(workflowId) ?? workflowId, [labels]);
   const activate = useCallback((id: string): boolean => {
     if (chooseWorkflow(id) || dayNamesWorkflow(served, id)) return true;
-    toast({ tone: "danger", title: "Workflow unavailable", description: workflowUnavailableText() });
+    toast({ tone: "danger", title: "This workflow is not available" });
     return false;
   }, [chooseWorkflow, toast, served]);
   const select = useCallback((next: string): boolean => {

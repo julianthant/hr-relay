@@ -41,31 +41,64 @@ it("loads the review on Retry after the first read failed", async () => {
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root?.render(createElement(h.Harness)));
-  await vi.waitFor(() => assert.match(host.textContent ?? "", /Couldn't load the review\./u));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /Could not load review/u));
   const before = reads.count;
   reads.failing = false;
   await act(async () => button(host, "Retry").click());
   await vi.waitFor(() => assert.ok(nameInput(host)));
   assert.equal(reads.count, before + 1);
-  assert.doesNotMatch(host.textContent ?? "", /Couldn't load the review/u);
+  assert.doesNotMatch(host.textContent ?? "", /Could not load review/u);
   assert.equal(h.commands.length, 0);
 });
 
-it("keeps the shown review and an unconfirmed edit on Retry, and sends nothing again", async () => {
+it("keeps the shown review and an unconfirmed edit on Check result after a failed refresh, and sends nothing again", async () => {
   const h = editorWorld(true, false);
   const host = await mountEditorHost(h, target => (root = createRoot(target)));
   await act(async () => changeInput(host, "contact.name", "Retained Edit"));
   await saveEdits();
   assert.ok(button(host, "Check result"));
   const reads = failingReads(h);
-  await act(async () => h.externalChange());
-  await vi.waitFor(() => assert.ok(button(host, "Retry")));
+  await act(async () => h.externalChange({ "contact.name": "Later Edit" }));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /Could not refresh review/u));
+  assert.ok(button(host, "Check result"));
   assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(nameInput(host)?.disabled, true);
+  assert.equal(host.querySelectorAll('[aria-label="Record selection"] [role="checkbox"]').length, 0);
+  assert.equal(host.querySelectorAll('[aria-haspopup="listbox"]').length, 0);
+  assert.match(host.textContent ?? "", /Record 1 · Selected/u);
+  assert.equal(host.querySelector<HTMLElement>('[data-ocr-review-heading][role="heading"]')?.tabIndex, 0);
+  const before = reads.count;
   reads.failing = false;
-  await act(async () => button(host, "Retry").click());
+  await act(async () => button(host, "Check result").click());
   await saveEdits();
+  assert.ok(reads.count > before);
+  assert.ok(button(host, "Discard local changes"));
+  assert.ok(host.querySelector('button[aria-label="Retry"]') === null);
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(h.commands.length, 1);
+});
+
+it("marks only the changed relationship while a save reply is lost", async () => {
+  const h = editorWorld(true, false);
+  const host = await mountEditorHost(h, target => (root = createRoot(target)));
+  const relationship = host.querySelector<HTMLButtonElement>('button[aria-label="Relationship"]');
+  assert.ok(relationship);
+  await act(async () => relationship.click());
+  const sibling = document.querySelector<HTMLElement>('[data-slot="select-content"][data-open] [role="option"][data-value="Sibling"]');
+  assert.ok(sibling);
+  await act(async () => {
+    sibling.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    sibling.click();
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  await saveEdits();
+  assert.ok(button(host, "Check result"));
+  const labels = [...host.querySelectorAll("dt")].filter(label => label.textContent?.startsWith("Relationship"));
+  assert.deepEqual(labels.map(label => [label.textContent, label.nextElementSibling?.textContent]), [
+    ["RelationshipEdited", "Sibling"],
+    ["Relationship", "Spouse"],
+  ]);
   assert.equal(h.commands.length, 1);
 });
 
@@ -136,7 +169,7 @@ it("keeps Retry while the run is ahead of its row, and shows the review once the
   const render = () => createElement(DashboardClientProvider, { client, children: createElement(RunReview, { selection: shown }) });
   await act(async () => root?.render(render()));
   await vi.waitFor(() => assert.ok(button(host, "Retry")));
-  assert.match(host.textContent ?? "", /Couldn't load the review\./u);
+  assert.match(host.textContent ?? "", /Could not load review/u);
   shown = ahead;
   await act(async () => root?.render(render()));
   await vi.waitFor(() => assert.equal(host.querySelectorAll("[data-review-record-id]").length, 2));

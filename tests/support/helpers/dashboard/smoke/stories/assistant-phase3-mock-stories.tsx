@@ -25,17 +25,14 @@ const say = (...runs: AssistantInline[]) => ({ kind: "text", runs });
 const list = (...items: AssistantInline[][]) => ({ kind: "bullets", items });
 
 const PANEL = '[aria-label="Relay assistant"]';
-function view(state: AssistantSessionView["state"], label: string, meta: string): AssistantSessionView {
-  const stop = state === "running" ? { runId: RUN, descriptor: { kind: "command", key: "cancel", command: "cancel", label: "Cancel", expectedVersion: 1, intent: "destructive", placement: ["footer"] } } : null;
-  return AssistantSessionViewSchema.parse({ runId: RUN, rowRevision: 1, label, meta, state, stop });
-}
+const SESSION = AssistantSessionViewSchema.parse({ runId: RUN, label: "Sample, Avery", workflow: "Person Lookup", target: { kind: "run", runId: RUN, day: "2026-11-28", section: "logs" } });
 
 function reply(title: string, authored: readonly unknown[], session?: AssistantSessionView, proposal?: ReplyProposal): Story {
   const parts = AssistantReplyPartsSchema.parse(authored);
   return { title, ready: PANEL, render: () => <StoryFrame>
     <div className="ml-auto flex min-h-0 w-[30rem] max-w-full flex-1 flex-col border-l border-ui-stroke">
       <section id="hub-panel-assistant" className="hub-assistant-panel" aria-label="Relay assistant"><div className="hub-panel-content"><div className="hub-thread-wrap"><div className="hub-transcript">
-        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[RUN, session]])} onOpen={noop} onStop={noop} />
+        <AssistantReplyParts parts={parts} proposal={proposal} sessions={session && new Map([[RUN, session]])} onOpen={noop} />
       </div></div></div></section>
     </div>
   </StoryFrame> };
@@ -47,7 +44,7 @@ const EVIDENCE = {
     list([plain("UCPath shows T01234567 saved 11/28. "), link("Check in UCPath")]), ask], undefined, { from: 0, state: "open" }),
 };
 const NO_PROOF = {
-  "bullets": reply("A proposal with no proof, in bullets", [say(plain("Can't answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),
+  "bullets": reply("A proposal with no proof, in bullets", [say(plain("Cannot answer 'Saved in UCPath' for "), bold("Sample, Avery"), plain(" yet.")),
     list([plain("No UCPath check has run for this person today")], [plain("Nothing saved is recorded")]), say(plain("Reply yes to run Check in UCPath."))]),
 };
 const CONFLICT = {
@@ -55,11 +52,8 @@ const CONFLICT = {
     list([plain("The run says saved "), value("11/28")], [plain("UCPath shows saved "), value("11/21"), plain(" · "), link("Check in UCPath · 09:31")]), say(plain("Tell me whether to rerun the check or answer anyway."))]),
 };
 
-const CHECK = ["Check in UCPath", "Person Lookup · Sample, Avery"] as const;
-const CHIP = {
-  running: reply("Check in UCPath running", [{ kind: "session", runId: RUN, label: "Checking UCPath…", meta: CHECK[1] }], view("running", "Checking UCPath…", CHECK[1])),
-  finished: reply("Check in UCPath finished", [{ kind: "session", runId: RUN, label: "Checking UCPath…", meta: CHECK[1] }], view("done", "Checked UCPath", CHECK[1])),
-  failed: reply("Check in UCPath failed", [{ kind: "session", runId: RUN, label: "Checking UCPath…", meta: CHECK[1] }], view("failed", "UCPath check failed", CHECK[1])),
+const STARTED = {
+  linked: reply("Check in UCPath started", [{ kind: "session", runId: RUN, label: "Sample, Avery", meta: "Person Lookup" }], SESSION),
 };
 
 const answered: LogDecision = { ...exampleDecision("parked"),
@@ -86,15 +80,15 @@ function ToastOnMount({ toast }: { toast: ToastInput }) {
 }
 const toast = (title: string, input: ToastInput): Story => ({ title, ready: `text=/^${String(input.title)}/`, render: () => <StoryFrame><ToastOnMount toast={input} /></StoryFrame> });
 const WATCHER = {
-  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath finished", description: "Sample, Avery · T01234567 saved 11/28" }),
-  failed: toast("A watcher toast: check failed", { tone: "danger", title: "Check in UCPath failed", description: "Sample, Avery · UCPath signed this browser out", duration: 6000 }),
-  "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you", description: "Sample, Avery · sign in again to continue" }),
+  finished: toast("A watcher toast: check finished", { tone: "success", title: "Check in UCPath done" }),
+  failed: toast("A watcher toast: check failed", { tone: "danger", title: "Check in UCPath failed", duration: 6000 }),
+  "needs-you": toast("A watcher toast: check needs you", { tone: "warning", title: "Check in UCPath needs you" }),
 };
 
 const CHAT = {
-  finished: reply("The chat line for a finished check", [say(plain("Check in UCPath finished for "), link("Sample, Avery"), plain(": "), value("T01234567"), plain(" saved "), value("11/28"), plain("."))]),
+  finished: reply("The chat line for a finished check", [say(plain("Check in UCPath done for "), link("Sample, Avery"), plain(": "), value("T01234567"), plain(" saved "), value("11/28"), plain("."))]),
   failed: reply("The chat line for a failed check", [say(plain("Check in UCPath "), { kind: "failure", code: "ASSISTANT_HISTORY_UNAVAILABLE", text: "Failed" }, plain(" for "), link("Sample, Avery"), plain(": UCPath signed this browser out."))]),
   "needs-you": reply("The chat line for a check that needs you", [say(plain("Check in UCPath needs you for "), link("Sample, Avery"), plain(": sign in to UCPath again, then say continue."))]),
 };
 
-export const ASSISTANT_PHASE3_MOCK_STORIES = defineSurface("assistant-phase3-mock", { evidence: EVIDENCE, "no-proof": NO_PROOF, conflict: CONFLICT, chip: CHIP, answered: ANSWERED, watcher: WATCHER, chat: CHAT });
+export const ASSISTANT_PHASE3_MOCK_STORIES = defineSurface("assistant-phase3-mock", { evidence: EVIDENCE, "no-proof": NO_PROOF, conflict: CONFLICT, started: STARTED, answered: ANSWERED, watcher: WATCHER, chat: CHAT });

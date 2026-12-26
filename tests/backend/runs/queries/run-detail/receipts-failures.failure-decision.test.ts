@@ -25,20 +25,26 @@ function corrected(prefill?: string) {
 
 const earlierRun = { runId: RunIdSchema.parse("00000000-0000-4000-8000-000000000009"), day: LocalDateSchema.parse("2026-11-07") };
 const waiting = { sentence: "An earlier run may already have saved this record.", state: "waiting" as const, run: earlierRun };
-const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, next: "Check and finish it in UCPath." } };
+const EARLIER = { waiting, ended: { ...waiting, state: "ended" as const, next: "Check and finish it in UCPath. Relay cannot save this record again." } };
 
 describe("failureDecision", () => {
   it.each([
     ["committed", "waiting", "Answer the save in that run. Another change was already saved."],
-    ["committed", "ended", "Check and finish it in UCPath. Another change was already saved."],
+    ["committed", "ended", "Check and finish it in UCPath. Relay cannot save this record again. Another change was already saved."],
     ["verified", "waiting", "Answer the save in that run. Another change was already saved."],
-    ["verified", "ended", "Check and finish it in UCPath. Another change was already saved."],
+    ["verified", "ended", "Check and finish it in UCPath. Relay cannot save this record again. Another change was already saved."],
   ] as const)("keeps the earlier run apart from the run's own %s save when the earlier run is %s", (writeState, state, next) => {
     const decision = failureDecision(FailureDetailWireSchema.parse({ ...base, ...capable, writeState }), EARLIER[state]);
     assert.equal(decision.type, "failed-after-write");
     assert.equal(decision.context, `${waiting.sentence} ${next}`);
     assert.deepEqual(decision.earlierRun, earlierRun);
     assert.deepEqual(decision.options.map(({ id }) => id), ["mark-as-failed"]);
+  });
+
+  it("asks the operator to wait while the earlier submission is in progress", () => {
+    const decision = failureDecision(base, { ...waiting, state: "attempting" });
+    assert.equal(decision.context, `${waiting.sentence} Wait for that run to finish saving.`);
+    assert.deepEqual(decision.options, []);
   });
 
   it("asks for the answer without a retry when no Retry step is served", () => {

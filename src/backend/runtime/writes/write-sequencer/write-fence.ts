@@ -28,7 +28,7 @@ import { WorkerLogChannelError } from "../../../storage/events/log-mutations.js"
 import { RunAbandonedError, RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
 import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
-import { settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, settleProvedAbsence, type ProvedAbsence, type WriteSequencerDependencies, type WriteSequencerRepositories } from "./write-sequencer-ports.js";
 
 type FenceDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids">;
 type StepSpanPath = ReturnType<typeof createTransactionTaskSteps>["transactionTaskSpanPath"];
@@ -163,6 +163,7 @@ export function fenceWrite(deps: Pick<WriteSequencerDependencies, "authority" | 
     const { writeIntents } = repositories;
     if (deps.lifecycle.stopBeforeWrite({ runId: context.run.envelope.runId, claim: context.claim, beforeStop: settleAbsence })) return { state: "stop-requested" as const };
     refuseOpenSubjectWrite(repositories, subjectWrite);
+    requireEarlierSavesSettled(repositories, context);
     settleAbsence();
     const fence = { intent: intentRecord, attempt: attemptRecord, claim: context.claim };
     const result = refenceExpectedVersion === undefined

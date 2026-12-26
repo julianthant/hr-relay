@@ -191,3 +191,27 @@ it('loads only the open conversation at boot and the others when selected', asyn
   await store.chats.select?.(other);
   assert.equal(store.has(other), true);
 });
+
+it('reads only the new chat after New chat, and a known chat again only when it changed', async () => {
+  let at = Date.now();
+  const server = assistantHistoryServer(randomUUID(), () => new Date(at += 1000).toISOString()), read: string[] = [];
+  servers.push(server);
+  const client = { ...server.client, assistantConversation: (id: string, signal?: AbortSignal) => {
+    read.push(id);
+    return server.client.assistantConversation(id, signal);
+  } };
+  const open = () => createAssistantHistory(client, { getItem: () => null, removeItem() {} }, server.profileId, new AbortController().signal);
+  const store = await open();
+  const known = [store.chats.selectedId?.() ?? assert.fail(), (await store.chats.create()).id, (await store.chats.create()).id];
+  read.splice(0);
+  const created = (await store.chats.create()).id;
+  assert.deepEqual(read.splice(0), [created]);
+  assert.ok(known.every(id => store.has(id)));
+  const other = await open();
+  await other.chats.select?.(known[0]);
+  await other.chats.rename(known[0], 'Renamed elsewhere');
+  read.splice(0);
+  await store.chats.create();
+  assert.ok(read.includes(known[0]));
+  assert.equal(read.includes(known[1]), false);
+});

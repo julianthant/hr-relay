@@ -4,6 +4,8 @@ import { RerunValuesRequestSchema } from "../../models/dashboard/rerun-values.js
 import { WorkflowBatchCommandRequestSchema } from "../../rules/commands/commands.js";
 import type { RunWiringConfirm } from "../state/run-wiring-adapter.js";
 import type { QueueBatch } from "../surfaces/queue/queue-batches-model.js";
+import { partition } from "../surfaces/queue/queue-items-model.js";
+import { cardTitle, soloMember } from "../surfaces/queue/queue-members-fold-model.js";
 import { queueRenameDraft, type QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import type { PendingRename } from "../surfaces/run-detail/identity/run-identity.js";
 import type { ActionTarget, PendingCommand } from "../surfaces/shared/actions/actions.js";
@@ -14,10 +16,17 @@ import { currentCommandConfirmation } from "./dashboard-app-model.js";
 import type { WorkspaceScope } from "./workspace-command-scope-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { ShowToast } from "./workspace-input.js";
+import { toastSentence } from "../ds/primitives/toast-model.js";
 import type { WorkspaceLaunch, WorkspaceNavigation } from "./workspace-navigation-model.js";
 import type { WorkspaceRows } from "./workspace-rows-model.js";
 import { STILL_UNCONFIRMED, commandRefusedToast, unresolvedRunCommand, type WorkspaceCommands } from "./workspace-shell-command-model.js";
 import type { WorkspaceWorkflow } from "./workspace-workflow-model.js";
+
+function shownName(served: WorkspaceDay["served"], surface: QueueSurfaceWire): string {
+  if (surface.surfaceKind !== "operation") return cardTitle(surface, undefined);
+  const { membersOf } = partition(served?.queueSurfaces ?? []);
+  return cardTitle(surface, soloMember(surface, membersOf.get(surface.runId) ?? [], membersOf));
+}
 
 type RunActionInput = Readonly<{ commandScope: WorkspaceScope; commands: WorkspaceCommands; dayView: WorkspaceDay; rows: WorkspaceRows; workflow: WorkspaceWorkflow;
   navigation: WorkspaceNavigation; launch: WorkspaceLaunch; toast: ShowToast }>;
@@ -26,7 +35,7 @@ type ScopedCommand = PendingCommand & { readonly scope: CommandExecutionScope; r
 type ScopedRename = PendingRename & { readonly scope: CommandExecutionScope };
 type NavigationAction = Extract<ActionDescriptorWire, { kind: "navigation" }>;
 
-const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it." } as const);
+const RUN_NOT_SHOWN = Object.freeze({ tone: "danger", title: "Open the day that run is on to rename it" } as const);
 
 const rowOf = (served: WorkspaceDay["served"], runId: string): QueueSurfaceWire | undefined => served?.queueSurfaces.find(row => String(row.runId) === runId);
 
@@ -97,7 +106,7 @@ function useConfirmRequest({ commandScope, dayView: { served, clock }, rows, wor
       setRename({ ...request, surface, nowIso: requestedAt });
       return;
     }
-    setCommand({ ...request, subject: surface?.title ?? `run ${target.runId}`, traceId: surface?.traceId ?? target.runId,
+    setCommand({ ...request, subject: surface === undefined ? `run ${target.runId}` : shownName(served, surface), traceId: surface?.traceId ?? target.runId,
       workflowLabel: labelOf(String(surface?.workflowId ?? activeWorkflowId)) });
   }, [executor, scope, currentScope, served, clock, labelOf, activeWorkflowId, toast, setCommand, setRename]);
 }
@@ -145,7 +154,7 @@ export function useRunActions(input: RunActionInput, confirmation: ReturnType<ty
   const run = useCallback((action: ActionDescriptorWire, target: ActionTarget, source: CommandSource): Promise<void | boolean> | void => {
     if (action.kind === "navigation") return navigate(action, target);
     if (readOnlyReason !== undefined) {
-      toast({ tone: "warning", title: readOnlyReason });
+      toast({ tone: "warning", title: toastSentence(readOnlyReason, "This dashboard is read-only") });
       return;
     }
     if (action.command === "rename" || action.confirm !== undefined) return requestConfirmation(action, target, source);

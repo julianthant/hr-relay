@@ -105,6 +105,14 @@ const ring = "<style>button:focus {outline: 3px solid blue}</style>";
 const tabs = '<div role="tablist" tabindex="-1" aria-label="Sections"><button role="tab" aria-selected="true">First</button></div>';
 const focus = () => STATE_RULES["named-and-focusable"].check(context());
 
+it("finds the focus edge a message field draws on the box around it, and reports a box that draws none", async () => {
+  const field = '<form data-slot="input-group"><textarea aria-label="Message" style="outline:none"></textarea></form>';
+  await page.setContent(`<style>form:has(textarea:focus-visible) {box-shadow: inset 0 0 0 1px blue}</style>${field}`);
+  assert.deepEqual(await focus(), []);
+  await page.setContent(field);
+  assert.deepEqual(await focus(), ['"Message" shows no focus ring']);
+});
+
 it("delegates tab list focus only to an enabled selected tab", async () => {
   await page.setContent(ring + tabs);
   assert.deepEqual(await focus(), []);
@@ -139,6 +147,48 @@ it("waits for delayed arrow navigation inside a widget", async () => {
     };
   });
   assert.deepEqual(await focus(), []);
+});
+
+async function openFocusGuards(guards: "leave late" | "stay") {
+  await page.evaluate(leaveLate => {
+    const [start, end] = (["afterbegin", "beforeend"] as const).map(place => {
+      const guard = document.createElement("span");
+      guard.tabIndex = 0;
+      guard.setAttribute("data-radix-focus-guard", "");
+      document.body.insertAdjacentElement(place, guard);
+      return guard;
+    });
+    const remove = () => {
+      start.remove();
+      end.remove();
+    };
+    if (leaveLate) {
+      end.addEventListener("focus", () => window.setTimeout(remove, 200));
+      start.addEventListener("focus", () => queueMicrotask(remove));
+    }
+  }, guards === "leave late");
+  await page.getByLabel("Filter").focus();
+}
+
+it("waits for a closing popover's focus guards to leave before the next Tab", async () => {
+  await page.setContent('<style>:focus {outline: 3px solid blue}</style><button>First</button><button>Second</button><input aria-label="Filter">');
+  await openFocusGuards("leave late");
+  assert.deepEqual(await focus(), []);
+});
+
+it.each(["leave late", "stay"] as const)("still reports an unreachable control and a focus trap when focus guards %s", async guards => {
+  await page.setContent("<style>:focus {outline: 3px solid blue}</style>"
+    + '<button tabindex="-1">Skipped</button><div role="dialog" aria-label="Setup"><button>First</button><button>Second</button><button>Third</button></div>'
+    + '<input aria-label="Filter">');
+  await page.getByRole("button", { name: "Second" }).evaluate(second => {
+    second.onkeydown = event => {
+      if (event.key !== "Tab") return;
+      event.preventDefault();
+      document.querySelector<HTMLElement>('[role="dialog"] button')?.focus();
+    };
+  });
+  await openFocusGuards(guards);
+  assert.deepEqual(await focus(), ["Skipped", "Third", "Filter"].map(label => `"${label}" cannot be reached with the keyboard`));
 });
 
 it("rejects queue labels that wrap below or overlap the title", async () => {

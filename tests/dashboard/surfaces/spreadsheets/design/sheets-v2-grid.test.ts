@@ -14,7 +14,7 @@ it.each(['row order', 'row removal', 'column order', 'column removal', 'middle f
   const rows = [['Match A', 'A'], ['Hidden', 'H'], ['Match B', 'B'], ['Match C', 'C']];
   const render = (labels: string[], cells: string[][]) => act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
     fields: [], mapping: {}, onMap: vi.fn(),
-    dataset: { headers: labels, rows: cells.map(row => row.map(text => ({ text }))) },
+    dataset: { headers: labels, rows: cells.map(row => ({ cells: row.map(value => ({ value })) })) },
   }))));
   const selected = () => [...host.querySelectorAll('[data-selected="true"]')].map(cell => cell.textContent);
   const copy = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Copy');
@@ -74,8 +74,8 @@ it('copies the selected filtered cells and clears their selection when the searc
       dataset: {
         headers: ['Name', 'Code', 'Notes'],
         rows: [
-          [{ text: 'Oak' }, { text: 'O-1' }, { text: 'Other row' }],
-          [{ text: 'Maple' }, { text: 'M-2' }, { text: 'Unselected cell' }],
+          { cells: [{ value: 'Oak' }, { value: 'O-1' }, { value: 'Other row' }] },
+          { cells: [{ value: 'Maple' }, { value: 'M-2' }, { value: 'Unselected cell' }] },
         ],
       },
     }))));
@@ -137,6 +137,45 @@ it('copies the selected filtered cells and clears their selection when the searc
     host.remove();
     if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     else Reflect.deleteProperty(navigator, 'clipboard');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('says that a sheet has no rows yet, and that no rows match only after a search', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
+      fields: [], mapping: {}, onMap: vi.fn(), dataset: { headers: ['Name'], rows: [] },
+    }))));
+    expect(host.querySelector('tbody')?.textContent).toBe('No rows yet');
+    const search = host.querySelector<HTMLInputElement>('input[aria-label="Search this sheet"]');
+    assert.ok(search);
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set?.call(search, 'Match');
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(host.querySelector('tbody')?.textContent).toBe('No rows match');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([[true, 'Saving'], [false, '0 of 1']] as const)('shows the save in place of the column count while saving is %s', async (saving, shown) => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(createElement(ToastProvider, null, createElement(MappingGrid, {
+      fields: [{ key: 'eid', label: 'Employee ID' }], mapping: { eid: null }, onMap: vi.fn(), draft: saving ? { saving: {} } : {}, dataset: { headers: ['Name'], rows: [] },
+    }))));
+    expect(host.querySelector('aside[aria-label="Columns"] h3')?.nextElementSibling?.textContent).toBe(shown);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

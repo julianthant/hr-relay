@@ -177,7 +177,9 @@ export function reportWorker(world: SeedWorld, workerId: string, runId?: string)
   world.workers.set(workerId, WorkerActivitySchema.parse(runId === undefined ? { state: "idle" } : { state: "busy", runId }));
 }
 
-export function taskSpan(world: SeedWorld, run: RunRecord, node: string, outcome?: "done" | "failed" | "skipped"): void {
+type TaskOutcome = "done" | "failed" | "skipped";
+
+export function taskFacts(world: SeedWorld, run: RunRecord, node: string, outcome?: TaskOutcome): void {
   const { traceId, runId, attempt } = run.envelope;
   const claim = runClaim(run);
   if (claim === undefined) throw new Error("fixture task has no claim");
@@ -186,6 +188,11 @@ export function taskSpan(world: SeedWorld, run: RunRecord, node: string, outcome
     runStateFacts.step(runId, claim, { kind: "step-started", attempt, execution, at, name: node });
     if (outcome !== undefined) runStateFacts.step(runId, claim, { kind: "step-finished", attempt, execution, at, outcome, notRunReason: null });
   });
+}
+
+export function taskSpan(world: SeedWorld, run: RunRecord, node: string, outcome?: TaskOutcome): void {
+  taskFacts(world, run, node, outcome);
+  const { traceId } = run.envelope;
   const base = {
     ts: SEEDED_NOW,
     workflow: WORKFLOW_ID,

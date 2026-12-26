@@ -24,7 +24,8 @@ const item = (id: string, title: string, tone: NotificationItem["tone"], read = 
 });
 const ready = (...items: NotificationItem[]): NotificationsState => ({ state: "ready", items, pinned: [] });
 type Arrival = Parameters<Parameters<InboxWiring["onPublication"]>[0]>[0];
-const served = (state: NotificationsState, listeners: Set<(arrival: Arrival) => void>): InboxWiring => ({ state, notice: "", control: async () => true, canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
+const served = (state: NotificationsState, listeners: Set<(arrival: Arrival) => void>): InboxWiring => ({
+  state, notice: "", canAct: () => true, canClear: () => true, readAll: async () => undefined, clear: async () => true, clearAll: async () => undefined, open: () => undefined,
   onPublication: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; } });
 const preferencesPort = (notifications: Partial<PersonPreferences["notifications"]>): PersonPreferencesPort => {
   const snapshot = { value: resolvePersonPreferences({ notifications }), state: "ready" as const };
@@ -69,7 +70,7 @@ describe("served notification alerts", () => {
     assert.deepEqual(probe.alerts, [{ id: "new", sound: true }]);
     assert.equal(probe.sounds, 1);
     assert.match(document.body.textContent ?? "", /Run completed/);
-    assert.match(document.body.textContent ?? "", /Subject new · Person Lookup/);
+    assert.match(document.body.textContent ?? "", /: Subject new/);
   });
 
   it("raises one alert for each distinct publication, including a later one for the same notice", async () => {

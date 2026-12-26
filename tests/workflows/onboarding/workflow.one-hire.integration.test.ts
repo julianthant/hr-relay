@@ -11,7 +11,6 @@ import type { WriteIntentRecord } from "../../../src/rules/write-safety/write-sa
 import { UCPATH_HIRE_PROOF_EXAMPLE } from "../../../src/models/ui/ucpath-hire.js";
 import { RunRecordService } from "../../../src/backend/runs/lifecycle/run-record-service.js";
 import { earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
-import type { RunDetailQueryDeps } from "../../../src/backend/runs/queries/run-detail-types.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { EidSchema } from "../../../src/rules/identity/ids.js";
 
@@ -95,8 +94,7 @@ describe("one hire Submit per person", () => {
     assert.ok(failure);
     assert.equal(failure.code, "EARLIER_SAVE_NOT_REVIEWED");
     const reader = testRunService(h.database, h.clock);
-    const deps = { canonical: { database: h.database, reader, descriptors: { resolve: () => undefined } } } as unknown as RunDetailQueryDeps;
-    const earlier = earlierSaveOf(deps, failure);
+    const earlier = earlierSaveOf({ database: h.database, reader }, failure);
     assert.ok(earlier?.state === "ended");
     assert.equal(earlier.run?.runId, first.envelope.runId);
     assert.equal(`${earlier.sentence} ${earlier.next}`, "UCPath already has a hire for this person that this run did not review. "

@@ -35,7 +35,7 @@ function requireLiveDataRun(deps: RunDetailQueryDeps, runId: string): RunRecord 
   return existence.run;
 }
 
-export function displayScalar(value: string | number | boolean): string {
+function displayScalar(value: string | number | boolean): string {
   const text = String(value);
   return text.length === 0 ? "(empty)" : text;
 }

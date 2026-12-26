@@ -1,27 +1,19 @@
 import { useRef, useState } from "react";
 import type { useRunDialogMachine } from "./run-dialog-machine.js";
-import type { LaunchRecovery } from "./run-dialog-model.js";
 import type { visibleRunDialog } from "./run-dialog-state.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import type { RerunLaunchSource } from "./run-launch-model.js";
-import { readLaunchRecovery } from "./run-launch-recovery.js";
 import { defaultWorkflowId, type RunStartLifecycleOptions, type useRunStartDraft } from "./run-start-lifecycle-draft.js";
 import { workflowById } from "./run-start-model.js";
 import type { RunStartWorkflow } from "./run-start.js";
 
 type Draft = ReturnType<typeof useRunStartDraft>;
 type Machine = ReturnType<typeof useRunDialogMachine>;
+type OpenedBy = Readonly<{ actorId: string; source: RerunLaunchSource | undefined }>;
 type OpenedFor = Readonly<{ source: RerunLaunchSource; text: string | undefined; service: object }>;
 
 function sameDefinition(left: RunStartWorkflow, right: RunStartWorkflow | undefined): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
-}
-
-function readRecoveryState(actorId: string): LaunchRecovery {
-  try {
-    const retained = readLaunchRecovery(window.sessionStorage, actorId);
-    return retained === null ? { state: "none" } : { state: "retained", command: retained };
-  } catch { return { state: "unreadable", message: "Relay cannot send the saved start again. Check the queue first." }; }
 }
 
 export type OpenContext = Readonly<{
@@ -37,6 +29,12 @@ function keepsOpenRerun({ form, options, refs: { live } }: OpenContext): boolean
   const reopened = previous !== undefined && previous.source === options.rerunSource && previous.text === options.rerunInputText && previous.service === form.launchService;
   const changed = restored !== undefined && !sameDefinition(restored, workflowById(form.workflows, restored.workflowId));
   return reopened && (live.sending || !live.failed && !changed);
+}
+
+function keepsSending({ form, options: { actorId, rerunSource, rerunInputText }, refs: { live } }: OpenContext): boolean {
+  if (live.sending !== true || live.openedBy?.actorId !== actorId || live.openedBy.source !== rerunSource) return false;
+  if (rerunSource !== undefined) live.openedFor = { source: rerunSource, text: rerunInputText, service: form.launchService };
+  return true;
 }
 
 function landOnWorkflow({ form, options, selectWorkflow, refs }: OpenContext): void {
@@ -64,22 +62,23 @@ function resetOpenDraft({ form, options: { rerunSource }, refs }: OpenContext): 
 export function openRunStartDialog(context: OpenContext): void {
   const { form, options: { rerunSource, rerunInputText, rerunInOneClick, actorId }, send, refs: { live, setOpened } } = context;
   const previous = live.openedFor;
-  if (keepsOpenRerun(context)) return;
+  if (keepsSending(context) || keepsOpenRerun(context)) return;
   form.pdfInput.reset();
   form.setPickerQuery("");
   landOnWorkflow(context);
-  const recovery = readRecoveryState(actorId);
   resetOpenDraft(context);
   live.suppressStage = rerunSource === undefined;
-  try { send({ type: "open", recovery, ...(rerunSource === undefined ? {} : { rerun: rerunSource,
+  try { send({ type: "open", ...(rerunSource === undefined ? {} : { rerun: rerunSource,
     unattended: rerunInOneClick && (previous?.source !== rerunSource || live.unattended === "waiting") }) }); }
   finally { live.suppressStage = false; }
   live.openedFor = rerunSource === undefined ? undefined : { source: rerunSource, text: rerunInputText, service: form.launchService };
+  live.openedBy = { actorId, source: rerunSource };
   live.restoredFor = undefined;
   setOpened(rerunSource);
 }
 
 type LiveOpen = {
+  openedBy?: OpenedBy | undefined;
   openedFor?: OpenedFor | undefined;
   restoredFor?: RunStartWorkflow | undefined;
   unattended?: ReturnType<typeof visibleRunDialog>["unattended"];
@@ -98,6 +97,7 @@ export function useOpenRefs(open: boolean) {
   if (seenOpen !== open) {
     setSeenOpen(open);
     if (!open) {
+      live.openedBy = undefined;
       live.openedFor = undefined;
       setOpened(undefined);
       setDraftKept(false);

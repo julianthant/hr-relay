@@ -9,6 +9,7 @@ import "./sessions.css";
 import { SESSION_STATE_LABELS, sessionTallies, type SessionControl, type SessionWorker, type SessionsViewState } from "./sessions-view-model.js";
 import type { SessionPreviewOperation } from "./session-preview-contract.js";
 import { StartingCard, WorkerCard } from "./worker-card.js";
+import { visibleFocusTarget } from "../shell/mac-window-model.js";
 import { LoadingRegion, SkeletonText } from "../shared/loading/loading.js";
 
 function BarCounts({ data }: { data: SessionsViewState }) {
@@ -86,7 +87,8 @@ function WorkerStrip({ data, pendingAdd, pendingAddLabel, operations, idleCountd
 }
 
 function closeSessions(onOpenChange: (open: boolean) => void) {
-  document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`)?.focus();
+  const toggle = document.querySelector<HTMLElement>(`button[aria-controls="${SESSIONS_CONSOLE_ID}"]`);
+  if (toggle !== null) visibleFocusTarget(toggle).focus();
   onOpenChange(false);
 }
 
@@ -118,7 +120,7 @@ export function SessionsView({ data, open, onOpenChange, onControl, workflows = 
   const pendingAddLabel = pendingAdd && (workflows.find(item => item.id === pendingAdd.workflow)?.label ?? pendingAdd.workflow);
   const announcement = sessionsAnnouncement(all, operations, pendingAdd, pendingAddLabel);
   if (!open) return <section id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" className="sr-only"><p role="status">{announcement}</p></section>;
-  return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console ui-theme-scope font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
+  return <section ref={consoleRef} id={SESSIONS_CONSOLE_ID} aria-label="Session Panel" tabIndex={-1} className={"session-console font-ui text-ui-primary outline-none"} style={{ maxHeight: height }}>
     <div role="separator" aria-orientation="horizontal" aria-label="Resize Sessions" aria-valuemin={MIN_HEIGHT} aria-valuemax={Math.max(height, limit)} aria-valuenow={height} tabIndex={0} className={cn("session-console-grip", dsFocus)} onPointerDown={drag} onKeyDown={key} />
     <header className="session-console-header">
       <BareButton ref={toggleRef} type="button" aria-expanded={!collapsed} aria-controls={`${SESSIONS_CONSOLE_ID}-body`} className={cn("session-toggle", dsFocus)} onClick={() => setCollapsed(value => !value)}>

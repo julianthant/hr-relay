@@ -4,7 +4,7 @@ import { ERROR_CATALOG, ErrorCatalogCodeSchema, type ErrorCatalogCode } from "..
 import { DashboardClientError, schemaError } from "../../client/errors.js";
 import { encodeEditableWorkbook, type EditableWorkbookWire } from "../../../models/dashboard/workbooks.js";
 import type { InputRunSurface, TypedInputDraft } from "../../../models/workflow/ingress.js";
-import { previewRunInput, type RunInputPreview } from "./run-start-input-preview.js";
+import { previewRecordInput, type RunInputPreview } from "./run-start-input-preview.js";
 
 interface WorkbookRowCoordinate {
   readonly sheetId: string;
@@ -75,12 +75,12 @@ type RowSubmission = RunInputPreview["submissions"][number];
 
 function previewWorkbookRow(surface: InputRunSurface, inputField: string, row: WorkbookRowChoice, draft: TypedInputDraft): string | { submission: RowSubmission } {
   if (row.key.state === "unavailable") return WORKBOOK_ROW_UNAVAILABLE_TEXT[row.key.reason];
-  const preview = previewRunInput(surface, row.key.value, draft);
+  const preview = previewRecordInput(surface, row.key.value, draft);
   const submission = preview.submissions[0];
   if (preview.problem !== null) return preview.problem;
   if (preview.submissions.length !== 1) return "A selected row must produce exactly one input.";
   if (submission === null || typeof submission !== "object" || Array.isArray(submission) || Reflect.get(submission, inputField) !== row.key.value)
-    return "Parsed input must preserve the saved row key exactly.";
+    return "Check the lookup key in the spreadsheet for extra spaces or characters.";
   return { submission };
 }
 
@@ -146,8 +146,8 @@ function workbookReadFailureCode(error: unknown): ErrorCatalogCode {
 }
 
 export function rowsFailureSentence(name: string | undefined, error: string | null): string {
-  const failed = `Couldn't read the rows of ${name ?? "the saved spreadsheet"}.`;
-  return error === null || error === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? failed : `${failed} ${error}`;
+  const failed = `Could not read ${name ?? "the saved spreadsheet"}`;
+  return error === null || error === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? failed : `${failed}. ${error}`;
 }
 
 function workbookRowsState(enabled: boolean, ready: boolean, loaded: WorkbookRowsLoad | undefined, token: object) {

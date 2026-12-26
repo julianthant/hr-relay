@@ -91,6 +91,7 @@ type CommandRepository = Readonly<{
   get(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   getSettingsHistory(commandId: string): z.infer<typeof CommandRequestSchema> | undefined;
   findProtectedSettingsCommandIdByWriteId(input: unknown): string | undefined;
+  listStarts(state: "admitted" | "refused"): readonly Extract<z.infer<typeof CommandRequestSchema>, { family: "start" }>[];
   listRunResumes(runId: string, expectedVersion: number): readonly z.infer<typeof CommandRequestSchema>[];
   listRunBumpCommands(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listRunPauses(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
   listRunWriteAnswers(runId: string): readonly z.infer<typeof CommandRequestSchema>[]; listUnsettledParkedChecks(runId: string): readonly z.infer<typeof CommandRequestSchema>[];
@@ -103,7 +104,6 @@ type CommandAuditRepository = Readonly<{
   parkedWriteChecks(runId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
   parkedWriteSelections(runId: string, writeAttemptId: string): readonly z.infer<typeof CommandAuditRecordSchema>[];
 }>;
-
 type RunLifecycleJournalRepository = Readonly<{
   insertCommand(input: unknown): ImmutableInsertResult<z.infer<typeof RunLifecycleCommandRecordSchema>>;
   getCommand(commandId: string): z.infer<typeof AuthorityCommandRecordSchema> | undefined;
@@ -183,7 +183,7 @@ type WriteIntentRepository = Readonly<{
   get(writeIntentId: string): z.infer<typeof WriteIntentRecordSchema> | undefined;
   findByPermanentKey(system: unknown, idempotencyKey: unknown): z.infer<typeof WriteIntentRecordSchema> | undefined;
   listByRun(runId: string): readonly z.infer<typeof WriteIntentRecordSchema>[];
-  listParked(): readonly z.infer<typeof WriteIntentRecordSchema>[];
+  listUnresolved(): readonly Extract<WriteIntentRecord, { status: "attempting" | "parked" }>[];
   countDryRunEvidenceByRun(runId: string): z.infer<typeof DryRunWriteSafetyCountsSchema>;
 }>;
 export type PendingLogoutServices = Readonly<{
@@ -227,9 +227,9 @@ type RunCheckpointRepository = Readonly<{
   listByItem(workflowId: string, itemId: string, runId?: string): readonly RunCheckpointRecord[];
 }>;
 
-
 type DeletedRunRepository = Readonly<{
   get(runId: string): DeletedRunRecord | undefined;
+  listByItem(input: unknown): readonly DeletedRunRecord[];
   list(): readonly DeletedRunRecord[];
 }>;
 
@@ -248,7 +248,6 @@ export type RunRepository = Readonly<{
   get(runId: string): RunRecord | undefined;
   search(input: unknown): RunSearchAuthorityPage;
   listByItem(input: unknown): readonly RunRecord[];
-
   nextItemAttempt(input: unknown): number;
 
   nextWorkflowRunNumber(workflow: string): number;
@@ -262,6 +261,7 @@ export type RunRepository = Readonly<{
   findByTrace(traceId: string): RunRecord | undefined;
 
   listByWorkflow(workflow: string): readonly RunRecord[];
+  listStartedFrom(workflow: string): readonly Readonly<{ sourceRunId: string; workflow: string; itemId: string }>[];
   listActiveOwners(workflow: string): readonly Readonly<{ workerId: string; runId: string }>[];
   listPage(input: Readonly<{ workflow?: string; offset: number; limit: number }>): readonly RunRecord[];
   listNonTerminal(): readonly RunRecord[];
@@ -437,7 +437,7 @@ export type AuthorityRepositories = Readonly<{
   assistantAppliedEdits: import("./assistant-applied-edits.js").AssistantAppliedEditRepository;
   timelineEvents: ReturnType<typeof createTimelineRepository>;
   runStateFacts: ReturnType<typeof createRunStateFacts> & {
-    changes(after?: number): { position: number; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
+    changes(after?: number): { position: number; failedStart?: boolean; runIds: readonly string[] | null; evidenceRunIds: readonly string[] };
     admit(runId: string, fact: RunAdmissionFact): void;
     step(runId: string, claim: RunClaimToken, fact: RunStepFact): void;
   };

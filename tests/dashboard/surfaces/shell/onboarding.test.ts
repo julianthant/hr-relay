@@ -22,7 +22,7 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     async cancel() { cancellations++; throw new Error("lost cancellation response"); } };
   const button = (scope: ParentNode, text: string) => { const button = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text); assert.ok(button); return button; };
   try {
-    await act(async () => root.render(createElement(Onboarding, { port, step: "duo", onCancelled() { assert.fail("unconfirmed cancellation cannot navigate"); }, onDashboard() { assert.fail("cannot finish"); } })));
+    await act(async () => root.render(createElement(Onboarding, { port, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
     assert.match(host.querySelector(".heading p")?.textContent ?? "", /Add your security key/);
     const cancel = button(host.querySelector("footer")!, "Cancel setup");
     await act(async () => cancel.click());
@@ -39,10 +39,10 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true));
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);
     for (const unproved of [{ ...port, readRevision: 2, unavailable: true }, { ...port, readRevision: 2, onboarding: { ...onboarding, profileId: "00000000-0000-4000-8000-000000000003" } }]) {
-      await act(async () => root.render(createElement(Onboarding, { port: unproved, step: "duo", onCancelled() { assert.fail("cannot navigate"); }, onDashboard() { assert.fail("cannot finish"); } })));
+      await act(async () => root.render(createElement(Onboarding, { port: unproved, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
       assert.equal(button(host.querySelector("footer")!, "Reopen").disabled, true);
     }
-    await act(async () => root.render(createElement(Onboarding, { port: { ...port, readRevision: 2 }, step: "duo", onCancelled() { assert.fail("cannot navigate"); }, onDashboard() { assert.fail("cannot finish"); } })));
+    await act(async () => root.render(createElement(Onboarding, { port: { ...port, readRevision: 2 }, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
     assert.equal(button(host.querySelector("footer")!, "Reopen").disabled, false);
     await act(async () => button(host.querySelector("footer")!, "Reopen").click());
     assert.equal(reopens, 1); assert.equal(cancellations, 1);

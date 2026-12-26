@@ -19,7 +19,7 @@ import type { RuntimeProbeVerdict } from "../idempotency-probe.js";
 import { parseMatchingProof, type createTransactionProbe, indeterminateProbeError } from "./transaction-probe.js";
 import type { createTransactionTaskSteps } from "./transaction-task-steps.js";
 import { authorityReason } from "./write-failure.js";
-import type { TransactionSessionHost, WriteSequencerDependencies } from "./write-sequencer-ports.js";
+import { requireEarlierSavesSettled, type TransactionSessionHost, type WriteSequencerDependencies } from "./write-sequencer-ports.js";
 import { observeStagedSubject, stageWritePage } from "./write-staging.js";
 
 type PreviewDeps = Pick<WriteSequencerDependencies, "authority" | "clock" | "ids" | "log" | "scheduler" | "taskDeadlineMs">;
@@ -353,6 +353,7 @@ export async function executeTransactionPreview(
   deps: PreviewDeps, services: PreviewServices, context: WriteSequencerContext,
 ): Promise<TransactionDryRunPreview> {
   const input = bindPreviewInput(context);
+  requireEarlierSavesSettled(deps.authority.authority, context);
   const state = readPreviewState(deps, services, input);
   const { source, durable, usesSamples, node, envelope } = state;
   refuseUnsafePreview(state);

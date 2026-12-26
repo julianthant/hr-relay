@@ -44,7 +44,7 @@ function lookupRun(emplId: string, workflow: string): RunRecord {
 function checkTurn({ clock }: ServedAssistantFixture) {
   const accepted = AssistantAcceptedTurnSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), ordinal: 1,
     acceptedRevision: 2, acceptedAt: clock.now().toISOString(), profileId: randomUUID(), epoch: 1, proposalAnswer: null });
-  return { accepted, start: undefined, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {}, progress() {} };
+  return { accepted, start: undefined, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {} };
 }
 
 function presenceSource(admittedWorkflow: string) {
@@ -130,7 +130,7 @@ it('asks for the evidence source, the worksheet or the workbook before any model
       [`Check the ${NAME} worksheet 1 for Emergency Contact documents`, SOURCE_QUESTION],
       [filed, 'This workbook has 2 worksheets. Ask again with the worksheet number, such as "worksheet 2".'],
       [`Check the ${NAME} worksheet 3 for Emergency Contact documents filed by Relay`, 'This workbook has 2 worksheets and no worksheet 3.'],
-      ['Check the Missing roster for Emergency Contact forms uploaded by Relay.', "I couldn't find that workbook in the Spreadsheets library."],
+      ['Check the Missing roster for Emergency Contact forms uploaded by Relay.', "I could not find that workbook in the Spreadsheets library."],
     ] as const) assert.deepEqual(await send(door, { message }), { state: 'answered', text });
     roster.unchanged();
   });
@@ -165,7 +165,7 @@ it('checks each employee once, applies the worksheet filter and separates uncert
       [`EID ${eid(2)}`, ' · worksheet 2 data row 3', ' · ', 'link'],
       [`EID ${eid(3)}`, ' · worksheet 2 data row 4', ' · ', 'link'],
     ]);
-    assert.match(JSON.stringify(reply.parts), /Skipped rows without a valid Employee ID: worksheet 2 data row 6\./u);
+    assert.match(JSON.stringify(reply.parts), /Skipped, no valid Employee ID: worksheet 2 data row 6\./u);
     const unmapped = prepare(ports, message.replace('Full Name', 'Status'), references);
     assert.ok(unmapped && 'modelText' in unmapped);
     assert.match(unmapped.modelText, /one mapped column with that header/u);
@@ -176,14 +176,14 @@ it('checks each employee once, applies the worksheet filter and separates uncert
 it('reads document presence in waves of 20 and keeps failed and unchecked employees apart after Stop', async () => {
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [Array.from({ length: 22 }, (_, index) => [eid(index), 'Fixtureworker, Sample'])]);
-    const presence = presenceSource(LOOKUP), controller = new AbortController(), stop = Symbol('operator-stop'), progress: unknown[] = [];
+    const presence = presenceSource(LOOKUP), controller = new AbortController(), stop = Symbol('operator-stop');
     const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, presence: presence.source };
     const references = createAssistantReferenceTable(1);
     const check = prepare(ports, `Check the ${NAME} for Emergency Contact documents in OnBase`, references);
     assert.ok(check && 'execute' in check);
     const base = checkTurn(fixture);
     const turn: Parameters<typeof check.execute>[1] = { ...base, start: presence.start, signal: controller.signal,
-      stopped: () => controller.signal.reason === stop, progress(read) { progress.push(read?.()); } };
+      stopped: () => controller.signal.reason === stop };
     const pending = check.execute({ workflow: 'worksheet-check', entries: [references.issue('S', roster.libraryId, NAME)] }, turn);
     await vi.waitFor(() => assert.equal(presence.listeners.size, 20));
     presence.waves[0].forEach((id, index) => {
@@ -197,8 +197,6 @@ it('reads document presence in waves of 20 and keeps failed and unchecked employ
       + '16 on file in OnBase. 1 not on file in OnBase. 1 uncertain. 2 failed. 0 skipped.');
     assert.deepEqual(presence.waves.map(wave => wave.length), [20, 2]);
     assert.deepEqual(presence.cancelled, presence.waves[1]);
-    assert.deepEqual(progress[0], { messageId: base.accepted.messageId, completed: 0, total: 22, stopping: false, label: 'Worksheet check · Emergency Contact' });
-    assert.equal(progress.at(-1), undefined);
     const text = JSON.stringify(AssistantReplyPartsSchema.parse(reply.parts));
     assert.match(text, /2 failed to check\./u);
     assert.match(text, /2 unchecked\./u);
@@ -267,7 +265,7 @@ it('answers a target outside the library with a notice while another sheet is op
   await withServedAssistant(async fixture => {
     const roster = fixtureRoster(fixture, [[[eid(0), 'Fixtureworker, One']]]), worksheet = captured(roster, [1]);
     const ports: WorksheetCheckPorts = { clock: fixture.clock, workbooks: () => roster.library, runs: unusedRuns, filings: () => assert.fail('no filing read expected') };
-    const references = createAssistantReferenceTable(1), missing = /couldn't find that workbook/u, unclear = /I started no check/u;
+    const references = createAssistantReferenceTable(1), missing = /could not find that workbook/u, unclear = /I started no check/u;
     for (const [target, expected] of [['the Payroll Roster', missing], ['Jane Doe', missing], ['the highlighted rows', unclear], ['the visible rows', unclear], ['row 5', unclear],
       ['the first 5 rows', unclear], ['rows 3 to 7', unclear], ['every sheet', unclear], ['these people except Jane Doe', unclear]] as const) {
       const request = AssistantM1RequestSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), expectedRevision: 1, worksheet,
@@ -321,8 +319,8 @@ it('asks which records to use, then checks only the captured rows and never send
     assert.match(proposal, /Check 1 person \(2 selected rows\) in worksheet Roster 1 of workbook Fixture roster for Emergency Contact documents filed by Relay\?"\}\]\},\{"kind":"text","runs":\[\{"kind":"plain","text":"Reply yes to start\."/u);
     assert.equal(outbound.length, 0);
     const answered = await chat({ message: 'yes' });
-    assert.match(answered, /Checked 1 employees from 2 rows in worksheet 1/u);
-    assert.match(answered, /Skipped rows without a valid Employee ID: worksheet 1 data row 3\./u);
+    assert.match(answered, /Checked 1 employee from 2 rows in worksheet 1/u);
+    assert.match(answered, /Skipped, no valid Employee ID: worksheet 1 data row 3\./u);
     assert.match(answered, /Roster 1.*Fixture roster/u);
     assert.equal(outbound.length, 1);
     assert.match(await chat({ message: 'Emergency Contact documents filed by Relay', worksheet }), /Reply yes to start/u);

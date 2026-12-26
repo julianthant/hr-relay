@@ -22,6 +22,8 @@ function runWiringRoots(options: { animationFrames?: boolean; checkUnmount?: () 
   beforeEach(() => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    Element.prototype.scrollIntoView = () => undefined;
     if (options.animationFrames) {
       vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => setTimeout(() => callback(performance.now()), 0));
       vi.stubGlobal("cancelAnimationFrame", clearTimeout);
@@ -140,7 +142,7 @@ function bindGate(
 }
 
 export function mountedGateHarness(mount = mountRunWiring()) {
-  return (mode: "ONE_CLICK" | "CHOOSE", selected = gateSelection()) => {
+  return (mode: "ONE_CLICK" | "NAME_MISMATCH", selected = gateSelection()) => {
     const fixtures = runIdentityFixtures(selected.row.runId);
     const gate = fixtures.gateDetail(fixtures[mode]);
     const open = openIdentityGate(selected, gate.label);

@@ -6,6 +6,7 @@ import { PersonPreferencesContext } from "../lib/person-preferences.js";
 import { useDashboardClient } from "../state/client-context-model.js";
 import type { PersonPreferencesOwner } from "../state/person-preferences-model.js";
 import { ChatGptAccountContext } from "../surfaces/settings/general/chatgpt-account-model.js";
+import { MacWindowContext } from "../surfaces/shell/mac-window-model.js";
 import { PreflightOcrContext } from "../surfaces/settings/preflight/preflight-ocr-model.js";
 import { DashboardScreen } from "./dashboard-screen.js";
 import { useDashboardRouting, useDashboardSession, useSessionPreferences, type DashboardSession } from "./dashboard-session-model.js";
@@ -30,15 +31,17 @@ export function DashboardApp({ workflowComposition = productWorkflowComposition,
   useHubMotion(preferences);
   const { theme, toggleTheme } = useDemoTheme(preferences);
   const queueView = useQueueView(navigation.route, navigation.setRoute);
+  const mac = useContext(MacWindowContext);
   return (
     <PersonPreferencesContext.Provider value={preferences}>
       <div
         data-app-root=""
+        data-mac-window={mac || undefined}
         data-demo-theme={theme}
         className="flex h-screen min-h-[var(--ds-h-desktop-min)] min-w-[var(--ds-w-desktop-min)] flex-col overflow-hidden bg-[color:var(--ds-surface-page)] text-[color:var(--ds-fg)]"
       >
         <AccountPorts owner={session.owner}>
-          <TooltipProvider delayDuration={200}>
+          <TooltipProvider>
             <ToastProvider>
               <DashboardScreen session={session} navigation={navigation} preferences={preferences} workflowComposition={workflowComposition}
                 appearance={{ theme, onToggleTheme: toggleTheme }} queueView={queueView} />

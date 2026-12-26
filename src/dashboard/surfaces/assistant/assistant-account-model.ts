@@ -68,13 +68,12 @@ export function accountPresentation(access: AccountAccess) {
   const { readOnlyReason, accountPort, account, usingApiKey, apiKeyAvailable, checking } = access;
   if (readOnlyReason !== undefined) return { readOnlyReason, accountAvailable: false,
     accountAction: readOnlyReason === READ_ONLY_REASONS.loading ? undefined : 'settings' as const,
-    accountHeading: 'Assistant is read-only', accountNotice: readOnlyReason };
+    accountNotice: readOnlyReason };
   const { usageUnread, failure } = accountResource(accountPort);
   const accountAvailable = accountPort.mode === 'live' && !checking && (usingApiKey ? apiKeyAvailable : account.state === 'connected' && account.planUsage === 'enabled' || usageUnread);
   return {
     accountAvailable,
     accountAction: accountAction(access),
-    accountHeading: usingApiKey ? 'Assistant API key unavailable' : account.state === 'connected' ? 'ChatGPT plan usage unavailable' : 'ChatGPT connection unavailable',
     accountNotice: accountNotice(account, usingApiKey, failure),
   };
 }

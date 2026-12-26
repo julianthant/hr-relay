@@ -100,11 +100,11 @@ function topic(title: string) {
 
 const SURFACES = "src/dashboard/surfaces/";
 it.each([
-  ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Sort by", "Status", "Attention first"]],
+  ["Queue", "queue/queue-header.tsx", ["Options", "Date", "Group by", "Sort by", "Status", "Attention first"]],
   ["Run logs", "run-detail/logs/log-actions-menu.tsx", ["More actions"]],
   ["Start or rerun", "queue/queue-header.tsx", ["Start run"]],
   ["Start or rerun", "run-start/run-start.tsx", ["Rerun"]],
-  ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again", "Ask Assistant"]],
+  ["Run checks", "run-start/run-checks.tsx", ["Checks", "Check again"]],
   ["Dry run", "run-start/run-start-sections.tsx", ["Dry run"]],
   ["Notifications", "notifications/notifications-popover.tsx", ["Notifications", "All", "Unread"]],
   ["Sessions", "sessions/session-rail-controls.tsx", ["Sessions console"]],
@@ -112,11 +112,12 @@ it.each([
   ["Keyboard shortcuts", "settings/settings-model.ts", ["Keyboard", "Help"]],
   ["Keyboard shortcuts", "settings/navigation/settings-keyboard.tsx", ["Send shortcut"]],
   ["ChatGPT and model settings", "settings/settings-model.ts", ["General"]],
-  ["ChatGPT and model settings", "settings/general/chatgpt-account.tsx", ["Assistant access", "Subscription", "API key"]],
+  ["ChatGPT and model settings", "settings/general/chatgpt-account.tsx", ["Connection", "Subscription", "API key"]],
   ["Action approval", "settings/general/hub-preferences.tsx", ["Full access"]],
   ["Credentials", "settings/settings-model.ts", ["Account"]],
   ["Settings search", "settings/settings-model.ts", ["Workspace", "Data", "Help"]],
   ["Spreadsheets library", "settings/settings-model.ts", ["Spreadsheets"]],
+  ["Records", "settings/settings-model.ts", ["Records"]],
   ["Explorer", "settings/settings-model.ts", ["Explorer"]],
   ["Analytics", "settings/settings-model.ts", ["Analytics"]],
 ] as const)("quotes %s labels that %s still renders", (title, file, labels) => {
@@ -152,7 +153,7 @@ it("quotes the served write decisions, approvals, shortcuts and catalog text", (
 
 it("places Checks on the Start stage and says where Assistant is hidden", () => {
   assert.ok(topic("Run checks").detail.startsWith("Checks appears on the Start stage of the"));
-  for (const title of ["Explorer", "Analytics"]) assert.ok(topic(title).detail.endsWith(`Assistant is hidden when ${title} is opened from Settings or Search.`));
+  for (const title of ["Records", "Explorer", "Analytics"]) assert.ok(topic(title).detail.endsWith(`Assistant is hidden when ${title} is opened from Settings or Search.`));
   assert.doesNotMatch(helpTopics.map(entry => `${entry.source} ${entry.detail}`).join("\n"), /dashboard header|served day's sessions|provider choice|References \| Records/iu);
 });
 

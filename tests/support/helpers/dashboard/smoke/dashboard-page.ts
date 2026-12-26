@@ -5,7 +5,7 @@ import { noBannedText, type StateRuleContext } from "./state-rules.js";
 
 export const WORKFLOW_LABELS = ["Person Lookup", "Search Smart HR Transactions", "Separations", "I-9 Check", "Onboarding", "Work-Study", "Emergency Contact"] as const;
 const QUIET_MS = 300;
-export const DATA_PAGE_LABELS = ["Spreadsheets", "Explorer", "Analytics"] as const;
+export const DATA_PAGE_LABELS = ["Spreadsheets", "Records", "Explorer", "Analytics"] as const;
 
 export const DESKTOP_VIEWPORTS = [{ width: 1280, height: 720 }, { width: 1024, height: 720 }] as const;
 
@@ -21,8 +21,8 @@ class DashboardToasts {
     await expect(this.toasts).toHaveCount(0);
   }
 
-  async expectOneToast({ title, line }: { readonly title: string; readonly line: string }, standing?: string): Promise<void> {
-    await expect(this.toasts.filter({ has: this.page.getByText(title, { exact: true }) }).filter({ has: this.page.getByText(line, { exact: true }) })).toHaveCount(1);
+  async expectOneToast(sentence: string, standing?: string): Promise<void> {
+    await expect(this.toasts.filter({ has: this.page.getByText(sentence, { exact: true }) })).toHaveCount(1);
     if (standing !== undefined) await expect(this.toasts.filter({ hasText: standing })).toHaveCount(1);
     await expect(this.toasts, "no other toast").toHaveCount(standing === undefined ? 1 : 2);
     expect(await noBannedText({ page: this.page } as StateRuleContext), "text an operator must never read").toEqual([]);
@@ -124,7 +124,7 @@ export class DashboardPage extends DashboardToasts {
     await this.page.getByRole("dialog").last().getByRole("gridcell", { name: /16/ }).first().click();
     await this.dialog.getByRole("button", { name: "Next" }).click();
     await expect(this.dialog.getByRole("region", { name: "Options", exact: true })).toBeVisible();
-    await expect(this.dialog.getByText("Ready to start")).toBeVisible();
+    await expect(this.dialog.getByText("All checks passed")).toBeVisible();
   }
 
   async pressAgain(button: Locator): Promise<void> {

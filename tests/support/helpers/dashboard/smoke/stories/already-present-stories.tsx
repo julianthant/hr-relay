@@ -1,5 +1,6 @@
 import type { z } from "zod";
-import type { QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
+import type { QueueRecordMember, QueueSurfaceWireSchema } from "../../../../../../src/models/dashboard/projection.js";
+import { queueItemKey } from "../../../../../../src/dashboard/surfaces/queue/queue-items-model.js";
 import { QueuePanel } from "../../../../../../src/dashboard/surfaces/queue/queue.js";
 import { FullDryRunPreview } from "../../../../../../src/dashboard/surfaces/run-detail/logs/full-dry-run-preview.js";
 import type { DryRunPreviewStage } from "../../../../../../src/dashboard/surfaces/run-detail/logs/dry-run-preview-model.js";
@@ -14,36 +15,61 @@ const LABEL = "Emergency Contact";
 const uuid = (seed: number): string => `00000000-0000-4000-8000-${String(seed).padStart(12, "0")}`;
 const link = { partitionDay: QUEUE_STORY_DAY, panelKind: "member", section: "logs" };
 
-const PEOPLE = [
-  { title: "Already in UCPath, Avery", filing: { state: "filed", saveLabel: "Already present" } },
-  { title: "Already filed in OnBase, Blake", filing: { state: "filed", saveLabel: "Saved" } },
-  { title: "UCPath satisfied, OnBase previews, Casey", filing: { state: "previewed", saveLabel: "Save previewed" } },
-] as const;
+type MemberFiling = NonNullable<Extract<QueueRecordMember, { kind: "record" }>["filing"]>;
+type Person = Readonly<{ title: string; status: QueueRecordMember["status"]; statusLabel: QueueRecordMember["statusLabel"]; filing: Omit<MemberFiling, "current"> }>;
 
-function members(): QueueSurfaceWire {
-  const base = queueStoryRow("done", 60, { dryRun: true });
-  const records = PEOPLE.map((person, index) => {
+const PREVIEWED = { status: "done", statusLabel: "Previewed" } as const;
+const DRY_RUN_PEOPLE: readonly Person[] = [
+  { title: "Example, Avery", ...PREVIEWED, filing: { state: "previewed", saveLabel: "Already present" } },
+  { title: "Sample, Blake", ...PREVIEWED, filing: { state: "previewed", saveLabel: "Already present" } },
+  { title: "Demo, Casey", ...PREVIEWED, filing: { state: "previewed", saveLabel: "Save previewed" } },
+];
+const SAVED = { status: "done", statusLabel: "Saved" } as const;
+const SAVING = { status: "running", statusLabel: "Saving" } as const;
+const FILING_PEOPLE = {
+  queued: { title: "Example, Avery", ...SAVING },
+  filing: { title: "Sample, Blake", ...SAVING },
+  "retry-queued": { title: "Demo, Casey", ...SAVED },
+  retrying: { title: "Example, Devon", ...SAVED },
+  failed: { title: "Sample, Emerson", ...SAVED },
+  review: { title: "Demo, Finley", ...SAVING },
+  verification: { title: "Example, Gray", ...SAVED },
+  cancelled: { title: "Sample, Harper", ...SAVED },
+  filed: { title: "Demo, Indigo", ...SAVED },
+  "filed-after-stop": { title: "Example, Jordan", ...SAVED },
+} satisfies Record<Exclude<MemberFiling["state"], "previewed">, Omit<Person, "filing">>;
+type LiveFilingState = keyof typeof FILING_PEOPLE;
+const LIVE_FILING_STATES = Object.keys(FILING_PEOPLE) as LiveFilingState[];
+const livePeople = (states: readonly LiveFilingState[]): readonly Person[] =>
+  states.map(state => ({ ...FILING_PEOPLE[state], filing: { state, saveLabel: "Saved" } }));
+
+function batch(people: readonly Person[], status: "done" | "running", overrides: Record<string, unknown> = {}): QueueSurfaceWire {
+  const base = queueStoryRow(status, 60);
+  const records = people.map((person, index) => {
     const save = uuid(61 + index * 2), filed = uuid(62 + index * 2);
     const current = { ...link, runId: filed, workflowId: "onbase", label: "OnBase Emergency Contact", status: "done", attempt: 1, version: 5 };
-    return { kind: "record", record: { runId: base.runId, recordId: `${String(index + 1).repeat(64)}#emergency-contact#1` }, title: person.title,
-      status: "done", statusLabel: "Done", childRunIds: [save, filed],
-      target: { ...link, runId: save, workflowId: "emergency-contact-member", label: LABEL, status: "done" },
+    return { kind: "record", record: { runId: base.runId, recordId: `${(index + 1).toString(16).repeat(64)}#emergency-contact#1` }, title: person.title,
+      status: person.status, statusLabel: person.statusLabel, childRunIds: [save, filed],
+      target: { ...link, runId: save, workflowId: "emergency-contact-member", label: LABEL, status: person.status },
       filing: { ...person.filing, current } };
   });
-  return queueStoryRow("done", 60, { surfaceKind: "operation", panelKind: "group", workflowId: "emergency-contact", title: "Emergency Contact scan", dryRun: true,
-    memberRunIds: records.flatMap(record => record.childRunIds), memberRollup: { total: PEOPLE.length * 2, terminal: PEOPLE.length * 2, failed: 0 },
-    memberPreview: { state: "present", value: PEOPLE[0].title },
-    recordMembers: { runIds: records.flatMap(record => record.childRunIds), members: records }, actions: [] });
+  const runIds = records.flatMap(record => record.childRunIds);
+  return queueStoryRow(status, 60, { surfaceKind: "operation", panelKind: "group", workflowId: "emergency-contact", title: "Emergency Contact scan",
+    memberRunIds: runIds, memberRollup: { total: runIds.length, terminal: runIds.length, failed: 0 },
+    memberPreview: { state: "present", value: people[0].title },
+    recordMembers: { runIds, members: records }, actions: [], ...overrides });
 }
 
-function queueStory(): Story {
-  const surface = members();
-  return { title: "Emergency Contact people already saved or filed", render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
+function queueStory(title: string, surface: QueueSurfaceWire, open = false): Story {
+  const outcomes = surface.outcome === undefined ? undefined : new Map([[String(surface.runId), surface.outcome]]);
+  const openWells = open ? new Set([queueItemKey(surface)]) : NO_WELLS;
+  return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{LABEL} queue</h1>
-      <QueuePanel surfaces={[surface]} panel={{ day: QUEUE_STORY_DAY, isToday: true, panelLabel: LABEL }}
-        state={{ openWells: NO_WELLS, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "emergency-contact" }}
-        handlers={{ onSelect: () => undefined }} actionsOf={row => row.actions} workflowLabelOf={() => LABEL} />
+      <QueuePanel surfaces={[surface]} panel={{ panelLabel: LABEL }}
+        state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "emergency-contact" }}
+        handlers={{ onSelect: () => undefined, onOpenMember: () => undefined, onToggleWell: () => undefined }}
+        outcomes={outcomes} actionsOf={row => row.actions} workflowLabelOf={() => LABEL} />
     </div>
     <div className="dashboard-log-column" />
   </div></main></StoryFrame> };
@@ -59,7 +85,12 @@ const preview = (title: string, stages: readonly DryRunPreviewStage[]): Story =>
 });
 
 export const ALREADY_PRESENT_STORIES = defineSurface("already-present", {
-  queue: { people: queueStory() },
+  queue: {
+    people: queueStory("Emergency Contact dry run with every person previewed", batch(DRY_RUN_PEOPLE, "done", { dryRun: true })),
+    "filing-states": queueStory("Every OnBase state of a saved person", batch(livePeople(LIVE_FILING_STATES), "running"), true),
+    "filing-exception": queueStory("Finished batch with one OnBase filing that failed", batch(livePeople(["filed", "failed", "filed-after-stop"]), "done",
+      { outcome: { label: "Done with a filing exception", tone: "warning" } })),
+  },
   logs: {
     "ucpath-done": preview("Logs: contact set already in UCPath", [UCPATH]),
     "onbase-done": preview("Logs: document already filed in OnBase", [ONBASE]),

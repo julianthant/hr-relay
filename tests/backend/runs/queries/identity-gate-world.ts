@@ -133,10 +133,9 @@ export function putCheckpoint(w: DashboardWorld, input: unknown): { record: RunC
 export function depsOf(
   w: DashboardWorld,
   gateNodes: readonly unknown[] | null = GATE_NODES,
-  { includeCanonical = true, descriptor = IDENTITY_DESCRIPTOR, attemptingWriteIntents = [] }: {
+  { includeCanonical = true, descriptor = IDENTITY_DESCRIPTOR }: {
     includeCanonical?: boolean;
     descriptor?: AnyWorkflowDescriptor;
-    attemptingWriteIntents?: readonly unknown[];
   } = {},
 ): RunDetailQueryDeps {
   const timelineEvents = {
@@ -154,7 +153,7 @@ export function depsOf(
         configSnapshots: w.database.authority.configSnapshots,
         runs: { listChildren: () => [], get: () => w.authority.getRun(RUN_ID) },
         deletedRuns: { get: () => undefined },
-        writeIntents: { listAttemptingByItem: () => attemptingWriteIntents, listByRun: () => [], listByBusinessKey: () => [] },
+        writeIntents: { listAttemptingByItem: () => [], listByRun: () => [], listByBusinessKey: () => [] },
         gateResults: { listByRun: () => [] },
         runCheckpoints: {
           listByItem: () => [],

@@ -127,16 +127,13 @@ it("reaches Assistant by keyboard shortcut from the Run modal Input stage and re
   assert.equal(m.dialog()?.querySelector<HTMLTextAreaElement>("textarea")?.value, m.fixtures.TYPED);
 });
 
-it("keeps Assistant reachable from Checks by button and keyboard, returns focus, and preserves Escape in both", async () => {
+it("keeps Assistant reachable from Checks by keyboard, returns focus, and preserves Escape in both", async () => {
   const m = await mountModalAssistant();
   await m.typeInput();
   await act(async () => buttonWithText(document, "Next").click());
   await flush();
 
-  const ask = document.querySelector<HTMLButtonElement>("[data-ask-assistant]");
-  assert.ok(ask);
-  await act(async () => ask.click());
-  await flush();
+  await m.pressShortcut();
   assert.equal(m.dialog() === null, true);
   assert.equal(m.panel()?.hidden, false);
   assert.equal(m.screen(), "run-checks");
@@ -149,7 +146,7 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
   await flush();
   assert.equal(panel.hidden, true);
   assert.ok(m.dialog());
-  assert.equal(document.activeElement === document.querySelector("[data-ask-assistant]"), true);
+  assert.equal(document.activeElement === m.dialog(), true);
 
   await m.pressShortcut();
   assert.equal(panel.hidden, false);
@@ -158,7 +155,7 @@ it("keeps Assistant reachable from Checks by button and keyboard, returns focus,
 
   await m.pressShortcut();
   assert.equal(panel.hidden, true);
-  assert.equal(document.activeElement === document.querySelector("[data-ask-assistant]"), true);
+  assert.equal(document.activeElement === m.dialog(), true);
 
   await act(async () => { m.dialog()?.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); });
   await flush();
@@ -172,7 +169,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   const epoch = {};
   function LaunchHarness() {
     const [route, setRoute] = useState<AppRouteState>({ start: false });
-    const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn() };
+    const nativeHistory = { accept: vi.fn(), restore: vi.fn(), replay: vi.fn(), showWorkflow: vi.fn() };
     launch = useWorkspaceLaunch({ route, setRoute, onPopstateRef: { current: undefined }, nativeHistory }, epoch, "person-lookup",
       input => {
         notices.push(input.title);
@@ -200,7 +197,7 @@ it("resumes a set-aside run with a clear notice when a different Start or Rerun 
   await act(async () => launch.aside.ask());
   await act(async () => launch.openStartFor("separations"));
   assert.equal(launch.aside.active, false);
-  assert.deepEqual(notices, ["Finish or close the run you started first."]);
+  assert.deepEqual(notices, ["Finish or close the run you started first"]);
 
   await act(async () => launch.aside.ask());
   await act(async () => launch.controller.openRerun(RerunValuesRequestSchema.parse({ runId: FIXTURE_IDS.failedRun, expectedVersion: 1 })));

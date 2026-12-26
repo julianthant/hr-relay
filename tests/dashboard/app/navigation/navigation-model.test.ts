@@ -257,7 +257,7 @@ it("restores Settings before running its exit guard on a dirty popstate", async 
   const accept = vi.fn<NativeRouteHistory["accept"]>();
   const restore = vi.fn<NativeRouteHistory["restore"]>();
   const replay = vi.fn<NativeRouteHistory["replay"]>();
-  const nativeHistory: NativeRouteHistory = { accept, restore, replay };
+  const nativeHistory: NativeRouteHistory = { accept, restore, replay, showWorkflow: vi.fn() };
   const guard = vi.fn<SettingsExitGuard>();
   const onPopstateRef: { current: PopstateRouteHandler | undefined } = { current: undefined };
   const target: RouteHistoryTarget = { route: { start: false }, cursor: 0 };

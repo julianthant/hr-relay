@@ -1,10 +1,11 @@
 import { z } from "zod";
+import { IsoInstantSchema } from "../../../rules/identity/ids.js";
 import { AssistantTurnUsageSchema } from "../assistant-usage.js";
 import {
   AssistantAcceptedTurnSchema, AssistantDeliverySchema, AssistantMessageKindSchema,
   AssistantStoredMessageSchema, AssistantTurnQueueSchema,
 } from "./edits.js";
-import { ASSISTANT_START_ROWS_MAX } from "./proposals.js";
+import { ASSISTANT_START_ROWS_MAX, AssistantProposalStepSchema } from "./proposals.js";
 import { FailureCode, ReplyLabelSchema } from "./vocabulary.js";
 import {
   ASSISTANT_MESSAGES_MAX, AssistantMessageRecordSchema, AssistantConversationViewSchema,
@@ -58,7 +59,7 @@ export const AssistantM1MessageRecordSchema = z.strictObject({ ...M1MessageField
 });
 export type AssistantM1MessageRecord = z.infer<typeof AssistantM1MessageRecordSchema>;
 export const AssistantM1ConversationViewSchema = AssistantConversationViewSchema.extend({
-  messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
+  messages: z.array(AssistantStoredMessageSchema.omit({ text: true }).extend({ at: IsoInstantSchema, payload: AssistantM1MessagePayloadSchema })).max(ASSISTANT_MESSAGES_MAX),
 });
 
 const ChainPlain = z.strictObject({ kind: z.literal("plain"), text: ReplyTextSchema });
@@ -69,9 +70,14 @@ export const AssistantChainProgressSchema = z.strictObject({
     z.strictObject({ kind: z.literal("plan"), steps: z.array(z.strictObject({ runs: ChainTextRuns, state: AssistantPlanStepStateSchema })).min(1).max(5) }),
     z.strictObject({ kind: z.literal("text"), runs: ChainTextRuns }),
     AssistantSessionPartSchema,
-  ])).min(1).max(1 + ASSISTANT_START_ROWS_MAX),
+  ])).min(1).max(3 + ASSISTANT_START_ROWS_MAX),
 });
-const ProposalMarkPlace = { messageId: z.uuid(), from: z.number().int().nonnegative() };
+const PartIndex = z.number().int().nonnegative();
+const AssistantProposalPlanSchema = z.strictObject({
+  steps: z.array(AssistantProposalStepSchema.extend({ at: PartIndex })).min(1).max(5), ask: z.string().min(1).max(200).optional(),
+});
+export type AssistantProposalPlan = z.infer<typeof AssistantProposalPlanSchema>;
+const ProposalMarkPlace = { messageId: z.uuid(), from: PartIndex, plan: AssistantProposalPlanSchema.optional() };
 export const AssistantProposalMarkSchema = z.discriminatedUnion("state", [
   z.strictObject({ ...ProposalMarkPlace, state: z.enum(["open", "superseded"]) }),
   z.strictObject({ ...ProposalMarkPlace, state: z.literal("answered"), answer: z.strictObject({ messageId: z.uuid(), at: z.iso.datetime() }) }),
@@ -82,9 +88,6 @@ export const AssistantM1ConversationWireSchema = AssistantM1ConversationViewSche
   chain: AssistantChainProgressSchema.optional(),
   proposals: z.array(AssistantProposalMarkSchema).max(ASSISTANT_MESSAGES_MAX).optional(),
   turnQueue: AssistantTurnQueueSchema.optional(),
-  crossCheck: z.strictObject({ messageId: z.uuid(), label: z.enum(["Cross-check · Separations tracker", "Worksheet check · Emergency Contact"]), completed: z.number().int().nonnegative(),
-    total: z.number().int().min(1).max(200), stopping: z.boolean(),
-  }).refine(progress => progress.completed <= progress.total).optional(),
 });
 export type AssistantM1ConversationWire = z.infer<typeof AssistantM1ConversationWireSchema>;
 export type AssistantM1ConversationView = z.infer<typeof AssistantM1ConversationViewSchema>;

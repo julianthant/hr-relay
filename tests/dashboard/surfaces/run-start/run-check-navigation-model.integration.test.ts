@@ -37,11 +37,11 @@ function Review({ view, opened }: { view: View; opened: (section: string, target
   const { open = true, hidden = false, checking = false, actorId = h.ACTOR_ID, workflowId = "person-lookup", stage = "Start", source, oneClick, waiting } = view;
   const rerun = source === undefined ? undefined : { source, oneClick };
   const { settleReview, releaseReviewFocus } = useRunCheckNavigation(
-    { readOnlyReason: undefined, state: checking ? { state: "checking" } : MISSING, prepareAfterFix: () => undefined },
+    { readOnlyReason: undefined, state: checking ? { state: "checking" } : MISSING, prepareAfterFix: () => undefined, recheck: null },
     { open, hidden, actorId, rerun, settingsFix: { open: opened } },
     { workflowId, installed: true, currentStage: stage, send: () => ({ refused: "not-here" }),
       snapshot: source === undefined ? null : { source: { workflow: workflowId, runId: source.runId, version: source.expectedVersion } },
-      view: { ...(waiting === true ? { unattended: "waiting" as const } : {}), recovery: { state: "none" }, activity: { kind: "idle" }, source: { kind: source === undefined ? "start" : "rerun" } } },
+      view: { ...(waiting === true ? { unattended: "waiting" as const } : {}), activity: { kind: "idle" }, source: { kind: source === undefined ? "start" : "rerun" } } },
   );
   useEffect(settleReview);
   useKeepFocusInDialog(open && !hidden, releaseReviewFocus);

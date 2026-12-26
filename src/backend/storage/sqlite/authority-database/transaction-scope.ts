@@ -48,7 +48,7 @@ export type TransactionConnection = Readonly<{
   publishLogoutPostimage(): void;
   prepareChangeLogCommit(mode: WriteMode, searchValidation: SearchValidation, insideDataVersion: number): (() => void) | undefined;
   hasChangeReader(): boolean;
-  closeDelegationTransaction(): void;
+  closeTransactionReads(): void;
 }>;
 
 type SlowOperation = { settled(): void; finish(phase?: "failed"): void };
@@ -181,7 +181,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     clearOperationProofSlots();
     state.depth = 0;
     state.mode = undefined;
-    connection.closeDelegationTransaction();
+    connection.closeTransactionReads();
     readState.snapshotExternalDataVersion = undefined;
     state.dirty = false;
     slow.settled();

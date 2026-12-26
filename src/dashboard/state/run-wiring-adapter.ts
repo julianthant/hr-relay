@@ -1,7 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { DecisionOptionWire } from "../../models/dashboard/run-decision.js";
-import type { RunPanel } from "../../models/dashboard/subscription.js";
-import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../models/failures/error-catalog.js";
 import type { CommandAction } from "../app/commands/command-dispatch.js";
 import type { DashboardCommandBinding } from "../app/dashboard-app-model.js";
 import type { DashboardClient } from "../client/index.js";
@@ -14,55 +12,14 @@ import { composeAnswer, type ComposeExtras, type RunWiringConfirm } from "./run-
 import { correctionLaunchesFor, type RunCommandAttempt, type RunCommandOwner } from "./run-command-model.js";
 import { decisionHeld, dispatchIfDecisionCurrent, sendRunCommand, type LiveRun, type RunCommandSession } from "./run-command-send.js";
 import { answerDecision } from "./run-decision-answer.js";
-import { commandBlocksDecision, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
-import { keepRunLogs, keptRunLogsState, projectRunLogs, runPanelSnapshot, type RowIdentity, type RunLogAuthority, type RunLogSnapshot } from "./run-log-adapter.js";
-import { RunLogIdentityError } from "./run-log-identity.js";
-import { identityRefusalReason } from "./run-log-notes.js";
+import { commandBlocksDecision, decisionEntryId, runDecisionFacts, type RunDecisionFacts } from "./run-decision-match.js";
+import { keepRunLogs, projectRunLogs, type RunLogAuthority } from "./run-log-adapter.js";
 import { newestDecision, retainedDecision, shownCommand } from "./run-retained-command.js";
+import { streamedRunState, type RunWiringState } from "./run-streamed-logs.js";
 
 export { projectRunLogs };
 export { commandRowRevision, runCommandRefreshesDay, runCommandState } from "./run-command-model.js";
 export type { RunWiringConfirm } from "./run-answer-send.js";
-
-export type RunWiringState = Readonly<{ state: "loading" | "loaded" | "failed"; snapshot?: RunLogSnapshot; error?: string; retryable?: boolean; missing?: true; diagnostic?: unknown }>;
-
-function failedState(diagnostic: unknown, error: string, retryable = false): RunWiringState {
-  return { state: "failed", retryable, diagnostic, error };
-}
-
-function catalogText(code: "RUN_LOG_DISPLAY_VALUE_UNMAPPED" | "LOGS_READ_FAILED_TITLE"): string {
-  return formatErrorCatalogFailure(createErrorCatalogFailure(code, {})).text;
-}
-
-function refusedPanelState(error: Extract<RunPanel, { state: "refused" }>["error"], kept: RunLogSnapshot | undefined): RunWiringState {
-  if (error.code === "LOGS_IDENTITY_REFUSED") return failedState(error, identityRefusalReason(undefined));
-  if (error.code === "RUN_LOG_DISPLAY_VALUE_UNMAPPED") return failedState(error, catalogText("RUN_LOG_DISPLAY_VALUE_UNMAPPED"), error.retryable);
-  if (error.code === "TARGET_NOT_FOUND") return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE")), missing: true };
-  return { ...failedState(error, catalogText("LOGS_READ_FAILED_TITLE"), error.retryable), snapshot: kept };
-}
-
-type StreamedRun = Readonly<{ client: Pick<DashboardClient, "artifactUrl">; authority: RunLogAuthority; row: RowIdentity;
-  panel: RunPanel | undefined; candidate: Extract<RunPanel, { state: "available" }> | undefined; behind: boolean; confirmed: boolean }>;
-
-function checkedPanelState({ client, row, behind }: StreamedRun, panel: NonNullable<StreamedRun["candidate"]>): RunWiringState {
-  try {
-    if (behind) throw new RunLogIdentityError("RUN_DETAIL_IDENTITY_MISMATCH");
-    const snapshot = runPanelSnapshot(row, panel);
-    projectRunLogs(snapshot, client);
-    return { state: snapshot.detail.rowRevision >= row.rowRevision ? "loaded" : "loading", snapshot };
-  } catch (cause) {
-    return failedState(cause, cause instanceof RunLogIdentityError ? identityRefusalReason(cause) : catalogText("LOGS_READ_FAILED_TITLE"));
-  }
-}
-
-function streamedRunState(run: StreamedRun): RunWiringState {
-  const { client, authority, row, panel, candidate, confirmed } = run;
-  const checked = candidate === undefined ? undefined : checkedPanelState(run, candidate);
-  if (checked !== undefined && panel === candidate) return checked;
-  const snapshot = confirmed ? keptRunLogsState(client, authority, row)?.snapshot : checked?.snapshot;
-  if (panel?.state === "refused") return refusedPanelState(panel.error, snapshot);
-  return snapshot === undefined ? { state: "loading" } : { state: "loading", snapshot };
-}
 
 function useStreamedRun(client: DashboardClient, row: LogSelection["row"], binding: DashboardCommandBinding | undefined): RunWiringState {
   const rows = binding?.authority.dayState.rows, epoch = binding?.authority.epoch, actorId = binding?.scope.actorId;
@@ -73,11 +30,13 @@ function useStreamedRun(client: DashboardClient, row: LogSelection["row"], bindi
   const candidate = panel?.state === "available" ? panel : rows?.uncheckedPanel(runId);
   const behind = candidate !== undefined && rows?.deliveredBehindRow(candidate) === true;
   const confirmed = panel?.state === "available" || rows?.logsConfirmed(runId) === true;
-  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed }),
-    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed]);
+  const refusedAgain = rows?.refusedAgain(runId) === true;
+  const value = useMemo(() => streamedRunState({ client, authority, row: { runId, attempt, traceId, workflowId, rowRevision }, panel, candidate, behind, confirmed, refusedAgain }),
+    [client, authority, runId, attempt, traceId, workflowId, rowRevision, panel, candidate, behind, confirmed, refusedAgain]);
   useEffect(() => {
-    if (value.snapshot === undefined || candidate === undefined) return;
-    keepRunLogs(client, authority, value.snapshot);
+    const { snapshot, projection } = value;
+    if (snapshot === undefined || projection === undefined || candidate === undefined) return;
+    keepRunLogs(client, authority, { snapshot, projection });
     rows?.confirmLogs(runId, candidate);
   }, [client, authority, rows, runId, candidate, value]);
   return value;
@@ -98,7 +57,6 @@ function useMountedRowWait(): Pick<RunCommandSession, "mounted" | "rowWait"> {
       mounted.current = false;
       rowWait.stop();
     };
-
   }, [rowWait]);
   return useMemo(() => ({ mounted, rowWait }), [rowWait]);
 }
@@ -120,9 +78,9 @@ function useShownCommand(session: RunCommandSession, facts: RunDecisionFacts, co
   const { owner, binding } = session;
   const newest = newestDecision(binding, facts);
   const kept = retainedDecision(newest, facts);
-  const envelope = kept?.envelope, state = kept?.state, feedback = kept?.feedback;
-  const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, feedback },
-    [owner, envelope, state, feedback]);
+  const envelope = kept?.envelope, state = kept?.state, replaying = kept?.replaying, feedback = kept?.feedback;
+  const retained = useMemo<RunCommandAttempt | undefined>(() => envelope === undefined || state === undefined ? undefined : { owner, envelope, state, replaying, feedback },
+    [owner, envelope, state, replaying, feedback]);
   return shownCommand({ owner, command, retained, newest }, facts);
 }
 
@@ -182,6 +140,7 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const { snapshot } = value, { corrections, live } = session;
   const loaded = value.state === "loaded", dayLoaded = binding?.authority.dayState.day.state === "loaded";
   const facts = useMemo(() => runDecisionFacts({ row, snapshot, loaded, corrections }), [row, snapshot, loaded, corrections]);
+  const placed = useMemo(() => loaded ? facts : runDecisionFacts({ row, snapshot, loaded: true, corrections }), [loaded, facts, row, snapshot, corrections]);
   const writable = binding?.scope.readOnlyReason === undefined;
   const answerable = writable && facts.workflowAvailable && loaded && facts.detail?.rowRevision.valueOf() === row.rowRevision.valueOf() && dayLoaded;
   live.current = { session, facts, answerable, command };
@@ -190,5 +149,6 @@ export function useRunWiring(client: DashboardClient, selection: LogSelection, b
   const replay = useReplay(session, facts, shown, dayLoaded);
   const open = answerable && (shown === undefined || !commandBlocksDecision(facts, shown));
   const offered: Partial<RunHandlers> = open ? offeredHandlers(facts, handlers) : {};
-  return { ...value, ...offered, command: shown, replay: writable ? replay : undefined, failure: facts.failure };
+  return { ...value, ...offered, command: shown,
+    commandEntryId: shown === undefined ? undefined : decisionEntryId(placed, shown.envelope), replay: writable ? replay : undefined, failure: facts.failure };
 }
