@@ -38,8 +38,8 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
       <div role="alert" aria-atomic="true">
-        <EmptyState icon={<TriangleAlert aria-hidden />} title="Could not start Relay"
-          description={<span id={causeId} data-start-failure-cause="">{reason}</span>}
+        <EmptyState icon={<TriangleAlert aria-hidden />}
+          title={<>Could not start Relay · <span id={causeId} data-start-failure-cause="">{reason}</span></>}
           action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
       </div>
     </main>

@@ -122,7 +122,7 @@ it.each(["settles", "settles after a transition wait", "cancels", "loses the com
     assert.equal(commits, outcome === "cancels" ? 1 : 2);
     if (outcome === "loses the commit reply") {
       assert.equal(f.reenrol().port?.onboarding?.operationId, operationId);
-      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /may not have finished/u);
+      assert.match(f.reenrol().port?.reenrolSwitch?.feedback ?? "", /^Key change uncertain, restart Relay if locked out$/u);
     } else assert.equal(f.reenrol().port, undefined);
   } finally { await f.close(); vi.useRealTimers(); }
 });

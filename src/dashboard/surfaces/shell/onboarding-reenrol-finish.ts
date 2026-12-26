@@ -53,7 +53,7 @@ function finishFailure(scope: ReenrolScope, failure: { error: unknown; feedback:
   if (scope.cancelOnly || failure.uncertain && firstSetup(scope)) {
     scope.status = "held";
     const subject = scope.cancelOnly ? "Cancellation" : "Duo setup";
-    return { ...settled(scope, `${subject} could not be verified. Reload to check Account.`), held: true };
+    return { ...settled(scope, `${subject} uncertain, reload to check Account`), held: true };
   }
   const message = failure.feedback ?? reenrolFailure(failure.error);
   if (scope.pending !== undefined || failure.complete) return settled(scope, message);

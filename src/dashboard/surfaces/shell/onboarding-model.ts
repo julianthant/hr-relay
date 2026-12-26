@@ -84,14 +84,14 @@ export function duoSummary(methods: DuoMethods, draft?: ProfileOnboardingState):
 }
 
 export const signInSentence = (code: string): string =>
-  code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay. Reload the page to check." : operatorFailureSentence(code);
+  code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay, reload to check" : operatorFailureSentence(code);
 
 const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo lease"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
-function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined): string {
-  if (counts === undefined) return sentence;
+function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined, waiting = false): string {
+  if (counts === undefined) return waiting ? `${sentence} when idle` : sentence;
   const work = BUSY_LABELS.filter(([kind]) => counts[kind] > 0)
     .map(([kind, label]) => `${counts[kind]} ${label}${counts[kind] === 1 ? "" : "s"}`);
-  return `${sentence} Busy with ${work.join(", ")}.`;
+  return waiting ? `${sentence} after ${work.join(", ") || "current work"}` : `${sentence} Busy with ${work.join(", ")}.`;
 }
 
 export function profileFailureSentence(state: FailedProfileState): string {
@@ -99,7 +99,7 @@ export function profileFailureSentence(state: FailedProfileState): string {
 }
 
 export const reenrolWait = (operation: "duo-switch" | "duo-cancel", counts: ProfileBusyCounts | undefined): string =>
-  withBusyCounts(operation === "duo-switch" ? "Relay will switch to the new key when this profile is idle." : "Relay will cancel setup when this profile is idle.", counts);
+  withBusyCounts(operation === "duo-switch" ? "Relay will switch" : "Relay will cancel setup", counts, true);
 export const confirmRequest = ({ operationId, method, attemptId }: DuoConfirmationScope): ConfirmProfileOnboardingDuoRequest => ({ operationId, method, attemptId, operatorConfirmed: true });
 export const reenrolFailure = (error: unknown): string =>
   errorCode(error) === "PROFILE_AUTHORITY_CHANGED" ? "Cancel setup, check your UCSD sign-in in Account, then start setup again."

@@ -160,7 +160,7 @@ it("unknown enrollment copy directs checking Duo before starting that method ove
     assert.equal(host.querySelector("h1")?.textContent, "Set up Duo");
     assert.match(host.textContent ?? "", /Security keyNot confirmed/);
     assert.doesNotMatch(host.textContent ?? "", /outcome unknown|Needs review|may already have been added/);
-    assert.match(host.textContent ?? "", /remove any device you do not recognize, then start over/);
+    assert.match(host.textContent ?? "", /Remove unfamiliar devices in Duo before retrying/);
     assert.doesNotMatch(host.textContent ?? "", /Security key is next|Start with a security key|then add a security key|Security key not added/);
     for (const state of ["pending", "unavailable"] as const) {
       const currentPort = { ...port, unavailable: false, onboarding: { ...onboarding, methods: { ...onboarding.methods, key: { ...onboarding.methods.key, state } } } };
@@ -195,7 +195,7 @@ it("both served setup pages keep method outcomes visible without offering anothe
         assert.ok(capture); assert.equal(capture.disabled, true);
         await act(async () => capture.click());
         assert.equal(calls.length, 0);
-        assert.match(host.textContent ?? "", /remove any device you do not recognize, then add this one again/);
+        assert.match(host.textContent ?? "", /Remove unfamiliar devices in Duo before retrying/);
       }
     }
   }
@@ -232,7 +232,7 @@ it("selects the security key card and blocks selection while it is pending or bu
   } finally { await act(async () => root.unmount()); host.remove(); }
 });
 
-it("opening the setup browser spins the button and leaves the instruction in place", async () => {
+it("opening the setup browser spins the button without adding an instruction", async () => {
   const host = document.createElement("div"), root = createRoot(host); document.body.append(host);
   const idle = { state: "idle" as const, ceremonyObserved: false, portalAccepted: false, operatorConfirmed: false, exactCredentialRequestObserved: false };
   const draft = { browser: { state: "open" as const, generation: 1 }, state: "onboarding" as const, operationId: "00000000-0000-4000-8000-000000000001", profileId: "00000000-0000-4000-8000-000000000002", step: "duo" as const, methods: { key: idle } };
@@ -248,7 +248,7 @@ it("opening the setup browser spins the button and leaves the instruction in pla
   try {
     await act(async () => root.render(createElement(Onboarding, { step: "duo", onDashboard() {}, port })));
     const before = instruction();
-    assert.equal(before?.includes("Chromium window named"), false);
+    assert.equal(before, undefined);
     assert.equal(host.querySelector(".window-state strong")?.textContent, "Setup window is open");
     assert.equal(show()?.getAttribute("aria-busy"), null);
     await act(async () => show()!.click());

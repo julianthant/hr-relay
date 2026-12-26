@@ -266,7 +266,7 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   });
   const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
   const setup = () => duo()?.querySelector("button");
-  const missing = /Save your UCSD username and password first\./u;
+  const missing = /UCSD username and password required/u;
   assert.match(dom.textContent ?? "", /Could not load credentials/u);
   assert.doesNotMatch(duo()?.textContent ?? "", missing);
   assert.equal(setup()?.disabled, true);
@@ -297,7 +297,7 @@ it("withdraws the missing-fields instruction while refreshing and after an unava
         details: async () => { throw new Error("unexpected change"); } } },
   }));
   const duo = () => host?.querySelector('[data-settings-path="security.duo"]');
-  const missing = /Save your UCSD username and password first\./u;
+  const missing = /UCSD username and password required/u;
   await render(true);
   assert.match(duo()?.textContent ?? "", missing);
   await render(false);

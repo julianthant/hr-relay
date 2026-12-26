@@ -60,7 +60,7 @@ describe("Settings > Account Security group", () => {
 
   it.each([
     { fields: "saved", saved: true, line: undefined },
-    { fields: "missing", saved: false, line: "Save your UCSD username and password first." },
+    { fields: "missing", saved: false, line: "UCSD username and password required" },
   ])("shows Not set up beside Set up Duo with $fields UCSD fields", async ({ saved, line }) => {
     await mount({ duoNotSetUp: true }, saved);
     const row = duoRow();

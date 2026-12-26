@@ -24,7 +24,6 @@ export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort })
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
     <main id="setup-main"><header className="heading">
       <h1 tabIndex={-1} ref={heading => { if (heading && document.activeElement === document.body) heading.focus(); }}>Interrupted Duo setup</h1>
-      <p>Cancel this unfinished setup before adding your first Duo key from Account.</p>
     </header></main>
     <footer className="setup-footer">
       {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure">
@@ -44,7 +43,6 @@ function FormError({ children, recovery }: { children: ReactNode; recovery?: Ref
 export function InaccessibleOnboarding() {
   return <div className="hub-onboarding">{BRAND}<main><div className="stack">
     <h1>Recovery unavailable</h1>
-    <p>Reload to check the saved setup operation.</p>
     <Button variant="primary" size="lg" className="self-start" onClick={() => window.location.reload()}>Reload</Button>
   </div></main></div>;
 }
@@ -67,21 +65,21 @@ function openWindowTitle({ waiting, stillWaiting }: DuoWindow): string {
   return `${stillWaiting ? "Still waiting" : "Waiting"} for Duo to add Security key`;
 }
 
-function windowState(duo: DuoWindow, setup: NonNullable<DuoWindow["setupWindow"]>, keyAdded: boolean): readonly [icon: LucideIcon, title: string, description?: string] {
+function windowState(duo: DuoWindow, setup: NonNullable<DuoWindow["setupWindow"]>): readonly [LucideIcon, string] {
   const { state } = setup;
-  if (state === "failed") return [duo.opening ? LoaderCircle : TriangleAlert, `Could not ${setup.code === "DUO_SETUP_OPEN_FAILED" ? "open" : "reopen"} setup window`, operatorFailureSentence(setup.code)];
+  if (state === "failed") return [duo.opening ? LoaderCircle : TriangleAlert, operatorFailureSentence(setup.code)];
   if (duo.opening) {
-    const reopening = state === "reopening", doing = reopening ? "Reopening" : "Opening";
-    return [LoaderCircle, `${duo.stillOpening ? "Still opening" : doing} setup window…`, reopening ? "Closing the previous window first." : undefined];
+    const doing = state === "reopening" ? "Reopening" : "Opening";
+    return [LoaderCircle, `${duo.stillOpening ? "Still opening" : doing} setup window…`];
   }
   if (state === "open") return [PanelTop, openWindowTitle(duo)];
-  if (state === "closed") return [PanelTopClose, "Setup window closed", keyAdded ? "Your security key is confirmed. Reopen or finish." : "Reopen to continue."];
-  return [CircleHelp, "Checking setup window…", "Relay cannot read the window. Reopen to check."];
+  if (state === "closed") return [PanelTopClose, "Setup window closed"];
+  return [CircleHelp, "Checking setup window…"];
 }
 
-function DuoWindowState({ duo, setup, keyAdded }: { duo: DuoWindow; setup: NonNullable<DuoWindow["setupWindow"]>; keyAdded: boolean }) {
-  const [Icon, title, description] = windowState(duo, setup, keyAdded);
-  return <div className="window-state" role={setup.state === "failed" ? "alert" : "status"}><Icon className="icon" aria-hidden /><div><strong>{title}</strong>{description && <p>{description}</p>}</div></div>;
+function DuoWindowState({ duo, setup }: { duo: DuoWindow; setup: NonNullable<DuoWindow["setupWindow"]> }) {
+  const [Icon, title] = windowState(duo, setup);
+  return <div className="window-state" role={setup.state === "failed" ? "alert" : "status"}><Icon className="icon" aria-hidden /><strong>{title}</strong></div>;
 }
 
 type DuoStepProps = Readonly<{ duo: DuoWindow; page: PageScope; keyAdded: boolean; cancellation: Cancellation; onFinish: () => void }>;
@@ -115,7 +113,8 @@ export function DuoStep(props: DuoStepProps) {
     <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>
     {error && (submission.completionUnknown || setupWindow?.state !== "failed" && !port.unavailable) &&
       <FormError recovery={submission.completionUnknown ? cancellation.recovery : undefined}>{error}</FormError>}
-    {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} keyAdded={keyAdded} />}
+    {draft?.methods.key.state === "unknown" && <FormError>Remove unfamiliar devices in Duo before retrying</FormError>}
+    {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} />}
     <footer className="actions">
       <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}
         onClick={event => cancellation.request(event.currentTarget)}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>

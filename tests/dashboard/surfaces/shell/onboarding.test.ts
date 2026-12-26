@@ -23,7 +23,8 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
   const button = (scope: ParentNode, text: string) => { const button = [...scope.querySelectorAll<HTMLButtonElement>("button")].find(button => button.textContent === text); assert.ok(button); return button; };
   try {
     await act(async () => root.render(createElement(Onboarding, { port, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
-    assert.match(host.querySelector(".heading p")?.textContent ?? "", /Add your security key/);
+    assert.equal(host.querySelector(".heading h1")?.textContent, "Set up Duo");
+    assert.equal(host.querySelector(".heading p"), null);
     const cancel = button(host.querySelector("footer")!, "Cancel setup");
     await act(async () => cancel.click());
     assert.equal(cancellations, 0);
@@ -35,7 +36,7 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
     assert.equal(cancellations, 1); assert.equal(cancel.disabled, true);
     await act(async () => cancel.click());
     assert.equal(cancellations, 1);
-    assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay. Reload the page to check.");
+    assert.equal(host.querySelector('[role="alert"]')?.textContent, "No reply from Relay, reload to check");
     await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('[role="alert"] > [tabindex="-1"]'), true));
     const reopen = button(host.querySelector("footer")!, "Reopen"); assert.equal(reopen.disabled, true);
     for (const unproved of [{ ...port, readRevision: 2, unavailable: true }, { ...port, readRevision: 2, onboarding: { ...onboarding, profileId: "00000000-0000-4000-8000-000000000003" } }]) {

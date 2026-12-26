@@ -25,22 +25,16 @@ function isPreparing(browser: SetupBrowser | undefined): boolean {
 
 function browserNoticeText(browser: SetupBrowser | undefined, stillPreparing: boolean): string | undefined {
   if (browser?.state === "failed") return operatorFailureSentence(browser.code);
-  if (browser?.state === "closed") return "The setup browser was closed. Select Reopen to continue.";
+  if (browser?.state === "closed") return "The setup browser was closed";
   if (!isPreparing(browser)) return undefined;
-  return stillPreparing ? "Still preparing the setup browser…" : "Relay is preparing the setup browser.";
-}
-
-function instructionText(failedMethod: boolean, added: boolean, listening: boolean): string {
-  if (failedMethod) return "In Duo under Manage devices, remove any device you do not recognize, then add this one again.";
-  if (added) return "Go back to Relay to finish.";
-  return listening ? "In Duo, add the matching device." : "Approve in Duo, then choose Other options and Manage devices.";
+  return stillPreparing ? "Still preparing the setup browser…" : "Preparing the setup browser…";
 }
 
 function statusText(setup: Setup, statusReadFailed: boolean, stillWaiting: boolean): string | undefined {
-  if (statusReadFailed) return "Relay could not read the setup status. It keeps trying.";
-  if (!setup.connected) return "Open this window from Relay to continue.";
+  if (statusReadFailed) return "Could not read the setup status";
+  if (!setup.connected) return "Open setup from Relay";
   if (setup.pending === "portal") return "Opening Duo…";
-  return stillWaiting ? "Still waiting for Duo." : undefined;
+  return stillWaiting ? "Still waiting for Duo" : undefined;
 }
 
 function waitingAttemptOf(setup: Setup, draft: Draft, methodState: string | undefined): string | undefined {
@@ -187,10 +181,11 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
       <h1 tabIndex={-1} ref={port.firstSetup ? focusSetupHeading : undefined}>
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>
-      <p>{instructionText(failedMethod, added, setup.listening)}</p></header>
+    </header>
       <ul className="method-list">{methods.map(([method, label]) => <MethodRow key={method} method={method} label={label} setup={setup} draft={draft}
         selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
           showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
+      {failedMethod && <Notice failed>Remove unfamiliar devices in Duo before retrying</Notice>}
       <SetupNotices statusReadFailed={statusReadFailed} status={status} browserNotice={browserNotice} canReopen={canReopen} reopenFailure={reopen.reopenFailure} actionFailure={setup.failure} />
     </main>
     <SetupFooter port={port} added={added} setup={setup} close={close} />

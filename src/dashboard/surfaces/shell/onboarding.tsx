@@ -1,6 +1,6 @@
 import "./onboarding.css";
 import type { OnboardingStep, ServedOnboardingPort } from "./onboarding-model.js";
-import { useCancellation, useDuoWindow, useOnboardingFocus, useSignInMessages, useSubmission, type DuoWindow } from "./onboarding-page-model.js";
+import { useCancellation, useDuoWindow, useOnboardingFocus, useSignInMessages, useSubmission } from "./onboarding-page-model.js";
 import { sessionActions } from "./onboarding-actions.js";
 import { OnboardingSetup } from "./onboarding-setup.js";
 import { CancelSignupDialog, DuoStep, InaccessibleOnboarding, OnboardingFrame, ReadyStep, RefusedOnboarding } from "./onboarding-steps.js";
@@ -8,15 +8,6 @@ import { CancelSignupDialog, DuoStep, InaccessibleOnboarding, OnboardingFrame, R
 function stepTitle(step: OnboardingStep, keyAdded: boolean): string {
   if (step === "ready") return "You’re all set";
   return keyAdded ? "Duo setup is complete" : "Set up Duo";
-}
-
-function duoDescription(port: ServedOnboardingPort, { browser }: DuoWindow): string {
-  const keyState = port.onboarding?.methods.key.state;
-  if (keyState === "complete") return "Your security key is confirmed";
-  if (keyState === "unknown") return "In Duo, remove any device you do not recognize, then start over.";
-  if (keyState === "pending") return "Finish adding your security key in the setup browser.";
-  if (keyState === "unavailable") return "Open the setup browser to check your security key.";
-  return browser.status === "error" ? "Could not show the setup browser. Reopen it." : "Add your security key";
 }
 
 type SignIn = Readonly<{ step: OnboardingStep; onDashboard: () => void; problem?: string; signInProblem?: string }>;
@@ -39,7 +30,7 @@ export function Onboarding({ step, onDashboard, port, problem, signInProblem }: 
   const { cancel, finish } = sessionActions(page, cancellation);
   const StepView = step === "duo" ? DuoStep : ReadyStep;
   return <OnboardingFrame><div className="auth-layout">
-    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, keyAdded)}</h1><p>{step === "ready" ? "Your profile is ready" : duoDescription(port, duo)}</p></header>
+    <div className="stack"><header className="heading"><h1 ref={focus.heading} tabIndex={-1} className="outline-none">{stepTitle(step, keyAdded)}</h1></header>
       <StepView duo={duo} page={page} keyAdded={keyAdded} cancellation={cancellation} onFinish={() => void finish()} />
     </div></div>
     <CancelSignupDialog cancellation={cancellation} heading={focus.heading} onConfirm={() => void cancel()} />

@@ -27,9 +27,9 @@ async function mount(onboarding: ReturnType<typeof draft>, over: Partial<ServedO
 }
 
 it.each([
-  ["DUO_SETUP_OPEN_FAILED", /The setup browser did not start\. Select Reopen to try again/u],
-  ["DUO_SETUP_STOP_FAILED", /The previous setup browser did not stop\. Select Reopen to try again/u],
-  ["DUO_SETUP_FILES_BUSY", /The setup browser’s files are in use\. Select Reopen to check again/u],
+  ["DUO_SETUP_OPEN_FAILED", /^Could not open setup window$/u],
+  ["DUO_SETUP_STOP_FAILED", /^Could not reopen setup window while the old one is open$/u],
+  ["DUO_SETUP_FILES_BUSY", /^Setup files are in use$/u],
 ] as const)("shows %s with its sentence and a Reopen action that dispatches the reopen command", async (code, sentence) => {
   const calls: string[] = [];
   const f = await mount(draft({ state: "failed", generation: 2, code }), { reopenBrowser: async () => { calls.push("reopen"); return draft({ state: "open", generation: 3 }); } });
@@ -56,7 +56,7 @@ it("shows one plain failure and disables Add this device when the status read fa
   try {
     const alerts = [...f.host.querySelectorAll("[role=alert]")].map(item => item.textContent);
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0] ?? "", /could not read the setup status/u);
+    assert.match(alerts[0] ?? "", /^Could not read the setup status$/u);
     assert.equal(f.button("Add this device")?.disabled, true);
     assert.doesNotMatch(f.host.textContent ?? "", /Current profile authority is unavailable|sign-up|Onboarding 1|Fast Duo|capture|software key|enrol/iu);
     assert.equal(f.host.querySelector("h1")?.textContent, "Set up Duo again");
