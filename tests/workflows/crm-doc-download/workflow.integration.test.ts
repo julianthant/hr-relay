@@ -36,7 +36,6 @@ import { RunRecordSchema } from "../../../src/models/run/record.js";
 import { CrmSessionLost, CrmSearchMiss } from "../../../src/models/systems/crm/documents.js";
 import { CrmReadOnboardingRecord } from "../../../src/models/systems/crm/read-onboarding-record.js";
 import { CrmReadOnboardingDates } from "../../../src/models/systems/crm/read-onboarding-dates.js";
-import { plainRerunInputText } from "../../../src/dashboard/surfaces/run-start/run-start-rerun-model.js";
 import { decodeWorkbookReference } from "../../../src/models/processing/workbooks/read-reference.js";
 import { ReadCrmDocumentRows, CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../src/models/workflows/crm-doc-download/read-document-rows.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
@@ -55,7 +54,7 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import { duoCeremonyGatesOver } from "../../support/helpers/duo-ceremony-fixtures.js";
 import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/backend/mismatched-row-choice.js";
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
-import { assertCrmArchive, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
+import { assertCrmArchive, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
   | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
@@ -528,9 +527,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
           assert.deepEqual(await zip.file("Fixture, Legal EID/Signed Offer Letter.pdf")?.async("nodebuffer"), Buffer.from("%PDF-1.7 worksheet person 1\nstartxref\n9\n%%EOF"));
           assert.equal(draft.snapshot.typed, undefined);
           assert.equal(draft.snapshot.failedDownloads, 1);
-          const surface = descriptor.surfaces.inputRun;
-          assert.ok(surface);
-          const people = plainRerunInputText(surface, draft.snapshot.sourceInput);
+          const people = crmRerunText(descriptor, draft.snapshot, libraryId);
           assert.equal(people, "two@example.test");
           assert.deepEqual(f.db.authority.writeIntents.countDryRunEvidenceByRun(runId), { writeIntents: 0, writeAttempts: 0, confirmedOperations: 0 });
           runId = startRun({ people, runId, expectedVersion: run.version }).runId;

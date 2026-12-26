@@ -8,6 +8,7 @@ import { ReadCrmWorksheetArchives } from "../../../models/workflows/crm-doc-down
 import { CrmWorksheetArchiveSchema } from "../../../models/workflows/crm-doc-download/documents.js";
 import { evidenceLeaves } from "../../../models/trust/evidence-classification.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { completeCrmPdf } from "../../../rules/crm-doc-download/documents.js";
 import { groupCrmWorksheetDocuments } from "../../../rules/crm-doc-download/worksheets.js";
 import { defineTask } from "../../../workflow-kit/task.js";
 
@@ -26,7 +27,7 @@ async function readRetainedPdf(
   }
   const bytes = Buffer.concat(chunks);
   if (bytes.byteLength !== document.artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== document.artifact.sha256
-    || bytes.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("CRM retained PDF bytes changed");
+    || !completeCrmPdf(bytes)) throw new Error("CRM retained PDF bytes changed");
   return bytes;
 }
 

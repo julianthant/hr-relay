@@ -1,3 +1,9 @@
+import { projectStartRows, projectStartSteps, startRowWire, startStepWireControl } from "../../../src/backend/runs/start/step-selection.js";
+import { restoreRerunDraft } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-restore.js";
+import { selectedStepKeys } from "../../../src/dashboard/surfaces/run-start/run-launch-draft-model.js";
+import type { RunStartWorkflow } from "../../../src/dashboard/surfaces/run-start/run-start.js";
+import type { RerunValuesSnapshot } from "../../../src/models/dashboard/rerun-values.js";
+import type { AnyWorkflowDescriptor } from "../../../src/workflow-kit/workflow.js";
 import { join } from "node:path";
 import { existsSync, readFileSync } from "node:fs";
 import JSZip from "jszip";
@@ -132,4 +138,21 @@ export async function assertCrmArchive(value: unknown, directory: string, runId:
   }
   const otherWorksheet = splitBlank ? "July 6" : "August 2";
   assert.equal(existsSync(join(directory, runId, otherWorksheet, `${otherWorksheet}.zip`)), false);
+}
+
+export function crmRerunText(descriptor: AnyWorkflowDescriptor, snapshot: RerunValuesSnapshot, libraryId: string) {
+  const surface = descriptor.surfaces.inputRun;
+  assert.ok(surface && descriptor.workbookReference);
+  const workflow: RunStartWorkflow = {
+    workflowId: descriptor.id, version: descriptor.version, label: descriptor.label, categoryId: descriptor.category, role: { kind: "composition" },
+    icon: descriptor.icon, enqueue: descriptor.enqueue, requiredWorkbookFields: descriptor.requiredWorkbookFields, workbookReference: descriptor.workbookReference,
+    inputRun: { state: "present", surface }, rows: projectStartRows(descriptor).map(startRowWire),
+    steps: projectStartSteps(descriptor).map(step => ({ ...step, control: startStepWireControl(step.control) })),
+  };
+  const draft = restoreRerunDraft(snapshot, workflow);
+  assert.deepEqual(draft.referenceSelections, { [ONBOARDING_ROSTER_TYPE_ID]: { libraryId, sheetIds: ["july"] } });
+  assert.deepEqual(draft.manualRows, []);
+  assert.deepEqual(draft.copiedOmissions, {});
+  assert.deepEqual(selectedStepKeys(draft, workflow), descriptor.timeline.map(step => step.key));
+  return draft.text;
 }
