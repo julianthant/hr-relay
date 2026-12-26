@@ -63,7 +63,8 @@ it.each([
     if (request.pathname === browsePath) {
       assert.equal(init?.method, "POST");
       assert.equal(request.search, "");
-      const { browse: requested } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(String(init?.body)));
+      assert.ok(typeof init?.body === "string");
+      const { browse: requested } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(init.body));
       assert.ok(requested);
       assert.deepEqual(requested, browse);
       return Response.json({ selection: selected, browse: browseResult(selected, requested) });

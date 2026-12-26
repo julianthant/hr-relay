@@ -32,6 +32,7 @@ import {
   ActivityPopulationSelectionSchema, ActivityPopulationSelectedReadSchema, ActivityReportSelectionSchema,
   type ActivityReportWire,
 } from "../../../../../src/models/dashboard/activity.js";
+import { WireErrorSchema } from "../../../../../src/models/dashboard/primitives.js";
 import { CrossDateSearchResultSchema } from "../../../../../src/models/dashboard/search.js";
 import { ActorIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { manualClock } from "../../../../../src/rules/time/clock.js";
@@ -553,7 +554,7 @@ it("admits only bounded same-origin Analytics selection bodies and preserves nam
   ] as const) {
     const reply = await post(input);
     const body = await reply.text();
-    assert.equal(JSON.parse(body).code, code);
+    assert.equal(WireErrorSchema.parse(JSON.parse(body)).code, code);
     assert.doesNotMatch(body, /private/u);
   }
 });

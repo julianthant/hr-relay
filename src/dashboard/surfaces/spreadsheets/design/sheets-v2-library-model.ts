@@ -65,12 +65,13 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     discardOnBack: { open: askingId !== undefined, close: () => setAskingId(undefined), confirm: () => leave(true) } };
 }
 
+const IMPORT_FAILED = 'Could not import the spreadsheet';
 const IMPORTED = 'Spreadsheet imported';
 
 async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | null | undefined> {
   const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({ state: 'uncertain' as const }));
   if (result.state === 'uncertain') return null;
-  if (result.state !== 'confirmed') return workbookFailure(result.code, 'Could not import the spreadsheet');
+  if (result.state !== 'confirmed') return workbookFailure(result.code, IMPORT_FAILED);
   if (current()) toasts.added(IMPORTED);
   return undefined;
 }
@@ -82,46 +83,46 @@ async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, docu
     return { saved: true };
   }
   if (outcome.state === 'pending') return { saved: false, pendingNote: 'Choose Add to library to check the save' };
-  toasts.failed(workbookFailure(outcome.code, 'Could not import the spreadsheet'));
+  toasts.failed(workbookFailure(outcome.code, IMPORT_FAILED));
   return { saved: false };
 }
 
-function refusedForSize({ size }: File, { failed }: SheetToasts): boolean {
-  if (size <= MAX_WORKBOOK_FILE_BYTES) return false;
-  failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
-  return true;
+async function readFile(file: File, { read, update }: ReturnType<typeof useImportDraft>, canEdit: SheetAccess['canEdit'], { failed }: SheetToasts) {
+  if (!canEdit()) return;
+  if (file.size > MAX_WORKBOOK_FILE_BYTES) {
+    failed(`That file is over ${MAX_WORKBOOK_FILE_MEGABYTES} MB`);
+    return;
+  }
+  const id = crypto.randomUUID();
+  update({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
+  try {
+    const data = await file.arrayBuffer();
+    if (read()?.id !== id) return;
+    if (!canEdit()) {
+      update(undefined);
+      return;
+    }
+    const document = prepareSpreadsheetColumns(await importSpreadsheetInWorker(file.name, data));
+    update(current => current?.id === id ? { ...current, document } : current);
+  } catch {
+    if (read()?.id !== id) return;
+    update(undefined);
+    failed('Choose a readable .xlsx or .csv file');
+  }
 }
 
 export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly, canEdit }: SheetAccess) {
-  const { draft, read: readImportDraft, update: setImportDraft } = useImportDraft(adapter);
+  const store = useImportDraft(adapter);
+  const { draft, update: setImportDraft } = store;
   const [sharePoint, setSharePoint] = useState(false);
   const input = useRef<HTMLInputElement>(null);
   if (readOnly && sharePoint) setSharePoint(false);
-  const onFile = async (file: File) => {
-    if (!canEdit() || refusedForSize(file, toasts)) return;
-    const id = crypto.randomUUID();
-    setImportDraft({ id, name: file.name.replace(/\.(xlsx|csv)$/iu, ''), tags: [] });
-    try {
-      const data = await file.arrayBuffer();
-      if (readImportDraft()?.id !== id) return;
-      if (!canEdit()) {
-        setImportDraft(undefined);
-        return;
-      }
-      const document = prepareSpreadsheetColumns(await importSpreadsheetInWorker(file.name, data));
-      setImportDraft(current => current?.id === id ? { ...current, document } : current);
-    } catch {
-      if (readImportDraft()?.id !== id) return;
-      setImportDraft(undefined);
-      toasts.failed('Choose a readable .xlsx or .csv file');
-    }
-  };
   const onDiscard = () => {
     setImportDraft(undefined);
     dropImport(adapter);
   };
   const onAdd = () => {
-    const draft = readImportDraft();
+    const draft = store.read();
     if (!canEdit() || !draft?.document || draft.adding) return;
     setImportDraft({ ...draft, adding: true, pendingNote: undefined });
     void addImport(adapter, toasts, { importId: draft.id, document: { ...draft.document, name: draft.name.trim() }, tags: draft.tags }).then(({ saved, pendingNote }) => {
@@ -133,7 +134,7 @@ export function useSheetImport(adapter: Adapter, toasts: SheetToasts, { readOnly
   };
   return {
     importDraft: !readOnly && draft && { draft, adding: draft.adding === true, onChange: (next: typeof draft) => { if (canEdit()) setImportDraft({ ...next, edited: true }); }, onDiscard, onAdd },
-    importFile: { input, readOnly, onFile: (file: File) => void onFile(file) },
+    importFile: { input, readOnly, onFile: (file: File) => void readFile(file, store, canEdit, toasts) },
     importMenu: { onBrowse: () => { if (canEdit()) input.current?.click(); }, onSharePoint: () => { if (canEdit()) setSharePoint(true); } },
     sharePoint: !readOnly && sharePoint && {
       onClose: () => setSharePoint(false),

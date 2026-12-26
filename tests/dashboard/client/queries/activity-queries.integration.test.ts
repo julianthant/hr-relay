@@ -53,7 +53,8 @@ it("reads the complete population, browses the selected snapshot and downloads b
     assert.equal(result.browse?.identity.browse.query, query);
     assert.equal(paths.at(-1), "http://localhost/api/v1/reports/activity/population/selected");
     assert.equal(request?.method, "POST");
-    const { browse: serialized } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(String(request?.body)));
+    assert.ok(typeof request?.body === "string");
+    const { browse: serialized } = ActivityPopulationSelectedRequestSchema.parse(JSON.parse(request.body));
     assert.ok(serialized);
     assert.deepEqual(serialized, JSON.parse(JSON.stringify(browse)));
     assert.equal("query" in serialized, query !== undefined);
