@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync } from "node:sqlite";
 import { vi } from "vitest";
 import type { AuthorityDatabase } from "../synthetic-storage-admission.js";
 
@@ -21,11 +21,11 @@ export function shiftAuditedVersion(raw: DatabaseSync, commandId: string, by: 1 
     [String(by), commandId]);
 }
 
-export function shiftOpenAudit({ database, profile }: { database: AuthorityDatabase; profile: { path: string } }, commandId: string) {
-  const exec = vi.spyOn(DatabaseSync.prototype, "exec");
+export function shiftOpenAudit(Database: typeof DatabaseSync, { database, profile }: { database: AuthorityDatabase; profile: { path: string } }, commandId: string) {
+  const exec = vi.spyOn(Database.prototype, "exec");
   try {
     assert.equal(database.authority.runs.listPage({ offset: 0, limit: 1 }).length, 1);
-    const connection = exec.mock.contexts.find((db): db is DatabaseSync => db instanceof DatabaseSync && db.location() === profile.path);
+    const connection = exec.mock.contexts.find((db): db is DatabaseSync => db instanceof Database && db.location() === profile.path);
     assert.ok(connection);
     shiftAuditedVersion(connection, commandId, -1);
   } finally {

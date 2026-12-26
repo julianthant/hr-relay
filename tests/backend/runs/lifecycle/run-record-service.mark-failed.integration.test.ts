@@ -270,6 +270,8 @@ function editStore({ profile }: Harness, edit: (raw: DatabaseSync) => void) {
   edit(raw);
 }
 
+const damageOpenAudit = (harness: Harness, commandId: string) => shiftOpenAudit(DatabaseSync, harness, commandId);
+
 const BROKEN_PROOFS = [
   ["a command audit that names another version", (harness: Harness, commandId: string) => {
     editStore(harness, raw => { shiftAuditedVersion(raw, commandId, -1); });
@@ -337,7 +339,7 @@ function queueFor({ database, clock, profile }: Harness) {
 describe("claiming past a damaged Mark as failed record", () => {
   it("claims the next person in the same workflow and leaves the earlier save unresolved", async () => {
     const sessionId = randomUUID();
-    const { harness, run, unchanged } = await damagedEnding(false, shiftOpenAudit, sessionId);
+    const { harness, run, unchanged } = await damagedEnding(false, damageOpenAudit, sessionId);
     const { database, clock, profile } = harness;
     const runId = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee";
     const next = RunRecordSchema.parse(writeFixtureQueuedRun({ runId, itemId: randomUUID() }));
@@ -359,7 +361,7 @@ describe("claiming past a damaged Mark as failed record", () => {
     recoverInterruptedTestRun(database, clock, runId, profile.lifetime);
   });
 
-  it.each([[BROKEN_PROOFS[0][0], shiftOpenAudit], BROKEN_PROOFS[1], BROKEN_PROOFS[2]] as const)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
+  it.each([[BROKEN_PROOFS[0][0], damageOpenAudit], BROKEN_PROOFS[1], BROKEN_PROOFS[2]] as const)("shows the wait, stays idle and refuses close and sign-out with %s", async (_name, damage) => {
     const { harness, run, unchanged } = await damagedEnding(false, damage);
     const projection = queueFor(harness);
     const day = projection.buildDashboardDayWire(harness.clock.todayLocal());
