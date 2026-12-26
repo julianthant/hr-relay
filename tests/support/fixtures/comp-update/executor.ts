@@ -13,6 +13,7 @@ import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSc
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
 
 type CompensationFixtureOptions = {
+  lastDateWorked?: string; lastClockInDate?: string;
   noJob?: boolean; noHours?: boolean; oldClockIn?: boolean; afterSubmit?: "lost" | "missing" | "wrong-detail" | "verify-wrong-detail";
   preview?: boolean; cancelled?: boolean; initialAbsence?: boolean; staleAbsence?: boolean; recoverPositive?: boolean;
 };
@@ -63,13 +64,14 @@ export function compensationExecutorFixture(options: CompensationFixtureOptions 
   };
 }
 
-function compensationKronosFixture(options: { noHours?: boolean; oldClockIn?: boolean }, events: string[], now: string) {
+function compensationKronosFixture(options: CompensationFixtureOptions, events: string[], now: string) {
   const unavailable = async (): Promise<never> => { throw new Error("This fixture only reads compensation work history"); };
   return {
     system: "new-kronos" as const, searchEmployee: unavailable, readSeparationTimecard: unavailable,
     async readCompensationWorkHistory(input: Readonly<{ emplId: string; expectedName: string; rangeStart: string; rangeEnd: string }>) {
       events.push("timecard");
-      return { ...input, lastDateWorked: options.noHours ? null : "08/03/2026", lastClockInDate: options.oldClockIn ? "07/31/2026" : "08/03/2026", complete: true as const, observedAt: now };
+      return { ...input, lastDateWorked: options.noHours ? null : options.lastDateWorked ?? "08/03/2026",
+        lastClockInDate: options.oldClockIn ? "07/31/2026" : options.lastClockInDate ?? "08/03/2026", complete: true as const, observedAt: now };
     },
   };
 }

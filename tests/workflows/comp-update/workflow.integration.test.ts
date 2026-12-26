@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { afterEach, it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { createWriteSequencer } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { createNoteTimelineWriter } from "../../../src/backend/storage/events/note-timeline-writer.js";
 import { CompensationResultSchema } from "../../../src/models/workflows/comp-update/result.js";
@@ -13,24 +13,28 @@ import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.
 import { legacyCompensationResolution } from "../../support/fixtures/comp-update/legacy-resolution.js";
 import { compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
 
+import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
+
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
+afterEach(() => { vi.unstubAllEnvs(); });
 const descriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
-async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}) {
+async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}, selected = descriptor) {
   const fixture = compensationExecutorFixture(options);
-  const harness = await world.executorHarness({ descriptor, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
+  const harness = await world.executorHarness({ descriptor: selected, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
   const { database, clock, path } = harness.authority;
   const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores: harness.deps.stores, authority: database,
     sessions: harness.manager, emitter: harness.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: harness.scheduler, taskDeadlineMs: 60_000,
     operator: "local-operator", log: harness.deps.log });
   const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock });
   const execution = canonicalChildExecution({ ...harness.deps, taskNotes, writeSequencer: sequencer }, database, path, {
-    resolve: id => id === descriptor.id ? descriptor : undefined,
+    resolve: id => id === selected.id ? selected : undefined,
     options: { resolveParkedWrites: true, ...(options.staleAbsence === true ? { resolutionDescriptor: legacyCompensationResolution(descriptor) } : {}) },
   });
   const run = async (dryRun = false) => {
     clock.advanceWall(1);
-    const queued = execution.start(descriptor, { emplId: "10000001" }, { dryRun });
+    const queued = execution.start(selected, { emplId: "10000001" }, { dryRun });
     const settled = await execution.execute(queued, world.SIGNAL);
     return { run: settled.run, lifecycle: settled.run?.lifecycle, result: database.authority.runResults.get(queued.envelope.runId),
       failures: database.authority.failures.listByRun(queued.envelope.runId), intents: database.authority.writeIntents.listByRun(queued.envelope.runId) };
@@ -153,4 +157,50 @@ it("recovers a lost compensation submission on an independently observed matchin
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
+});
+
+it.each([
+  { lastDateWorked: "06/10/2026" }, { lastDateWorked: "08/04/2026" },
+  { lastClockInDate: "06/10/2026" }, { lastClockInDate: "08/04/2026" },
+])("rejects returned evidence outside matching timecard labels %j", async options => {
+  const f = await setup(options);
+  const run = await f.run(true);
+  assert.ok(run.failures.length > 0);
+  assert.deepEqual(f.events, ["eligibility", "timecard"]);
+  assert.equal(run.intents.length, 0);
+});
+
+it.each(["staging", "production"])("refuses dry-run planning and reviewed Start on %s", async profile => {
+  vi.stubEnv(RUNTIME_PROFILE_ENV, "development");
+  const selected = compileWorkflow(compensationWorkflow).descriptor;
+  const { database, clock, execution } = await setup({}, selected);
+  const active = database.authority.runtimeConfig.get();
+  assert.ok(active);
+  const planner = createStartPlanService({ authority: database, authorityRead: database, descriptors: { resolve: () => selected },
+    clock, ids: { uuid: randomUUID }, planTtlMs: 600_000, plannedBy: "local-operator",
+    configFingerprint: active.configFingerprint, configSnapshotId: active.configSnapshotId });
+  const input = { workflowId: selected.id, submissions: [{ emplId: "10000001" }], dryRun: true, selectedStepKeys: selected.timeline.map(step => step.key) };
+  const plan = planner.plan(input);
+  assert.equal(plan.planned.length, 1);
+  vi.stubEnv(RUNTIME_PROFILE_ENV, profile);
+  assert.throws(() => planner.plan(input), /only available in development/u);
+  const result = execution.kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
+    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { workflowId: selected.id,
+      startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
+  assert.ok(result.state === "rejected" && result.code === "RUN_START_READINESS_BLOCKED");
+  assert.equal(database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
+  assert.deepEqual(database.authority.runs.listByWorkflow(selected.id), []);
+});
+
+it.each(["staging", "production"])("refuses a queued development dry run in a fresh %s executor", async profile => {
+  vi.stubEnv(RUNTIME_PROFILE_ENV, "development");
+  const selected = compileWorkflow(compensationWorkflow).descriptor;
+  const f = await setup({}, selected);
+  const queued = f.execution.start(selected, { emplId: "10000001" }, { dryRun: true });
+  vi.stubEnv(RUNTIME_PROFILE_ENV, profile);
+  const restarted = f.execution.freshExecutor();
+  const settled = await restarted.execute(queued, world.SIGNAL);
+  assert.ok(settled.run?.lifecycle.state === "terminal" && settled.run.lifecycle.outcome === "failed");
+  assert.deepEqual(f.events, []);
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(queued.envelope.runId), []);
 });

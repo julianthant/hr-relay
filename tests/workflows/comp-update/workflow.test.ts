@@ -1,3 +1,4 @@
+import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { listedWorkflow } from "../../../src/backend/app/composition/dashboard/shell-reads.js";
 import { assertInquiryStart } from "../../../src/backend/runs/start/preflight-scope.js";
 import { compensationTasks } from "../../../src/backend/systems/ucpath/compensation-tasks.js";
@@ -6,7 +7,7 @@ import { compensationProofExample } from "../../../src/models/systems/ucpath/mat
 import { CompensationProofSchema } from "../../../src/models/ui/ucpath-compensation.js";
 import { UcpathSubmitCompensation } from "../../../src/models/systems/ucpath/submit-compensation.js";
 import assert from "node:assert/strict";
-import { it } from "vitest";
+import { afterEach, it, vi } from "vitest";
 import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { compensationWorkflow } from "../../../src/workflows/comp-update/workflow.js";
 import { registration } from "../../../src/workflows/comp-update/index.js";
@@ -33,8 +34,11 @@ it("preserves observed compensation proof names without normalization", () => {
   }
 });
 
+afterEach(() => { vi.unstubAllEnvs(); });
+
 it("refuses live Compensation Update before planning while admitting dry runs", () => {
   const { descriptor } = compileWorkflow(compensationWorkflow);
+  vi.stubEnv(RUNTIME_PROFILE_ENV, "development");
   assert.equal(listedWorkflow(descriptor, "development"), true);
   assert.equal(listedWorkflow(descriptor, "staging"), false);
   assert.equal(listedWorkflow(descriptor, "production"), false);

@@ -11,10 +11,10 @@ const detail = (cells: string[][]) => PersonOrgDetailSchema.parse({ observedEid:
   instances: [{ cells, dates: { startDate: "04/01/2026", terminationDate: "", terminationReason: "" } }] });
 const left = [["EMP", "0", "04/01/2026", "0"]];
 const grids = () => [
-  { grid: { left, right: [["Hire", "HIR", "", ""]] }, rateColumn: 0 },
-  { grid: { left, right: [["004920", "STDT 3"]] }, rateColumn: 0 },
-  { grid: { left, right: [["40012345", "", "", "000412", "Housing", "", "SDCMP"]] }, rateColumn: 0 },
-  { grid: { left, right: [["18.00"]] }, rateColumn: 0 },
+  { grid: { leftIds: ["0"], rightIds: ["0"], left, right: [["Hire", "HIR", "", ""]] }, rateColumn: 0 },
+  { grid: { leftIds: ["0"], rightIds: ["0"], left, right: [["004920", "STDT 3"]] }, rateColumn: 0 },
+  { grid: { leftIds: ["0"], rightIds: ["0"], left, right: [["40012345", "", "", "000412", "Housing", "", "SDCMP"]] }, rateColumn: 0 },
+  { grid: { leftIds: ["0"], rightIds: ["0"], left, right: [["18.00"]] }, rateColumn: 0 },
 ];
 
 it("selects exactly one active HDH record while allowing a concurrent non-HDH job", () => {
@@ -31,8 +31,33 @@ it("joins all four complete history tabs by record, date and sequence", () => {
   changed[3].grid.left = [["EMP", "0", "04/02/2026", "0"]];
   assert.throws(() => joinCompensationHistory(changed, "0"), /different effective rows/u);
   const duplicate = grids();
+  duplicate[0].grid.leftIds = ["0", "1"];
+  duplicate[0].grid.rightIds = ["0", "1"];
   duplicate[0].grid.left = [...left, ...left];
   duplicate[0].grid.right = [...duplicate[0].grid.right, ...duplicate[0].grid.right];
   assert.throws(() => joinCompensationHistory(duplicate, "0"), /duplicate/u);
   assert.throws(() => joinCompensationHistory(grids().slice(1), "0"), /four tabs/u);
+});
+
+function concurrentRecords() {
+  const tabs = grids();
+  for (const { grid } of tabs) {
+    grid.left = [...left, ["EMP", "1", "04/02/2026", "0"]];
+    grid.leftIds = ["0", "1"];
+    grid.rightIds = ["1", "0"];
+    grid.right = [["other"], ...grid.right];
+  }
+  tabs[3].grid.right[0] = ["25.00"];
+  return tabs;
+}
+
+it("joins reordered panes by row identity before selecting the employment record", () => {
+  const history = joinCompensationHistory(concurrentRecords(), "0");
+  assert.deepEqual(history.map(row => [row.effectiveDate, row.hourlyRate]), [["04/01/2026", 18]]);
+});
+
+it.each([["0", "0"], ["0", "2"], ["", "0"]])("refuses an ambiguous or unmatched pane row %s and %s", (first, second) => {
+  const tabs = concurrentRecords();
+  tabs[3].grid.rightIds = [first, second];
+  assert.throws(() => joinCompensationHistory(tabs, "0"), /row identity/u);
 });

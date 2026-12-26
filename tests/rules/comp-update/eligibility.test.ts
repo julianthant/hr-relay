@@ -33,3 +33,9 @@ it("stops before Kronos when the effective date is in the future or the current 
   assert.deepEqual(evaluateCompensationHistory(COMP_JOB, COMP_HISTORY, "06/10/2026"), { state: "ineligible", reason: "future-effective-date", effectiveDate: "06/11/2026" });
   assert.equal(evaluateCompensationHistory({ ...COMP_JOB, jobCode: "004919" }, COMP_HISTORY, "08/03/2026").state, "ineligible");
 });
+
+it.each([17, 18.25, 22])("refuses a constant starting rate of %s outside the protected increase", hourlyRate => {
+  const start = { ...COMP_HISTORY[0], hourlyRate };
+  const result = evaluateCompensationHistory(COMP_JOB, [start, { ...start, action: "Data Change", sequence: 1 }], "08/03/2026");
+  assert.equal(result.state, "ineligible");
+});

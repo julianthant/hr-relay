@@ -30,3 +30,15 @@ it("scans bounded inclusive windows from the most recent without gaps or overlap
   assert.deepEqual(compensationTimecardWindows("07/01/2026", "08/03/2026"), [{ start: "07/29/2026", end: "08/03/2026" }, { start: "07/01/2026", end: "07/28/2026" }]);
   assert.throws(() => compensationTimecardWindows("08/03/2026", "08/01/2026"));
 });
+
+it("does not pair a zero-hour punch with a separate holiday row", () => {
+  const rows = [row(1, { punchIn: "8:00 AM", daily: "0" }), row(1, { payCode: "Holiday", daily: "8" }), row(2, {}), row(3, {})];
+  assert.deepEqual(foldCompensationTimecard(rows, range), { lastDateWorked: null, lastClockInDate: "08/01/2026" });
+});
+
+it.each(["99:99 AM", "00:30 AM", "12:60 PM", "13:15 PM", "8:00 AM 9:00 AM"])("refuses malformed punches %s", punch => {
+  for (const field of ["punchIn", "punchOut"]) {
+    const rows = [row(1, { [field]: punch, daily: "8" }), row(2, {}), row(3, {})];
+    assert.throws(() => foldCompensationTimecard(rows, range), /punch/u);
+  }
+});
