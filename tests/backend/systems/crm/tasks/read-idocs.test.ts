@@ -6,7 +6,8 @@ import { readIdocsTask } from "../../../../../src/backend/systems/crm/tasks/read
 import { createDeterministicCrmOnboardingDriver } from "../../../../../src/backend/systems/crm/driver/fake.js";
 import { CrmSearchDocumentRecords } from "../../../../../src/models/systems/crm/search-document-records.js";
 import { CrmReadIdocs } from "../../../../../src/models/systems/crm/read-idocs.js";
-import { CrmLocatedPersonSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
+import { crmDocumentReferenceKeys } from "../../../../../src/rules/crm-doc-download/reference.js";
+import { CrmDownloadIssue, CrmSearchMiss, CrmLocatedPersonSchema, CrmIdocsBytesSchema } from "../../../../../src/models/systems/crm/documents.js";
 import { CrmReadOnboardingRecord } from "../../../../../src/models/systems/crm/read-onboarding-record.js";
 import { CrmReadOnboardingDates } from "../../../../../src/models/systems/crm/read-onboarding-dates.js";
 import { ArtifactRefSchema } from "../../../../../src/models/artifacts/artifacts.js";
@@ -98,4 +99,47 @@ it("propagates cancellation before browser or artifact effects", async () => {
   await assert.rejects(searchDocumentRecordsTask.impl.run({ input: { subjects: [located.subject] }, ctx: f.recordCtx() }), error => error === failure);
   await assert.rejects(readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx }), error => error === failure);
   assert.deepEqual(f.records, []); assert.equal(f.puts(), 0);
+});
+
+it("keeps the next verified PDF after a private download failure", async () => {
+  const f = fixture();
+  const other = CrmLocatedPersonSchema.parse({ subject: { kind: "eid", value: "10000002" },
+    identity: { ...located.identity, recordId: "other", eid: "10000002" } });
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async request => {
+    if (request.recordId === "other") throw new Error("private-document-token");
+    return idocs;
+  } };
+  const output = await readIdocsTask.impl.run({ input: { records: [other, located] }, ctx: f.ctx });
+  assert.deepEqual(output.people[0], { ...other, problem: "download", documents: [] });
+  assert.equal(output.people[1]?.documents[0]?.artifact.mediaType, "application/pdf");
+  assert.equal(f.puts(), 1);
+  assert.doesNotMatch(JSON.stringify([output, f.causes, f.records]), /private-document-token/u);
+});
+
+it("retains a known selection failure when nobody has a file", async () => {
+  const f = fixture();
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => { throw new CrmDownloadIssue("selection", "Unsupported layout"); } };
+  const result = await readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx });
+  assert.deepEqual(result, { empty: true, people: [{ ...located, problem: "selection", documents: [] }] });
+  assert.equal(f.puts(), 0);
+});
+
+it("returns an empty batch only for a confirmed empty viewer", async () => {
+  const f = fixture();
+  f.ctx.driver = { ...f.ctx.driver, readIdocs: async () => ({ identity: located.identity, totalDocuments: 0, documents: [] }) };
+  const result = await readIdocsTask.impl.run({ input: { records: [located] }, ctx: f.ctx });
+  assert.deepEqual(result, { empty: true, people: [{ ...located, problem: "empty", documents: [] }] });
+  assert.equal(f.puts(), 0);
+});
+
+it("identifies only failed searches and blocks incomplete roster lookups", async () => {
+  const f = fixture();
+  const missing = { kind: "eid", value: "10000003" } as const;
+  f.ctx.driver = { ...f.ctx.driver, findDocumentRecord: async subject => {
+    if (subject.value === missing.value) throw new CrmSearchMiss("not-found");
+    return located.identity;
+  } };
+  const output = await searchDocumentRecordsTask.impl.run({ input: { subjects: [missing, located.subject] }, ctx: f.recordCtx() });
+  assert.deepEqual(output, { records: [located], problems: [{ subject: missing, problem: "not-found" }] });
+  assert.throws(() => crmDocumentReferenceKeys(output), /CRM document records could not be verified/u);
 });

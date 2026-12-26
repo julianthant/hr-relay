@@ -1,6 +1,7 @@
+import { CatalogedError } from "../../models/failures/cataloged-error.js";
 import type { z } from "zod";
 import { RunWorkbookReferenceSchema } from "../../models/dashboard/workbooks.js";
-import { CrmDocumentRecordsSchema, CrmDownloadedPeopleSchema } from "../../models/systems/crm/documents.js";
+import { CrmDocumentSearchSchema, CrmDocumentRecordsSchema, CrmDownloadedPeopleSchema } from "../../models/systems/crm/documents.js";
 import { CRM_DOCUMENT_ROSTER_FIELDS, CrmWorksheetPersonSchema } from "../../models/workflows/crm-doc-download/documents.js";
 import { type CrmDocumentRowCapturedCandidateSchema, CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../models/workflows/crm-doc-download/read-document-rows.js";
 import { ONBOARDING_ROSTER_TYPE_ID } from "../../models/workflows/onboarding/roster.js";
@@ -23,7 +24,8 @@ function emails(record: Records["records"][number]): string[] {
   return keys;
 }
 
-export function crmDocumentReferenceKeys(value: z.input<typeof CrmDocumentRecordsSchema>): string[] {
+export function crmDocumentReferenceKeys(value: z.input<typeof CrmDocumentSearchSchema>): string[] {
+  if (value.problems !== undefined) throw new CatalogedError("CRM_DOCUMENT_SOURCE_UNAVAILABLE", { disposition: "failed", retryable: true, wireText: "catalog" });
   const records = CrmDocumentRecordsSchema.parse(value).records;
   return [...new Set(records.flatMap(emails))];
 }
@@ -96,7 +98,7 @@ export function bindCrmWorksheetPeople(downloadedValue: z.input<typeof CrmDownlo
   const selected = rows.state === "resolved" ? rows : CrmDocumentRowChoiceSchema.parse(choiceValue);
   if (selected.referenceDigest !== rows.referenceDigest || selected.people.length !== rows.people.length
     || downloaded.people.length !== rows.people.length) throw new Error("CRM document row choices changed the retained batch");
-  return rows.people.map((person, index) => {
+  return rows.people.flatMap((person, index) => {
     const selection = selected.people[index], documents = downloaded.people[index];
     if (selection === undefined || documents === undefined || selection.resolution.state !== "resolved"
       || canonicalJsonStringify({ subject: selection.subject, identity: selection.identity }) !== canonicalJsonStringify({ subject: person.subject, identity: person.identity })
@@ -108,6 +110,7 @@ export function bindCrmWorksheetPeople(downloadedValue: z.input<typeof CrmDownlo
     if (!candidates.some(value => canonicalJsonStringify(value) === canonicalJsonStringify(candidate))) {
       throw new Error("CRM document row choice is outside the retained membership");
     }
+    if ("problem" in documents) return [];
     return CrmWorksheetPersonSchema.parse({ identity: person.identity,
       reference: { ...candidate.row, referenceDigest: candidate.referenceDigest }, documents: documents.documents });
   });

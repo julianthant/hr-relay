@@ -31,7 +31,7 @@ export const crmDocDownloadWorkflow = defineWorkflow({
     { queue: { order: 1 }, key: "people", label: "People", source: { nodeId: "worksheet-archives", fieldPath: "personCount" }, display: "text" },
     { queue: { order: 2 }, key: "documents", label: "PDF documents", source: { nodeId: "worksheet-archives", fieldPath: "documentCount" }, display: "text" },
   ], verdicts: [],
-  artifactProjections: [{ id: "worksheet-archives", source: { nodeId: "worksheet-archives", fieldPath: "collection" },
+  artifactProjections: [{ id: "crm-run-archives", source: { nodeId: "worksheet-archives", fieldPath: "collection" },
     keyFields: ["collection.artifact.sha256"], sink: "documents-file", blocking: true }],
   nodePurposes: [...crmDocumentSearchRecordsDefinition.nodePurposes, ...crmDocumentReferenceDefinition.nodePurposes,
     ...crmDocumentReadIdocsDefinition.nodePurposes, ...crmDocumentPackageWorksheetsDefinition.nodePurposes],

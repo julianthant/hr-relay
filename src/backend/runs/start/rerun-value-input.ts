@@ -1,3 +1,4 @@
+import { CrmDownloadedPeopleSchema } from "../../../models/systems/crm/documents.js";
 import type { z } from "zod";
 import { workflowDelegatedDescriptor, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
@@ -140,10 +141,24 @@ function publicFields({ descriptor, run, bindings, privateValues }: ProtectedSou
   return sourceInput;
 }
 
+function documentInput({ run, checkpoints, lifecycle, descriptor }: ProtectedSource): SourceInput {
+  const raw = run.input.raw;
+  const parsed = descriptor.input.safeParse(raw);
+  if (!parsed.success || canonicalJsonStringify(parsed.data) !== canonicalJsonStringify(run.input.parsed.value)) refuse("source-invalid");
+  const downloaded = checkpoints.get("document-pdfs");
+  if (lifecycle.outcome === "done" && downloaded !== undefined && !run.envelope.stepOmissions?.length) {
+    const { people } = CrmDownloadedPeopleSchema.parse(downloaded.output.value);
+    const failed = people.flatMap(person => "problem" in person && person.problem !== "empty" ? [person.subject.value] : []);
+    if (failed.length > 0) return { state: "available", value: { people: failed.join("; ") } };
+  }
+  return { state: "available", value: raw };
+}
+
 export function projectedInput(source: ProtectedSource): SourceInput {
   const { descriptor, run } = source;
   let sourceInput = publicFields(source, initialInput(source));
   if (sourceInput.state === "available") {
+    if (descriptor.id === "crm-doc-download" && !source.older && source.bindings.length === 0) return documentInput(source);
     const binding = workbookInputBinding(descriptor.canonicalInput);
     if (binding?.sourceToIngress !== undefined) {
       const canonical = descriptor.canonicalInput.safeParse(sourceInput.value);

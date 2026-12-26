@@ -93,3 +93,11 @@ it("refuses the batch and disposes the response when the viewer navigates during
   assert.equal(f.requests.length, 2);
   assert.ok(f.requests.every(request => request.disposed));
 });
+
+it("reads an explicit zero in the verified viewer URL without fetching a PDF", async () => {
+  const f = await createCrmIdocsFixturePage({ frameUrls: ["https://crickportal-ext.bfs.ucsd.edu/iDocsForSalesforce/Content/pdfjs/web/PDFjsViewer.aspx?h=fixture-token&c=0"] });
+  const result = await readCrmIdocsOnPage(() => {}, f.page, subject);
+  assert.equal(result.totalDocuments, 0);
+  assert.deepEqual(result.documents, []);
+  assert.deepEqual(f.requests, []);
+});

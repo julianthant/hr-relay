@@ -55,6 +55,14 @@ export function RowText({ row, derived }: { row: QueueRowProps; derived: RowDeri
 
 export function RowMembers({ row, derived }: { row: QueueRowProps; derived: RowDerived }) {
   const { surface, batch, membersOf, state, handlers, workflowLabelOf } = row;
+  if (surface.personResults && derived.group?.fold !== "folded") return <div className="max-h-[var(--ds-h-member-well-open)] overflow-y-auto">
+    <table aria-label="Document results" className={cn(dsText.meta, "w-full table-fixed text-left")}>
+      <tbody>{surface.personResults.map(({ label, value }) => <tr key={label} className="h-[var(--ds-h-member-line)] border-t border-[var(--ds-border)]">
+        <th scope="row" className="pl-6 font-normal"><Tooltip content={label} whenCut><span tabIndex={0} className="block truncate select-all">{label}</span></Tooltip></th>
+        <td className="text-right text-ui-muted">{value}</td>
+      </tr>)}</tbody>
+    </table>
+  </div>;
   const memberSurface = batch ?? (surface.surfaceKind === "operation" ? surface : undefined);
   if (memberSurface === undefined || derived.group === undefined) return null;
   return <GroupMemberList

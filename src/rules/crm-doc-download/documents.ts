@@ -2,7 +2,7 @@ import { z } from "zod";
 import { collapseWhitespace, titleCasePersonName } from "../../models/fields/cell-coercion.js";
 import { NamedArtifactFileNameSchema } from "../../models/artifacts/artifacts.js";
 import { CrmRosterNamesSchema } from "../../models/workflows/crm-doc-download/documents.js";
-import type { CrmDocumentIdentity, CrmDocumentSubject } from "../../models/systems/crm/documents.js";
+import { CrmDownloadIssue, type CrmDocumentIdentity, type CrmDocumentSubject } from "../../models/systems/crm/documents.js";
 
 export function matchesCrmDocumentSubject(subject: CrmDocumentSubject, identity: CrmDocumentIdentity): boolean {
   return subject.kind === "eid" ? identity.eid === subject.value
@@ -27,9 +27,9 @@ export function crmDocumentIndices(total: number, requested?: readonly number[])
   const indices = requested === undefined
     ? total === 9 || total === 11 ? [0, 2] : total === 1 || total === 2 || total === 5 ? [0] : undefined
     : requested;
-  if (indices === undefined) throw new Error("CRM iDocs layout has not been verified");
+  if (indices === undefined) throw new CrmDownloadIssue("selection", "CRM iDocs layout has not been verified");
   const parsed = z.array(z.number().int().nonnegative()).min(1).parse(indices);
-  if (new Set(parsed).size !== parsed.length || parsed.some(index => index >= total)) throw new Error("CRM document selection is invalid for this layout");
+  if (new Set(parsed).size !== parsed.length || parsed.some(index => index >= total)) throw new CrmDownloadIssue("selection", "CRM document selection is invalid for this layout");
   return parsed;
 }
 

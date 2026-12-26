@@ -1,4 +1,4 @@
-import { CrmDocumentRecordsSchema } from "../../../../models/systems/crm/documents.js";
+import { CrmDocumentSearchSchema } from "../../../../models/systems/crm/documents.js";
 import type { StepManualDeclaration } from "../../../../models/workflow/step-omission.js";
 import { CrmDocDownloadCanonicalInput, CrmDocDownloadInput, type CrmDocDownloadInputValue } from "../../../../models/workflows/crm-doc-download/input.js";
 import { crmManualDocumentRecordsSchema } from "../../../../models/workflows/crm-doc-download/manual-records.js";
@@ -86,7 +86,7 @@ export function buildSearchRecords(author: WorkflowAuthor<typeof CrmDocDownloadI
     (input: CrmDocDownloadInputValue) => ({ subjects: input.people }));
   const records = author.task(call.identity, [], call.bind);
   return { records, steps: [[allowManual ? author.group(group, { manual: CRM_DOCUMENT_SEARCH_MANUAL }) : group, [records]]] as const,
-    result: author.result(CrmDocumentRecordsSchema, [records], ({ outputs }) => outputs["document-records"]) };
+    result: author.result(CrmDocumentSearchSchema, [records], ({ outputs }) => outputs["document-records"]) };
 }
 
 export const crmDocumentSearchRecordsDefinition = defineStep({

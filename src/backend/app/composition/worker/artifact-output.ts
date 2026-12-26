@@ -7,11 +7,15 @@ import type { RuntimeAdmission } from "../../../storage/admission/admission.js";
 import { createArtifactSinkProjector } from "../../../storage/artifacts/artifact-sink-projector.js";
 import type { ArtifactSink } from "../../../storage/artifacts/artifact-sink.js";
 import { createNamedFileOutputSink } from "../../../storage/artifacts/named-file-output-sink.js";
-import { fixedLayoutOutputPath,readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
+import { fixedLayoutOutputPath, readFixedLayoutIntent } from "../../../storage/maintenance/fixed-layout.js";
 import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../storage/source-closure.js";
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { ArtifactOutboxStorageRecord } from "../../../storage/sqlite/storage-records.js";
 import { i9CheckTrackerTable } from "../../../../rules/i9-check/workbook.js";
+
+function documentsDirectory(row: ArtifactOutboxStorageRecord, directory: string) {
+  return row.projectionId === "crm-run-archives" ? join(directory, row.sourceRunId) : directory;
+}
 
 export function composeWorkerArtifactProjector(input: Readonly<{
   admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
@@ -43,7 +47,7 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     withAuthorityTransaction: work => database.withAuthorityTransaction(work),
     lockDir: join(admission.stateRoot, "scratch", "artifact-sinks"),
     sinks: {
-      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => outputPath(row, "onboardingDocsDir") }),
+      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => documentsDirectory(row, outputPath(row, "onboardingDocsDir")) }),
       "xlsx-retention": {
         sinkId: "xlsx-retention",
         writerLockPath: async row => (await loadXlsxSink()).writerLockPath(row),
@@ -54,7 +58,10 @@ export function composeWorkerArtifactProjector(input: Readonly<{
   return Object.freeze({ async projectOutbox(...args: Parameters<typeof projector.projectOutbox>) {
     try { return await projector.projectOutbox(...args); }
     catch (error) {
-      if (hasUnprovedSourceClosure(error)) { admission.retainSourceClosure(error); retainUnprovedSourceOwners(error, { admission }); }
+      if (hasUnprovedSourceClosure(error)) {
+        admission.retainSourceClosure(error);
+        retainUnprovedSourceOwners(error, { admission });
+      }
       throw error;
     }
   } });

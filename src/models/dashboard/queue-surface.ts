@@ -80,6 +80,7 @@ export const QueueBaseFields = {
     z.strictObject({ state: z.literal("present"), value: z.string().min(1) }),
     z.strictObject({ state: z.literal("absent"), reason: z.string().min(1) }),
   ]),
+  personResults: RunFactWireSchema.array().min(1).optional(),
   cardLine: z.string().min(1).max(42).regex(/^[^\r\n]*[^.\r\n]$/u).optional(),
   warnings: RunWarningsWireSchema,
   pipeline: z.array(PipelineStepWireSchema),

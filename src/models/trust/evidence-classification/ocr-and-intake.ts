@@ -7,12 +7,10 @@ import { approvedOcrRecordLeaves, approvedOcrReferenceLeaves } from "./support/a
 function ocrArtifactLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrPrivateLeaves(scope, `${prefix}id`, `${prefix}sha256`), ...open(scope, `${prefix}bytes`, `${prefix}mediaType`)];
 }
-
 function ocrManifestHeadLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrArtifactLeaves(scope, `${prefix}document.`), ...open(scope, `${prefix}pageCount`),
     ...ocrPrivateLeaves(scope, `${prefix}fingerprint`)];
 }
-
 function ocrManifestLeaves(scope: EvidenceValueScope, prefix: string): unknown[] {
   return [...ocrManifestHeadLeaves(scope, prefix), ...ocrPrivateLeaves(scope, `${prefix}pages`)];
 }
@@ -149,7 +147,10 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ...ocrPrivateLeaves(taskOutput("workbooks/read-reference"), "referenceDigest", "sources", "reference.request.typeId", "reference.request.libraryId",
     "reference.request.sheetId", "reference.request.keys", "reference.request.selectedRow.sheetId", "reference.request.selectedRow.rowId", "reference.snapshot.libraryId",
     "reference.snapshot.type.id", "reference.snapshot.type.name", "reference.snapshot.type.keyFieldId", "reference.snapshot.type.defaultWorkbookId"),
-  { scope: taskOutput("crm/search-document-records"), path: "records", classification: "direct-identifier", transform: "digest" },
+  ...[taskOutput("crm/search-document-records"), workflowResult("crm-doc-download-search-records")].flatMap(scope =>
+    ["records", "problems"].map(path => ({ scope, path, classification: "direct-identifier", transform: "digest" }))),
+  ...[taskOutput("crm/read-idocs"), workflowResult("crm-doc-download-read-idocs")].flatMap(scope => open(scope, "empty")),
+  ...["crm-doc-download", "crm-doc-download-package-worksheets"].flatMap(id => population(workflowResult(id), "outcomes")),
   { scope: taskOutput("crm/read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
   ...[taskOutput("workflow:crm-doc-download/read-document-rows"), workflowResult("crm-doc-download-reference")].flatMap(scope => [
     ...population(scope, "people"), ...open(scope, "state"),
@@ -162,7 +163,6 @@ export const ocrAndIntakeRows: readonly unknown[] = deepFreeze([
   ]),
   ...open(workflowResult("crm-doc-download"), "state", "step"),
   ...open(workflowResult("crm-doc-download-package-worksheets"), "state", "step"),
-  { scope: workflowResult("crm-doc-download-search-records"), path: "records", classification: "direct-identifier", transform: "digest" },
   { scope: workflowResult("crm-doc-download-read-idocs"), path: "people", classification: "direct-identifier", transform: "digest" },
   ...["crm-doc-download", "crm-doc-download-search-records", "crm-doc-download-reference", "crm-doc-download-read-idocs", "crm-doc-download-package-worksheets"].map(id =>
     ({ scope: workflowInput(id), path: "people", classification: "direct-identifier", transform: "digest" })),
