@@ -111,6 +111,9 @@ async function queueSuccessor(mode: "drift" | "source-bound" | "continuation") {
 
 it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign checkpoint private on a %s start", async mode => {
   const { h, authority, source, successor } = await queueSuccessor(mode);
+  assert.equal(successor.envelope.sourceBound !== undefined, mode === "source-bound");
+  assert.equal(successor.envelope.continuation !== undefined, mode === "continuation");
+  assert.notEqual(source.envelope.attempt, successor.envelope.attempt);
   const secret = "invented-private-checkpoint-quill";
   const attempt = mode === "source-bound" ? successor.envelope.attempt : source.envelope.attempt;
   using raw = new DatabaseSync(h.authorityPath);
@@ -118,8 +121,6 @@ it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign chec
     const update = raw.prepare("UPDATE run_checkpoints SET attempt=?, payload_json=json_set(payload_json, ?, 1) WHERE run_id=? AND node_id=?");
     assert.equal(update.run(attempt, `$."${secret}"`, source.envelope.runId, WRITE_FIXTURE_NODE_ID).changes, 1);
   });
-  assert.throws(() => authority.runCheckpoints.listByAttempt(WRITE_FIXTURE_WORKFLOW_ID, itemId, WRITE_FIXTURE_NODE_ID, attempt),
-    (error: unknown) => error instanceof Error && error.message === "run-checkpoint-payload-invalid" && error.cause === undefined);
   const logger = recordingLogger();
   const outcome = await executeNext(h, h.sequencer, undefined, logger);
   assert.ok(outcome.state === "failed", JSON.stringify(outcome));
@@ -133,6 +134,8 @@ it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign chec
   assert.equal(JSON.stringify([failure, logger.entries(), h.emitter.events()]).includes(secret), false);
   assert.equal(h.world.events.filter(event => event.startsWith("commit-click:")).length, 1);
   assert.deepEqual(authority.writeIntents.listByRun(successor.envelope.runId), []);
+  assert.throws(() => authority.runCheckpoints.listByAttempt(WRITE_FIXTURE_WORKFLOW_ID, itemId, WRITE_FIXTURE_NODE_ID, attempt),
+    (error: unknown) => error instanceof Error && error.message === "run-checkpoint-payload-invalid" && error.cause === undefined);
 });
 
 it("refuses a continuation with different bindings before calling the sequencer again", async () => {
