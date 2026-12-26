@@ -1,33 +1,19 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
 import { createProjectionDependencies } from "../../../src/backend/app/composition/dashboard/notification-wiring.js";
 import { notificationProjection } from "../../../src/backend/runs/projections/notification-list.js";
 import { runStatePresentation } from "../../../src/backend/runs/projections/run-state-presentation.js";
+import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { boundProfileCredentials } from "../../support/helpers/admission-fixture.js";
+import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { NotificationRecordSchema } from "../../../src/models/notifications/notifications.js";
 import { notificationRecordOf } from "../../support/helpers/backend/dashboard-evidence-seeds.js";
-import { cleanup, fixture, reopenReview } from "../../support/helpers/backend/onbase-import-world.js";
+import { addedClaim, cleanup, fixture, replacement } from "../../support/helpers/backend/onbase-import-world.js";
 
 afterEach(cleanup);
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
 type Review = Pick<Fixture, "command" | "approval">;
-
-function addedClaim(f: Fixture, review: Review, sourcePage: number) {
-  const { kernel } = f.canonical;
-  const { target, ...request } = review.command("discard-ocr-record", 1);
-  const pages = [{ pageKind: "emergency-contact", sourcePage }];
-  assert.equal(kernel.execute({ ...request, target, type: "add-ocr-record", payload: { pages } }).state, "applied");
-  const revision = f.database.authority.ocrReviews.latest(target.runId);
-  const added = revision?.records.at(-1);
-  const employee = revision?.records[1];
-  assert.ok(added?.provenance && employee?.assertedEid);
-  const { recordId } = added;
-  const payload = { recordId, fields: employee.fields, assertedEid: employee.assertedEid };
-  assert.equal(kernel.execute({ ...review.command("correct-ocr-record", 2), payload }).state, "applied");
-  assert.equal(kernel.execute({ ...review.command("restore-ocr-record", 3), payload: { recordId } }).state, "applied");
-  return payload;
-}
 
 function assertHeld(f: Fixture, review: Review, recordId: string) {
   const command = review.approval([recordId]);
@@ -63,19 +49,86 @@ it("checks the moved operator claim at its current page and releases the vacated
   assert.equal(f.canonical.kernel.execute(f.approval([second.recordId])).state, "applied");
 });
 
-it("holds a replacement for another employee after the same upload was filed", async () => {
-  const f = await fixture();
+function approveFirst(f: Fixture) {
   const first = f.review.records[0];
   assert.ok(first);
   assert.equal(f.canonical.kernel.execute(f.approval([first.recordId])).state, "applied");
-  await f.canonical.execute(f.parentRun, new AbortController().signal);
-  assert.equal(f.filing.imports(), 1);
-  const next = await reopenReview(f);
-  const added = addedClaim(f, next, 1);
-  assert.equal(f.canonical.kernel.execute(next.command("discard-ocr-record", 4)).state, "applied");
-  assertHeld(f, next, added.recordId);
+}
+
+async function assertReplacementHeld(f: Fixture, imports: number) {
+  const { next, recordId } = await replacement(f);
+  assertHeld(f, next, recordId);
   assert.deepEqual(f.database.authority.runs.listChildren(next.restart.envelope.runId).map(run => run.envelope.workflow), ["ocr"]);
+  assert.equal(f.filing.imports(), imports);
+}
+
+it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replacement after a %s filing of the same PDF", async owner => {
+  const f = await fixture(false, false, owner === "emergency-contact" ? owner : undefined);
+  if (owner === "emergency-contact") assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  approveFirst(f);
+  const { run } = await f.canonical.execute(f.parentRun, new AbortController().signal);
+  assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
   assert.equal(f.filing.imports(), 1);
+  const { runs, writeIntents } = f.database.authority;
+  const member = f.children().find(child => child.envelope.workflow === "emergency-contact-member");
+  if (owner === "emergency-contact") assert.ok(member);
+  const filing = runs.listChildren((member ?? run).envelope.runId).find(child => child.envelope.workflow === "onbase");
+  assert.ok(filing);
+  if (owner === "deleted") {
+    const { commandId, requestedAt, requestedBy, source } = f.command("discard-ocr-record", 1);
+    const result = f.canonical.kernel.execute({ commandId, requestedAt, requestedBy, source, family: "run", type: "delete",
+      target: { runId: run.envelope.runId, expectedVersion: run.version } });
+    assert.equal(result.state, "applied");
+    assert.equal(runs.get(run.envelope.runId), undefined);
+    assert.equal(runs.get(filing.envelope.runId), undefined);
+  }
+  assert.deepEqual(writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"]);
+  await assertReplacementHeld(f, 1);
+});
+
+it("holds the durable approval after interruption before any filing child starts", async () => {
+  const f = await fixture(false, true);
+  const { next, recordId } = await replacement(f);
+  const command = next.approval([recordId]);
+  approveFirst(f);
+  assert.deepEqual(f.children().map(child => child.envelope.workflow), ["ocr"]);
+  assert.equal(f.database.authority.ocrReviews.snapshots(f.run.envelope.runId).length, 1);
+  await f.harness.manager.closeAll("worker-stop");
+  f.database.close();
+  const database = AuthorityDatabase.open(f.admission, { path: f.path, busyTimeoutMs: 500, migrationOwner: "onbase-approval-restart" },
+    { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
+  f.harness.authority.replaceClosedDatabase(database);
+  const canonical = canonicalChildExecution(f.harness.deps, database, f.path, f.resolve);
+  assertHeld({ ...f, canonical, database }, { ...next, approval: () => command }, recordId);
+  assert.equal(f.filing.imports(), 0);
+});
+
+it("holds a replacement while Import confirmation is unresolved", async () => {
+  const f = await fixture(false, true);
+  f.filing.next.page = { lostClick: true };
+  approveFirst(f);
+  const result = await f.canonical.execute(f.parentRun, new AbortController().signal);
+  assert.equal(result.outcomes.at(-1)?.state, "parked-write");
+  await assertReplacementHeld(f, 1);
+});
+
+it.each(["preview", "failure before save"])("allows reassignment after %s", async outcome => {
+  const f = await fixture(outcome === "preview");
+  if (outcome !== "preview") f.filing.next.page = { noMatch: true };
+  approveFirst(f);
+  const signal = new AbortController().signal;
+  const first = await f.canonical.execute(f.parentRun, signal);
+  if (outcome !== "preview") {
+    assert.equal(first.outcomes.at(-1)?.state, "failed");
+    await f.canonical.execute(f.parentRun, signal);
+  }
+  const filing = f.children().find(child => child.envelope.workflow === "onbase");
+  assert.ok(filing?.lifecycle.state === "terminal");
+  assert.equal(filing.lifecycle.outcome, outcome === "preview" ? "done" : "failed");
+  assert.deepEqual(f.database.authority.writeIntents.listByRun(filing.envelope.runId), []);
+  const { next, recordId } = await replacement(f);
+  assert.equal(f.canonical.kernel.execute(next.approval([recordId])).state, "applied");
+  assert.equal(f.filing.imports(), 0);
 });
 
 it("rejects an assertion that conflicts with the record after resolving a roster choice", async () => {

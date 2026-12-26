@@ -15,7 +15,7 @@ import { approvedOnbasePage } from "../../../src/models/workflows/onbase-import/
 import { extractOnbasePage } from "../../../src/backend/systems/onbase/tasks/read-source-page.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../src/models/workflows/onbase/input.js";
 import { onbaseFilingFixture } from "../../support/helpers/backend/onbase-filing-fixture.js";
-import { cleanup, fixture, reopenReview } from "../../support/helpers/backend/onbase-import-world.js";
+import { cleanup, fixture, reopenReview, replacement } from "../../support/helpers/backend/onbase-import-world.js";
 
 afterEach(cleanup);
 
@@ -362,6 +362,9 @@ it("cancels every approved page while the first filing is open and imports nothi
     assert.equal(receipt.result, "cancelled");
     assert.equal(receipt.actions.some(action => action.kind === "commit"), false);
   }
+  const { next, recordId } = await replacement(f);
+  assert.equal(f.canonical.kernel.execute(next.approval([recordId])).state, "applied");
+  assert.equal(f.filing.imports(), 0);
 });
 
 it("refiles only the failed page when the same PDF is reapproved after a partial failure", async () => {
