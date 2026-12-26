@@ -89,12 +89,24 @@ function controlPreflight({ profile, clock, database, configureRunners, duo }: {
   };
 }
 
-async function createHarness({ profiles, cleanup, configureRunners, duo }: {
+function initializeRuntime(profile: Awaited<ReturnType<ProfileFixtures["create"]>>, database: AuthorityDatabase, clock: ReturnType<typeof manualClock>) {
+  const { stateRoot } = profile;
+  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock,
+    { stateRoot, artifactRoot: profile.admission.artifactRoot });
+  const identity = { configSnapshotId: "66666666-6666-4666-8666-666666666666", configFingerprint: resolved.fingerprint };
+  database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: identity.configSnapshotId, fingerprint: resolved.fingerprint,
+    config: resolved.config, provenance: resolved.provenance, revision: 1, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
+  return identity;
+}
+
+interface HarnessOptions {
   profiles: ProfileFixtures;
   cleanup: (() => Promise<void>)[];
   configureRunners?: RunnerConfiguration | undefined;
   duo?: RuntimePreflightRunnerInput["duo"];
-}) {
+}
+
+async function createHarness({ profiles, cleanup, configureRunners, duo }: HarnessOptions) {
   const profile = await profiles.create();
   const repoRoot = profile.workspace, stateRoot = profile.stateRoot;
   const clock = manualClock(new Date("2026-09-19T12:00:00Z"));
@@ -104,11 +116,7 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
     database.close();
     await profile.close();
   });
-  const resolved = resolveConfigWithProvenance({}, hostConfigFacts({}), clock,
-    { stateRoot, artifactRoot: profile.admission.artifactRoot });
-  const identity = { configSnapshotId: "66666666-6666-4666-8666-666666666666", configFingerprint: resolved.fingerprint };
-  database.authority.runtimeConfig.initialize({ ...PREFERENCES_SNAPSHOT, configSnapshotId: identity.configSnapshotId, fingerprint: resolved.fingerprint,
-    config: resolved.config, provenance: resolved.provenance, revision: 1, capturedAt: clock.now().toISOString(), capturedBy: "local-operator" });
+  const identity = initializeRuntime(profile, database, clock);
   const controls = controlPreflight({ profile, clock, database, configureRunners, duo });
   const { preflight } = controls;
   let publications = 0;
@@ -136,5 +144,13 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
   const ingress = { workflowId: personLookupDescriptor.id, submissions: [{ emplId: "10873698" }], dryRun: false };
   const command = (plan: ReturnType<typeof plans.plan>) => ({ commandId: "99999999-9999-4999-8999-999999999999", requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "start", type: "start-run",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
-  return { ...controls, service, serviceWithKernel, get authorityDepth() { return authorityDepth; }, get capacityCalls() { return capacityCalls; }, get projections() { return projections; }, admission: profile.admission, clock, database, stateRoot, repoRoot, identity, plans, kernel, lifecycle, kernelWithDependencies: (overrides: Partial<CommandKernelDependencies>) => createCommandKernel({ ...kernelDependencies, ...overrides }), kernelWith: (workerRuntime: CommandKernelDependencies["workerRuntime"]) => createCommandKernel({ ...kernelDependencies, workerRuntime }), ingress, command, get publications() { return publications; } };
+  return {
+    ...controls, profile, service, serviceWithKernel, admission: profile.admission, clock, database, stateRoot, repoRoot, identity, plans, kernel, lifecycle, ingress, command,
+    get authorityDepth() { return authorityDepth; },
+    get capacityCalls() { return capacityCalls; },
+    get projections() { return projections; },
+    get publications() { return publications; },
+    kernelWithDependencies: (overrides: Partial<CommandKernelDependencies>) => createCommandKernel({ ...kernelDependencies, ...overrides }),
+    kernelWith: (workerRuntime: CommandKernelDependencies["workerRuntime"]) => createCommandKernel({ ...kernelDependencies, workerRuntime }),
+  };
 }

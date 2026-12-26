@@ -4,7 +4,7 @@ import { queueScopeWorkflow } from "../surfaces/queue/queue-items-model.js";
 import type { QueueSurfaceWire } from "../surfaces/queue/queue-model.js";
 import { useSelectedWorkflow } from "../surfaces/shell/shell-model.js";
 import type { AppRouteState } from "./navigation/url-state.js";
-import { storedRunWorkflowSource, workflowSource } from "./workflow-sources.js";
+import { readWorkflowSource, storedRunWorkflowSource, workflowSource } from "./workflow-sources.js";
 import type { WorkspaceCatalog } from "./workspace-catalog-model.js";
 import type { WorkspaceDay } from "./workspace-day-model.js";
 import type { WorkspaceEpoch } from "./workspace-input.js";
@@ -13,13 +13,21 @@ const NO_QUEUE_ROWS: readonly QueueSurfaceWire[] = Object.freeze([]);
 
 export type WorkspaceRows = ReturnType<typeof useWorkspaceRows>;
 
-function useShownRows({ shown }: WorkspaceDay, { dataSources }: WorkspaceCatalog) {
+function useShownRows({ shown }: WorkspaceDay, { dataSources, workflows }: WorkspaceCatalog) {
   const runRows = useMemo(() => shown?.queueSurfaces.map(row =>
     row.workflowUnavailable !== true && storedRunWorkflowSource(row, dataSources) === "unavailable"
       ? { ...row, workflowUnavailable: true as const, actions: [] } : row), [shown, dataSources]);
   const workflowRows = useMemo(() => runRows?.filter(row => storedRunWorkflowSource(row, dataSources) !== "hidden"), [runRows, dataSources]);
-  const unavailableScopes = useMemo(() => new Set<string>(workflowRows?.filter(row => row.workflowUnavailable === true && isQueueTopLevel(row)).map(row => row.workflowId)), [workflowRows]);
-  return { runRows, unavailableScopes, shownQueueRows: workflowRows ?? NO_QUEUE_ROWS };
+  return useMemo(() => {
+    const unavailableScopes = new Set<string>(workflowRows?.filter(row => row.workflowUnavailable && isQueueTopLevel(row)).map(row => row.workflowId));
+    const starts = shown?.failedStarts?.filter(({ workflowId }) => {
+      const source = readWorkflowSource(workflowId, dataSources);
+      if (source === "hidden") return false;
+      if (source === "unavailable" || !workflows.some(flow => flow.id === workflowId)) unavailableScopes.add(workflowId);
+      return true;
+    });
+    return { runRows, starts, unavailableScopes, shownQueueRows: workflowRows ?? NO_QUEUE_ROWS };
+  }, [runRows, workflowRows, shown, dataSources, workflows]);
 }
 
 function useLogRow(epoch: WorkspaceEpoch, route: AppRouteState, dayView: WorkspaceDay, runRows: readonly QueueSurfaceWire[] | undefined) {
@@ -39,12 +47,12 @@ export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, ca
   const { workflows } = catalog;
   const served = workflows.filter(flow => workflowSource(flow.id, catalog.composition.sources) === "served");
   const { selectedWorkflowId, setSelectedWorkflowId, canSelectWorkflowId } = useSelectedWorkflow(served.length > 0 ? served : catalog.workflowCatalog);
-  const { runRows, unavailableScopes, shownQueueRows } = useShownRows(dayView, catalog);
+  const { runRows, starts, unavailableScopes, shownQueueRows } = useShownRows(dayView, catalog);
   const { selectedRow, logRow } = useLogRow(epoch, route, dayView, runRows);
   const requested = (selectedRow === undefined ? undefined : queueScopeWorkflow(selectedRow, runRows ?? NO_QUEUE_ROWS)) ?? route.view?.workflow;
   const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
   const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
     || unavailableScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
-  return { runRows, unavailableScopes, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
+  return { runRows, starts, unavailableScopes, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
     selectedRow, logRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
 }
