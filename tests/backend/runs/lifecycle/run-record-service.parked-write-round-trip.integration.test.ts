@@ -522,7 +522,7 @@ it.each(["intact", "damaged"] as const)("checks a later refusal with an %s audit
 it("keeps an answered run paused when an automatically retryable save borrows its attempt", async () => {
   const { harness, runId } = await parkBatch();
   const { database, clock } = harness;
-  const first = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, "saved");
+  const first = answerAndPause(harness, WRITE_FIXTURE_RUN_ID, "failed");
   const [other] = database.authority.writeIntents.listByRun(runId);
   assert.ok(other?.status === "parked");
   const { writeIntentId, generation, updatedAt } = other;
