@@ -1,6 +1,12 @@
 import { expect, it } from "vitest";
 import { latestHire } from "../../../../../src/backend/systems/ucpath/driver/work-study-history.js";
 
+it.each(["Loading…", "Unknown"])("refuses an older Hire while a newer action reads %s", action => {
+  const left = [["EMP", "0", "05/01/2024", "0"], ["EMP", "0", "03/01/2026", "0"]];
+  const right = ["Hire", action].map((value, index) => [JSON.stringify(left[index]), value, "", "", ""]);
+  expect(latestHire({ left, right }, { left, right }, "0")).toBeUndefined();
+});
+
 it("joins the latest Hire by exact record and refuses shifted or duplicate history rows", () => {
   const left = [["EMP", "0", "05/01/2024", "0"], ["EMP", "1", "06/01/2026", "0"],
     ["EMP", "0", "03/01/2026", "0"], ["EMP", "0", "04/01/2026", "0"]];
