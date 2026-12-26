@@ -5,7 +5,7 @@ import { afterEach, describe, it } from "vitest";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
-import { dialogControls } from "../../../../support/helpers/dashboard/run-start-dialog-controls.js";
+import { buttonName, dialogControls } from "../../../../support/helpers/dashboard/run-start-dialog-controls.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "../../../../support/helpers/separations-composition-data.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
@@ -17,6 +17,18 @@ const feed = () => logs()?.querySelector<HTMLElement>('[role="region"][aria-labe
 const previews = () => [...feed()?.querySelectorAll<HTMLElement>('[role="region"][aria-label="Full dry-run preview"]') ?? []];
 const heading = () => logs()?.querySelector("header h2")?.textContent;
 const queueTitle = (runId: string) => document.querySelector<HTMLElement>(`[data-demo-row-id="${runId}"] [data-demo-row-title]`);
+
+async function pressNext(relay: Awaited<ReturnType<typeof world.open>>) {
+  const next = await relay.waitFor(() => {
+    const matches = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')]
+      .filter(button => buttonName(button) === "Next" || button.textContent?.trim() === "Next");
+    if (matches.length === 0) return undefined;
+    assert.equal(matches.length, 1, "expected exactly one Next button in the Run dialog");
+    const [button] = matches;
+    return button?.matches(":enabled:not([data-disabled], [aria-disabled=true])") ? button : undefined;
+  }, "an enabled Next button in the Run dialog");
+  await act(async () => { next.click(); });
+}
 
 async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
   return relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
@@ -35,10 +47,10 @@ describe("the logs of a separations dry run", () => {
     const dialog = dialogControls(async () => assert.fail("the dashboard owns the dialog"));
     await dialog.type(COMPOSITION_DOCUMENT);
     assert.equal(kualiId.value, COMPOSITION_DOCUMENT);
-    await relay.press(() => document.querySelector('[role="dialog"]'), /^Next$/u);
+    await pressNext(relay);
     await dialog.press("Dry run");
     await dialog.press("Customize steps");
-    await relay.press(() => document.querySelector('[role="dialog"]'), /^Next$/u);
+    await pressNext(relay);
     await dialog.press("Verify employee identity");
     await dialog.press("Read timecard");
     const manual = (step: string) => () => [...document.querySelectorAll("fieldset")]
