@@ -52,7 +52,8 @@ Back and Forward step through the window's own history. Page headers stay in the
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
 window edge, `visibleFocusTarget` sends focus meant for a control in it to the sidebar toggle, and the same row stands above the Queue panel.
 On Mac, approved SharePoint, ChatGPT usage and sign-in links open in the system browser. Relay denies new app windows.
-Startup check failures and unconfirmed commands stay in neutral rows. The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
+Connect and Reopen pass only the sign-in fields and loopback callback to the browser. Relay drops the email hint.
+Startup check failures, unconfirmed commands and missing workers stay in neutral rows below the workspace. The shell includes `StorageNotice` above the main content on dashboard and takeover views. It
 appears for unavailable authority and links to Settings rather than performing repair.
 
 Sessions stays at the bottom across views. Its Settings gear opens the guarded Settings page.
@@ -106,6 +107,7 @@ A catalog label is presentation; backend admission still requires registered cap
 `searchRuns` across the served search corpus and checks snapshot consistency and result count
 before displaying results. Each result carries workflow, subject, status, and an exact run/day
 destination. Missing destinations refuse with a message.
+If another page fails, All and Runs keep the loaded results and offer Retry at the end of the run list.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
@@ -123,8 +125,8 @@ browser time. A completed duration uses its terminal bound rather than advancing
 The clock stops while hidden. On return it immediately adds elapsed monotonic time.
 While the clock checks the date after sleep, Relay hides the Queue and Logs for Today in place. An explicitly chosen day stays visible.
 When the clock finds itself 5 seconds
-or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
-old instant and is tried again when the window next becomes visible or gets the focus.
+or more apart from the browser's wall time, it reads the server instant again. If the read fails, Today stays hidden behind
+“Could not check the date” with Retry. Relay checks again when the stream reconnects or the window returns to view or focus.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
 `day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes
