@@ -1,9 +1,11 @@
 import "../surfaces/shared/codex-text.css";
 import { Suspense, useEffect, type ReactNode } from "react";
+import { Skeleton } from "../ds/ui.js";
+import { LoadingRegion, SettingsRowsSkeleton } from "../surfaces/shared/loading/loading.js";
 import { CodeLoading } from "../lib/code-loading.js";
 import { preloadable } from "../lib/preloadable.js";
 import { AppearanceSettings } from "../surfaces/settings/general/appearance-settings.js";
-import { SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
+import { SETTINGS_DATA_SECTION_IDS, SETTINGS_GEAR_ID } from "../surfaces/settings/settings-model.js";
 import { PanelBoundary } from "../surfaces/shared/panel-boundary.js";
 import type { SettingsExitGuard } from "./navigation/navigation-model.js";
 import { routeWithoutTakeovers, type AppRouteState } from "./navigation/url-state.js";
@@ -58,15 +60,42 @@ function sectionRoute({ route, rows }: Workspace, next: string, settingsTarget: 
     ...(next === "activity" ? { activity: "" } : next === "explorer" ? { explore: rows.activeWorkflowId } : {}) };
 }
 
+function RecordsLoading() {
+  return <div className="mt-2">
+    <div className="flex h-8 items-center justify-end"><Skeleton className="w-40" /></div>
+    <div className="mt-2 pt-9">{Array.from({ length: 8 }, (_, index) =>
+      <div key={index} className="flex h-10 items-center justify-between pl-12 pr-3">
+        <Skeleton className="w-32" /><Skeleton className="w-24" /><Skeleton className="w-20" /><Skeleton className="w-14" />
+      </div>)}</div>
+  </div>;
+}
+
+function PageLoading({ section }: { section: string | undefined }) {
+  const records = section === "records";
+  const report = section !== undefined && SETTINGS_DATA_SECTION_IDS.has(section);
+  return <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS}>
+    <LoadingRegion label="Loading page" className="mx-auto w-full max-w-[828px]">
+      <div className="flex h-[var(--ds-settings-title-lh)] items-center justify-between">
+        <Skeleton className="h-6 w-32" />
+        {report && !records && <Skeleton className="h-7 w-32" />}
+      </div>
+      {report ? <>
+        {section !== "explorer" && <Skeleton className={records ? "mt-6 h-8" : "mt-6 h-7 w-60"} />}
+        {records && <RecordsLoading />}
+      </> : <div className="mt-[var(--ds-settings-heading-content)]"><SettingsRowsSkeleton rows={4} /></div>}
+    </LoadingRegion>
+  </CodeLoading>;
+}
+
 function SettingsTakeover({ workspace, profile, appearance }: TakeoverProps) {
   const { boot, route, setRoute, takeover, closeTakeoverTo, toast, navigation: { selectRun, onSettingsExitGuardChange } } = workspace;
   const { pending, searchTarget, backToRun } = settingsArrival(route, workspace.revealed);
   const accountPage = pending && profile.accountPage ? { ...profile.accountPage, returnFocus: undefined } : profile.accountPage;
   const section = dataSectionOf(workspace), dataContent = dataContentOf(workspace, section);
   const passThrough = <SettingsPassThrough onExitGuardChange={onSettingsExitGuardChange} />;
-  const loading = <CodeLoading deadlineMs={STARTUP_READ_DEADLINE_MS} />;
+  const loading = <PageLoading section={section} />;
   return <PanelBoundary resetKey={route.settings ?? takeover} sentence="Could not open Settings" className="m-4" failed={passThrough}>
-    <Suspense fallback={<>{passThrough}{loading}</>}>
+    <Suspense fallback={<>{passThrough}<div className="ml-[var(--ds-sidebar-width)] flex-1 px-7 pt-8">{loading}</div></>}>
       <SettingsPage
         navigation={{
           section: route.settings ?? section ?? "",
