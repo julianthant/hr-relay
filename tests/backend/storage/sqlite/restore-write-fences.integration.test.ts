@@ -1,11 +1,12 @@
-import { readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
+import { withOperationProof } from "../../../../src/backend/storage/configuration/credential-safe-file.js";
+import { prepareFenceCommit, readFenceTree, trackFenceRows } from "../../../../src/backend/storage/sqlite/restore-fence-digest.js";
 import assert from "node:assert/strict";
 import { hash } from "node:crypto";
 import { readdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync, backup } from "node:sqlite";
-import { it } from "vitest";
+import { it, vi } from "vitest";
 import {
   captureRestoreWriteFenceProof,
   readRestoreWriteFences,
@@ -556,4 +557,39 @@ it("drops an oversized tree without dropping any protected rows", () => {
   const restored = grow();
   assert.equal(restored.root, undefined);
   assert.equal(restored.digest, prior.digest);
+});
+
+it.each(["finish", "gap", "abort"])("releases captured keys at the 8192-leaf budget on %s", outcome => {
+  using db = authority();
+  db.prepare("INSERT INTO deleted_runs VALUES (?,?)").run("tombstone", "{}");
+  db.exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<7999)
+    INSERT INTO run_batches SELECT CAST(i AS TEXT),'{}' FROM n`);
+  assert.equal(readFenceTree(db).root?.leaves, 8000);
+  const changes = new Set<Map<unknown, unknown>>();
+  const abort = new Error("synthetic rollback");
+  const write = () => withOperationProof(() => {
+    db.exec("BEGIN IMMEDIATE");
+    const capture = prepareFenceCommit(db, 0, 1);
+    const set = vi.spyOn(Map.prototype, "set");
+    try {
+      db.exec(`WITH RECURSIVE n(i) AS (VALUES(8000) UNION ALL SELECT i+1 FROM n WHERE i<8191)
+        INSERT INTO run_batches SELECT CAST(i AS TEXT),'{}' FROM n`);
+      for (const [index, [, keys]] of set.mock.calls.entries()) {
+        const map = set.mock.contexts[index];
+        if (map instanceof Map && keys instanceof Set && keys.has("8191")) changes.add(map);
+      }
+    } finally { set.mockRestore(); }
+    assert.equal(changes.size, 1);
+    if (outcome === "abort") { db.exec("ROLLBACK"); throw abort; }
+    const next = capture.finish(outcome === "gap" ? undefined : 1);
+    for (const map of changes) assert.equal(map.size, 0);
+    db.exec("COMMIT");
+    next.settled("publication");
+    const expected = readFenceTree(db);
+    assert.equal(expected.root?.leaves, 8192);
+    assert.equal(next.digest, expected.digest);
+  });
+  if (outcome === "abort") assert.throws(write, error => error === abort);
+  else write();
+  for (const map of changes) assert.equal(map.size, 0);
 });

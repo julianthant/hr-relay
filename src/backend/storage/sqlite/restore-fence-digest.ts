@@ -2,6 +2,7 @@ import { hash } from "node:crypto";
 import type { readMetaRow } from "./authority-connection.js";
 import { z } from "zod";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
+import { outermostOperationProof } from "../configuration/credential-safe-file.js";
 import { createRestoreFenceIndex } from "./readonly-authority-snapshot.js";
 import { exclusiveSessionLeaseFromRow } from "./exclusive-session-leases.js";
 import {
@@ -123,7 +124,7 @@ export function witnessDigest(database: FenceSource, version: 1 | 2) {
 }
 
 type Changes = Map<Table, Set<Key>>;
-type Capture = { schema: number; temp: number; changes: Changes; remaining: number };
+type Capture = { schema: number; temp: number; changes: Changes; remaining: number; release(): void };
 const captures = new WeakMap<FenceWriter, Capture>();
 const cookie = (db: FenceWriter, schema: "main" | "temp") =>
   z.number().int().parse(db.prepare(`PRAGMA ${schema}.schema_version`).get()?.schema_version);
@@ -153,7 +154,10 @@ function install(db: FenceWriter, tables: readonly Table[]): Capture {
       db.exec(`CREATE TEMP TRIGGER ${trigger} AFTER ${action} ON main.${name} BEGIN ${before} ${after} END`);
     }
   }
-  const capture = { changes, remaining: 0, schema: cookie(db, "main"), temp: cookie(db, "temp") };
+  const capture = {
+    changes, remaining: -1, schema: cookie(db, "main"), temp: cookie(db, "temp"),
+    release() { changes.clear(); capture.remaining = -1; },
+  };
   captures.set(db, capture);
   return capture;
 }
@@ -179,10 +183,17 @@ export function trackFenceRows(db: FenceWriter, prior: Tree) {
     ? cached : install(db, prior.tables);
   capture.changes.clear();
   capture.remaining = prior.spilled ? -1 : cacheBytes - (prior.root?.leaves ?? 0) * bytesPerLeafAndBranch;
-  return (source: FenceSource = db) => {
-    if (capture.remaining < 0 || capture.schema !== cookie(db, "main") || capture.temp !== cookie(db, "temp")
-      || db.prepare("PRAGMA recursive_triggers").get()?.recursive_triggers !== 1) return readFenceTree(source);
-    return advance(source, prior, capture.changes);
+  const proof = outermostOperationProof();
+  if (proof && !proof.release.includes(capture.release)) proof.release.push(capture.release);
+  return (source: FenceSource = db, gap = false) => {
+    try {
+      if (gap || capture.remaining < 0 || capture.schema !== cookie(db, "main") || capture.temp !== cookie(db, "temp")
+        || db.prepare("PRAGMA recursive_triggers").get()?.recursive_triggers !== 1) {
+        capture.release();
+        return readFenceTree(source);
+      }
+      return advance(source, prior, capture.changes);
+    } finally { capture.release(); }
   };
 }
 
@@ -198,7 +209,7 @@ export function prepareFenceCommit(db: FenceWriter, cursor: number, dataVersion:
     publication: reusable ? cache.publication : undefined,
     digest: before.digest,
     finish(high: number | undefined) {
-      const next = high === undefined ? readFenceTree(db) : finish();
+      const next = finish(db, high === undefined);
       return {
         digest: next.digest,
         settled(publication: string) {
