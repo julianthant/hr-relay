@@ -1,5 +1,5 @@
 import { fileURLToPath } from "node:url";
-import { rebuildRuntimeIsolation } from "./backend/app/config/runtime-isolation.js";
+import { rebuildRuntimeIsolation, runtimeProfile } from "./backend/app/config/runtime-isolation.js";
 import {
   registerDashboardComposer,
   registerExplainComposer,
@@ -15,7 +15,7 @@ import { parseDryRunScenarioManifest } from "./models/trust/dry-run-scenario.js"
 import { composeTestDataCommand } from "./backend/app/test-data/compose.js";
 import { composeOcrCommand } from "./backend/transports/cli/ocr.js";
 import { composeTransactionExportCommand } from "./backend/transports/cli/transactions.js";
-import { detachedShutdownBackup } from "./backend/app/composition/shutdown-backup.js";
+import { dashboardShutdownBackup } from "./backend/app/composition/shutdown-backup.js";
 import { composeStorageCommand } from "./backend/transports/cli/storage-command.js";
 import { productionWorkerLaunch } from "./backend/app/composition/dashboard/worker-process.js";
 import type { RuntimeAdmission } from "./backend/storage/admission/admission.js";
@@ -43,7 +43,7 @@ export async function runCli(admission: RuntimeAdmission, acceptDashboardAdmissi
     const { composeDashboardApplication } = await import("./backend/app/composition/dashboard/compose.js");
     const application = await composeDashboardApplication({ admission, isolation: runtimeIsolation, repoRoot: REPOSITORY_ROOT, frontend: options.frontend,
       lifetimeLock: lifetime.lock, copySignin: lifetime.copySignin, profileSettingsProcesses: createProfileSettingsProcesses,
-      shutdownBackup: detachedShutdownBackup(productionWorkerLaunch(REPOSITORY_ROOT, undefined, options.frontend === "vite-dev")) });
+      ...dashboardShutdownBackup(process.platform, runtimeProfile, productionWorkerLaunch(REPOSITORY_ROOT, undefined, options.frontend === "vite-dev")) });
     acceptDashboardAdmission?.();
     return application;
   });

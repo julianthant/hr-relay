@@ -62,6 +62,7 @@ describe("CI file selection", () => {
       "tests/backend/storage/windows-private-path.windows-native.integration.test.ts",
       "tests/backend/transports/http/native-path-picker.windows-native.integration.test.ts",
       "tests/scripts/dev/relay.windows-native.integration.test.ts",
+      "tests/scripts/profiles/headless-copy-signin.windows-native.integration.test.ts",
     ]);
   });
 

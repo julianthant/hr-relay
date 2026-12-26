@@ -3,6 +3,7 @@ import { appendFileSync, lstatSync, mkdtempSync, realpathSync, rmSync, symlinkSy
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { loadVitest, modulesOf, projectFor, type TestCase, type TestRunResult, type TestSpecification } from "./vitest-api.js";
+import { npmCommand } from "../ci/npm-command.js";
 import { z } from "zod";
 
 export type ProofCase = { title: string; start: number; end: number };
@@ -97,10 +98,13 @@ function prepareBase(plan: ProofPlan, baseRoot: string): void {
     if (!lstatSync(path).isFile()) throw new Error(`Expected a regular proof file: ${file}`);
     writeFileSync(path, text);
   }
-  const npm = (...args: string[]) => execFileSync("npm", args, { cwd: baseRoot, stdio: "inherit" });
+  const npm = (...values: string[]) => {
+    const { command, args } = npmCommand(values);
+    execFileSync(command, args, { cwd: baseRoot, stdio: "inherit" });
+  };
   const changedPackages = plan.git("diff", "--name-only", plan.before, plan.after, "--", "package.json", "package-lock.json", ".npmrc");
   if (changedPackages) npm("ci");
-  else symlinkSync(join(plan.root, "node_modules"), join(baseRoot, "node_modules"), "dir");
+  else symlinkSync(join(plan.root, "node_modules"), join(baseRoot, "node_modules"), process.platform === "win32" ? "junction" : "dir");
   if (paths.some(file => file.endsWith(".integration.test.ts") || file.endsWith(".integration.test.tsx"))) {
     npm("exec", "--", "playwright", "install", "chromium");
     npm("run", "web:build");
