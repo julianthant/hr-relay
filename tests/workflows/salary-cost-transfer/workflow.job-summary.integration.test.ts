@@ -1,41 +1,74 @@
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { BrowserLoginError } from "../../../src/backend/systems/browser-shared/login-contract.js";
 import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-job-summary.js";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { syntheticTransferDescriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
-import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
+import { ManualScheduler, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 
-const world = createReferenceCheckWriteWorld(2_000);
+const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
 
-async function preview(firstFailure: Error) {
+async function preview(...errors: Error[]) {
   const { driver, events } = sctDriver();
   let attempts = 0;
   const readJobSummary: typeof driver.readJobSummary = async input => {
-    attempts += 1;
-    if (attempts === 1) throw firstFailure;
+    const error = errors[attempts++];
+    if (error !== undefined) throw error;
     return driver.readJobSummary(input);
   };
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, readJobSummary }) });
   const h = await world.fixture(syntheticTransferDescriptor, sessions);
+  const scheduler = new ManualScheduler(h.clock, 2_000);
+  const schedule = scheduler.schedule.bind(scheduler);
+  using _schedule = vi.spyOn(ManualScheduler.prototype, "schedule").mockImplementation(schedule);
   const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], true));
   const id = run.envelope.runId;
   expect(h.database.authority.writeIntents.listByRun(id)).toEqual([]);
-  return { attempts, events, failures: h.database.authority.failures.listByRun(id), lifecycle: run.lifecycle };
+  const failures = h.database.authority.failures.listByRun(id);
+  expect(JSON.stringify(failures)).not.toContain("PrivateLookupMarker");
+  return { attempts, events, failures, lifecycle: run.lifecycle };
 }
 
 it("keeps the UCPath sign-in code when transfer Job Summary loses its session", async () => {
-  const login = new BrowserLoginError("ucpath", "verify-landing", "Session expired", { observedUrl: "https://example.invalid/" });
-  const result = await preview(new Error("Job Summary unavailable", { cause: login }));
+  const login = new BrowserLoginError("ucpath", "verify-landing", "PrivateLookupMarker detail", {
+    observedUrl: "https://ucpath.ucsd.edu/?PrivateLookupMarker", check: "positive-evidence",
+    options: { cause: new Error("PrivateLookupMarker inner") },
+  });
+  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: login }));
   expect(result.attempts).toBe(1);
-  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UCPATH_SIGN_IN_FAILED" }]);
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UCPATH_SIGN_IN_FAILED", transient: false,
+    debug: { causes: [], signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
+      pageOrigin: "https://ucpath.ucsd.edu", pagePath: "/" } } }]);
+  expect(result.events).toEqual([]);
+});
+
+function transientFailure() {
+  return new TaskError(UcpathReadJobSummary.id, "unexpected-page-state", "PrivateLookupMarker task", {
+    transient: true, cause: new Error("PrivateLookupMarker cause"),
+  });
+}
+
+it("stores only fixed Job Summary text after the transient retry fails", async () => {
+  const result = await preview(transientFailure(), transientFailure());
+  expect(result.attempts).toBe(2);
+  expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE", transient: true,
+    summary: expect.stringContaining("Job Summary lookup failed."), debug: { causes: [] } }]);
+  expect(result.events).toEqual([]);
+});
+
+it("keeps the screenshot code without storing the Job Summary wrapper", async () => {
+  const capture = new TaskError(UcpathReadJobSummary.id, "BROWSER_SCREENSHOT_CAPTURE_FAILED", "PrivateLookupMarker capture");
+  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: capture }));
+  expect(result.attempts).toBe(1);
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "BROWSER_SCREENSHOT_CAPTURE_FAILED", debug: { causes: [] } }]);
   expect(result.events).toEqual([]);
 });
 
 it("retries a transient Job Summary failure once before selecting payroll", async () => {
-  const result = await preview(new TaskError(UcpathReadJobSummary.id, "unexpected-page-state", "Try again", { transient: true }));
+  const result = await preview(transientFailure());
   expect(result.attempts).toBe(2);
   expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
   expect(result.failures).toEqual([]);
