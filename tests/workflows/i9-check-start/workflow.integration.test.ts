@@ -1,3 +1,5 @@
+import { readOcrQueueMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { registeredDescriptors } from "../../support/helpers/registered-workflows.js";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -299,6 +301,81 @@ function readFixtureTimeline(f: Awaited<ReturnType<ReturnType<typeof createI9Che
   const { reader, close } = bindFixtureLogFiles(f.database, f.harness.authority.profile);
   return { timeline: { ...f.database.authority.timelineEvents, ...reader }, [Symbol.dispose]: close };
 }
+
+describe("I-9 partial checks", () => {
+  const world = createI9CheckStartWorld();
+  afterEach(world.cleanup);
+
+  it("keeps an unresolved page and an incomplete section visible outside the approved pair", async () => {
+    const f = await world.fixture({ singlePdf: true, dryRun: true });
+    const signal = new AbortController().signal;
+    await f.canonical.execute(f.run, signal);
+    const document = f.approveNext(4);
+    await f.canonical.execute(f.run, signal);
+    const authority = f.database.authority;
+    const reviewed = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
+    expect(reviewed?.members.map(row => row.statusLabel)).toEqual(["Done", "Done", "Needs review", "Needs lookup"]);
+    expect(authority.ocrReviews.latest(document)?.records[3]?.assertedEid).toBeNull();
+    expect(authority.ocrReviews.snapshots(document)[0]?.records).toHaveLength(3);
+    expect(f.publishCalls).toEqual([]);
+    expect(f.projections).toEqual([]);
+  });
+
+  it.each(["retry", "cancel"] as const)("keeps the first person and the reviewed pages through %s", async action => {
+    const options = { singlePdf: true, refuseSecond: true };
+    const f = await world.fixture(options);
+    using logs = readFixtureTimeline(f);
+    const signal = new AbortController().signal;
+    const authority = f.database.authority;
+    const id = f.run.envelope.runId;
+    await f.canonical.execute(f.run, signal);
+    const document = f.approveNext();
+    await f.canonical.execute(f.run, signal);
+    const reviewed = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
+    assert.ok(reviewed);
+    assert.deepEqual(reviewed.members.map(row => row.title.split(" · ").slice(-2)), [
+      ["Page 1", "Section 1"], ["Page 2", "Section 2"], ["Page 3", "Section 1"], ["Page 4", "Section 2"],
+    ]);
+    expect(reviewed.members.map(row => row.statusLabel)).toEqual(["Done", "Done", "Failed", "Failed"]);
+    const people = authority.runs.listChildren(id).filter(run => run.envelope.workflow === "i9-check");
+    const first = people.find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+    const failed = people.find(run => run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.ok(first && failed);
+    const retained = authority.runResults.get(first.envelope.runId);
+    expect(retained?.result.value).toMatchObject({ row: { action: "Keep", ppsEid: "000012345" } });
+    expect(authority.dependencies.waitState(id)).toEqual({ nodeId: "check-people", state: "blocked" });
+    const parent = authority.runs.get(id);
+    assert.ok(parent);
+    const projection = createOperatorProjection({ database: f.database, timeline: logs.timeline, reader: f.canonical.lifecycle, stateRoot: f.harness.authority.stateRoot,
+      clock: f.clock, appVersion: "0.1.0", descriptorSetHash: FingerprintSchema.parse("a".repeat(64)),
+      ledger: createTransactionHistory(authority), descriptors: registeredDescriptors });
+    projection.ingestFromTimeline();
+    expect(projection.queueSurface(id)).toMatchObject({ status: "blocked", cardLine: "Partial" });
+    expect(f.publishCalls).toEqual([]);
+    expect(f.projections).toEqual([]);
+    options.refuseSecond = false;
+    const target = action === "retry" ? failed : parent;
+    const command = { commandId: randomUUID(), family: "run", type: action, source: "run-detail", requestedBy: "local-operator",
+      requestedAt: f.clock.now().toISOString(), target: { runId: target.envelope.runId, expectedVersion: target.version } } as const;
+    expect(f.canonical.kernel.execute(command).state).toBe("applied");
+    expect(f.canonical.kernel.execute(command).state).toBe("already-applied");
+    const settled = await f.canonical.execute(f.run, signal);
+    expect(authority.runResults.get(first.envelope.runId)).toEqual(retained);
+    if (action === "cancel") {
+      expect(settled.run?.lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
+      expect(f.publishCalls).toEqual([]);
+      expect(f.projections).toEqual([]);
+      return;
+    }
+    const output = I9CheckStartResultSchema.parse(authority.runResults.get(id)?.result.value);
+    const retried = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
+    expect(retried?.members.map(row => row.statusLabel)).toEqual(["Done", "Done", "Done", "Done"]);
+    expect(output.reference.snapshot.version).toBe(f.referenceVersion);
+    expect(output.tracker.rows.map(row => row.ucpathEmplId)).toEqual(["10000001", "10000002"]);
+    expect(f.publishCalls).toHaveLength(1);
+    expect(f.projections).toHaveLength(1);
+  });
+});
 
 describe("I-9 Check Start omissions", () => {
   const world = createI9CheckStartWorld();

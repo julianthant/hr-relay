@@ -1,4 +1,6 @@
 import type { DelegatedRecordBinding } from "../../../models/workflow/delegated-record.js";
+import { ReadI9CheckRequests } from "../../../models/workflows/i9-check-start/read-requests.js";
+import { ReadRetentionRow } from "../../../models/workflows/i9-check/read-retention-row.js";
 import { OcrPageWorkflowInputSchema } from "../../../models/workflows/ocr-page/input.js";
 import { ReadOcrSourcePages } from "../../../models/workflows/ocr/read-source-pages.js";
 import type { QueueMemberTarget, QueueRecordMembers } from "../../../models/dashboard/projection.js";
@@ -11,7 +13,7 @@ import { directIdentifierDisplay } from "../../../rules/redaction/redaction.js";
 import { LocalDateSchema } from "../../../rules/identity/ids.js";
 import { searchPartitionDay } from "../../../models/dashboard/search-calendar.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import type { readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
+import { readOcrSnapshotsAuthority, type readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.js";
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import type { RecordSource } from "./ocr-record-members.js";
@@ -93,8 +95,86 @@ function recordTitle(current: CurrentRecord, eid: CurrentRecord["assertedEid"], 
     .filter(part => part !== null).join(" · ") || `Page ${sourcePage}`;
 }
 
+function pageTitle(seed: RecordSource["seed"], current: CurrentRecord, eid: CurrentRecord["assertedEid"], sourcePage: number) {
+  const base = recordTitle(current, eid, sourcePage);
+  return seed.formType !== "i9" ? base : [
+    ...(base === `Page ${sourcePage}` ? [] : [base]),
+    ...i9Pages(seed, current, sourcePage).map(page => `Page ${page.sourcePage} · Section ${page.pageKind === "i9-section1" ? 1 : 2}`),
+  ].join(" · ");
+}
+
+function i9Pages(seed: RecordSource["seed"], current: CurrentRecord, sourcePage: number) {
+  if (current.provenance !== undefined) return current.provenance.pages;
+  const outcome = seed.accounting.outcomes[sourcePage - 1];
+  if (outcome?.state !== "done") throw new OcrReviewRefusedError();
+  const { pageKind } = outcome.output.extraction;
+  if (pageKind !== "i9-section1" && pageKind !== "i9-section2") throw new OcrReviewRefusedError();
+  return [{ sourcePage, pageKind }];
+}
+
+function retentionChecks({ owner, repositories }: RowContext, snapshotId: string) {
+  const checks = new Map<string, AuthenticatedGroup["children"][number]>();
+  const parent = owner.envelope.parent;
+  if (parent === undefined) throw new OcrReviewRefusedError();
+  const groups = repositories.dependencies.groups(parent.runId).filter(({ group }) => group.invocation.edgeId === "i9-people");
+  if (groups.length > 1) throw new OcrReviewRefusedError();
+  const group = groups[0]?.group;
+  if (group === undefined) return checks;
+  const { checkpoint } = originalCheckpoint(repositories, group, "read-requests");
+  const { people } = ReadI9CheckRequests.output.parse(checkpoint.output.value);
+  for (const [index, person] of people.entries()) {
+    const member = group.children[index];
+    if (member?.child.envelope.workflow !== "i9-check") throw new OcrReviewRefusedError();
+    for (const source of person.sources) {
+      if (source.ocrRunId !== owner.envelope.runId) continue;
+      if (source.snapshotId !== snapshotId) throw new OcrReviewRefusedError();
+      checks.set(source.recordId, member);
+    }
+  }
+  return checks;
+}
+
+function i9Review(context: RowContext) {
+  const { source, review, repositories, owner } = context;
+  if (owner.envelope.parent?.edgeId !== "i9-documents" || review === undefined) return;
+  const snapshots = readOcrSnapshotsAuthority(repositories, review).filter(snapshot => snapshot.reviewDigest === review.digest);
+  if (snapshots.length > 1) throw new OcrReviewRefusedError();
+  const snapshot = snapshots[0];
+  const selected = new Set(snapshot?.selectedRecordIds);
+  const sections = new Map<string, Set<string>>();
+  for (const record of snapshot?.records ?? []) {
+    if (record.assertedEid === null) throw new OcrReviewRefusedError();
+    const kinds = sections.get(record.assertedEid) ?? new Set<string>();
+    const [page] = ocrRecordSourcePages(source.seed.records, record);
+    for (const entry of i9Pages(source.seed, record, page)) kinds.add(entry.pageKind);
+    sections.set(record.assertedEid, kinds);
+  }
+  const checks = snapshot === undefined ? undefined : retentionChecks(context, snapshot.snapshotId);
+  return { checks, selected, sections };
+}
+
+function i9Status(current: CurrentRecord, review: NonNullable<ReturnType<typeof i9Review>>) {
+  if (current.assertedEid === null) return { status: "awaiting-approval", statusLabel: "Needs lookup" } as const;
+  if (review.checks !== undefined && !review.selected.has(current.recordId)) return { status: "cancelled", statusLabel: "Not approved" } as const;
+  const member = review.checks?.get(current.recordId);
+  if (member === undefined) return { status: "awaiting-approval", statusLabel: "Ready" } as const;
+  return retentionStatus(member, current.assertedEid, review.sections.get(current.assertedEid)?.size === 2);
+}
+
+function retentionStatus(member: AuthenticatedGroup["children"][number], eid: string, complete: boolean) {
+  const status = deriveRunStatus(member.child);
+  if (isStoppedMember(status)) return { status, statusLabel: stoppedMemberLabels[status] };
+  if (status !== "done") return { status, statusLabel: "Looking up" } as const;
+  const terminal = member.terminal;
+  if (terminal?.state !== "satisfied" || terminal.kind !== "ordinary") return { status: "partial", statusLabel: "Needs review" } as const;
+  const { identity, row } = ReadRetentionRow.output.parse(terminal.result.result.value);
+  return identity.status === "found" && identity.eid === eid && row.ucpathEmplId === eid && complete
+    ? { status: "done", statusLabel: "Done" } as const : { status: "partial", statusLabel: "Needs review" } as const;
+}
+
 export function recordRows(context: RowContext, completed: Parameters<typeof initialOcrReviewRecords>[0]["identities"]) {
   const { source, review, lookupChildren, statusOf, applyLookupVisibility } = context;
+  const i9 = i9Review(context);
   const initial = new Map(initialOcrReviewRecords({ review: source.seed, identities: completed }).map(record => [record.recordId, record]));
   const requested = new Set(source.seed.records.filter(record => record.lookup.state === "required").map(record => record.recordId));
   const records = review === undefined ? source.seed.records : review.revision.records.map(record => ({ recordId: record.recordId,
@@ -108,7 +188,7 @@ export function recordRows(context: RowContext, completed: Parameters<typeof ini
     });
     if (applyLookupVisibility && children.length > 0 && children.every(member => member.visibility === "linked"
       || member.visibility === "hidden-unless-failed" && member.status !== "failed")) return [];
-    return presentRecord(context, { initial, requested, record, children, bindings });
+    return presentRecord(context, { i9, initial, requested, record, children, bindings });
   });
 }
 
@@ -120,11 +200,14 @@ function recordChild(children: LookupChild[]) {
   return { child, childStatus };
 }
 
-function lookupStatus(current: CurrentRecord, childStatus: RunQueueStatus | undefined, awaitingLookup: boolean) {
-  return recordStatus(current, childStatus, childStatus !== undefined && childStatus !== "done" || awaitingLookup);
+function lookupStatus(current: CurrentRecord, childStatus: RunQueueStatus | undefined, awaitingLookup: boolean, i9: ReturnType<typeof i9Review>) {
+  const looked = recordStatus(current, childStatus, childStatus !== undefined && childStatus !== "done" || awaitingLookup);
+  const shown = i9 === undefined || isStoppedMember(looked.status) ? looked : i9Status(current, i9);
+  return { ...shown, openReview: !isStoppedMember(looked.status) || looked.status === "cancelled" };
 }
 
-function presentRecord(context: RowContext, { initial, requested, record, children, bindings }: {
+function presentRecord(context: RowContext, { i9, initial, requested, record, children, bindings }: {
+  i9: ReturnType<typeof i9Review>;
   initial: ReadonlyMap<string, CurrentRecord>; requested: ReadonlySet<string>;
   record: Pick<RecordSource["seed"]["records"][number], "recordId" | "assertedEid" | "sourcePage">;
   children: LookupChild[]; bindings: readonly DelegatedRecordBinding[];
@@ -136,11 +219,11 @@ function presentRecord(context: RowContext, { initial, requested, record, childr
   const childRunIds = [...new Set([...pageHistory(context, current), ...bindings.flatMap(binding => binding.childRunIds)])];
   const ref = { runId: owner.envelope.runId, recordId: record.recordId };
   const eid = current.assertedEid ?? (review === undefined ? record.assertedEid : null);
-  const title = recordTitle(current, eid, record.sourcePage);
-  const looked = lookupStatus(current, childStatus, children.length === 0 && requested.has(record.recordId) && review === undefined);
-  const status = looked.status;
-  const statusLabel = child !== undefined && cancelledUnresolvedSave(context.repositories, child) ? "Save unclear" : looked.statusLabel;
-  const target: QueueMemberTarget = review !== undefined && (!isStoppedMember(status) || status === "cancelled")
+  const title = pageTitle(context.source.seed, current, eid, record.sourcePage);
+  const shown = lookupStatus(current, childStatus, children.length === 0 && requested.has(record.recordId) && review === undefined, i9);
+  const status = shown.status;
+  const statusLabel = child !== undefined && cancelledUnresolvedSave(context.repositories, child) ? "Save unclear" : shown.statusLabel;
+  const target: QueueMemberTarget = review !== undefined && shown.openReview
     ? { ...link(owner), panelKind: "review", section: "review", record: ref }
     : { ...link(child ?? owner), section: "logs" };
   return [{ kind: "record" as const, record: ref, title, status, statusLabel, childRunIds, target }];

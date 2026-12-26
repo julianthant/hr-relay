@@ -48,7 +48,8 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
+type StartOptions = Readonly<{ refuseSecond?: boolean;
+  dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
 async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, options: StartOptions) {
@@ -75,6 +76,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
       ]));
     },
     async searchPersonMatch(input) {
+      if (options.refuseSecond && input.firstName === "Blair") throw new Error("UCPath unavailable");
       if (options.personMatch === "none") return { hits: [], confirmed: [], dropped: [] };
       const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`).map(candidate => ({ emplId: candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };
@@ -202,7 +204,7 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
     database.authority.workbooks.putType({ ...type, defaultWorkbookId: other.libraryId });
     return other.libraryId;
   };
-  const approveNext = () => {
+  const approveNext = (unresolvedPage?: number) => {
     const child = database.authority.runs.listChildren(run.envelope.runId).find(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate"); assert.ok(child);
     let review = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(review);
     const { records, seed } = review;
@@ -214,13 +216,15 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
         ? { ...answer, raw: "02/03/2001", value: "2001-02-03" } : answer);
       const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };
       const command: z.input<typeof CommandRequestSchema> = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "ocr-review",
-        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision }, payload: { recordId: record.recordId, fields, assertedEid: eid } };
+        type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision },
+        payload: { recordId: record.recordId, fields, assertedEid: sourcePage === unresolvedPage ? null : eid } };
       assert.equal(canonical.kernel.execute(command).state, "applied");
       const next = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(next); review = next;
     }
     const current = database.authority.runs.get(child.envelope.runId); assert.ok(current);
+    const selected = review.records.filter((_, index) => index + 1 !== unresolvedPage);
     const commandId = randomUUID(), snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: child.envelope.runId, revision: review.revision,
-      reviewDigest: ocrReviewDigest(review), selectedRecordIds: review.records.map(record => record.recordId), records: review.records, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
+      reviewDigest: ocrReviewDigest(review), selectedRecordIds: selected.map(record => record.recordId), records: selected, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
     assert.equal(canonical.kernel.execute({ commandId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
       target: { runId: child.envelope.runId, gateId: "approve-records", expectedVersion: current.version }, payload: {
         result: { schemaHash: deriveSchemaHash(OcrApprovalReferenceSchema, "output"), value: { snapshotId: commandId, sourceRunId: child.envelope.runId,
