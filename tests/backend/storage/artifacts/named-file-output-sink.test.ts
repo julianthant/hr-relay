@@ -317,3 +317,26 @@ it("leaves a substituted CRM stage intact and removes the other owned stage", as
     assert.equal(f.prepared(), undefined);
   } finally { f.close(); }
 });
+
+it("retains the dead CRM writer lock and cleans later stages when the first was replaced", async () => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const lock = await f.sink.writerLockPath(row);
+    const first = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+    const second = join(f.directory, `.relay-${row.outboxId}-1.tmp`);
+    const entries = [first, second].map(path => {
+      writeFileSync(path, f.bytes, { mode: 0o600 });
+      const { dev, ino } = lstatSync(path, { bigint: true });
+      return `${String(dev)}:${String(ino)}`;
+    });
+    const record = `2147483647\n2026-11-01T12:00:00.000Z\n${row.outboxId}\n${entries.join("\n")}\n`;
+    writeFileSync(lock, record, { mode: 0o600 });
+    renameSync(first, join(f.root, "moved"));
+    writeFileSync(first, "foreign", { flag: "wx" });
+    await assert.rejects(f.sink.writerLockPath(row), /stage-owner-changed/u);
+    assert.equal(readFileSync(first, "utf8"), "foreign");
+    assert.equal(existsSync(second), false);
+    assert.equal(readFileSync(lock, "utf8"), record);
+  } finally { f.close(); }
+});

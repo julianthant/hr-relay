@@ -50,10 +50,13 @@ export function reclaimCrmArchiveStages(root: string, row: ArtifactOutboxStorage
       throw new Error("named-file-output-lock-owner-changed");
     }
   };
+  const failures: unknown[] = [];
   for (const [index, entry] of entries.entries()) {
     check();
-    removeStage(directory, row, index, entry);
+    try { removeStage(directory, row, index, entry); }
+    catch (error) { failures.push(error); }
   }
   check();
+  if (failures.length) throw new AggregateError(failures, String(failures[0]), { cause: failures[0] });
   removeExactPath(lock, owner.identity, false, "named-file-output-lock-owner-changed");
 }
