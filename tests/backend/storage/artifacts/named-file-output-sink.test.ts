@@ -5,7 +5,8 @@ import { randomUUID } from "node:crypto";
 import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { it } from "vitest";
+import { it, vi } from "vitest";
+import * as identities from "../../../../src/backend/storage/file-identity.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { ArtifactSinkConflictError } from "../../../../src/backend/storage/artifacts/artifact-sink.js";
@@ -364,4 +365,34 @@ it.each(["replacement", "extra link"] as const)("refuses a CRM stage %s after pu
     assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), f.secondBytes);
     assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
   } finally { f.close(); }
+});
+
+it.each(["staged", "prepared", "directory-synced"] as const)("preserves a CRM replacement after the last stage stat at %s", async point => {
+  let armed = false;
+  const f = await collectionFixture(observed => {
+    if (observed !== point) return;
+    armed = true;
+    if (point !== "directory-synced") throw new Error("interrupted");
+  });
+  const row = { ...f.request.row, projectionId: "crm-run-archives" };
+  const stage = join(f.directory, `.relay-${row.outboxId}-0.tmp`);
+  const status = identities.asyncFileStatus;
+  const spy = vi.spyOn(identities, "asyncFileStatus").mockImplementation(async path => {
+    const current = await status(path);
+    if (armed && path === stage) {
+      armed = false;
+      renameSync(stage, join(f.root, "moved"));
+      writeFileSync(stage, "foreign", { flag: "wx" });
+      if (point === "directory-synced") linkSync(stage, join(f.root, "second-link"));
+    }
+    return current;
+  });
+  try {
+    const request = { ...f.request, row, lockPath: await f.sink.writerLockPath(row) };
+    await assert.rejects(f.sink.project(request), point === "directory-synced" ? /destination-collision/u : /interrupted/u);
+    assert.equal(readFileSync(stage, "utf8"), "foreign");
+    assert.deepEqual(readFileSync(join(f.root, "moved")), f.bytes);
+    assert.equal(existsSync(join(f.directory, `.relay-${row.outboxId}-1.tmp`)), false);
+    if (point === "directory-synced") assert.deepEqual(readFileSync(join(f.directory, row.sourceRunId, "July 6", "July 6.zip")), f.bytes);
+  } finally { spy.mockRestore(); f.close(); }
 });
