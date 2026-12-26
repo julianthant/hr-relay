@@ -15,6 +15,22 @@ async function mount(page: Page, story: string) {
 }
 
 for (const width of [1024, 1440]) {
+  test(`Tab reveals all refused names without moving the card at ${width}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 720 });
+    await mount(page, "queue/interaction/refused");
+    const title = page.locator("[data-demo-row-title]");
+    const names = "Alexandria Montgomery-Rivera, Morgan Bailey, Casey Taylor";
+    await expect(title).toHaveText(names);
+    await page.evaluate(() => document.fonts.ready.then(() => undefined));
+    const before = await title.boundingBox();
+    expect(before).not.toBeNull();
+    await page.getByRole("button", { name: "Start run" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(title).toBeFocused();
+    await expect(page.getByRole("tooltip")).toHaveText(names);
+    expect(await title.boundingBox()).toEqual(before);
+  });
+
   test(`hidden sidebar clears the first notice exactly once at ${width}`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 });
     await mount(page, "notifications/bell-collapsed/deletion");
