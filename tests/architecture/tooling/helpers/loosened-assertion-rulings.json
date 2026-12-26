@@ -66,18 +66,6 @@
     "ruling": "https://github.com/julianthant/hr-relay/issues/3687#issuecomment-7997751315"
   },
   {
-    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
-    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
-    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows yet');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
-  },
-  {
-    "path": "tests/dashboard/surfaces/spreadsheets/design/sheets-v2-grid.test.ts",
-    "title": "says that a sheet has no rows yet, and that no rows match only after a search",
-    "line": "expect(host.querySelector('tbody')?.textContent).toBe('No rows match');",
-    "ruling": "https://github.com/julianthant/hr-relay/issues/3841#issuecomment-8082854664"
-  },
-  {
     "path": "tests/backend/app/composition/dashboard/notification-sources.integration.test.ts",
     "title": "reuses inbox projections across a pool change and refreshes them after a notification update",
     "line": "expect(unchanged.collections).toBe(first.collections);",

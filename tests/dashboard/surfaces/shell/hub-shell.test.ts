@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act, createElement } from "react";
 import { createRoot } from "react-dom/client";
+import { shortcutPlatforms } from "../../../support/fixtures/dashboard/shortcut-platforms.js";
 import { it, vi } from "vitest";
 import { AssistantLauncher } from "../../../../src/dashboard/surfaces/shell/assistant-launcher.js";
 import { ToastProvider, TooltipProvider } from "../../../../src/dashboard/ds/ui.js";
@@ -268,5 +269,43 @@ it("shows launcher activity during a turn and briefly after settlement", () => {
   } finally {
     assistantActivity.report("settled");
     vi.useRealTimers();
+  }
+});
+
+it.each(shortcutPlatforms)("dispatches the default and saved assistant keys on $platform", async ({ platform, modifier, assistant }) => {
+  const system = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  const { app } = createFixtureBff();
+  const client = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
+  const preferences = createPersonPreferences("preview");
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  const press = async (key: string, extra: KeyboardEventInit = {}, target: HTMLElement = document.body) => {
+    const event = new KeyboardEvent("keydown", { key, ...modifier, ...extra, bubbles: true, cancelable: true });
+    await act(async () => { target.dispatchEvent(event); });
+    return event.defaultPrevented;
+  };
+  assistantOpen.set(false);
+  try {
+    await act(async () => root.render(createElement(PersonPreferencesContext.Provider, { value: preferences },
+      createElement(DashboardClientProvider, { client, children: withAsk(createElement(HubShell, { settingsOpen: false })) }))));
+    if (platform === "Win32") assert.equal(await press("j"), false);
+    assert.equal(await press(assistant), true);
+    assert.equal(host.querySelector("#hub-shell-assistant")?.hasAttribute("hidden"), false);
+    assert.equal(await press(assistant), true);
+    const keys = ["Meta+b", "Ctrl+Alt+b", "Ctrl+z", "Ctrl+w"];
+    await act(async () => assert.equal(await preferences.change({ "preferences.shortcuts.bindings.assistant": { set: keys } }), true));
+    if (platform === "Win32") {
+      assert.equal(await press("b", { altKey: true }), false);
+      assert.equal(await press("w"), false);
+      assert.equal(await press("z", {}, host.appendChild(document.createElement("input"))), false);
+    }
+    assert.equal(await press("b"), true);
+    assert.equal(host.querySelector("#hub-shell-assistant")?.hasAttribute("hidden"), false);
+    assert.deepEqual(preferences.snapshot().value.shortcuts.bindings.assistant, keys);
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    assistantOpen.set(false);
+    system.mockRestore();
   }
 });

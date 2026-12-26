@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
+import { shortcutPlatforms } from '../../../../support/fixtures/dashboard/shortcut-platforms.js';
 import { PersonPreferencesContext } from '../../../../../src/dashboard/lib/person-preferences.js';
 import { createPersonPreferences } from '../../../../../src/dashboard/state/person-preferences-model.js';
 import { KeyboardSection } from '../../../../../src/dashboard/surfaces/settings/navigation/settings-keyboard.js';
@@ -292,4 +293,92 @@ it('shows no save notice when readback alone recovered a shortcut change', async
     await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="mod-enter"]')!.click());
     expect(saved).toEqual([]);
   } finally { done(); }
+});
+
+it.each(shortcutPlatforms)('shows and edits the saved binding on $platform', async ({ platform, modifier, label, custom, send }) => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue(platform);
+  const { port, host, done } = await mountKeyboard([]);
+  try {
+    expect(host.textContent).toContain(label);
+    await click(byLabel(host, 'Send shortcut'));
+    expect(document.querySelector('[role="option"][data-value="mod-enter"]')?.textContent).toBe(send);
+    await click(document.querySelector<HTMLButtonElement>('[role="option"][data-value="mod-enter"]')!);
+    await click(byLabel(host, 'Edit Open assistant shortcut'));
+    const field = keyFields()[0];
+    if (platform === 'Win32') {
+      expect((await press(field, { key: 'r', modifierAltGraph: true })).defaultPrevented).toBe(false);
+      expect(field.value).toBe(label);
+      for (const init of [{ key: 'PageUp' }, { key: 'PageDown' }, { key: 'w' }, { key: 't' }, { key: 'n' },
+        { key: '@', altKey: true }, { key: 'F4', ctrlKey: false, altKey: true }, { key: 'F11', ctrlKey: false }]) {
+        expect((await press(field, { ctrlKey: true, ...init })).defaultPrevented).toBe(false);
+        expect(field.value).toBe(label);
+      }
+    }
+    await press(field, { key: '/', shiftKey: true, ...modifier });
+    expect(field.value).toBe(platform === 'Win32' ? 'Ctrl+/' : '⌘⇧/');
+    await press(field, { key: 'b', ...modifier });
+    expect(field.value).toBe(custom);
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings.assistant).toEqual([platform === 'Win32' ? 'Ctrl+b' : 'Meta+b']);
+    expect(host.textContent).toContain(custom);
+  } finally {
+    done();
+    system.mockRestore();
+  }
+});
+
+it('keeps two Windows collisions and a reserved binding while saving an unrelated edit', async () => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const port = createPersonPreferences('preview');
+  await port.change({
+    'preferences.shortcuts.bindings.start': { set: ['Ctrl+/'] },
+    'preferences.shortcuts.bindings.search': { set: ['Meta+w', 'Meta+b'] },
+    'preferences.shortcuts.bindings.attention': { set: ['Ctrl+b'] },
+  });
+  const before = port.snapshot().value.shortcuts.bindings;
+  const { host, done } = await mountKeyboard([], port);
+  try {
+    expect(host.textContent?.match(/Inactive/g)).toHaveLength(3);
+    expect(host.textContent).not.toContain('Ctrl+W');
+    await click(byLabel(host, 'Edit Next run shortcut'));
+    await press(keyFields()[0], { key: 'x' });
+    await click(dialogButton('Save'));
+    expect(port.snapshot().value.shortcuts.bindings).toEqual({ ...before, next: ['x', 'ArrowDown'] });
+    await click(byLabel(host, 'Edit Start run shortcut'));
+    await press(keyFields()[0], { key: 'v', ctrlKey: true });
+    await click(dialogButton('Save'));
+    expect(host.textContent?.match(/Inactive/g)).toHaveLength(2);
+  } finally {
+    done();
+    system.mockRestore();
+  }
+});
+
+it('refuses a translated conflict before saving and when a queued save sees newer shortcuts', async () => {
+  const system = vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
+  const port = createPersonPreferences('preview');
+  const current = port.snapshot().value;
+  const latest = { ...current.shortcuts, bindings: { ...current.shortcuts.bindings, attention: ['Meta+b'] } };
+  let attempts = 0;
+  const { host, done } = await mountKeyboard([], { ...port, change: async (_patch, validate) => {
+    attempts++;
+    validate?.({ ...current, shortcuts: latest });
+    return true;
+  } });
+  try {
+    await click(byLabel(host, 'Edit Start run shortcut'));
+    await press(keyFields()[0], { key: '/', ctrlKey: true, shiftKey: true });
+    expect(keyFields()[0].value).toBe('Ctrl+/');
+    await click(dialogButton('Save'));
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
+    expect(attempts).toBe(0);
+    await press(keyFields()[0], { key: 'b', ctrlKey: true });
+    await click(dialogButton('Save'));
+    expect(attempts).toBe(1);
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Shortcut already assigned');
+    expect(keyFields()[0].value).toBe('Ctrl+B');
+  } finally {
+    done();
+    system.mockRestore();
+  }
 });

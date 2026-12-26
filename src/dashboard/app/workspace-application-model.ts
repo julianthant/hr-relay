@@ -1,3 +1,4 @@
+import { primaryKey, windowsKeyboard } from "../lib/keyboard.js";
 import { useEffect, useState } from "react";
 import type { QuitCheck } from "../../models/dashboard/application-lifecycle.js";
 import { UNREADABLE_SAVE_QUIT_EFFECT, unreadableSaveMessage } from "../../models/runtime/dashboard-control.js";
@@ -38,7 +39,8 @@ export function useWorkspaceApplication(lifecycle: ReturnType<typeof useApplicat
   const idle = !attempts.some(attemptUnresolved) && !quitting;
   useEffect(() => {
     const requestQuit = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "q") {
+      if (event.defaultPrevented || windowsKeyboard() && event.shiftKey) return;
+      if (primaryKey(event) && !event.altKey && event.key.toLowerCase() === "q") {
         event.preventDefault();
         if (!idle) return;
         setCheck(undefined);

@@ -1,3 +1,4 @@
+import { editing, primaryKey } from "../../../lib/keyboard.js";
 import { EmptyState, Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
@@ -103,11 +104,9 @@ function gridBindings(bound: readonly (readonly [string, string])[] | undefined,
   const used = new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null));
   return { mapping, used };
 }
-
 function gridDescription(notice?: MappingNotice) {
   return notice?.readOnly ? notice.reason : undefined;
 }
-
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
@@ -145,7 +144,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
     catch { toast({ tone: 'danger', title: "Could not copy the cells" }); }
   };
   return <section aria-label="Preview" onKeyDown={event => {
-    if (!onMap || event.target instanceof HTMLInputElement || !(event.metaKey || event.ctrlKey) || event.key !== 'c' || !box) return;
+    if (!onMap || editing(event.target) || !primaryKey(event) || event.key !== 'c' || !box) return;
     event.preventDefault();
     void copyCells();
   }}>

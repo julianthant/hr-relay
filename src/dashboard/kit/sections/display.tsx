@@ -1,3 +1,4 @@
+import { shortcutLabel } from "../../lib/keyboard.js";
 import { ChevronRight, Inbox, Settings, Users } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import {
@@ -20,7 +21,6 @@ import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { Row, Section } from "./section.js";
 import { SAMPLE_STEPS } from "./specimens.js";
 
-/* --------------------------------------------------------------- Display */
 
 export function DisplaySection() {
   return (
@@ -64,7 +64,7 @@ export function DisplaySection() {
       <Row label="Kbd, a keycap">
         <Kbd>j</Kbd>
         <Kbd>k</Kbd>
-        <Kbd>⌘K</Kbd>
+        <Kbd>{shortcutLabel("Meta+k")}</Kbd>
         <Kbd>Esc</Kbd>
       </Row>
       <Row label="NavRow">
@@ -95,7 +95,6 @@ export function DisplaySection() {
             <ProgressBar label="Retries used" value={80} tone="warning" showValue />
             <ProgressBar label="Failed writes" value={22} tone="danger" showValue />
             <ProgressBar label="Waiting on UCPath" />
-            {/* Anchor caveats to the card base so taller neighbors cannot displace them. */}
             <PanelBase>
               <span className={cn(dsText.meta, "text-[color:var(--ds-fg-faint)]")}>
                 The last bar is indeterminate — never fake a denominator you do not have.

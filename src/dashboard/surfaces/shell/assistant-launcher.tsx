@@ -3,15 +3,15 @@ import { Tooltip } from "../../ds/ui.js";
 import { AssistantMark } from "./assistant-mark.js";
 import { assistantOpen, useAssistantNeedsYou, useAssistantMarkState, useAssistantOpen } from "./assistant-launcher-model.js";
 import { createLauncherPlace } from "./assistant-launcher-place.js";
-import { shortcutLabel, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
+import { shortcutHint, useShortcutPreferences } from "../settings/navigation/keyboard-preferences-model.js";
 import "./assistant-launcher.css";
 
 export function AssistantLauncher({ profileId }: { profileId?: string }) {
   const open = useAssistantOpen(), needs = useAssistantNeedsYou(), state = useAssistantMarkState();
-  const chord = useShortcutPreferences().bindings.assistant[0];
+  const chord = shortcutHint(useShortcutPreferences(), "assistant");
   const [held, setHeld] = useState(false);
   const [{ endsDrag, ...place }] = useState(() => createLauncherPlace(profileId, setHeld));
-  return <Tooltip content="Assistant" shortcut={chord && shortcutLabel(chord)} {...(held ? { open: false } : {})}>
+  return <Tooltip content="Assistant" shortcut={chord} {...(held ? { open: false } : {})}>
     <button type="button" data-assistant-launcher className="assistant-launcher"
       aria-label={needs > 0 ? `Assistant, ${String(needs)} needs you` : "Assistant"} aria-expanded={open} aria-controls="hub-shell-assistant"
       aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight Home"
