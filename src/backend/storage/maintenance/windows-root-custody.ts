@@ -55,8 +55,17 @@ foreach ($p in (Get-CimInstance Win32_Process -Property ProcessId,CommandLine,Na
     }
     if ($refusal) {
       $stage = 24
-      $fresh = @(Get-CimInstance Win32_Process -Property ProcessId -Filter "ProcessId=$PID OR ProcessId=$($p.ProcessId)")
-      if ($fresh.ProcessId -contains $p.ProcessId) { exit $refusal }
+      $fresh = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CommandLine -Filter "ProcessId=$PID OR ProcessId=$($p.ProcessId)")
+      if ($fresh.ProcessId -contains $p.ProcessId) {
+        if ($refusal -ne 23) { exit $refusal }
+        if ($p.ProcessId -eq $PID) { exit 31 }
+        $query = $fresh | Where-Object { $_.ProcessId -eq $PID }
+        if ($query.ParentProcessId -eq $p.ProcessId) { exit 32 }
+        if (($fresh | Where-Object { $_.ProcessId -eq $p.ProcessId }).CommandLine) { exit 33 }
+        if ($p.Name -eq "node.exe") { exit 34 }
+        if ($p.Name -eq "conhost.exe") { exit 35 }
+        exit 23
+      }
       if ($fresh.Count -ne 1 -or $fresh[0].ProcessId -ne $PID) { exit 25 }
     }
   }
