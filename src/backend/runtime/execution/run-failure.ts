@@ -53,7 +53,7 @@ export interface NodeFailureInput {
   readonly taskId?: TaskId;
   readonly error: unknown;
   readonly occurredAt: unknown;
-  readonly writes: readonly Readonly<{ status: string }>[];
+  readonly writes: readonly Readonly<{ status: string }>[] | "unknown";
   readonly secondaryCauses?: readonly FailureEvidenceCause[];
 }
 
@@ -115,7 +115,7 @@ export function buildNodeFailureRecord(input: NodeFailureInput): FailureRecord {
     summary,
     ...(input.error instanceof Error ? { debug: failureDebugDetails(input.error) } : {}),
     transient,
-    writeState: settledWriteState(input.writes),
+    writeState: input.writes === "unknown" ? "unknown" : settledWriteState(input.writes),
     ...failureSubject(taskError, run),
 causeChain: [{
       code,
