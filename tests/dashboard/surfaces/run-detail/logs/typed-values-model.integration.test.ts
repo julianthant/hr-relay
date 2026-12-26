@@ -15,6 +15,7 @@ const typedRows = () => [...feed()?.querySelectorAll<HTMLElement>("[data-log-fie
 describe("the logs of a separation started with typed timecard dates", () => {
   it("open the timecard step with the typed dates and name them on the step that uses them", async () => {
     const relay = await world.open();
+    relay.ucpath.startWithNoTransactions();
     const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
       dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],
       selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),

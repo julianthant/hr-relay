@@ -33,6 +33,7 @@ function takeLostSubmit(controls: string): LostSubmit | undefined {
 
 export function journeyUcpathControls(controls: string) {
   return {
+    startWithNoTransactions() { writeFileSync(transactionsFile(controls), JSON.stringify({ rows: [], employmentRecords: [] })); },
     loseNextSubmit(lost: LostSubmit) { writeFileSync(lostSubmitFile(controls), lost); },
     clicks: () => existsSync(clicksFile(controls)) ? readFileSync(clicksFile(controls), "utf8").trimEnd().split("\n") : [],
     transactions: () => readTransactions(controls).rows.map(row => row.transactionId),

@@ -18,6 +18,7 @@ const timeline = () => document.querySelector<HTMLElement>('nav[aria-label="Run 
 
 async function runWaitingOnPerson() {
   const relay = await world.open();
+  relay.ucpath.startWithNoTransactions();
   relay.breakUcpath();
   const failedRunId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
     dryRun: true, stepOmissions: [KRONOS_DONE_BY_HAND],

@@ -27,6 +27,7 @@ async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
 describe("the logs of a separations dry run", () => {
   it("end with what the run filled in and never submitted", async () => {
     const relay = await world.open();
+    relay.ucpath.startWithNoTransactions();
     const before = relay.ucpath.transactions();
     assert.deepEqual(before, []);
     const runId = await dryRunSeparation(relay);
