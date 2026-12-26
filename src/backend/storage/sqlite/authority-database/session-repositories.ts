@@ -97,7 +97,7 @@ export function finishRepositoryConnection(session: SessionReader<"admission" | 
       readProjectedCommand: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.commands, key, read),
       readProjectedAudit: (key, read) => readProjectionRecord(session().readSnapshotConnection, session().readSnapshotState.projectionRowReads?.audits, key, read),
       saveDecisionScope,
-      saveDecisionRows: (select, runId, attemptId) => saveDecisionRows({ prepare: session().rowAccess.prepare, saveDecisionScope }, order(), select, { runId, attemptId }),
+      saveDecisionRows: (select, runId, attemptId) => saveDecisionRows(session().rowAccess, order(), select, { runId, attemptId }),
       hasCompetingWriteTransition: (runId, commandId, version) => hasCompetingWriteTransition(session().rowAccess, order(), runId, { commandId, version }),
       projectedLifecycleRows: (key, index) => session().lifecycleLookups.rows(key, index),
       readDelegationInvocations: (key, read) => session().delegationReads.invocations(key, read),

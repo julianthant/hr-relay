@@ -70,10 +70,6 @@ type ImmutableRepository<RecordValue> = Readonly<{
   get(recordKey: string): RecordValue | undefined;
 }>;
 
-type ReadRepository<RecordValue> = Readonly<{
-  get(recordKey: string): RecordValue | undefined;
-}>;
-
 type CommandNoticeRead = Readonly<{
   request: z.infer<typeof CommandRequestSchema>;
   state: CommandRowState; result?: z.infer<typeof CommandAuditRecordSchema>["result"];
@@ -483,7 +479,8 @@ export type AuthorityRepositories = Readonly<{
   settingsCurrent: SettingsCurrentRepository;
   runtimeConfig: RuntimeConfigRepository;
   writeIntents: WriteIntentRepository;
-  writeAttempts: ReadRepository<z.infer<typeof WriteAttemptRecordSchema>> & Readonly<{
+  writeAttempts: Readonly<{
+    get(recordKey: string): z.infer<typeof WriteAttemptRecordSchema> | undefined;
     listByIntent(writeIntentId: string): readonly z.infer<typeof WriteAttemptRecordSchema>[];
   }>;
   generatedArtifacts: ReturnType<typeof createGeneratedArtifactRepository>;

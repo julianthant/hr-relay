@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { afterEach, it, vi } from "vitest";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { holdsWriteAnswer } from "../../../../src/backend/storage/sqlite/write-answer-authority.js";
 import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_NODE_ID, WRITE_FIXTURE_NOW, WRITE_FIXTURE_RUN_ID, WRITE_FIXTURE_WORKER_ID, unknownProbeVerdict } from "../../../support/fixtures/write-sequencer-contracts.js";
 import { recoverInterruptedTestRun } from "../../../support/helpers/backend/run-record-service-world.js";
@@ -24,8 +25,8 @@ async function waiting() {
     runVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, intentVersion: intent.version,
     writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
     workerId: WRITE_FIXTURE_WORKER_ID, expectedVersion: 1, lifetimeId: randomUUID(), installationId: randomUUID(), profileId: randomUUID() };
-  const check = (owner: string = runId, expired = false) => {
-    const checked = { ...target, runId: owner };
+  const check = (owner: string = runId, expired = false, writeAttemptId: string = target.writeAttemptId) => {
+    const checked = { ...target, runId: owner, writeAttemptId };
     const commandId = randomUUID(), requestedBy = "local-operator";
     const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: expired ? "2026-08-03T08:58:00.000Z" : WRITE_FIXTURE_NOW, target: checked };
     h.database.authority.commands.insert(request);
@@ -225,11 +226,57 @@ it("reads save owners once across selection and claim in an unchanged transactio
     const reads = prepare.mock.calls.map(([sql]) => sql);
     assert.equal(reads.filter(sql => /FROM write_intents WHERE run_id = \?/u.test(sql)).length, 1);
     assert.equal(reads.filter(sql => /FROM write_intents WHERE status IN/u.test(sql)).length, 1);
-    assert.equal(reads.filter(sql => sql.includes("AS attempt FROM commands")).length, 1);
+    assert.equal(reads.filter(sql => sql.includes("$.target.writeAttemptId") && sql.includes("check-parked-write")).length, 1);
     assert.equal(reads.filter(sql => sql.includes("check-parked-write") && sql.includes("ORDER BY commands.rowid")).length, 1);
   } finally {
     prepare.mockRestore();
   }
+});
+
+it("returns only matching decision rows before and after a proof cache invalidation", async () => {
+  const { h, runId, check } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const { database } = h;
+  const run = database.authority.runs.get(runId);
+  assert.ok(run);
+  database.withAuthorityTransaction(authority => {
+    for (let i = 0; i < 8; i++) check(randomUUID(), true, randomUUID());
+    const reads = vi.spyOn(StatementSync.prototype, "all");
+    try {
+      assert.equal(holdsWriteAnswer(authority, run), false);
+      check(randomUUID(), true, randomUUID());
+      assert.equal(holdsWriteAnswer(authority, run), false);
+      const counts = reads.mock.contexts.flatMap((statement, index) => {
+        if (!(statement instanceof StatementSync) || !statement.sourceSQL.includes("check-parked-write")) return [];
+        const result = reads.mock.results[index];
+        assert.ok(result?.type === "return");
+        return [result.value.length];
+      });
+      assert.deepEqual(counts, [1, 1]);
+    } finally { reads.mockRestore(); }
+  });
+});
+
+it.each(["outer transaction", "savepoint"])("discards a conflicting check proof after %s rollback", async boundary => {
+  const { h, runId, check } = await waiting();
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  const { database } = h;
+  const run = database.authority.runs.get(runId);
+  assert.ok(run);
+  const intent = parkedIntent(database);
+  assert.ok(intent.status === "parked");
+  const rollback = () => assert.throws(() => database.withAuthorityTransaction(authority => {
+    assert.equal(holdsWriteAnswer(authority, run), false);
+    check(randomUUID());
+    assert.equal(holdsWriteAnswer(authority, run), true);
+    throw new Error("rollback conflicting check");
+  }), /rollback conflicting check/u);
+  if (boundary === "outer transaction") rollback();
+  database.withAuthorityTransaction(authority => {
+    if (boundary === "savepoint") rollback();
+    assert.equal(holdsWriteAnswer(authority, run), false);
+    assert.equal(authority.commands.listSaveDecisions(runId, intent.currentAttemptId).length, 1);
+  });
 });
 
 it("rechecks ownership when admission records a check after selection", async () => {

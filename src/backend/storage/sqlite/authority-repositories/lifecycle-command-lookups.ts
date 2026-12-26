@@ -92,34 +92,16 @@ export function hasCompetingWriteTransition(connection: Pick<AuthorityConnection
     || row.version >= current.version || row.expectedVersion >= current.version - 1));
 }
 
-type Connection = Pick<AuthorityConnection, "prepare" | "saveDecisionScope">;
+type Connection = Pick<AuthorityConnection, "prepare">;
 type Select = (where: string, columns?: string) => string;
-type AttemptCommands = Map<string, string[]>;
-const commandsByScope = new WeakMap<object, AttemptCommands>();
-const DecisionKey = z.strictObject({ id: z.string(), attempt: z.string() });
 const decisions = `family IN ('run','worker-browser')
   AND json_extract(request_json,'$.type') IN ('recheck-write','resolve-write-absent','fail-read-back','check-parked-write')`;
 
-function commandsByAttempt(connection: Connection, select: Select): AttemptCommands {
-  const scope = connection.saveDecisionScope();
-  const cached = scope === undefined ? undefined : commandsByScope.get(scope);
-  if (cached !== undefined) return cached;
-  const commands: AttemptCommands = new Map();
-  const rows = connection.prepare(select(decisions, "id, json_extract(request_json,'$.target.writeAttemptId') AS attempt")).all();
-  for (const row of rows) {
-    const { id, attempt } = DecisionKey.parse(row);
-    const ids = commands.get(attempt) ?? [];
-    ids.push(id);
-    commands.set(attempt, ids);
-  }
-  if (scope !== undefined) commandsByScope.set(scope, commands);
-  return commands;
-}
-
 export function saveDecisionRows(connection: Connection, order: LookupOrder, select: Select, target: Readonly<{ runId: string; attemptId: string | undefined }>) {
   const { runId, attemptId } = target;
-  const ids = attemptId === undefined ? [] : commandsByAttempt(connection, select).get(attemptId) ?? [];
   const owned = select(`${decisions} AND json_extract(request_json,'$.target.runId')=?`, "id");
-  const selection = select(`id IN (${owned} UNION ALL SELECT value FROM json_each(?))`);
-  return connection.prepare(orderedCommands(selection, order)).all(runId, JSON.stringify(ids));
+  const matching = select(`${decisions} AND json_extract(request_json,'$.target.writeAttemptId')=?`, "id");
+  const ids = attemptId === undefined ? owned : `${owned} UNION ALL ${matching}`;
+  const selection = select(`id IN (${ids})`);
+  return connection.prepare(orderedCommands(selection, order)).all(...(attemptId === undefined ? [runId] : [runId, attemptId]));
 }
