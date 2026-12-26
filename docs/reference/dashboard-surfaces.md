@@ -911,8 +911,8 @@ old rows until the answer and starts empty when Records opens from Settings or S
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
-export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, and offers Open Logs in place of Retry. Opening Records again reads it again.
+export keeps them. An unreadable run failure names the workflow when available and offers Open Logs
+without showing the run ID. Retry keeps the empty message hidden until the read returns. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
