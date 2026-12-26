@@ -261,6 +261,14 @@ it("authenticates the predecessor on a synthetic store before upgrading once and
     const store = storeOwner(admission, admission.profileBinding.profileId);
     const files = witnessFiles(store), key = readFileSync(files.seal);
     const image = requireStoreWitness(store, path);
+    const seed = () => {
+      using database = new DatabaseSync(path);
+      database.exec(`INSERT INTO artifacts(id,kind,sink_id,version,payload_json,created_at)
+        VALUES('retained','generated','retained',1,'{}','2026-11-02T12:00:00.000Z')`);
+      return readFenceTree(database).digest;
+    };
+    const expected = seed();
+    assert.notEqual(expected, image.fences);
     const legacy = () => {
       using database = new DatabaseSync(path, { readOnly: true });
       using proof = captureRestoreWriteFenceProof(read => read(database));
@@ -283,10 +291,19 @@ it("authenticates the predecessor on a synthetic store before upgrading once and
       assert.deepEqual(evidenceBytes(paths), before);
     }
     replay(predecessor);
+    const replace = privatePath.replacePrivateFile, stop = new Error("interrupted format upgrade");
+    const hook = vi.spyOn(privatePath, "replacePrivateFile").mockImplementation((stage, target) => {
+      replace(stage, target);
+      if (target === files.enrolled) throw stop;
+    });
+    try {
+      assert.throws(() => inspectStoppedStore(store, "enroll"), witnessRefusal("enrollment", stop));
+    } finally { hook.mockRestore(); }
+    assert.throws(() => requireStoreWitness(store, path), witnessRefusal("stale"));
     inspectStoppedStore(store, "enroll");
     const current = requireStoreWitness(store, path);
     assert.equal(current.version, 2);
-    assert.equal(current.fences, image.fences);
+    assert.equal(current.fences, expected);
     assert.notEqual(current.publication, image.publication);
     inspectStoppedStore(store, "enroll");
     assert.deepEqual(requireStoreWitness(store, path), current);

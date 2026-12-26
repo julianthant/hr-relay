@@ -215,8 +215,9 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
     if (mode === "stop") throw new StoreWitnessRefused("pin-missing");
     assertUnenrolled(paths);
   }
-  publish(paths, "pin", { current: pin?.current ?? null, pending: observed });
-  settle(paths, observed, pin?.current ?? null);
+  const previous = pin?.current ?? null;
+  publish(paths, "pin", { current: previous, pending: observed });
+  settle(paths, observed, previous);
 }
 function upgradePrior(store: Store, paths: Files, source: UpgradeSource) {
   const pin = read(paths, "pin", Pin);

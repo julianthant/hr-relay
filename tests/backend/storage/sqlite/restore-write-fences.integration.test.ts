@@ -479,3 +479,16 @@ it.each(["timeline_events", "run_evidence"])("tracks each protected table with %
     save(`INSERT OR REPLACE INTO ${name} SELECT * FROM original_${name}`);
   }
 });
+
+it("rebuilds the complete tree when a capture trigger disappears during a save", () => {
+  using db = authority();
+  retainEvidence(db);
+  const prior = readFenceTree(db);
+  const finish = trackFenceRows(db, prior);
+  db.exec("DROP TRIGGER temp.relay_fence_commands_DELETE; DELETE FROM commands");
+  const { source, rows } = countedRows(db);
+  const next = finish(source);
+  assert.equal(rows.get("timeline_events"), 2);
+  assert.equal(next.digest, readFenceTree(db).digest);
+  assert.notEqual(next.digest, prior.digest);
+});
