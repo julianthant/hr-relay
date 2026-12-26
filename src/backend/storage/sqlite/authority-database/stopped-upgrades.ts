@@ -1,6 +1,8 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import type { ArtifactRef } from "../../../../models/artifacts/artifacts.js";
 import type { LogoutOperation } from "../../../../models/profiles/profile.js";
+import { ArtifactIdSchema } from "../../../../rules/identity/ids.js";
 import { authorityUpgradeJournalOf } from "../../../../rules/storage/upgrade-journal.js";
 import { systemClock, type Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
@@ -88,6 +90,28 @@ export function readUpgradePhases(database: DatabaseSync) {
   return { state: "available" as const, phases };
 }
 
+function publicationReference(database: DatabaseSync, root: string, candidate: ArtifactRef, stages: readonly ArtifactRef[]): boolean | "unresolved" {
+  const ids = new Set([candidate.id, ...stages.map(stage => stage.id)]);
+  const related = (ref: ArtifactRef) => ref.sha256 === candidate.sha256 || ids.has(ref.id);
+  let matched = false;
+  let conflict = false;
+  const references = readManagedArtifactReferencesFromDatabase(database, root, candidate, {
+    stages,
+    observeId(value) {
+      const id = ArtifactIdSchema.parse(value);
+      if (id !== candidate.id && ids.has(id)) conflict = true;
+    },
+    observe(ref, source) {
+      if (!related(ref)) return;
+      if (ref.sha256 !== candidate.sha256 || ref.id !== candidate.id || ref.bytes !== candidate.bytes || ref.mediaType !== candidate.mediaType) conflict = true;
+      else if (source === "stored") matched = true;
+    },
+  });
+  if (conflict) return "unresolved";
+  if (matched) return true;
+  return references.some(related) ? "unresolved" : false;
+}
+
 export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: OfflineMaintenanceOperation }): number {
   const { admission, path, processLockRoot, clock, operation } = input;
   requireStoppedUpgradeSource(admission, path, processLockRoot, clock);
@@ -95,7 +119,7 @@ export function reclaimStoppedDiagnostics(input: StoppedSource & { operation: Of
   return withAuthorityDatabaseReadOnly(admission, path, database => {
     const inspection = inspectNormalAuthority(database), binding = admission.profileBinding;
     if (inspection.installationId !== binding.installationId || inspection.profileId !== binding.profileId) throw new Error("profile-maintenance-binding-mismatch");
-    return reclaimDiagnosticStages(admission, ref => readManagedArtifactReferencesFromDatabase(database, admission.artifactRoot, ref).some(reference => reference.id === ref.id || reference.sha256 === ref.sha256), operation);
+    return reclaimDiagnosticStages(admission, (ref, stages) => publicationReference(database, admission.artifactRoot, ref, stages), operation);
   });
 }
 
