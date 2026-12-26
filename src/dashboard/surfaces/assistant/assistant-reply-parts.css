@@ -14,7 +14,10 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 #hub-panel-assistant :is(.reply-facts,.ds-table td) :is(strong,.reply-value,.reply-link){font-weight:400}
 .reply-heading{font-weight:500}
 .reply-table{position:relative;timeline-scope:--ds-table-scroll}
-#hub-panel-assistant .reply-table::after{content:"";position:absolute;inset:0 -8px 0 auto;z-index:2;width:32px;background:linear-gradient(to left,var(--ui-panel),transparent);pointer-events:none;opacity:0;animation:reply-table-more linear both!important;animation-timeline:--ds-table-scroll!important}
+#hub-panel-assistant .reply-table:has(thead th+th)::after{content:"›" / "";
+  position:absolute;inset:0 -8px 0 auto;z-index:12;width:40px;box-sizing:border-box;padding:6px 6px 0 0;text-align:right;color:var(--ui-secondary);font-size:var(--ds-text-section);
+  background:linear-gradient(to left,var(--ui-panel) 30%,transparent);
+  pointer-events:none;opacity:0;animation:reply-table-more linear both!important;animation-timeline:--ds-table-scroll!important}
 @keyframes reply-table-more{0%,90%{opacity:1}100%{opacity:0}}
 .reply-list .ds-table-scroll:focus-visible{border-radius:6px}
 .reply-list .ds-table{width:max-content;min-width:100%}
@@ -23,14 +26,14 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-list .ds-table-row>:only-child{border-radius:6px}
 .reply-list [data-interactive]>.ds-table-cell:last-child{padding-right:30px}
 .reply-list [data-interactive]>td:last-child{position:relative}
-.reply-open{position:absolute;top:9px;right:8px;width:14px;height:14px;color:var(--ui-muted)}
+.reply-open{position:absolute;z-index:13;top:9px;right:8px;width:14px;height:14px;color:var(--ui-muted)}
 .reply-list .reply-link{color:inherit;text-decoration-line:none}
 .reply-list :is([data-interactive]:hover th .reply-link,.reply-link:hover,.reply-link:focus-visible){text-decoration-line:underline}
 .reply-list .reply-fact>th{color:var(--ui-muted);font-weight:400}
 .reply-list .reply-fact>td{max-width:none;color:var(--ui-secondary)}
 .reply-list .reply-fact[data-first]>.ds-table-cell{height:44px;padding-top:19px}
 .reply-list .reply-fact[data-saves]>td{color:var(--ui-primary);font-weight:500}
-.reply-fact-value{position:sticky;right:8px;z-index:3;display:inline-block;max-width:264px}
+.reply-fact-value{position:sticky;right:8px;z-index:13;display:inline-block;max-width:264px}
 .reply-list .reply-more-cell{padding-block:0}
 .reply-more{height:32px;padding:0;border:0;background:none;color:var(--ui-secondary);font:inherit;cursor:pointer}
 .reply-more:hover{color:var(--ui-primary)}

@@ -79,13 +79,6 @@ export const REVIEWED_CATCH_DEFAULTS = [
     ]
   },
   {
-    path: "src/backend/storage/artifacts/diagnostic-stage.ts",
-    reason: "EEXIST verifies exact winner bytes; custody and cleanup failures throw or aggregate.",
-    statements: [
-      statement("try", "623b6556402ad175dda6aae5c681780e2b6cf7b5353da81d338c857fca7ad69e", 1)
-    ]
-  },
-  {
     path: "src/backend/storage/sqlite/storage-doctor.ts",
     reason: "ENOENT alone denotes no backup directory; failed authority, credential, recovery or backup inspection publishes explicit unavailable, degraded or invalid health, and failed logical backup identity verification makes restore unavailable.",
     statements: [

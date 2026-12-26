@@ -27,7 +27,9 @@ function EmptyChat() {
 function TranscriptSkeleton() {
   return <div role="status" aria-label="Loading chat" className="hub-transcript-skeleton">
     <div className="hub-message operator"><Skeleton className="h-4 w-36" /></div>
-    <div className="hub-assistant-line"><div className="hub-message"><Skeleton className="mb-2 h-4 w-full" /><Skeleton className="mb-2 h-4 w-11/12" /><Skeleton className="h-4 w-2/3" /></div></div>
+    <div className="hub-assistant-line"><div className="hub-message">
+      {["mb-2 h-4 w-full", "mb-2 h-4 w-11/12", "h-4 w-2/3"].map(width => <Skeleton key={width} className={width} />)}
+    </div></div>
   </div>;
 }
 function ChatUnavailable({ onRetry }: { onRetry: (() => void) | undefined }) {
@@ -79,12 +81,16 @@ function automaticTitle(title: string | undefined, messages: Messages): string |
 const sampleNote = ({ readOnlyReason, accountAvailable, accountNotice }: Served, loading: boolean) =>
   !loading && readOnlyReason === READ_ONLY_REASONS.sample && !accountAvailable && <span className="sr-only">{accountNotice}</span>;
 
-function queueCard({ queue }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
-  return (approvalMode?: AssistantApprovalMode) => queue && <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)} onRemove={({ messageId }) => {
-    void model.changeQueue(() => queue.removeQueued(messageId)).then(removed => {
-      if (removed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
+function queueCard({ queue, state }: Served, model: Model, { waiting, begin }: ReturnType<typeof useQueueEdit>, panel: RefObject<HTMLElement | null>) {
+  if (!queue) return () => null;
+  const change = (work: () => Promise<void>) => {
+    void model.changeQueue(work).then(changed => {
+      if (changed) panel.current?.querySelector<HTMLTextAreaElement>('.hub-composer textarea')?.focus();
     });
-  }} />;
+  };
+  return (approvalMode?: AssistantApprovalMode) => <QueueCard items={waiting} disabled={model.busy} onEdit={item => begin(item, approvalMode)}
+    steering={state.turnQueue?.steerId} onSteer={({ messageId }) => change(() => queue.steerQueued(messageId))}
+    onRemove={({ messageId }) => change(() => queue.removeQueued(messageId))} />;
 }
 
 const waitingReply = ({ stoppingId }: Model, { state: { turnQueue } }: Served) => <AssistantReply>
@@ -131,8 +137,8 @@ export function AssistantPanel({ served, conversationPort, draft, onAttachFile, 
     onSendMessage?.();
     return await model.send(value, onReceived) && !awaitsReply(value.text);
   };
-  const queueEdit = useQueueEdit(conversation.id, queued, {
-    save: (messageId, message) => queue === undefined ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message)), send: onSend });
+  const queueEdit = useQueueEdit(queued, {
+    save: (messageId, message) => !queue || !turnQueue ? Promise.resolve(false) : model.changeQueue(() => queue.editQueued(messageId, message, turnQueue.revision)), send: onSend });
   const { onOpen } = model;
   const { historyFailed, shown: shownMessages, notice } = panelView(served, loading, { historyNotice, error: model.error, onOpenSettings });
   useLayoutEffect(() => {

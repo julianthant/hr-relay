@@ -87,6 +87,52 @@
 .log-actions-menu.ds-menu-surface { width: 220px; padding: 6px; }
 .log-actions-menu .ds-menu-item { min-height: 36px; gap: 10px; padding-inline: 10px; }
 
+.log-strip {
+  position: relative;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow: clip;
+  overflow-clip-margin: 4px;
+}
+.log-cell { container: step / inline-size; min-width: 0; }
+.log-cell > .group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  padding: 4px 2px;
+  text-align: left;
+}
+.log-cell > .group:focus-visible { outline: 2px solid var(--ui-info); outline-offset: 2px; }
+.log-word, .log-meta { height: 1lh; white-space: nowrap; }
+.log-word > span, .log-meta > span { display: block; width: max-content; }
+.log-word > span::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 6px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.log-cell[data-stage="pending"] .log-word > span::before { background: none; border: 1px solid var(--ui-stroke-control); }
+.log-word + span { height: 10px; width: 100%; border-radius: var(--radius-sm); }
+.log-cell[data-stage="completed"] > :is(:hover, :focus-visible) .log-word + span { filter: brightness(0.9); }
+.log-cell [data-wide] { visibility: hidden; }
+@container step (width < 90px) {
+  .log-cell > .group { padding-inline: 0; }
+  .log-word > span::before { display: none; }
+}
+.log-strip:has(li:nth-child(7)) .log-cell > .group:not(:has(.log-meta)) { padding-bottom: 24px; }
+.log-strip:has([aria-current] [data-wide]) .log-meta > span { visibility: hidden; }
+.log-strip:has([aria-current] [data-wide]) [aria-current] .log-meta > span {
+  visibility: inherit;
+  position: absolute;
+  left: 0;
+  pointer-events: none;
+}
+.log-cell [aria-current] .log-word:has([data-wide]) ~ .log-meta > span::before { content: attr(data-step) " · "; }
+
 .log-step-card { box-sizing: border-box; padding: 8px 12px; font-size: 12px; line-height: 18px; }
 .log-step-card p { margin: 0; }
 .log-step-card-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

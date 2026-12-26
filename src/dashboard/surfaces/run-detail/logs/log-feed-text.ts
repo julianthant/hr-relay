@@ -95,15 +95,15 @@ function textRanges(node: Node, needle: string): Range[] {
   });
 }
 
-const isGap = (node: Node): node is HTMLElement => node instanceof HTMLElement && node.dataset.logBlock !== undefined && node.firstChild === null;
+const isBlock = (node: Node): node is HTMLElement => node instanceof HTMLElement && node.dataset.logBlock !== undefined;
 
-export function matchRanges<Undrawn = never>(container: Element, query: string, undrawn: (gap: HTMLElement) => readonly Undrawn[] = () => []): (Range | Undrawn)[] {
+export function matchRanges<Undrawn = never>(container: Element, query: string, blockMatches: (block: HTMLElement) => readonly Undrawn[] = () => []): (Range | Undrawn)[] {
   const needle = query.trim().toLowerCase();
   const ranges: (Range | Undrawn)[] = [];
   if (!needle) return ranges;
   const walker = container.ownerDocument.createTreeWalker(container, SHOW_ELEMENT_AND_TEXT);
   for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
-    if (isGap(node)) ranges.push(...undrawn(node));
+    if (isBlock(node)) ranges.push(...blockMatches(node));
     else if (node.nodeType === TEXT_NODE && !node.parentElement?.closest(UNSEARCHED)) ranges.push(...textRanges(node, needle));
   }
   return ranges;

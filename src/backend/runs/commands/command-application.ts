@@ -19,6 +19,7 @@ export interface CommandApplication {
   readonly versionChanges: readonly VersionChange[];
   readonly affectedDependencyIds: readonly string[];
   readonly writeResolution?: WriteIntentRecord;
+  readonly cancelledSave?: import("../../../rules/commands/commands.js").CommandAuditRecord["cancelledSave"];
   readonly afterAudit?: () => void;
   readonly rollback?: () => void;
   readonly commit?: () => void;

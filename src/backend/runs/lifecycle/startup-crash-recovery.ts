@@ -1,3 +1,4 @@
+import { cancelledSave, closeInterruptedAnswers } from "../../storage/sqlite/cancelled-save.js";
 import type { LogoutOperation } from "../../../models/profiles/profile.js";
 import { RuntimeLifetimeLock } from "../../storage/admission/lifetime-lock.js";
 import { AuthoritySourceClosureUnprovedError } from "../../storage/source-closure.js";
@@ -72,6 +73,7 @@ function restoreStoppedWrites(input: RecoveryInput, repositories: AuthorityRepos
     const run = repositories.runs.get(runId);
     if (run?.cancelRequested !== true || (run.lifecycle.state !== "queued"
       && !(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "cancelled"))) continue;
+    if (repositories.lifecycleJournal.findCancellation(runId) !== undefined && cancelledSave(repositories, run) !== undefined) continue;
     try {
       if (input.lifecycle.recoverStoppedWrite(run, input.lock)) continue;
     } catch (error) {
@@ -112,6 +114,7 @@ function reconcileInterruptedRuns(input: RecoveryInput, lock: RuntimeLifetimeLoc
     lock.assertHeld();
     if (machine.lifetime !== lock || admission.lifetime !== lock) throw new Error("crash-recovery-controller-mismatch");
     database.withAuthorityTransaction(repositories => {
+      closeInterruptedAnswers(repositories, clock.now().toISOString(), workerId);
       if (workerId === undefined) restoreStoppedWrites(input, repositories);
       const runs = workerId === undefined
         ? repositories.runs.listNonTerminal().toSorted(compareRunId)

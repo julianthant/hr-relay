@@ -1,6 +1,6 @@
 import { useId, useMemo, useState, type ContextType, type ReactNode } from "react";
 import { Virtuoso } from "react-virtuoso";
-import { ArrowDownToLine } from "lucide-react";
+import { ArrowDownToLine, ClipboardList } from "lucide-react";
 import { Button, EmptyState } from "../../../ds/ui.js";
 import { cn } from "../../../lib/class-names.js";
 import { keepUnchanged, logPlainText, openingStep, visualLogSteps, type KeptLog, type LogStep } from "./log-feed-model.js";
@@ -39,7 +39,9 @@ async function copyLog(steps: readonly LogStep[]): Promise<LogTools["copyState"]
 function downloadLog(steps: readonly LogStep[], name: string): void {
   const url = URL.createObjectURL(new Blob([logPlainText(steps)], { type: "text/plain" }));
   const link = document.createElement("a");
-  link.href = url; link.download = `${name}.txt`; link.click();
+  link.href = url;
+  link.download = `${name}.txt`;
+  link.click();
   URL.revokeObjectURL(url);
 }
 
@@ -73,17 +75,16 @@ function blockStarts(steps: readonly LogStep[]): readonly number[] {
 type FeedMemory = Readonly<{ drafts: NonNullable<ContextType<typeof ServedDraftsContext>>; kept: KeptLog }>;
 type FeedArea = Readonly<{ trailingContent?: ReactNode; covered?: boolean }>;
 
-function feedRootClass({ covered }: Pick<FeedArea, "covered">): string {
-  return cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
-    covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col");
+function feedSteps(visual: readonly LogStep[], windowed: boolean, scroll: ReturnType<typeof useLogScroll>, ctx: FeedContext) {
+  return windowed
+    ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
+      initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
+      itemContent={feedItemContent} />
+    : visual.map((step, index) => feedStep(index, step, ctx));
 }
 
-function FeedLayer({ covered, children }: Pick<FeedArea, "covered"> & Readonly<{ children: ReactNode }>) {
-  return <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>{children}</div>;
-}
-
-function FeedEnd({ empty, trailingContent }: Pick<FeedArea, "trailingContent"> & Readonly<{ empty: boolean }>) {
-  return <>{empty && <EmptyState className="min-h-64" title="No actions yet" />}{trailingContent}</>;
+function feedEnd(area: FeedArea | undefined, empty: boolean) {
+  return area?.trailingContent ?? (empty && <EmptyState icon={<ClipboardList aria-hidden />} className="h-full" title="No actions yet" />);
 }
 
 export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigation, onDecision, initialStepId, openingReady = true, searchNotes }: {
@@ -126,22 +127,21 @@ export function LogFeed({ onCancelRun, steps, afterStep, timeNote, area, navigat
   const { headings, entryTargets, heights, near } = scroll;
   const feed = useMemo(() => ({ id, headings, entryTargets, heights, onDecision, onCancelRun }), [id, headings, entryTargets, heights, onDecision, onCancelRun]);
   const ctx: FeedContext = [feed, starts, windowed ? undefined : near, search, timeNote, afterStep];
-  return <ServedDraftsContext.Provider value={drafts}><div className={feedRootClass({ ...area })}>
+  const covered = area?.covered;
+  return <ServedDraftsContext.Provider value={drafts}><div className={cn("min-h-0 min-w-0 flex-1 bg-ui-panel font-ui text-body text-ui-primary",
+    covered ? "grid grid-cols-1 grid-rows-[auto_auto_auto_minmax(0,1fr)]" : "flex flex-col")}>
     {navigation?.(scroll.jump, tools)}
-    <FeedLayer {...area}>
+    <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", covered && "invisible col-start-1 row-start-4")}>
     {!scroll.atEnd && visual.length > 0 && <div className="order-last flex flex-none justify-center border-t border-ui-stroke px-4 py-1.5">
       <Button size="sm" variant="ghost" icon={<ArrowDownToLine aria-hidden className="size-4" />} onClick={scroll.goLatest}>Jump to latest</Button>
     </div>}
-    <div className={cn("@container min-w-0 flex-1 px-4 pb-16 pt-5", "overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info")} onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
+    <div className="@container min-w-0 flex-1 px-4 pb-16 pt-5 overflow-y-auto focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ui-info"
+      onScroll={scroll.onScroll} onKeyDown={scroll.onKeyDown}
       onFocus={scroll.onFocus} ref={scroll.attachScroller} role="region" aria-label="Run logs" tabIndex={0}>
-      {windowed
-        ? scroll.viewport !== null && <Virtuoso ref={scroll.list} customScrollParent={scroll.viewport} totalListHeightChanged={scroll.listHeightChanged}
-          initialScrollTop={scroll.scroller.current?.scrollTop} data={visual} context={ctx} computeItemKey={(_, step) => step.id} increaseViewportBy={600}
-          itemContent={feedItemContent} />
-        : visual.map((step, index) => feedStep(index, step, ctx))}
-      <FeedEnd {...area} empty={visual.length === 0} />
+      {feedSteps(visual, windowed, scroll, ctx)}
+      {feedEnd(area, visual.length === 0)}
       <div />
     </div>
-    </FeedLayer>
+    </div>
   </div></ServedDraftsContext.Provider>;
 }

@@ -21,15 +21,45 @@ beforeEach(() => {
 });
 afterEach(() => { act(() => root?.unmount()); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
-async function mount() {
+async function mount(items = stages) {
   const host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages, onJump: () => undefined }))));
+  await act(async () => root?.render(createElement(TooltipProvider, null, createElement(LogTimeline, { stages: items, onJump: () => undefined }))));
 }
 const focus = (label: RegExp) => act(async () => { (Array.from(document.querySelectorAll<HTMLElement>("nav button")).find(b => label.test(b.getAttribute("aria-label") ?? "")))?.focus(); });
 
 describe("Logs timeline hover card", () => {
+  it("distinguishes the two identity stages and keeps the full name on focus", async () => {
+    await mount([{ ...stages[0], label: "Identity check" }, { ...stages[1], label: "Identity approval" }]);
+    assert.deepEqual(Array.from(document.querySelectorAll("nav [data-one-line]"), node => node.textContent), ["Check", "Approve"]);
+    await focus(/Identity approval/u);
+    assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Identity approval");
+  });
+
+  it("names reached stages by their visible action and keeps the full title", async () => {
+    await mount(["Identity approval", "Kuali finalization", "Pending terminations"].map(label => ({
+      id: label, label, stepId: label, state: "completed", substeps: [],
+    })));
+    const buttons = Array.from(document.querySelectorAll("nav button"));
+    assert.deepEqual(buttons.map(button => button.querySelector("[data-one-line]")?.textContent), ["Approve", "Finalize", "Terminations"]);
+    assert.match(buttons[0].ariaLabel ?? "", /^Approve · Identity approval · /u);
+    assert.match(buttons[1].ariaLabel ?? "", /^Finalize · Kuali finalization · /u);
+    assert.match(buttons[2].ariaLabel ?? "", /Pending terminations · /u);
+  });
+
+  it("identifies the current step and names every bar in a crowded strip", async () => {
+    await mount(Array.from({ length: 8 }, (_, index) => index === 4
+      ? { ...stages[0], label: "Pending terminations" }
+      : { ...stages[1], id: String(index), label: `Review record ${index}` }));
+    const current = document.querySelectorAll('nav [aria-current="step"]');
+    assert.equal(current.length, 1);
+    assert.equal(current[0].ariaLabel, "Pending terminations · In progress · 09:10:00");
+    assert.equal(document.querySelectorAll('nav button[aria-label$=" · Upcoming"]').length, 7);
+    await focus(/Pending terminations/u);
+    assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Pending terminations");
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);

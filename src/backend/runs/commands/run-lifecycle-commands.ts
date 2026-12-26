@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved, hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, canCancelWaitingSave, hasUnreadableEnding, linkedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
@@ -140,18 +140,23 @@ interface CancelTarget {
   readonly dependencyId?: string;
 }
 
-function refuseCancelOverUnresolvedWrite(
-  repositories: AuthorityRepositories,
-  request: RunBasicCommand,
-  targets: readonly CancelTarget[],
-  finishFencedWrite: boolean,
-): void {
+function directSaveCancel(repositories: AuthorityRepositories, request: RunBasicCommand, run: RunRecord): boolean {
+  return request.type === "cancel" && request.target.runId === run.envelope.runId && canCancelWaitingSave(repositories, run);
+}
+
+function refuseCancelOverUnresolvedWrite(repositories: AuthorityRepositories, request: RunBasicCommand,
+  targets: readonly CancelTarget[], finishFencedWrite: boolean): void {
   for (const target of targets) {
     const runId = target.run.envelope.runId;
+    if (hasUnreadableEnding(repositories, target.run)) reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
+    if (directSaveCancel(repositories, request, target.run)) continue;
     for (const intent of repositories.writeIntents.listByRun(runId)) {
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;
       if (finishFencedWrite && actsOnNotSaved(repositories, target.run, intent)) continue;
+      if (linkedFailure(repositories, intent) !== undefined) {
+        reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
+      }
       const scope = runId === request.target.runId
         ? `run ${runId}`
         : `run ${runId}, a cascade-cancelled member of ${request.target.runId},`;

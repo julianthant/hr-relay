@@ -10,21 +10,21 @@ Relay refuses uncertain writes and reports completion only from validated extern
 | Transaction pairing and declared probe policy | `src/workflow-kit/flow.ts` |
 | Transaction admission and dry-run preview | `src/backend/runtime/writes/write-sequencer/transaction-admission.ts`, `transaction-preview.ts` in that folder |
 | Earlier unresolved saves before an external write | `src/backend/storage/sqlite/earlier-save.ts` |
-| Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts` |
+| Lease acquisition, staged subject binding, and mutation invocation | `src/backend/runtime/writes/write-sequencer.ts`, which also exports the cancelled-save proof services |
 | Fence records and compare-and-swap | `src/backend/runtime/writes/write-sequencer/write-fence.ts` |
 | Saved-effect verification | `src/backend/runtime/writes/write-sequencer/saved-effect-verification.ts` |
 | Unforgeable commit capability | `src/workflow-kit/mutation-capability.ts`; system driver `commit` methods |
 | Permanent keys, intent generations, atomic settlement, and authenticated resolution | `src/backend/storage/sqlite/authority-database.ts`, `migrations.ts`, and `write-commit-contracts.ts` in that folder |
 | Negative recovery evidence | `src/rules/write-safety/write-safety.ts` |
-| Crash recovery and typed operator resolution | `src/backend/runtime/writes/write-recovery.ts` |
-| Durable recovery activity, action notes and required read captures | `src/backend/runtime/writes/recovery-activity.ts`, `src/models/run/recovery-activity.ts` |
-| Resolution target identity | `src/backend/runtime/writes/write-resolution-binding.ts` |
-| No generic retry or cancellation over an unresolved write | `src/backend/runs/commands/run-lifecycle-commands.ts` |
-| Immutable terminal evidence receipt | `src/backend/runs/provenance/evidence-receipt.ts`, `src/backend/runs/trust/receipt-service.ts` |
+| Crash recovery and typed operator resolution | `src/backend/runtime/writes/write-recovery.ts`, including a cancelled run’s typed answer |
+| Durable recovery activity, action notes and required read captures | `src/backend/runtime/writes/recovery-activity.ts`, `src/models/run/recovery-activity.ts`; the recovery owner also holds the cancelled-save driver |
+| Resolution target identity | `src/backend/runtime/writes/write-resolution-binding.ts`, including a cancelled save’s check target |
+| Cancel a waiting run without resolving its save or authorizing Retry | `src/backend/runs/commands/run-lifecycle-commands.ts` |
+| Immutable terminal evidence receipt | `src/backend/runs/provenance/evidence-receipt.ts`, `src/backend/runs/trust/receipt-service.ts`, which verifies a cancelled run’s original receipt after settlement |
 | Confirmed transaction history | `src/models/events/confirmed-operation.ts`, `src/backend/storage/sqlite/transaction-history.ts` |
 | Separation identity authority | `src/rules/separations/identity-approval.ts`, `src/workflows/separations/workflow.ts` |
 
-[Task contract](task-contract.md) owns task declaration, observation, and failure shapes. [Workflow model](workflow-model.md) owns graph execution, checkpoints, and gates. [Execution and sessions](execution-and-sessions.md) owns browser leases and workers. [Operator trust](operator-trust.md) owns evidence presentation and egress. [Clock, config, and secrets](clock-config-secrets.md) owns clocks, instance selection, and retained configuration.
+[Task contract](task-contract.md) owns task declaration, observation, and failure shapes. [Workflow model](workflow-model.md) owns graph execution, checkpoints, and gates. [Execution and sessions](execution-and-sessions.md) owns browser leases and workers, including a cancelled run’s save read. [Operator trust](operator-trust.md) owns evidence presentation and egress. [Clock, config, and secrets](clock-config-secrets.md) owns clocks, instance selection, and retained configuration.
 
 ## Write contracts
 
@@ -281,7 +281,7 @@ through native authority; ordinary worker logging retains its existing emergency
 Unproved browser or retained-configuration cleanup remains fatal to the worker control, including
 when probe, note drain or activity-end persistence also fails. It cannot become a swallowed refusal.
 
-`captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write`. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
+`captureProof` in `write-sequencer/saved-effect-verification.ts` wraps verifier task lookup, input binding, span setup, execution, required step capture, verdict parsing, and proof parsing within `PostFenceWriteFailure`. `parkAfterFence` in `write-sequencer/write-settlement.ts` persists intent uncertainty before the executor returns `parked-write` and builds a cancelled-save proof. Its closed codes are `unknown`, `ambiguous`, `present-proof-invalid`, `binding-invalid`, and `operator-required`.
 
 `settled-write-reuse.ts` checks retained checkpoint and intent identity before replay. `inline-write-recovery.ts` applies the retained probe and authorized absence checks for the current run and calls the private settlement module to record the durable outcome.
 
@@ -307,7 +307,7 @@ matches a complete digit token, so an ordinary longer identifier containing the 
 
 ## 4. Crash recovery and UNKNOWN refusal
 
-Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary.
+Controller crash reconciliation parks unfinished `attempting` intents for operator action before ordinary queue admission. [Execution and sessions](execution-and-sessions.md) describes that scheduling boundary and a cancelled run that stays cancelled.
 
 A confirmed absence is stored in the same transaction as the new fence, so a crash before that fence leaves the original intent `parked` and the run waits for a new answer. A run stored by an earlier Relay version can hold a confirmed absence without a new fence. Crash recovery withdraws it through `withdrawAbsence`: the intent returns to `parked` with its original attempt, and the run waits for a new answer. The withdrawal requires the held runtime lifetime lock and a `retryable` intent, so no command or worker can use it and it cannot follow a new fence. An attempt settled as `safe-to-retry` cannot return to `parked`, so its run ends failed and the intent stays `retryable`. A requested stop ends either run as cancelled. Recovery refuses a run that holds more than one intent neither committed nor observed present, unless a requested stop can end it as cancelled. None of these paths submits or records a save. Each park appends its own `write-parked` event, so one generation can hold several. The run page takes the latest one, and refuses the section unless its time matches the park of the run and every event is native and belongs to the same run, attempt, trace, workflow and node.
 
@@ -417,12 +417,37 @@ transaction. An `independent` delegation below the stopped run ends the cascade,
 still be filed again. The operator's Retry of a finished filing is a new authorization and still files. If sign-out stops a recheck before the read settles,
 Relay returns the save to its waiting state for another answer.
 
-Relay refuses Stop on a run while its save is parked, with one exception: a worker holds the run and
-is acting on **Not saved** for exactly that save. Relay then accepts Stop until the new save starts.
-It reads the Stop inside the fence transaction, before it stores the absence, so it submits nothing
+**Cancel run** ends a run waiting on a parked save. The original attempt and intent stay
+unchanged. Logs show **Run cancelled** and **Save unclear**. **Mark as failed** ends the run
+with a permanent hold. Only Cancelled runs keep the save question after they end.
+
+An unread answer on a cancelled run counts as worker demand for that run’s home workflow.
+The command that records the answer, process capacity and startup restore all use that demand,
+so a worker wakes or starts the same way an answer on an open run does. The worker request
+deadline starts when the read starts, at the recorded start of that read. An unread answer
+does not expire. While the answer is unread, Logs show it as sent and refuse a second answer.
+
+A worker checks one answer against the run, attempt, generation, intent and digest recorded with
+the answer, and against the command, audit and node. A later rename does not change that claim.
+It can only read. **Saved** requires the operator's confirmation and a fresh matching
+read. **Not saved** requires the same absence proof as on an open run. It makes the intent
+retryable without starting a submission. A lost worker or an inconclusive read leaves the question
+open. A stored answer whose inputs cannot be rebuilt ends that read, leaves the save unclear, and
+the worker goes on. The question opens again and a new answer is accepted.
+**Check again** alone cannot settle the save. The recovery event records the settlement
+in the transaction that changes the intent. Logs show the answer and its time. The original
+receipt keeps its warning. Relay verifies it against the original attempt and the authenticated
+settlement, checking every retained generation if another run has since acquired the intent.
+
+If two runs of the same item have parked saves, answer each one separately. Even after a proved
+absence, the other save still blocks submission. An older build's absence cannot release a hold.
+Check the system by hand and choose **Mark as failed** on the waiting run.
+
+While a worker acts on **Not saved**, Relay accepts Stop until the new save starts.
+It checks for Stop inside the fence transaction before storing the absence. It submits nothing
 and stores no absence. The save waits again with "The run stopped before saving again. Answer again
-to check it." and the run does not end. Any later answer supersedes that Stop. **Saved**,
-**Check again**, a save without an answer and an answered run that no worker holds refuse Stop.
+to check it." A later answer supersedes that Stop. A queued answer or a worker acting on **Saved**
+or **Check again** still blocks Stop.
 
 A Stop of a batch follows the same rule for each member. A member that is acting on **Not saved**
 waits again and needs one more answer before the batch can end. **Not saved** then stores the
@@ -459,14 +484,17 @@ stops with `EARLIER_SAVE_UNRESOLVED` when one of them belongs to:
 - another run of an item found in that chain
 - another Rerun of a source in that chain, even with a different item
 - a batch member whose batch, or a source of it, is in that chain
-- a run linked through another run of one of these items: Relay follows that run's sources, and the
-  sources of every run of each item it finds, for the new run and for the run with the save. A deleted
-  run counts too, because its deletion record keeps the run it was started from
+- a run linked through another run of one of these items: Relay follows that run's sources and the
+  runs started from it by Rerun or Retry, and the same links of every run of each item it finds, for
+  the new run and for the run with the save. A deleted run counts too, because its deletion record
+  keeps the run it was started from
 
-The last walk runs only while a save is unresolved. It never follows the batch of such another run, so
-people who only share a batch or document do not stop each other. Runs under the same batch parent stop each
-other only for the same item. A changed item, a corrected date or consent to repeat a completed step cannot
-bypass the check.
+The last walk runs only while a save is unresolved. It reads each found workflow's started-from runs once
+through the existing workflow index, and only the source, workflow and item of those runs. It never follows
+the batch of such another run, so people who only share a batch or document do not stop each other. Runs
+under the same batch parent stop each other only for
+the same item. A changed item, a corrected date or consent to repeat a completed step cannot bypass
+the check.
 
 The check applies to Rerun, ordinary Start and transaction previews. It runs again when Relay takes
 the write fence, so the later of two saves that start together stops. It also runs after a Not saved
@@ -485,8 +513,9 @@ The check compares runs and items, not people or documents:
 
 - An ordinary Start with another item for the same person is not stopped if no stored run links the
   two items, for example a hire or termination started again with another effective date.
-- Two items are not linked when their only connection is a third item that was started from both, or
-  the batch of another run of a found item.
+- Two items are not linked when their only connection is the batch of another run of a found item.
+- Two items stay unlinked when every run of a connecting third item has been deleted, because the
+  successor read uses the live workflow runs.
 - Two batches are not linked through a child run that ran under both, for example the same I-9 lookup
   after an Onboarding start with a corrected email.
 - Deletion records written before Relay kept the starting run name no source. If such a record is the only
@@ -588,8 +617,10 @@ is open, the close checks refuse shutdown, sign-out and account deletion. Quit, 
 and account deletion name the run if the audit still reads as an applied Mark as failed for that run and save.
 Other damage to the audit refuses the close without a run name. Quit anyway stops Relay, but the close is still
 refused, nothing is recorded as clean and the save stays as it is.
-A worker claim skips a queued run whose Mark as failed audit fails authentication and takes the next ready run. The
-damaged run stays queued with its save unresolved and does not ask for a worker. Resume refuses it and names the run;
+A worker skips a queued run if the Mark as failed audit fails authentication, the transition is missing or the
+stored save differs from the audit. If the link is missing or points elsewhere, Relay checks the applied command
+for that run, write attempt and generation. The Queue shows the damaged record under Needs you. The run stays queued
+without asking for a worker. Stop and Cancel refuse it because the save is unresolved. Resume names the run and refuses it;
 resuming its batch leaves it paused.
 Anything missing or different refuses the close, and so does a queued Saved or Not saved answer. Once the run has ended, a clean close accepts its
 unresolved intent only with this command, its audit and the matching failure record. Sign-out still
@@ -611,7 +642,9 @@ A lost or crashed recheck claim returns claimed, validating, or running executio
 
 `requireWriteResolutionBinding` checks the consumed semantic surface. Exact contract-closure identity is sufficient. When the closure changes, the module checks workflow identity, descriptor version, transaction node, canonical-input schema, re-derived permanent key, and retained binding identity. Missing evidence, schema failure, and key drift remain distinct refusal categories. There is no force or waiver arm. Settling an intent does not re-plan its run onto a changed descriptor.
 
-`run-lifecycle-commands.ts` refuses generic retry for parked writes and rejects cancellation over any `parked` intent except [one on which a worker is acting on **Not saved**](#attempt-attribution), or any `attempting` intent whose run holds no live claim, in the entire cancellation cascade. Otherwise, resolution must precede cancellation. A run Cancel (Stop) over a claimed `attempting` intent only marks the cascade cancel-requested: that write finishes and settles once, then its run ends cancelled at its next boundary and the cascade settles after it; the settled write is never repeated.
+`run-lifecycle-commands.ts` refuses generic retry for parked writes. Direct Cancel can end the run
+waiting on its own save. A parked save still blocks a cascade unless [a worker is acting on **Not saved**](#attempt-attribution).
+An `attempting` intent without a live claim blocks cancellation. A run Cancel (Stop) over a claimed `attempting` intent only marks the cascade cancel-requested: that write finishes and settles once, then its run ends cancelled at its next boundary and the cascade settles after it; the settled write is never repeated.
 
 Emergency Contact permits versioned Retry on the current OnBase filing after both the member and the
 batch have finished or settled after an operator Stop. Admission authenticates the approved record,
@@ -642,8 +675,8 @@ When a run settles a committed write as already present, its checkpoint output d
 An omitted transaction step produces no transaction outcome or write evidence. An operator-asserted transaction number remains an assertion. It cannot be promoted into a claim that this automation submitted it.
 
 `saved-effect-verification.ts` delivers the optional saved-effect callback after verification.
-`write-sequencer.ts` delivers the optional durable-commit callback after settlement with the intent,
-confirmation time, and proof digest. A delivery failure cannot undo durable write completion.
+`write-sequencer.ts` delivers the optional durable-commit callback after settlement with the intent, confirmation time,
+and proof digest, and exports the cancelled-save proof services. A delivery failure cannot undo durable write completion.
 
 ## Separation write protections
 
@@ -714,7 +747,7 @@ The corresponding runtime tests exercise preview, parked resolution, proof verif
 
 ## Not built yet
 
-- UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Operator trust](operator-trust.md) defines receipt evidence.
+- UCPath receipt acceptance requires the served receipt to show the transaction number, post-submit confirmation screenshot, and identity observed at commit so the operator can verify the write in Relay. [Operator trust](operator-trust.md) defines receipt evidence, including a cancelled run’s original receipt.
 - `observeStagedSubject` refuses artifact subject observation. The first artifact-writing workflow needs an observation arm.
 - ServiceNow has no commit contract; its first writing workflow needs positive proof and a justified recovery policy.
 - Separation workflow cutover still requires operator-approved controlled-write evidence for each write, safe target disposition, and measured probe-to-fence budgets.

@@ -78,7 +78,7 @@ subjects or tools. Recognized setup commands reject attachments before local fil
 The composer is usable as soon as ChatGPT sign-in works. An unreadable plan-usage meter does not block it. An explicit verification settlement refreshes
 the current served account binding once, without a polling or activation loop.
 
-[Dashboard surfaces](dashboard-surfaces.md#assistant) owns operator setup behavior;
+[Dashboard surfaces](dashboard-surfaces.md#assistant) owns operator setup behavior and a cancelled save question in Logs;
 [Clock, configuration, and secrets](clock-config-secrets.md#assistant-model-choice)
 owns durable preference and private account authority. Neither a mounted control nor source wiring
 establishes live model or operator acceptance.
@@ -136,17 +136,23 @@ Preflight, storage and Intake use typed clients. Fixtures provide data in the de
 | Historical reports (unmounted) | Archive is absent from navigation and Queue actions | Legacy Archive URLs show a removal notice with a return to the dashboard. Cross-date run search uses the canonical search route. |
 | Analytics | `activity-wiring-adapter.ts` feeds `ActivityView` from the AP1 population and authoritative browse; explicit fixture composition retains `activitySample` | The complete ordered population supplies generic counts. Successful root runs alone enter workflow timing averages; duration tiles cover all terminal runs. Zero and unavailable timing remain distinct. Browse revalidates the exact snapshot and injects server paging once; pending filter reads retain controls and mark stale authority. Mock workflow detail never joins fictional logs to served IDs. The Export CSV control awaits the snapshot-bound AP1 download and reports refusal. AS1 retains distinct summary/XLSX export. |
 | Explorer | `WorkflowExplorer` reads the served review spec through `useExplorerWiring` | Stable workflow/node/operation/field IDs, source metadata and ordered timeline. Public display conditions compare string, boolean and null values exactly; withheld/missing values are not guessed. |
-| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. |
+| Spreadsheets | `SheetsV2` uses `spreadsheet-wiring-adapter.ts` and the workbook import worker | The served catalogue and worksheet reads bind the library, current content revision, and row and column identities. Local Add to library sends the prepared workbook, tags and a draft-scoped import ID to `POST /api/v1/workbooks/import`. The service saves the workbook and tags atomically. A retry with the same ID and payload returns the original receipt. Mapping saves, copy, download and Sync stay under the corresponding library authority. Records uses the strict daily records wire at `GET /api/v1/records/daily`. It sends the calendar month, date range, optional workflow and outcome, and the digest and offset for paging. Explicit downloads use `POST /api/v1/records/daily/export` with the currently served selection and scope. [Dashboard surfaces](dashboard-surfaces.md#spreadsheets) describes the mounted page. A cancelled unresolved save carries “Save unclear”. |
 
 `QueueSurfaceWire.facts` carries up to three ordered label and value pairs or an absence reason.
 The [workflow declaration](workflow-model.md) selects the fields. `groupable: true` marks a value the
 Queue may group runs by. The day snapshot and row updates share the same projection, which reads the
 facts from the run state already loaded for the row.
 
-`QueueSurfaceWire.cardLine` is an optional short line for failed and waiting runs, at most 42 characters. A failed run
-carries its failure's short title. A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire". A failure without a
-short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs". It is absent for Duo and for a
-paused run, because the card shows Needs Duo or Paused itself. `liveMessage` keeps the full sentence.
+`QueueSurfaceWire.cardLine` is an optional short line of at most 42 characters.
+It covers failed runs, waiting runs, and cancelled runs with an unclear save.
+A cancelled run carries “Save unclear” until the save is resolved.
+A cancelled group member with an unresolved save carries `statusLabel` “Save unclear” and keeps
+status `cancelled`. A cancelled filing with an unresolved save is served as `verification`.
+A failed run carries its failure's short title.
+A waiting run carries what the operator must do, such as "Approve or reject the match", "Pick the roster row" or "Review the hire".
+A failure without a short title reads "Open Logs for the cause", and a question without its own line reads "Answer in Logs".
+It is absent for Duo and for a paused run, because the card shows Needs Duo or Paused itself.
+`liveMessage` keeps the full sentence.
 
 `QueueSurfaceWire.outcome` is an optional `{ label, tone }` value with tone `success`, `warning`, or `neutral`. The backend projects it only for a `done` run with a verified `completion.terminal-result` receipt. The receipt must match the Queue row's run, trace, attempt, workflow, descriptor, and config identities. A declared workflow outcome must match a satisfied, unredacted fact at the declared field path. A missing receipt, unverified result, or absent or unvalidated fact leaves the outcome unset. A mismatched identity or undeclared raw value throws a projection error. Served Queue wiring maps canonical outcomes by run ID to UI2's existing badge. Rows without an outcome keep the lifecycle badge.
 
@@ -186,7 +192,7 @@ Sessions Add retains one native plan and once-assigned spawn requests for exactl
 The route implementations live under `src/backend/transports/http/routes/`. Model schemas own
 field membership and discriminated states. The client checks identity as well as parsing shape.
 
-The dashboard rejects repeated or unknown query fields on day, Preflight, notification collection
+The dashboard rejects repeated or unknown query fields on day, Preflight
 and cross-date search reads before calling the reader. The authenticated API returns HTTP 400
 (`SCHEMA_INVALID`). Omit `selection` for general Preflight readiness or send one JSON selection
 for a workflow. Malformed JSON never selects general readiness.
@@ -205,7 +211,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Settings | `queries/settings-queries.ts`, `commands/settings-commands.ts` | `settings.ts`: `GET /api/v1/settings/editable`, with `?view=launch` for runtime status and presence only; `POST /api/v1/settings/path-picker`; commands through `/api/v1/commands` |
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
-| Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications`, `/:notificationId/target` and `/collection` under the notifications path |
+| Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path |
 | Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population.csv`, `POST /api/v1/reports/activity/population/selected` |
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
@@ -457,7 +463,7 @@ that attempt before another submission. A Start follows its own read-only lookup
 other start. Unknown external writes remain parked and offer
 `recheck-write` or `resolve-write-absent` with exact intent identity. Recheck reads the real system;
 the operator does not supply completion proof. A matching record settles
-the write only with declared [attempt attribution](write-safety.md#attempt-attribution), or, when the
+the write only with declared [attempt attribution](write-safety.md#attempt-attribution), including a cancelled run’s later answer, or, when the
 contract declares none, with the exact termination transaction ID the operator entered or the
 operator's Saved answer to a contract declaring complete and stable membership and a typed record identity.
 The served `answer-parked-write` action is resolved by the server to `recheck-write` with
@@ -495,7 +501,7 @@ proof, so the same version and an empty queue cannot release the draft. Reload o
 preview separately checks cell continuity before retaining selection and Copy when it adopts a
 saved version. Back and the breadcrumb leave the draft and its original save intent in the current
 adapter. Reopening the workbook uses the retained draft and the same reconciliation evidence.
-[Dashboard surfaces](dashboard-surfaces.md#spreadsheets).
+[Dashboard surfaces](dashboard-surfaces.md#spreadsheets), including the cancelled save question.
 
 Runs read the current spreadsheet and bind its library ID, worksheet ID and content revision at
 planning. Start confirmation and live row choices check that revision. Old run reference envelopes
@@ -517,7 +523,7 @@ evidence and native run version. The Logs wiring dispatches the decision through
 Served Run and Rerun have no worker choice in the form, request, response or retained start plan. Starting
 uses the workflow's live workers and starts exactly one when none is live. Only Sessions Add workers
 adds more. The start command consumes the accepted plan without a worker field.
-Pool admission and replay follow [execution and sessions](execution-and-sessions.md#113-capacity-for-a-submitted-start).
+Pool admission and replay follow [execution and sessions](execution-and-sessions.md#113-capacity-for-a-submitted-start). A cancelled run stays cancelled after its save answer.
 
 Bulk commands preserve a parent request and per-run child outcomes rather than claiming all-or-none
 success. A refused or unknown child cannot become an applied count. Queue publication faults after
@@ -743,9 +749,9 @@ Fast Refresh exports, Settings vocabulary, and the absence of phone capture. Per
 Queue and Logs without HR services. Visual wiring is checked against the approved mock with `/verify`. No source schema, assertion, membership, timeout,
 or coverage floor changes merely to make wiring pass.
 
-[Dashboard surfaces](dashboard-surfaces.md) describes mounted behavior.
-[Data intake and Edit Data](data-intake-and-edit-data.md), [write safety](write-safety.md),
-[execution and sessions](execution-and-sessions.md), and [clock, configuration, and secrets](clock-config-secrets.md)
+[Dashboard surfaces](dashboard-surfaces.md) describes mounted behavior, including Logs after Cancel.
+[Data intake and Edit Data](data-intake-and-edit-data.md), [write safety](write-safety.md) including Cancel of a waiting save,
+[execution and sessions](execution-and-sessions.md) including startup close of an interrupted cancelled-save read, and [clock, configuration, and secrets](clock-config-secrets.md)
 own their backend policies.
 
 ## Launch-time person storage upgrade
@@ -872,7 +878,7 @@ are in [Clock, configuration, and secrets](clock-config-secrets.md).
 
 The typed profile client parses defined wire errors into public refusal codes. An expired startup
 read reports `DASHBOARD_READ_FAILED`. An invalid response shape refuses authority. The read is
-cancelled when its owner unmounts. See the [startup recovery actions](dashboard-surfaces.md#workspace-startup-and-duo).
+cancelled when its owner unmounts. See the [startup recovery actions](dashboard-surfaces.md#workspace-startup-and-duo). A cancelled run’s parked save stays in Logs.
 For an admitted Duo setup operation, Show focuses the owned extension tab or recreates that tab
 once in the same live context. Unknown method outcomes stay unknown. A closed
 window is replaced only after the exact context close event, all tracked pages, the observed process,
