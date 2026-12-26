@@ -53,7 +53,7 @@ function allowsSecondLinkRelease(purpose: ReadPurpose, before: ReturnType<typeof
   return (purpose === "publish" || purpose === "pending") && privateFileNumber(before.nlink) === 2 && privateFileNumber(after.nlink) === 1;
 }
 
-function assertStagePath(path: string, status: ReturnType<typeof descriptorStatus>) {
+function assertStagePath(path: string, status: { dev: number | bigint; ino: number | bigint }) {
   const pathStatus = fileStatus(path);
   if (!pathStatus.isFile() || pathStatus.isSymbolicLink() || pathStatus.dev !== status.dev || pathStatus.ino !== status.ino)
     throw new Error("diagnostic-stage-custody-changed");
@@ -151,6 +151,8 @@ async function prepareStage(admission: RuntimeAdmission, options: ContentAddress
 function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedArtifactWriterOptions,
   { root, path, digest, captured, metadata, ref, finish }: { root: string; path: string; digest: string; finish: () => void;
     captured: ReturnType<typeof inspectDiagnosticStage>; metadata: ArtifactPutMetadata; ref: ArtifactRef }): StagedDiagnosticArtifact {
+  const finalPath = join(root, `${digest}.artifact`);
+  let linked = false;
   let published = false;
   let disposed = false;
   return Object.freeze({ ref,
@@ -159,7 +161,6 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
       if (disposed) throw new Error("diagnostic-stage-disposed");
       admission.assertWritable();
       assertDiagnosticStage(admission, captured);
-      const finalPath = join(root, `${digest}.artifact`);
       let result = ref;
       try { linkSync(path, finalPath); published = true; }
       catch (error) {
@@ -169,6 +170,7 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
         result = winner.ref;
         published = true;
       }
+      linked ||= result === ref;
       try {
         options.injectFault?.("published");
         syncArtifactDirectory(root);
@@ -186,6 +188,7 @@ function stagedArtifact(admission: RuntimeAdmission, options: ContentAddressedAr
         admission.assertLive();
         const current = inspectOwnedStoredFile(path, digest);
         if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) throw new Error("diagnostic-stage-custody-changed");
+        if (linked) assertStagePath(finalPath, { dev: current.device, ino: current.inode });
         unlinkSync(path);
         syncArtifactDirectory(root);
         disposed = true;

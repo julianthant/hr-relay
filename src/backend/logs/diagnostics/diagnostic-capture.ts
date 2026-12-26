@@ -132,10 +132,13 @@ function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Pr
             ...(bundle.operation === undefined ? {} : { operation: bundle.operation }) }) });
       },
       committed: () => {
-        const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-        if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
-        owner.settled = stored;
-        dispose(owner.stages, false);
+        try {
+          const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
+          if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
+          owner.settled = stored;
+        } finally {
+          dispose(owner.stages, false);
+        }
       },
     }).record;
   } catch (error) {
