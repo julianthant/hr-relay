@@ -118,18 +118,24 @@ describe("retained UCPath findings", () => {
     const deps = { ...f.deps, canonical } as unknown as RunDetailQueryDeps;
     assert.deepEqual(retainedUcpathFindings(deps, f.run, f.intent, f.record as unknown as CommandAuditRecord), { state: "unavailable" });
   });
-  it.each(["input", "output"])("hides older %s findings only after verifying the evidence", schema => {
+  it("hides findings from an older implementation only after verifying the evidence", () => {
     const f = fixture();
     assert.ok(f.ack.findingsIdentity);
-    if (schema === "output") {
-      f.ack.evidence = SchemaBoundCanonicalValueSchema.parse({ schemaHash: "b".repeat(64), value: { state: "legacy" } });
-    }
     Object.assign(f.ack.findingsIdentity, { implFingerprint: "a".repeat(64) });
     refuses(() => read(f));
     f.seal();
     assert.deepEqual(read(f), { state: "unavailable" });
     f.events.clear();
     refuses(() => read(f));
+  });
+  it("authenticates older findings before declining their unfamiliar output schema", () => {
+    const f = fixture();
+    assert.ok(f.ack.findingsIdentity);
+    Object.assign(f.ack.findingsIdentity, { implFingerprint: "a".repeat(64) });
+    f.ack.evidence = SchemaBoundCanonicalValueSchema.parse({ schemaHash: "b".repeat(64), value: { state: "legacy" } });
+    refuses(() => read(f));
+    f.seal();
+    assert.deepEqual(read(f), { state: "unavailable" });
   });
   for (const patch of [{ descriptorVersion: 2 }, { contractFingerprint: "a".repeat(64) }, { claimGeneration: 2 }]) {
     it(`refuses mismatched retained ${Object.keys(patch)[0]} even when its digest agrees`, () => {
