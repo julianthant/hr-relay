@@ -118,6 +118,8 @@ it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign chec
     const update = raw.prepare("UPDATE run_checkpoints SET attempt=?, payload_json=json_set(payload_json, ?, 1) WHERE run_id=? AND node_id=?");
     assert.equal(update.run(attempt, `$."${secret}"`, source.envelope.runId, WRITE_FIXTURE_NODE_ID).changes, 1);
   });
+  assert.throws(() => authority.runCheckpoints.listByAttempt(WRITE_FIXTURE_WORKFLOW_ID, itemId, WRITE_FIXTURE_NODE_ID, attempt),
+    (error: unknown) => error instanceof Error && error.message === "run-checkpoint-payload-invalid" && error.cause === undefined);
   const logger = recordingLogger();
   const outcome = await executeNext(h, h.sequencer, undefined, logger);
   assert.ok(outcome.state === "failed", JSON.stringify(outcome));
@@ -125,6 +127,7 @@ it.each(["source-bound", "continuation"] as const)("keeps a damaged foreign chec
   const failure = authority.failures.get(outcome.failureId);
   assert.ok(failure);
   assert.equal(failure.code, "EARLIER_SAVE_UNREADABLE");
+  assert.equal(failure.writeState, mode === "continuation" ? "unknown" : "not-attempted");
   assert.equal(failure.summary, `[${WriteFixtureCommit.id}] EARLIER_SAVE_UNREADABLE: Relay could not read an earlier save. Ask support to check it.`);
   assert.deepEqual(failure.debug?.causes, []);
   assert.equal(JSON.stringify([failure, logger.entries(), h.emitter.events()]).includes(secret), false);
