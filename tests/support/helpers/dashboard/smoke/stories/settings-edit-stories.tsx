@@ -74,7 +74,7 @@ export const EDIT_STORIES = {
   "disabled-delete": edit("Erasing unavailable", { section: "account" }, '[role="tooltip"]', async page => {
     await page.getByRole("button", { name: "Erase Relay data" }).hover();
   }),
-  "date-menu": edit("Choosing a job end date", { section: "general" }, '[role="dialog"]', async page => {
+  "date-menu": edit("Choosing a job end date", { section: "general" }, '[role="dialog"][data-slot="calendar-popover"]', async page => {
     await page.locator('[data-settings-path$="jobEndDate"] button').first().click();
   }),
   "search-focus": edit("Keyboard focus on Settings search", { section: "general" }, 'input[aria-label="Search settings"]:focus-visible', async page => {
