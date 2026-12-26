@@ -1,4 +1,5 @@
 import type { UcpathContactEffect, UcpathContactPlan, UcpathContactSet } from "../../models/systems/ucpath/emergency-contacts.js";
+import { matchesExactPersonName } from "../matching/name-match.js";
 import { contactEffects, normalizedName, sameContactMultiset } from "./emergency-contact.js";
 
 const addressFields = [
@@ -33,14 +34,13 @@ function fieldMessage(labels: readonly Field[]) {
   return `UCPath shows this contact with a different ${list}${next}`;
 }
 
-export function contactNameKey(name: string) {
-  return normalizedName(name).normalize("NFC");
+export function sameContactName(left: string, right: string) {
+  return matchesExactPersonName(left, right) || normalizedName(left).normalize("NFC") === normalizedName(right).normalize("NFC");
 }
 
 export function contactDifference(plan: UcpathContactPlan, contacts: UcpathContactSet) {
-  const name = contactNameKey(plan.effect.name);
   const observed = contactEffects(contacts);
-  const matches = observed.filter(effect => contactNameKey(effect.name) === name);
+  const matches = observed.filter(effect => sameContactName(effect.name, plan.effect.name));
   if (matches.length > 1) return duplicate;
   const [match] = matches;
   if (match === undefined) return missing;

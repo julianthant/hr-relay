@@ -10,6 +10,7 @@ import { UcpathCreateHire } from "../../../../models/systems/ucpath/create-hire.
 import { OnboardingWritePlanSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
 import { ucpathHireKey } from "../../../../models/ui/ucpath-hire.js";
 import { earlierContact, subjectMatches, UnreadableWrite } from "../../../storage/sqlite/subject-writes.js";
+import { cancelledSave } from "../../../storage/sqlite/cancelled-save.js";
 import { checkEarlierSaves } from "../../../storage/sqlite/earlier-save.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
@@ -131,17 +132,25 @@ function damagedHistory(canonical: SaveReader, failure: SaveFailure): EarlierSav
 
 const contactSupport = "Ask support to check the earlier contact save";
 
+function canAnswerCancelledContact({ database }: SaveReader, save: Extract<WriteIntentRecord, { status: "attempting" | "parked" }>) {
+  const owner = database.authority.runs.get(save.runId);
+  return owner !== undefined && cancelledSave(database.authority, owner)?.intent.writeIntentId === save.writeIntentId;
+}
+
 function contactDecision(canonical: SaveReader, save: WriteIntentRecord | undefined, shown: EarlierSave | undefined) {
   if (save?.taskId !== "ucpath/save-emergency-contact" || (save.status !== "attempting" && save.status !== "parked") || shown === undefined) return shown;
   const support = { state: "unavailable", sentence: contactSupport, run: shown.run } as const;
-  if (shown.run === undefined || shown.state === "ended" || shown.state === "unavailable") return support;
+  if (shown.run === undefined || shown.state === "unavailable") return support;
   if (shown.run.runId !== save.runId) return shown;
   try {
-    if (earlierContact(canonical.database.authority, save) !== undefined) return shown;
+    const target = earlierContact(canonical.database.authority, save);
+    if (shown.state === "ended" && (target === undefined || !canAnswerCancelledContact(canonical, save))) return support;
+    if (target === undefined) return { ...shown, instruction: "Check the earlier record because Relay cannot tell whose save it was" };
+    const instruction = shown.state === "attempting" ? "Wait for the earlier contact save to finish" : "Answer the earlier contact save before trying again";
+    return { ...shown, instruction };
   } catch {
     return support;
   }
-  return { ...shown, instruction: "Check the earlier record because Relay cannot tell whose save it was" };
 }
 
 export function earlierSaveOf(canonical: SaveReader | undefined, failure: SaveFailure, detail = true): EarlierSave | undefined {

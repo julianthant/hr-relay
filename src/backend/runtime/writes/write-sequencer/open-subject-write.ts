@@ -1,5 +1,5 @@
 import { UcpathContactRefusedError, UcpathContactWriteTargetSchema } from "../../../../models/systems/ucpath/emergency-contacts.js";
-import { contactNameKey } from "../../../../rules/ucpath/contact-differences.js";
+import { sameContactName } from "../../../../rules/ucpath/contact-differences.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { isUnreadableSave, readEarlierSave, unreadableSave } from "../../execution/run-execution-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
@@ -33,7 +33,7 @@ export function refuseCompetingSave(repositories: OpenWriteRepositories, write: 
     if (earlier === undefined) {
       throw new TaskError(commitContract.id, "EARLIER_SAVE_UNRESOLVED", "Relay cannot tell whose contact was in the earlier save", { earlierWriteIntentId: other.writeIntentId });
     }
-    if (earlier.emplId === target.emplId && contactNameKey(earlier.contact.name) === contactNameKey(target.contact.name)) throw earlierWriteError(commitContract, other);
+    if (earlier.emplId === target.emplId && sameContactName(earlier.contact.name, target.contact.name)) throw earlierWriteError(commitContract, other);
   }
 }
 

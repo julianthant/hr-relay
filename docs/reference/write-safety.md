@@ -150,8 +150,10 @@ desired-effect identity. A separate address explicitly approved as United States
 existing key for the released US-address effect, so an unresolved historical Save still blocks
 the equivalent effect. The key projection leaves the approved target, plan and proof intact.
 Before staging and again inside the fence transaction, Relay checks attempting and parked contact
-saves. A different key still blocks the same employee and contact name, ignoring case and extra
-spaces. If no plan from the earlier attempt matches its key at the fence, Relay blocks the new
+saves. A different key still blocks the same employee and contact. The hold and the explanation
+use the exact person-name rule (`matchesExactPersonName`). Case, extra spaces, equivalent Unicode
+spellings, family-name-first comma order and periods after initials do not distinguish contacts.
+Accents still matter. If no plan from the earlier attempt matches its key at the fence, Relay blocks the new
 approval for any employee. Mark as failed leaves the save parked. A settled save releases this
 hold. The normal contact plan still refuses conflicting details already present in UCPath.
 When the saved set differs, the decision names only the changed fields or describes a missing,
