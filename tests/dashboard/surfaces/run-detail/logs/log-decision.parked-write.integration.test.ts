@@ -102,10 +102,14 @@ describe("a termination whose Submit did not confirm", () => {
     await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question with an idle worker");
     assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Saved in UCPath"),
       ["Check again", "Saved in UCPath", "Not saved, file it again", "Mark as failed"]);
+    assert.equal(confirmButton()?.disabled, true);
     await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
-    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(saveCard, new RegExp(`^Saved as ${COMPOSITION_RECEIPT}$`, "u"));
+    await relay.waitFor(confirmDialog, "the recovered transaction to be confirmed");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
     await relay.press(confirmDialog, /^It saved$/u);
     await relay.ends(relay.runId, "done");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 1 });
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
   }, 180_000);
