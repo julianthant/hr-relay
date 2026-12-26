@@ -12,12 +12,17 @@ export function canonicalWindowsFolder(local: string): boolean {
   });
 }
 
-export function existingWindowsLocalFolder(local: string): boolean {
+function resolveDirectory(local: string): string | undefined {
+  if (!statSync(local, { throwIfNoEntry: false })?.isDirectory()) return undefined;
+  return realpathSync.native(local);
+}
+
+export function existingWindowsLocalFolder(local: string, localDrive = windowsLocalDrive, resolveFolder = resolveDirectory): boolean {
   if (!canonicalWindowsFolder(local)) return false;
   const root = win32.parse(local).root;
-  if (!windowsLocalDrive(root)) return false;
-  if (!statSync(local, { throwIfNoEntry: false })?.isDirectory()) return false;
-  const target = realpathSync.native(local);
+  if (!localDrive(root)) return false;
+  const target = resolveFolder(local);
+  if (target === undefined) return false;
   const targetRoot = win32.parse(target).root;
-  return canonicalWindowsFolder(target) && (root === targetRoot || windowsLocalDrive(targetRoot));
+  return canonicalWindowsFolder(target) && (root === targetRoot || localDrive(targetRoot));
 }

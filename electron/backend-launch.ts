@@ -6,7 +6,7 @@ import { existingWindowsLocalFolder } from "../src/backend/app/config/windows-lo
 import { currentGeneration } from "../scripts/build/output-lock.ts";
 import { windowsLocalApplicationData, WORKER_PROCESS_MECHANIC_KEYS, workerBootstrapEnvironment } from "../src/models/config/secrets.ts";
 
-function localFolder(parent: NodeJS.ProcessEnv): string {
+function localFolder(parent?: NodeJS.ProcessEnv): string {
   const local = windowsLocalApplicationData(parent);
   const message = "Set LOCALAPPDATA to an existing folder on a local drive.";
   try {
@@ -17,7 +17,7 @@ function localFolder(parent: NodeJS.ProcessEnv): string {
   throw new Error(message);
 }
 
-function windowsBackendEnvironment(parent: NodeJS.ProcessEnv) {
+function windowsBackendEnvironment(parent?: NodeJS.ProcessEnv) {
   const local = localFolder(parent);
   const bootstrap = workerBootstrapEnvironment(parent);
   const env: NodeJS.ProcessEnv = { LOCALAPPDATA: local, NODE_V8_COVERAGE: undefined, NODE_OPTIONS: undefined };
@@ -27,7 +27,7 @@ function windowsBackendEnvironment(parent: NodeJS.ProcessEnv) {
   return { env, data: join(local, "Relay", "electron") };
 }
 
-export function prepareWindowsBackend(resources: string, parent: NodeJS.ProcessEnv = process.env) {
+export function prepareWindowsBackend(resources: string, parent?: NodeJS.ProcessEnv) {
   const node = join(resources, "node", "node.exe");
   const folder = join(resources, "relay");
   if (!statSync(node, { throwIfNoEntry: false })?.isFile()) throw new Error("The installed app is missing node.exe.");

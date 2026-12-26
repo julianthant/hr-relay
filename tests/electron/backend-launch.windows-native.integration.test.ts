@@ -5,7 +5,19 @@ import { join, parse } from "node:path";
 import { PassThrough } from "node:stream";
 import { build } from "esbuild";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { prepareWindowsBackend } from "../../electron/backend-launch.js";
+import { DashboardStoppedSchema } from "../../src/models/runtime/dashboard-control.js";
+
+const ReadySchema = z.strictObject({
+  type: z.literal("hrauto-dashboard-ready"),
+  workspace: z.string(),
+  node: z.string(),
+  root: z.string(),
+  entry: z.string(),
+  inheritedBuild: z.boolean(),
+  workerBuild: z.boolean(),
+});
 
 const folders: string[] = [];
 
@@ -74,13 +86,13 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
     const deadline = setTimeout(() => child.kill(), 10_000);
     const signal = AbortSignal.timeout(10_000);
     try {
-      const [ready] = await once(child, "message", { signal });
+      const ready = ReadySchema.parse((await once(child, "message", { signal }))[0]);
       expect(ready).toEqual({
         type: "hrauto-dashboard-ready", workspace: join(local, "Relay"), node, root, entry, inheritedBuild: false, workerBuild: false,
       });
       const stopped = once(child, "message", { signal });
       child.send({ type: "relay-dashboard-stop" });
-      expect((await stopped)[0]).toEqual({ type: "relay-dashboard-stopped", state: "clean" });
+      expect(DashboardStoppedSchema.parse((await stopped)[0])).toEqual({ type: "relay-dashboard-stopped", state: "clean" });
       expect(await closed).toEqual([0, null]);
     } finally {
       if (child.exitCode === null && child.signalCode === null) child.kill();
@@ -188,12 +200,12 @@ describe.skipIf(process.platform !== "win32")("packaged Windows backend", () => 
       expect(child.send).toHaveBeenCalledOnce();
       expect(child.kill).not.toHaveBeenCalled();
       app.emit("second-instance");
-      expect(showMessageBox).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("closing") }));
+      expect(showMessageBox).toHaveBeenCalledWith({ type: "info", message: "Relay is closing. Open it again once it closes." });
       await vi.advanceTimersByTimeAsync(1);
       expect(child.kill).toHaveBeenCalledExactlyOnceWith();
       child.emit("exit", null, "SIGTERM");
       expect(group).not.toHaveBeenCalled();
-      expect(log.read().toString()).toContain("BROWSER_CLOSURE_UNPROVED");
+      expect(z.instanceof(Buffer).parse(log.read()).toString()).toContain("BROWSER_CLOSURE_UNPROVED");
     } finally {
       vi.useRealTimers();
     }
