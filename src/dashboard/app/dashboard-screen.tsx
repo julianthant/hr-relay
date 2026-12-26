@@ -32,8 +32,10 @@ function BootFailure({ session }: { session: DashboardSession }) {
 
 export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
   const causeId = useId();
-  const cause = reason.split(". ")[0].replace(/\.$/u, "");
+  const message = reason.replace(/\.$/u, "");
+  const cause = message.split(". ")[0];
   const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
+  const detail = summary === message ? undefined : reason;
   return (
     <main
       data-mock-ready="failed"
@@ -41,7 +43,9 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
     >
       <div role="alert" aria-atomic="true">
         <EmptyState icon={<TriangleAlert aria-hidden />}
-          title={<Tooltip content={reason} variant="wrap"><span tabIndex={0} data-start-summary="">Could not start Relay · {summary}</span></Tooltip>}
+          title={<Tooltip content={detail} variant="wrap" side="right">
+            <span role="heading" aria-level={1} tabIndex={detail ? 0 : undefined} data-start-summary="">Could not start Relay · {summary}</span>
+          </Tooltip>}
           action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
         <span className="sr-only" id={causeId} data-start-failure-cause="">{reason}</span>
       </div>

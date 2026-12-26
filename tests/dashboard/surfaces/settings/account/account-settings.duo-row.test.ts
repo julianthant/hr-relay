@@ -146,6 +146,7 @@ describe("Settings > Account Security group", () => {
     const begin = vi.fn(async () => undefined);
     await mount({ checkingStart: true, onDuoSetup: begin });
     assert.equal(duoRow()?.textContent, "DuoCould not confirm setup");
+    assert.equal(duoRow()?.querySelector('[role="note"]')?.getAttribute("aria-label"), "Could not confirm setup");
     assert.equal(button("Set up again")?.disabled, true);
     const retry = duoRow()?.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
     assert.ok(retry);

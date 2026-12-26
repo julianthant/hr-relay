@@ -29,6 +29,7 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
     if (await page.locator('[role="dialog"]').count() > 0) pressedInDialog = true;
     await page.getByRole("button", { name, exact: true }).last().click();
   }
+  if (scene.press?.[0] === "Show window") await page.mouse.move(1, 1);
   if (scene.wait !== undefined) await page.clock.runFor(scene.wait);
   if (scene.confirm === true) return page.getByRole("button", { name: "Add this device" }).click();
   if (scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;

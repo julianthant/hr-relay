@@ -64,7 +64,9 @@ describe("Settings > General groups", () => {
     const pending = Promise.withResolvers<void>();
     h.ports.execute = async request => { await pending.promise; return h.authority.execute(request); };
     await settingsAction(() => input.click());
-    assert.equal(input.checked, true);
+    assert.equal(h.host.querySelector('[data-settings-path="assistant.fullAccess"] [role="status"]')?.textContent, "Turning on…");
+    assert.ok(findSwitch(h.host) === null);
+    assert.equal(h.commands.length, 1);
     assert.equal(leafValue(h.authority, path), false);
     await settingsAction(() => pending.resolve());
     assert.equal(leafValue(h.authority, path), true);

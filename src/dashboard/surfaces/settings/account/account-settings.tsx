@@ -169,7 +169,7 @@ function selectedKey(selected: KeyDialog | undefined, port: DuoKeysPort | undefi
 
 function SetupFailure({ message, retry }: { message: string; retry?: () => void }) {
   return <span role="alert" className="inline-flex h-7 min-w-0 items-center rounded-md border border-[var(--ds-border)] px-2 text-ui-muted">
-    <Tooltip content={message} whenCut variant="wrap"><span tabIndex={0} className="truncate">{message}</span></Tooltip>
+    <Tooltip content={message} whenCut variant="wrap"><span role="note" aria-label={message} tabIndex={0} className="truncate">{message}</span></Tooltip>
     {retry && <IconButton label="Retry" variant="ghost" size="sm" icon={<RotateCw className={dsIcon.sm} />} onClick={retry} />}
   </span>;
 }

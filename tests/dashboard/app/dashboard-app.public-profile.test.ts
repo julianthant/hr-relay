@@ -41,7 +41,10 @@ for (const source of ["show", "poll", "initial", "initial-network"] as const) it
     await act(async () => vi.dynamicImportSettled());
     if (source.startsWith("initial")) {
       assert.match(host.textContent ?? "", /Could not start Relay/u);
-      if (source === "initial") assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /The browser may not have closed\. No file or credential changed\./);
+      if (source === "initial") {
+        assert.match(host.querySelector('[data-start-failure-cause]')?.textContent ?? "", /^Check whether the browser closed$/u);
+        assert.equal(host.querySelector("[data-start-summary]")?.hasAttribute("tabindex"), false);
+      }
       assert.equal(host.querySelector("form") === null, true);
       await act(async () => vi.advanceTimersByTimeAsync(1000));
       await act(async () => vi.dynamicImportSettled());
@@ -132,7 +135,7 @@ async function assertClosedFromStaleSignup(logoutIncomplete: boolean) {
     assert.ok(document.querySelector("[data-start-failure-cause]"));
     assert.equal(document.querySelector(".hub-onboarding") === null, true);
   }, { timeout: 3000 });
-  assert.equal(document.body.textContent?.includes("Restart Relay to finish stopping work."), logoutIncomplete);
+  assert.equal(document.body.textContent?.includes("Restart Relay to stop work"), logoutIncomplete);
   assert.doesNotMatch(document.body.textContent ?? "", /log out did not finish/iu);
   assert.doesNotMatch(document.body.textContent ?? "", /Log in to that profile/u);
   assert.equal(document.querySelector(".switch-row") === null, true);

@@ -67,6 +67,7 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
   const pencil = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const readOnly = person.readOnlyReason !== undefined;
+  const saving = person.state === 'saving';
   const sendShown = SEND_SHORTCUT_TERMS.includes(query.toLowerCase());
   const actions = SHORTCUT_ACTIONS.filter(action => `${action.title} ${preferences.bindings[action.id].join(' ')}`.toLowerCase().includes(query.toLowerCase()));
   const close = () => setEditing(null);
@@ -108,7 +109,8 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
           }} />
         </div>} />;
       })}
-      {sendShown && <ResultRow label="Send shortcut" value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} disabled={readOnly || person.change === undefined || person.state === 'saving'}
+      {sendShown && <ResultRow label={saving ? "Send shortcut · Saving…" : "Send shortcut"} value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} aria-busy={saving}
+        disabled={readOnly || person.change === undefined || saving}
         onChange={event => { void person.change?.({ 'preferences.sendShortcut': { set: event.target.value } }).then(saved => { if (saved === true) onSaved?.({ title: 'Saved Send shortcut' }); }); }}>
         {SEND_SHORTCUT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>} />}
       <div role="status">{actions.length === 0 && !sendShown && <EmptyState icon={<Search aria-hidden />} title="No shortcuts found" />}</div>

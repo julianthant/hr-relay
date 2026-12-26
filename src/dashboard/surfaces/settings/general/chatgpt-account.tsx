@@ -183,8 +183,9 @@ function AssistantAccessRow({ access, entry, port, mounted, readOnly }: {
   };
   const problem = entry.shown || entry.problem === undefined ? undefined : "Relay cannot use the API key file or its folder";
   return <ResultRow label={<>Connection{accessError && rowAlert("Could not confirm the change")}</>} description={!accessError && keyNotice(problem, "status")}
-    value={<SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
-      disabled={readOnly || accessDraft !== undefined || entry.pending !== undefined}
+    value={entry.pending ? <span role="status">{entry.pending === "save" ? "Checking API key…" : "Removing API key…"}</span>
+      : <SegmentedChoice hideLabel label="Connection" value={accessDraft ?? (entry.shown ? "api-key" : access.mode)}
+      disabled={readOnly || accessDraft !== undefined}
       options={[{ value: "subscription", label: "Subscription" }, { value: "api-key", label: "API key" }]} onChange={choose} />} />;
 }
 

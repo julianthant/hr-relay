@@ -19,6 +19,7 @@ function saveField(label: string, value: string, credential = false): Story {
     await click(page, `Edit ${label}`);
     await page.getByRole("dialog").locator("input").first().fill(value);
     await click(page, "Save");
+    await page.mouse.move(1, 1);
   });
 }
 const keys = [DUO_WORK_KEY, { ...DUO_WORK_KEY, id: "b".repeat(64), shortId: "bC34de56" }];
@@ -53,8 +54,9 @@ export const EDIT_STORIES = {
     await click(page, "Edit Next run shortcut");
     await page.getByLabel("Next run shortcut 1", { exact: true }).press("x");
     await click(page, "Save");
+    await page.mouse.move(1, 1);
   }),
-  "pending-date": edit("Editing a date while Full access saves", { section: "general" }, '[name="preferences.assistantFullAccess"]:disabled', async page => {
+  "pending-date": edit("Editing a date while Full access saves", { section: "general" }, '[data-settings-path="assistant.fullAccess"] [role="status"]', async page => {
     await page.getByRole("switch", { name: "Full access" }).click();
     await page.getByRole("spinbutton", { name: /^month, Job end date/ }).first().click();
     await page.keyboard.type("06292027");
@@ -79,7 +81,7 @@ export const EDIT_STORIES = {
     await page.keyboard.press("Tab");
     await page.getByLabel("Search settings").focus();
   }),
-  "pending-send": edit("Saving the Send shortcut", { section: "keyboard" }, '[role="combobox"]:disabled', async page => {
+  "pending-send": edit("Saving the Send shortcut", { section: "keyboard" }, '[role="combobox"][aria-busy="true"]:disabled', async page => {
     await page.getByRole("combobox", { name: "Send shortcut" }).click();
     await page.getByRole("option", { selected: false }).click();
   }),
