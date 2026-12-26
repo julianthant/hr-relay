@@ -48,7 +48,7 @@ it.each([["darwin", true], ["win32", false]] as const)("leaves room for the wind
 
 it.each([
   ["https://chatgpt.com/settings/usage", true],
-  ["https://auth.openai.com/api/accounts/authorize?example=1", true],
+  ["https://auth.openai.com/api/accounts/authorize?example=1", false],
   ["https://sharepoint.com/docs", true],
   ["https://sharepoint.com.invalid/docs", false],
   ["https://chatgpt.com/elsewhere", false],
@@ -71,3 +71,38 @@ it.each([
   }
   expect(electron.openExternal.mock.calls).toEqual(expected);
 });
+
+function signInLink() {
+  const link = new URL("https://auth.openai.com/api/accounts/authorize");
+  link.search = new URLSearchParams({
+    client_id: "oaiapp_sample", ext_agent_host_id: "urn:uuid:00000000-0000-4000-8000-000000000001", response_type: "code", redirect_uri: "http://127.0.0.1:45123/auth/callback",
+    scope: "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct", resource: "https://api.openai.com/v1",
+    state: "s".repeat(43), nonce: "n".repeat(43), code_challenge_method: "S256", code_challenge: "c".repeat(43), prompt: "consent",
+  }).toString();
+  return link;
+}
+
+it.each(["Connect", "Reopen"])("hands only the sign-in fields to the Mac browser on %s", action => {
+  optionsOn("darwin");
+  const link = signInLink();
+  if (action === "Connect") {
+    link.searchParams.set("client_id", "dynamic_agent_client");
+    link.searchParams.set("agent_name_hint", "Relay");
+  }
+  const expected = link.href;
+  link.searchParams.set("login_hint", "private");
+  link.searchParams.set("extra", "private");
+  expect(electron.register.mock.calls[0][0]({ url: link.href })).toEqual({ action: "deny" });
+  expect(electron.openExternal.mock.calls).toEqual([[expected]]);
+});
+
+it.each(["https://example.invalid/auth/callback", "http://127.0.0.1:45123/auth/callback?extra=1", "http://127.0.0.1:65536/auth/callback", "duplicate"])(
+  "refuses an unsafe Mac sign-in callback %s", callback => {
+    optionsOn("darwin");
+    const link = signInLink();
+    if (callback === "duplicate") link.searchParams.append("redirect_uri", "http://127.0.0.1:45124/auth/callback");
+    else link.searchParams.set("redirect_uri", callback);
+    expect(electron.register.mock.calls[0][0]({ url: link.href })).toEqual({ action: "deny" });
+    expect(electron.openExternal.mock.calls).toEqual([]);
+  },
+);
