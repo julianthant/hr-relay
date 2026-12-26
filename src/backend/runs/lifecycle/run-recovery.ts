@@ -164,8 +164,7 @@ function parkUnfinished(repositories: AuthorityRepositories, port: RecoveryPort,
 type SuccessorRequest = { input: unknown; descriptor: AnyWorkflowDescriptor; publication?: RunQueuedPublication };
 
 export function retry(
-  dependencies: RecoveryDependencies,
-  port: RecoveryPort,
+  dependencies: RecoveryDependencies, port: RecoveryPort,
   { input, descriptor, publication }: SuccessorRequest, verifyPdf?: VerifyOcrRerunPdf,
 ): RunMutationOutcome | RunExistence {
   const request = CanonicalRetrySourceRequestSchema.parse(input);

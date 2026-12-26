@@ -165,7 +165,7 @@ function assertNoPendingRead(repositories: AuthorityRepositories, child: RunReco
   const { runId, traceId, attempt } = child.envelope;
   const steps = repositories.runStateFacts.list(runId).filter(({ fact }) =>
     "execution" in fact && fact.attempt === attempt && fact.execution.startsWith(`${traceId}/extract#`));
-  if (steps.length === 0 && (child.claimGeneration === 0 || child.lifecycle.state === "running")) return;
+  if (steps.length === 0 && (child.claimGeneration === 0 || child.lifecycle.state === "claimed" && child.claimGeneration === 1)) return;
   const start = steps[0]?.fact, end = steps[1]?.fact;
   if (steps.length !== 2 || start?.kind !== "step-started" || end?.kind !== "step-finished"
     || start.execution !== `${traceId}/extract#${child.claimGeneration}.1` || end.execution !== start.execution
@@ -176,6 +176,7 @@ function assertNoPendingRead(repositories: AuthorityRepositories, child: RunReco
 function unfinishedPage(repositories: AuthorityRepositories, { child, terminal }: PageMember, page: RunRecord, stored: StoredReading | undefined) {
   const extract = sourceCheckpoint(repositories, child, "extract");
   if (extract === undefined) {
+    if (child.lifecycle.state !== "terminal") throw new UnprovedPageReading(child);
     assertNoPendingRead(repositories, child);
     return;
   }
@@ -204,10 +205,11 @@ export function readStandaloneOcrPageReplay(repositories: AuthorityRepositories,
   const ownReading = sourceCheckpoint(repositories, page, "read-page-reading");
   if (ownReading !== undefined) return publishedReading(repositories, page, ownReading, stored)[nodeId];
   const own = sourceCheckpoint(repositories, page, "extract");
-  if (own === undefined && nodeId === "extract") assertNoPendingRead(repositories, page);
   const retained = retainedPageReading(repositories, root.envelope.retryOf, page);
   if (retained !== undefined) return retained[nodeId];
-  if (own !== undefined && nodeId === "extract") return verifiedExtraction(repositories, page, page, own);
+  if (nodeId !== "extract") return;
+  if (own !== undefined) return verifiedExtraction(repositories, page, page, own);
+  assertNoPendingRead(repositories, page);
 }
 
 function retainedPageReading(repositories: AuthorityRepositories, previous: string | undefined, page: RunRecord) {
