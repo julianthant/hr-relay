@@ -542,14 +542,14 @@ it("asks before a start when Full access was turned off and on again during the 
   }
 });
 
-it("recognizes a person reference for the same Employee ID after a message joins", async () => {
+async function repeatedLookup(reference: string) {
   const w = await world(), chat = chatOf(w);
   try {
     const modes = countStarts(w);
     w.script.push(call("read_fixture", { query: "lookup" }), () => {
       chat.add("Only the first person");
       return call("start_session", { ...START, entries: ["[[E1.g1]]"] });
-    }, call("start_session", { ...START, entries: ["[[P1.g1]]"] }), message("It was already started"));
+    }, call("start_session", { ...START, entries: [reference] }), message("It was already started"));
     chat.add(`Start Person Lookup for ${EXECUTOR_EID}`);
     await chat.idle();
     assert.equal(modes.length, 1);
@@ -558,4 +558,8 @@ it("recognizes a person reference for the same Employee ID after a message joins
     await chat.close();
     await w.close();
   }
-});
+}
+
+it("recognizes a person reference for the same Employee ID after a message joins", () => repeatedLookup("[[P1.g1]]"));
+
+it("recognizes a padded reference for the same submission after a message joins", () => repeatedLookup("[[P1.g1]] "));

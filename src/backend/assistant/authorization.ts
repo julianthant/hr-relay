@@ -75,6 +75,22 @@ function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, 
   return { turn, descriptor, dryRun };
 }
 
+function sessionSubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[]) {
+  const parser = descriptor.surfaces.inputRun?.parser;
+  return entries.map(entry => {
+    const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);
+    if (parsed === undefined || rest.length > 0) throw sessionRefusal();
+    return JsonValueSchema.parse(toRawSubmission(parsed));
+  });
+}
+
+export function sessionComparison(descriptors: AssistantSessionPorts["descriptors"]) {
+  return (request: SessionStart["request"]) => {
+    const descriptor = descriptors.resolve(request.workflowId);
+    return descriptor?.surfaces.inputRun === undefined ? request : { workflowId: descriptor.id, submissions: sessionSubmissions(descriptor, request.entries) };
+  };
+}
+
 function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
   const { request, assertCurrent, fullAccessHeld } = args;
   const { turn, descriptor, dryRun } = sessionWorkflow(ports, args);
@@ -83,12 +99,7 @@ function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
     if (dryRun && !fullAccessHeld()) throw sessionRefusal();
   };
   stillAllowed();
-  const parser = descriptor.surfaces.inputRun?.parser;
-  const submissions = request.entries.map(entry => {
-    const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);
-    if (parsed === undefined || rest.length > 0) throw sessionRefusal();
-    return JsonValueSchema.parse(toRawSubmission(parsed));
-  });
+  const submissions = sessionSubmissions(descriptor, request.entries);
   const plan = { workflowId: descriptor.id, submissions, dryRun, browserMode: ports.browserMode(), captureBrowserScreenshots: true };
   return { turn, descriptor, dryRun, stillAllowed, submissions, plan };
 }
@@ -154,6 +165,7 @@ function turnSessions(ports: AssistantSessionPorts, active: Active, approvalMode
   const fullAccessHeld = approvalMode === "full-access" ? fullAccessGrant(ports) : () => false;
   return Object.freeze({
     fullAccessHeld,
+    compare: sessionComparison(ports.descriptors),
     start: (acceptedTurn: AssistantAcceptedTurn, request: SessionStart["request"], options: SessionOptions) =>
       startSession(ports, active, { ...options, acceptedTurn, request, fullAccessHeld }),
   });

@@ -221,8 +221,11 @@ function toolAction(tools: Tools, call: Call, { tool, parameters }: ParsedCall) 
   return readAction(tools, call, tool, parameters);
 }
 
-function sessionKey(tool: AssistantSessionTool, parameters: Record<string, unknown>, { context }: Tools) {
-  try { return tool.request(parameters, context); }
+function sessionKey(tool: AssistantSessionTool, parameters: Record<string, unknown>, { context, reads }: Tools) {
+  try {
+    const request = tool.request(parameters, context);
+    return reads.sessions?.compare(request) ?? request;
+  }
   catch (error) {
     if (toolRefusalCode(error) === "ASSISTANT_READ_STALE") return parameters;
     throw error;
