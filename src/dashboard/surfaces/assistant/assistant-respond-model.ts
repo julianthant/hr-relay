@@ -143,10 +143,7 @@ async function respond(ctx: ControllerContext, turn: SentTurn, action: Assistant
   } catch {
     if (live(ctx, request)) await readBack(ctx, request, { type: setup === undefined ? "fail" : "uncertain", requestId });
   } finally {
-    if (ctx.outstanding === request) {
-      ctx.outstanding = undefined;
-      ctx.chainPreview = undefined;
-    }
+    if (ctx.outstanding === request) ctx.outstanding = undefined;
   }
 }
 

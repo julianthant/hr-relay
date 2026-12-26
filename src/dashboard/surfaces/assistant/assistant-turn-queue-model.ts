@@ -28,7 +28,7 @@ type QueueTracking = Readonly<{
 }>;
 
 function restoreQueueView(ctx: ControllerContext, view: AssistantM1ConversationWire, origins: ReadonlyMap<string, AssistantOrigin>): void {
-  const restored = restoredState(view, origins);
+  const restored = restoredState(view, origins, ctx.state.messages);
   if (restored === undefined) return;
   const { draft, turn } = ctx.state;
   publish(ctx, { ...restored, draft, turn });

@@ -8,7 +8,7 @@ import type {
 import { assistantReducer, type AssistantAction, type AssistantMessage, type AssistantState } from './assistant-model.js';
 import { originFor, sentScreen, type AssistantOrigin, type AssistantView } from './assistant-origin-model.js';
 import type { AssistantHistory } from './assistant-history-model.js';
-import { chainMessage, withStartedRuns } from './assistant-transcript-model.js';
+import { progressMessages } from './assistant-transcript-model.js';
 import type { useToasts } from "../../ds/primitives/toast-model.js";
 
 export type Binding = Readonly<{
@@ -46,7 +46,7 @@ export type Outstanding = Readonly<{ requestId: number; messageId: string; abort
 export interface ControllerContext {
   readonly client: AssistantQueries; readonly history?: AssistantControllerHistory; readonly listeners: Set<() => void>;
   state: AssistantState; binding: Binding; commands: Binding['commands']; screen?: AssistantScreen; subjectRef?: string; origin: AssistantOrigin;
-  outstanding?: Outstanding; retired: boolean; chainPreview?: string; conversationId: string;
+  outstanding?: Outstanding; retired: boolean; conversationId: string;
 }
 
 const emptyState = (): AssistantState => ({ draft: '', messages: [], sequence: 0, turn: { state: 'idle' } });
@@ -87,13 +87,9 @@ export function publish(ctx: ControllerContext, next: AssistantState): void {
   for (const listener of ctx.listeners) listener();
 }
 
-function withoutChainPreview(ctx: ControllerContext): AssistantState {
-  const preview = ctx.chainPreview;
-  return preview === undefined ? ctx.state : { ...ctx.state, messages: ctx.state.messages.filter(message => message.id !== preview) };
-}
-
 export function publishSettled(ctx: ControllerContext, action: AssistantAction): void {
-  publish(ctx, assistantReducer(withoutChainPreview(ctx), action));
+  const next = assistantReducer(ctx.state, action);
+  publish(ctx, { ...next, messages: progressMessages(ctx.state.messages, next.messages) });
 }
 
 export function announceEdit(binding: Binding, editId: string | undefined): void {
@@ -104,7 +100,6 @@ export function abortTurn(ctx: ControllerContext): void {
   const { outstanding } = ctx;
   if (outstanding === undefined) return;
   publishSettled(ctx, { type: 'uncertain', requestId: outstanding.requestId });
-  ctx.chainPreview = undefined;
   outstanding.abort.abort();
   ctx.outstanding = undefined;
 }
@@ -134,11 +129,10 @@ export async function refreshSessions(ctx: ControllerContext): Promise<void> {
 
 function applyProgress(ctx: ControllerContext, view: AssistantM1ConversationWire): void {
   const { chain, sessions } = view;
-  if (chain === undefined && ctx.chainPreview === undefined) return;
-  const next = withoutChainPreview(ctx), { turn } = next;
-  const preview = chain && chainMessage(chain, turn.state === 'idle' ? undefined : turn.origin);
-  ctx.chainPreview = preview?.id;
-  publish(ctx, { ...next, messages: preview ? withStartedRuns([...next.messages, preview]) : next.messages, sessions });
+  const { messages, turn } = ctx.state;
+  if (chain === undefined && !messages.some(message => message.chain?.state === 'running')) return;
+  const origin = turn.state === 'idle' ? undefined : turn.origin;
+  publish(ctx, { ...ctx.state, messages: progressMessages(messages, messages, chain, origin), sessions });
 }
 
 export async function refreshProgress(ctx: ControllerContext, signal: AbortSignal, current: () => boolean): Promise<boolean> {
