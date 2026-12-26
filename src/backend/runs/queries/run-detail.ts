@@ -16,7 +16,7 @@ import { requireCanonicalRun } from "./run-read.js";
 import { requestRunRead } from "./run-detail/read-lane.js";
 import { readDetailTimeline, projectDetailEvents } from "./run-detail-events.js";
 import { runLevelDecision, detailHeader, detailTimeline, detailOutcome, detailContext, detailCancellation } from "./run-detail-content.js";
-import { readPanel } from "./run-detail-reads.js";
+import { needsPageProof, readPanel, readPanels } from "./run-detail-reads.js";
 
 export { readRunAttemptHistoryBody } from "./run-detail/read-lane.js";
 export { availableSections } from "./run-detail/availability.js";
@@ -125,14 +125,18 @@ export function buildRunDetail(
 
 export async function readRunDetailBody(deps: RunDetailQueryDeps, runId: string, signal?: AbortSignal, tab?: string): Promise<string> {
   const captures = await readRunCaptureAvailability(deps, runId, signal);
-  return await requestRunRead(deps, { kind: "detail", runId, captures }, signal, tab)
+  return (needsPageProof(deps, runId) ? undefined : await requestRunRead(deps, { kind: "detail", runId, captures }, signal, tab))
     ?? JSON.stringify(buildRunDetail(deps, runId, captures));
 }
 
-export { readRunLogSearchBody, readRunSectionBody, readCommittedRunNotes, readRunPanels } from "./run-detail-reads.js";
+export { readRunLogSearchBody, readRunSectionBody, readCommittedRunNotes } from "./run-detail-reads.js";
+
+export function readRunPanels(deps: RunDetailQueryDeps, ids: readonly string[], signal: AbortSignal, tab?: string) {
+  return readPanels(buildRunDetail, deps, ids, { signal, tab });
+}
 
 export function readRunPanel(deps: RunDetailQueryDeps, runId: string, signal: AbortSignal) {
-  return readPanel(readRunDetail, deps, runId, signal);
+  return readPanel(buildRunDetail, deps, runId, signal);
 }
 
 export async function readRunDetail(

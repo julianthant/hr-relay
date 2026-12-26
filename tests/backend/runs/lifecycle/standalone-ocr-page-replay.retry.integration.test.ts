@@ -278,8 +278,12 @@ it.each(["provenance", "origins", "observed time"] as const)("rejects damaged ex
   assert.equal(f.ocrCalls(), 1);
 });
 
-async function failedSibling(matchingFailure: boolean) {
-  const f = await fixture({ record: true, partial: true, matchingFailure });
+async function failedSibling(reason: "lost response" | "matching message" | "changed PDF") {
+  let calls = 0;
+  const f = await fixture({ record: true, partial: true, matchingFailure: reason === "matching message",
+    ...(reason === "lost response" ? { onSubscriptionRead: () => {
+      if (++calls === 2) throw new Error("Synthetic lost response");
+    } } : {}) });
   const { database, canonical, resolve, clock, harness } = f;
   const { authority } = database, reader = canonical.lifecycle;
   const signal = new AbortController().signal;
@@ -290,6 +294,7 @@ async function failedSibling(matchingFailure: boolean) {
   assert.ok(page?.envelope.parent && page.lifecycle.state === "terminal" && page.lifecycle.failureId);
   const failure = authority.failures.get(page.lifecycle.failureId);
   assert.ok(failure && failure.code === "PROVIDER_UNAVAILABLE");
+  assert.equal(failure.causeChain.some(cause => cause.ocrDispatch === "adapter-absent"), reason === "changed PDF");
   const review = authority.ocrReviews.latest(page.envelope.parent.runId);
   assert.deepEqual(review?.seed.review.pages.map(item => item.disposition), ["record", "failed"]);
   const stateRoot = harness.authority.stateRoot;
@@ -306,8 +311,8 @@ async function failedSibling(matchingFailure: boolean) {
   return { f, page, review, offered, authority, parentId: page.envelope.parent.runId };
 }
 
-it.each(["lost response", "changed PDF"] as const)("blocks a direct page replacement after a record and a %s", async reason => {
-  const { f, page, review, offered, authority, parentId } = await failedSibling(reason === "lost response");
+it.each(["lost response", "matching message", "changed PDF"] as const)("blocks a direct page replacement after a record and a %s", async reason => {
+  const { f, page, review, offered, authority, parentId } = await failedSibling(reason);
   const before = authority.runs.listByWorkflow("ocr-page");
   if (reason === "changed PDF") {
     offered(true);
@@ -323,11 +328,11 @@ it.each(["lost response", "changed PDF"] as const)("blocks a direct page replace
   assert.deepEqual(authority.ocrReviews.latest(parentId), review);
   assert.deepEqual(authority.ocrReviews.snapshots(parentId), []);
   assert.equal(authority.lifecycleJournal.getCommand(lifecycleCommandId("operator-retry", request.commandId)), undefined);
-  assert.equal(f.ocrCalls(), reason === "lost response" ? 2 : 1);
+  assert.equal(f.ocrCalls(), reason === "changed PDF" ? 1 : 2);
 });
 
 it("refuses a later direct replacement claim with missing extract history", async () => {
-  const { f, page, offered, authority } = await failedSibling(false);
+  const { f, page, offered, authority } = await failedSibling("changed PDF");
   offered(true);
   assert.equal(f.canonical.kernel.execute(command(f, page, "retry")).state, "applied");
   const replacement = authority.runs.listByWorkflow("ocr-page").find(row => row.envelope.retryOf === page.envelope.runId);

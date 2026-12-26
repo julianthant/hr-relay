@@ -7,11 +7,24 @@ import type { RunPanel } from "../../../models/dashboard/subscription.js";
 import { requireTrustRun } from "../trust/run-reader.js";
 import { projectCommittedRunNotes } from "./run-logs.js";
 import type { TimelineEventRecord } from "../../../models/events/timeline.js";
-import { readRunSection } from "./run-sections.js";
+import { buildRunSection, readRunSection } from "./run-sections.js";
 import { RunPanelBatchIdsSchema, RunPanelBatchSchema } from "../../../models/dashboard/run-panel-batch.js";
 import { withOperationProof } from "../../storage/configuration/credential-safe-file.js";
 import { hasRunDetailReadLane, LanePanelSchema, LanePanelsSchema, PANEL_SECTIONS, readWholePanelLogs, requestRunRead } from "./run-detail/read-lane.js";
 import { RunDetailSectionSchema } from "../../../models/dashboard/primitives.js";
+
+import { standaloneOcrPageRoot } from "../lifecycle/standalone-ocr-page-replay.js";
+
+type BuildDetail = typeof import("./run-detail.js").buildRunDetail;
+
+export function needsPageProof(deps: RunDetailQueryDeps, runId: string) {
+  const canonical = deps.canonical;
+  if (canonical?.verifyOcrRerunPdf === undefined) return false;
+  const { runs } = canonical.database.authority;
+  const page = runs.get(runId);
+  return page?.envelope.workflow === "ocr-page" && page.lifecycle.state === "terminal" && page.lifecycle.outcome === "failed"
+    && standaloneOcrPageRoot(runs, page) !== undefined;
+}
 
 export async function readRunLogSearchBody(deps: RunDetailQueryDeps, runId: string, query: string, { signal, tab }: { signal?: AbortSignal; tab?: string } = {}): Promise<string> {
   const body = await requestRunRead(deps, { kind: "log-search", runId, query }, signal, tab);
@@ -23,7 +36,7 @@ export async function readRunSectionBody(deps: RunDetailQueryDeps, runId: string
   { cursor, signal, tab }: { cursor?: string; signal?: AbortSignal; tab?: string } = {}): Promise<string> {
   RunIdSchema.parse(runId);
   const section = RunDetailSectionSchema.parse(sectionInput);
-  const body = section === "captures" ? undefined : await requestRunRead(deps, {
+  const body = section === "captures" || section === "failure" && needsPageProof(deps, runId) ? undefined : await requestRunRead(deps, {
     kind: "section", runId, section, ...(cursor === undefined ? {} : { cursor }),
   }, signal, tab);
   return body ?? JSON.stringify(await readRunSection(deps, runId, section, { cursorInput: cursor, signal }));
@@ -37,7 +50,8 @@ export function readCommittedRunNotes(deps: Pick<RunDetailQueryDeps, "runReader"
   });
 }
 
-export async function readRunPanels(deps: RunDetailQueryDeps, ids: readonly string[], signal: AbortSignal, tab?: string) {
+export async function readPanels(build: BuildDetail, deps: RunDetailQueryDeps, ids: readonly string[],
+  { signal, tab }: { signal: AbortSignal; tab: string | undefined }) {
   const runIds = RunPanelBatchIdsSchema.parse(ids);
   if (!hasRunDetailReadLane(deps)) throw new SectionUnavailableError("run panel batch requires a log reader");
   const targets = await withOperationProof(async () => {
@@ -55,12 +69,17 @@ export async function readRunPanels(deps: RunDetailQueryDeps, ids: readonly stri
     throw new LogIdentityRefusedError("run panel batch identities do not match the request");
   }
   const available = [];
-  for (const panel of panels) available.push(await completeLanePanel(deps, panel, signal));
+  for (const panel of panels) available.push(await completeLanePanel(build, deps, panel, signal));
   return RunPanelBatchSchema.parse(available);
 }
 
-async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typeof LanePanelSchema.parse>, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>> {
+async function completeLanePanel(build: BuildDetail, deps: RunDetailQueryDeps, panel: ReturnType<typeof LanePanelSchema.parse>, signal: AbortSignal): Promise<Extract<RunPanel, { state: "available" }>> {
   signal.throwIfAborted();
+  const { runId, header, captures } = panel.detail;
+  if (header.workflowId === "ocr-page" && needsPageProof(deps, runId)) {
+    panel = { ...panel, detail: build(deps, runId, captures), sections: panel.sections.map(section =>
+      section.section === "failure" ? buildRunSection(deps, runId, "failure") : section) };
+  }
   const sections = panel.detail.captures?.state === "available"
     ? [await readRunSection(deps, panel.detail.runId, "captures", { signal }), ...panel.sections] : panel.sections;
   signal.throwIfAborted();
@@ -68,7 +87,7 @@ async function completeLanePanel(deps: RunDetailQueryDeps, panel: ReturnType<typ
 }
 
 export async function readPanel(
-  readRunDetail: typeof import("./run-detail.js").readRunDetail,
+  build: BuildDetail,
   deps: RunDetailQueryDeps,
   runId: string,
   signal: AbortSignal,
@@ -80,9 +99,9 @@ export async function readPanel(
     if (body === undefined) throw new Error("run-read-lane-panel-body-missing");
     const panel = LanePanelSchema.parse(JSON.parse(body));
     if (panel.detail.runId !== runId) throw new LogIdentityRefusedError("run panel identity does not match the request");
-    return completeLanePanel(deps, panel, signal);
+    return completeLanePanel(build, deps, panel, signal);
   }
-  const detail = await readRunDetail(deps, runId, signal);
+  const detail = build(deps, runId, await readRunCaptureAvailability(deps, runId, signal));
   signal.throwIfAborted();
   const logs = readWholePanelLogs(deps, runId, detail);
   const sections = await Promise.all(PANEL_SECTIONS

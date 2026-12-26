@@ -1,3 +1,5 @@
+import { admitStandaloneOcrRetry } from "./standalone-ocr-page-replay.js";
+import type { VerifyOcrRerunPdf } from "../start/standalone-ocr-rerun.js";
 import { timelineCheckpointReference } from "../../../models/events/timeline.js";
 import { OcrReviewRevisionSchema, rebuildOcrReviewRecords, ocrReviewDigest, ocrSnapshotDigest, type OcrReviewRevision } from "../../../models/ocr/review.js";
 import { runClaim, type RunRecord } from "../../../models/run/record.js";
@@ -97,7 +99,8 @@ function retryRefreshAvailable(repositories: AuthorityRepositories, parent: RunR
   return true;
 }
 
-export function ocrChildRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">, child: RunRecord,
+export function ocrChildRetryAvailable(repositories: AuthorityRepositories,
+  reader: Pick<RunRecordService, "read"> & { verifyOcrRerunPdf?: VerifyOcrRerunPdf | undefined }, child: RunRecord,
   resolveDescriptor: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
   if (child.envelope.parent === undefined || child.lifecycle.state !== "terminal" || child.lifecycle.outcome !== "failed") return false;
   const parent = repositories.runs.get(child.envelope.parent.runId);
@@ -107,6 +110,7 @@ export function ocrChildRetryAvailable(repositories: AuthorityRepositories, read
     .find(member => member.child.envelope.runId === child.envelope.runId);
   if (member === undefined) return false;
   assertOcrChildRetryCurrent(repositories, reader, child);
+  if (admitStandaloneOcrRetry(repositories, child, resolveDescriptor, reader.verifyOcrRerunPdf) !== undefined) return false;
   return member.dependency.state === "failed" && childTerminalSettlement(child, repositories)?.state === "failed"
     && resolveDescriptor(child.envelope.workflow)?.contractFingerprint === child.envelope.contractFingerprint;
 }

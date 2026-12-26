@@ -83,9 +83,9 @@ OCR admission uses the canonical field coercers and schemas. Invalid readings re
 
 ### 4.2 The OCR task and connection refusal
 
-`ocr/extract-form-page` builds the generated instruction, calls the `ocr.extract` capability, and passes its response to the shared gate. The task output is `AdmittedExtraction`, not a separate provider shape. Its declared errors are `ocr-provider-not-connected`, `provider-unavailable`, `incomplete-extraction`, and `unreadable-page`. The contract's default freshness limit is four hours with overrides forbidden.
+`ocr/extract-form-page` builds the generated instruction, calls the `ocr.extract` capability, and passes its response to the shared gate. The task output is `AdmittedExtraction`, not a separate provider shape. Its declared errors are `provider-unavailable`, `incomplete-extraction`, and `unreadable-page`. The contract's default freshness limit is four hours with overrides forbidden.
 
-`createProviderClient` in `src/backend/processing/providers/provider-client.ts` requires the registered OCR adapter policy. With no adapter, an OCR call returns `unavailable` / `adapter-unavailable` / `OCR provider not connected`. The task maps that result to `ocr-provider-not-connected`.
+`createProviderClient` in `src/backend/processing/providers/provider-client.ts` requires the registered OCR adapter policy. With no adapter, an OCR call returns `unavailable` / `adapter-unavailable` / `OCR provider not connected`. The task reports `provider-unavailable`. Only the client can record `ocrDispatch: "adapter-absent"` before issuing a request ID. An adapter response with the same message carries no such evidence.
 
 Worker composition registers `ChatGptOcrAdapter` against its issued profile and account owner. The adapter validates artifact bytes, singleton PDFs and response metadata before returning a submitted extraction to the task's admission gate. Its fixed backend model is `gpt-6.1-sol`, independently of assistant preference. Production uses Subscription. Development and staging use the current Settings access choice for Start readiness and OCR. An account or model refusal stops the operation. Each account establishes a single-use operation before page reads and checks profile custody and cancellation before publishing a response. The subscription account also checks account revision and permits its authenticated initial refresh.
 
@@ -185,7 +185,10 @@ sends no workbook references. An unavailable roster blocks a saved selection. St
 form, roster choice and selected worksheet names. Planning and confirmation check the PDF name
 against the retained upload. Rerun keeps the PDF, form and roster revision and waits for Start.
 Retry verifies and reuses a successful extraction even when cancellation came before the page
-reading was saved. Notifications for this run and its children omit filenames and people.
+reading was saved. A failed page can be sent again only when its failure evidence proves the
+adapter was absent before invocation. Direct page Retry checks the original PDF before offering
+the action and again before queuing a replacement. A lost response requires a new reading.
+Notifications for this run and its children omit filenames and people.
 Records keeps the original pages and editable corrections. Standalone OCR has no approval or filing step.
 
 OCR defaults to review-only completion. Explicit release mode parks on its registered operator

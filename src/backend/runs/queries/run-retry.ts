@@ -10,12 +10,13 @@ import { authorizeFinishedEmergencyContactFilingRetry, finishedEmergencyContactF
 import { delegationRefreshEligible } from "../../storage/sqlite/delegation-refresh.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
 import { authorizeWorkflowDelegationRefresh, workflowDelegationAccounting } from "../../../workflow-kit/workflow.js";
-import { standaloneOcrRetryRefusal } from "../lifecycle/standalone-ocr-page-replay.js";
+import { standaloneOcrPageRoot, standaloneOcrRetryRefusal } from "../lifecycle/standalone-ocr-page-replay.js";
 import { activeRunsForItem } from "../lifecycle/run-fan-out.js";
 
 export function aggregateMemberRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
   run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
   if (run.envelope.parent === undefined || run.lifecycle.state !== "terminal" || repositories.runs.admission().state !== "open") return false;
+  if (standaloneOcrPageRoot(repositories.runs, run) !== undefined) return false;
   const filing = filingRetry(repositories, run, resolve);
   if (filing !== undefined) return filing;
   if (run.lifecycle.outcome !== "failed") return false;

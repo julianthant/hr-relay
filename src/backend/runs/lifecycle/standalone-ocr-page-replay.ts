@@ -32,20 +32,24 @@ function refuse() {
   return new RunContinuationRefusedError("standalone-ocr-page-replay-unproved");
 }
 
-function isStandaloneOcrRetry({ workflow, parent, retryOf, continuation, sourceBound }: RunRecord["envelope"]) {
-  return workflow === "standalone-ocr" && parent === undefined && retryOf !== undefined
-    && continuation === undefined && sourceBound === undefined;
-}
-
-export function standaloneOcrPageRetryRoot(runs: Pick<AuthorityRepositories["runs"], "get">, page: RunRecord) {
+export function standaloneOcrPageRoot(runs: Pick<AuthorityRepositories["runs"], "get">, page: RunRecord) {
   const { envelope } = page;
-  if (envelope.workflow !== "ocr-page" || envelope.parent?.edgeId !== "ocr-pages" || envelope.retryOf !== undefined) return;
+  if (envelope.workflow !== "ocr-page" || envelope.parent?.edgeId !== "ocr-pages") return;
   const parent = runs.get(envelope.parent.runId);
   if (parent?.envelope.workflow !== "ocr" || parent.envelope.parent?.edgeId !== "document-ocr") return;
   const root = runs.get(parent.envelope.parent.runId);
-  if (root === undefined || !isStandaloneOcrRetry(root.envelope)
-    || OcrInputSchema.parse(parent.input.parsed.value).approval !== "review-only") return;
+  if (root?.envelope.workflow !== "standalone-ocr" || root.envelope.parent !== undefined
+    || OcrInputSchema.parse(parent.input.parsed.value).approval !== "review-only"
+    || OcrPageWorkflowInputSchema.parse(page.input.parsed.value).reading.kind !== "subscription") return;
   return root;
+}
+
+export function standaloneOcrPageRetryRoot(runs: Pick<AuthorityRepositories["runs"], "get">, page: RunRecord) {
+  const root = standaloneOcrPageRoot(runs, page);
+  if (root === undefined) return;
+  const { retryOf, continuation, sourceBound } = root.envelope;
+  if (page.envelope.retryOf !== undefined || page.claimGeneration > 1
+    || retryOf !== undefined && continuation === undefined && sourceBound === undefined) return root;
 }
 
 function documentPages(repositories: AuthorityRepositories, root: RunRecord) {
@@ -199,13 +203,30 @@ function publishedPage(repositories: AuthorityRepositories, member: PageMember, 
   return publishedReading(repositories, child, checkpoint, stored);
 }
 
+function assertReplacementSources(repositories: AuthorityRepositories, page: RunRecord, previous: string | undefined) {
+  for (let depth = 0; previous !== undefined && depth < 32; depth++) {
+    const source = retrySource(repositories, previous);
+    assertPageIdentity(source, page);
+    if (source.envelope.parent?.runId !== page.envelope.parent?.runId || source.lifecycle.state !== "terminal"
+      || source.lifecycle.outcome !== "failed" || sourceCheckpoint(repositories, source, "extract") !== undefined
+      || sourceCheckpoint(repositories, source, "read-page-reading") !== undefined) throw refuse();
+    assertNoPendingRead(repositories, source);
+    previous = source.envelope.retryOf;
+  }
+  if (previous !== undefined) throw refuse();
+}
+
 export function readStandaloneOcrPageReplay(repositories: AuthorityRepositories,
   { root, page, nodeId }: { root: RunRecord; page: RunRecord; nodeId: PageNode }): RunCheckpointRecord | undefined {
   const input = OcrPageWorkflowInputSchema.parse(page.input.parsed.value);
   const stored = repositories.ocrExtractions.get(ocrExtractionId(input.page));
+  assertReplacementSources(repositories, page, page.envelope.retryOf);
   const ownReading = sourceCheckpoint(repositories, page, "read-page-reading");
   if (ownReading !== undefined) return publishedReading(repositories, page, ownReading, stored)[nodeId];
   const own = sourceCheckpoint(repositories, page, "extract");
+  if (own !== undefined && page.envelope.retryOf !== undefined) {
+    return nodeId === "extract" ? verifiedExtraction(repositories, page, page, own) : undefined;
+  }
   const retained = retainedPageReading(repositories, root.envelope.retryOf, page);
   if (retained !== undefined) return retained[nodeId];
   if (nodeId !== "extract") return;
@@ -316,9 +337,18 @@ function completedRetryRefusal(): RunRecordRefusal {
     message: "Use Rerun to confirm a new reading" };
 }
 
-function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, failed: boolean,
+function retryEvidenceRefusal(repositories: AuthorityRepositories, run: RunRecord, root: RunRecord,
   resolveDescriptor: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined): RunRecordRefusal | undefined {
   try {
+    if (run !== root) {
+      if (!authenticateDescendantHome(repositories, run, "standalone-ocr")) throw refuse();
+      assertPageReplayAuthority(run, root, resolveDescriptor?.("ocr-page"));
+      assertReplacementSources(repositories, run, run.envelope.runId);
+      const input = OcrPageWorkflowInputSchema.parse(run.input.parsed.value);
+      if (repositories.ocrExtractions.get(ocrExtractionId(input.page)) !== undefined) throw refuse();
+      return;
+    }
+    const failed = run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed";
     if (failed) {
       const failure = currentUnwrittenFailure(repositories, run);
       if (failure === undefined) return { reason: "policy-refused" };
@@ -350,18 +380,19 @@ export function standaloneOcrRetryRefusal(repositories: AuthorityRepositories, r
   if (repositories.runs.listByItem(item).some(attempt => attempt.lifecycle.state === "terminal" && attempt.lifecycle.outcome === "done")) {
     return completedRetryRefusal();
   }
-  return retryEvidenceRefusal(repositories, run, outcome === "failed", resolveDescriptor);
+  return retryEvidenceRefusal(repositories, run, run, resolveDescriptor);
 }
 
 export function admitStandaloneOcrRetry(repositories: AuthorityRepositories, run: RunRecord,
   resolve: ((workflowId: string) => AnyWorkflowDescriptor | undefined) | undefined, verifyPdf: VerifyOcrRerunPdf | undefined): RunRecordRefusal | undefined {
-  if (run.envelope.workflow !== "standalone-ocr") return;
-  const refusal = standaloneOcrRetryRefusal(repositories, run, resolve);
+  const root = run.envelope.workflow === "standalone-ocr" ? run : standaloneOcrPageRoot(repositories.runs, run);
+  if (root === undefined) return;
+  const refusal = root === run ? standaloneOcrRetryRefusal(repositories, run, resolve) : retryEvidenceRefusal(repositories, run, root, resolve);
   if (refusal !== undefined) return refusal;
-  const descriptor = resolve?.(run.envelope.workflow);
+  const descriptor = resolve?.(root.envelope.workflow);
   if (descriptor === undefined) return { reason: "policy-refused" };
   try {
-    verifyInterruptedStandaloneOcrPdf(repositories, run, descriptor, verifyPdf);
+    verifyInterruptedStandaloneOcrPdf(repositories, root, descriptor, verifyPdf);
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     return { reason: "illegal-transition", from: "terminal", to: "queued", message: "Could not verify the original PDF" };
