@@ -1,6 +1,6 @@
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import { parseCanonicalInputSnapshot } from "../../../models/workflow/canonical-input.js";
-import { planDelegationFanOut, type DelegationPlan } from "../../../models/workflow/delegation.js";
+import { delegationPlanFingerprint, planDelegationFanOut, type DelegationPlan } from "../../../models/workflow/delegation.js";
 import type { AnyWorkflowRef } from "../../../models/workflow/graph.js";
 import { delegatedStepOmissions } from "../../../models/workflow/step-omission.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
@@ -8,7 +8,7 @@ import { isOnboardingI9LookupDelegation, onboardingI9CanaryMatchKey, onboardingI
 import { deriveItemId } from "../../../rules/identity/identifiers.js";
 import { ItemIdSchema } from "../../../rules/identity/ids.js";
 import { canonicalJsonStringify, JsonValueSchema } from "../../../rules/validation/canonical-json.js";
-import type { DelegationManifest } from "../../../rules/workflow/dependencies.js";
+import { admittedJoinMatches, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { workflowPlanning, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import type { ChildRunContext } from "../../runtime/execution/run-execution-contract.js";
 import { hasProtectedSubject, protectedSubjectMatchKey } from "../start/protected-input.js";
@@ -55,8 +55,12 @@ export function planCanonicalDelegation(context: ChildRunContext, target: AnyWor
 
 export function planRetainedDelegation(context: ChildRunContext, target: AnyWorkflowDescriptor, plan: DelegationPlan<AnyWorkflowRef>,
   { manifest, schemaReader }: { manifest: DelegationManifest; schemaReader: EvidenceSchemaReader | undefined }) {
-  if (manifest.edgeId !== plan.edgeId || manifest.manifestFingerprint === plan.planFingerprint
-    || !isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
+  if (manifest.edgeId !== plan.edgeId || manifest.manifestFingerprint === plan.planFingerprint) return plan;
+  if (manifest.join !== plan.join && admittedJoinMatches(context.node, manifest)) {
+    const retained = { ...plan, join: manifest.join, policy: manifest.policy };
+    return { ...retained, planFingerprint: delegationPlanFingerprint({ ...retained, workflowId: target.id }) };
+  }
+  if (!isOnboardingI9LookupDelegation(context.descriptor.id, context.node.edgeId, target.id)
     || onboardingI9CanaryNames(retainedRunProtectedBindings(context.run)).length === 0) return plan;
   const prior = planCanonicalDelegation(context, target, schemaReader, true);
   return prior.planFingerprint === manifest.manifestFingerprint ? prior : plan;

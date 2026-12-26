@@ -25,6 +25,11 @@ const ActiveStatusFactsSchema = z.strictObject({
   terminationReason: z.string().nullable(), ucpath: PersonLookupUcpathStateSchema,
 });
 
+function requireVerifiedRecovery(...args: Parameters<typeof recoveryFailure>) {
+  const failure = recoveryFailure(...args);
+  if (failure !== undefined) throw new TaskError(CrmVerifyOnboardingRecord.id, failure.code, failure.reason);
+}
+
 export const ACTIVE_STATUS_MANUAL: StepManualDeclaration = {
   form: {
     fields: [
@@ -39,10 +44,11 @@ export const ACTIVE_STATUS_MANUAL: StepManualDeclaration = {
   produces: {
     [ACTIVE_STATUS_NODE]: ({ facts, scope }) => {
       const identity = ResolvedIdentitySchema.parse(scope.outputs["crm-identity"] ?? scope.outputs["search-identity"]);
-      const verifiedCrm = scope.outputs["crm-selected-record"];
+      const verifiedCrm = CrmDiscoveryOutputSchema.optional().parse(scope.outputs["crm-selected-record"]);
+      requireVerifiedRecovery(identity, verifiedCrm);
       return typedPersonLookupOutcome({
         input: PersonLookupInput.parse(scope.input), identity,
-        ...(verifiedCrm === undefined ? {} : { verifiedCrm: CrmDiscoveryOutputSchema.parse(verifiedCrm) }),
+        verifiedCrm,
       }, ActiveStatusFactsSchema.parse(facts));
     },
   },
@@ -194,8 +200,7 @@ export function buildActiveStatus(author: WorkflowAuthor<typeof PersonLookupInpu
   const { identity, selectedRecord, crmResults } = crossverify;
   const recovery = task(recoveryNode, [identity, selectedRecord, crmResults], ({ outputs }) => {
     const resolved = requireFact(outputs["crm-identity"], "crm-identity", "recoveryEid");
-    const failure = recoveryFailure(resolved, outputs["crm-selected-record"]);
-    if (failure !== undefined) throw new TaskError(CrmVerifyOnboardingRecord.id, failure.code, failure.reason);
+    requireVerifiedRecovery(resolved, outputs["crm-selected-record"]);
     const emplId = requireFact(resolved.recoveryEid, "crm-identity", "recoveryEid");
     if (resolved.unselectedCrmRecords !== null && !outputs["crm-results"]?.records.some(record => record.emplId === emplId)) {
       throw new TaskError(CrmReadOnboardingResults.id, "PERSON_LOOKUP_CRM_RESULTS_CHANGED", "CRM results changed before capture.");

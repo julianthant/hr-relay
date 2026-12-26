@@ -1,3 +1,4 @@
+import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -48,8 +49,7 @@ function continuedChildEvidence(walk: Walk, node: ChildRunRuntimeNode) {
     }, { conditions: false }));
     const continued = node.bind(scopeFor(node.dependsOn));
     if (boundInputIdentity(original) !== boundInputIdentity(continued)
-      || sourceEvidence.manifest.cardinality !== node.cardinality || sourceEvidence.manifest.join !== node.join
-      || canonicalJsonStringify(sourceEvidence.manifest.policy) !== canonicalJsonStringify(node.policy)
+      || sourceEvidence.manifest.cardinality !== node.cardinality || !admittedJoinMatches(node, sourceEvidence.manifest)
       || sourceEvidence.manifest.inputSchemaHash !== deriveSchemaHash(node.target.input, "input")) throw new RunContinuationRefusedError("run-continuation-child-input-mismatch");
   }
   return sourceEvidence;

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -38,6 +38,23 @@ function storedRows(path: string) {
     return database.prepare(sql).all(...values);
   };
   return {
+    i9People: (parent: string) => read("SELECT id, outcome FROM runs WHERE parent_id=? AND workflow='i9-check' ORDER BY rowid", parent)
+      .map(row => ({ id: String(row.id), outcome: row.outcome })),
+    result: (id: string): unknown => {
+      const [row] = read("SELECT payload_json FROM run_results WHERE run_id=?", id);
+      return row === undefined ? undefined : JSON.parse(String(row.payload_json));
+    },
+    decision: (id: string): unknown => {
+      const [row] = read(`SELECT json_extract(payload_json,'$.request') AS request FROM command_audits
+        WHERE json_extract(payload_json,'$.request.target.runId')=? AND json_extract(payload_json,'$.request.type') IN ('retry','cancel')`, id);
+      return row === undefined ? undefined : JSON.parse(String(row.request));
+    },
+    publications: (id: string) => ({
+      workbooks: read("SELECT id FROM workbook_library WHERE id LIKE 'workflow:%'").map(row => String(row.id)),
+      saves: read("SELECT id FROM run_checkpoints WHERE run_id=? AND node_id='save-workbook'", id).length,
+      updates: read(`SELECT f.id FROM artifacts f, json_each(f.payload_json,'$.updates') u
+        WHERE f.kind='generated' AND json_extract(u.value,'$.record.sourceRunId')=?`, id).length,
+    }),
     reviews: () => read("SELECT DISTINCT run_id FROM ocr_review_revisions").map(row => String(row.run_id)),
     contacts: () => read(`SELECT i.id, i.run_id, i.status, count(a.id) AS attempts FROM write_intents i
       LEFT JOIN write_attempts a ON a.intent_id=i.id WHERE json_extract(i.payload_json,'$.taskId')='ucpath/save-emergency-contact'
@@ -111,6 +128,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
           AND json_extract(payload_json,'$.writeResolution.writeIntentId')=?) WHERE id=? AND status='parked'`, [writeIntentId, writeIntentId]);
       });
     },
+    i9Searches: () => readFileSync(join(controls, "i9-searches"), "utf8").trim().split("\n"),
     breakUcpath(earlierWriteIntentId = "") { writeFileSync(failure, earlierWriteIntentId); },
     repairUcpath() { rmSync(failure); } };
 }

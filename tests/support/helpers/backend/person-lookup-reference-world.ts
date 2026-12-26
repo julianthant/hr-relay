@@ -16,7 +16,7 @@ import type { WorkbookActiveSelectionSchema } from "../../../../src/models/dashb
 import { REFERENCE_CHECK_ID } from "../../../../src/models/processing/workbooks/reference-fields.js";
 import type { StepOmissions } from "../../../../src/models/workflow/step-omission.js";
 import type { UcpathPersonOrgDriver } from "../../../../src/models/ui/ucpath-person-org.js";
-import { UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
+import { SearchPersonOrgOutputSchema, UcpathCandidateSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { i9Search } from "../../fixtures/i9-check.js";
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import { sessionFactoryHarness } from "../phase1f-executor-harness.js";
@@ -35,28 +35,37 @@ export const REFERENCE_PERSON = UcpathCandidateSchema.parse({ emplId: "10000001"
 const CRM_RECORD = CrmDiscoveredRecordSchema.parse({ recordId: "ONB-1", recordUrl: "https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=ONB-1", emplId: REFERENCE_PERSON.emplId,
   name: REFERENCE_PERSON.name, department: REFERENCE_PERSON.department, firstDayOfService: "07/01/2026", dateSigned: "06/25/2026" });
 
-function personSessions() {
+function personSessions(reopen?: "throw" | "wrong") {
+  const searches: string[] = [];
   const crmQueries: Readonly<{ name?: string; eid?: string }>[] = [];
   const sessions = sessionFactoryHarness({ crm: () => ({ ...createDeterministicCrmOnboardingDriver({ discovery: [CRM_RECORD],
     record: { state: "found", record: { recordId: CRM_RECORD.recordId, emplId: CRM_RECORD.emplId, fullName: CRM_RECORD.name, rawStage: "Completed" } },
     dates: ReadOnboardingDatesOutputSchema.parse({ emplId: REFERENCE_PERSON.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) }),
+    async verifyOnboardingRecord(request: typeof CRM_RECORD) {
+      if (reopen === "throw") throw new Error("Reopen unavailable");
+      return reopen === "wrong" ? { ...request, recordId: "ONB-2" } : request;
+    },
     async searchOnboardingRecords(query: Readonly<{ name?: string; eid?: string }>) {
       crmQueries.push(query);
       return [CRM_RECORD].filter(record => query.eid === undefined ? record.name === query.name : record.emplId === query.eid);
     } }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
-    async searchPersonOrg(input) { return i9Search([REFERENCE_PERSON].filter(person => input.kind === "by-name" ? person.name === input.name : person.emplId === input.emplId)); },
+    async searchPersonOrg(input) {
+      searches.push(input.kind);
+      if (reopen !== undefined) return SearchPersonOrgOutputSchema.parse({ results: [],
+        selection: { status: "not-found", selected: null, candidateEids: [], searchName: REFERENCE_PERSON.name } });
+      return i9Search([REFERENCE_PERSON].filter(person => input.kind === "by-name" ? person.name === input.name : person.emplId === input.emplId)); },
     async searchPersonMatch(input) {
       const confirmed = [REFERENCE_PERSON].filter(person => person.name === `${input.lastName}, ${input.firstName}`).map(({ emplId, name }) => ({ emplId, name }));
       return { hits: confirmed, confirmed, dropped: [] };
     },
   }) });
-  return { sessions, crmQueries };
+  return { sessions, crmQueries, searches };
 }
 
 export function createPersonLookupReferenceWorld() {
   const world = createRunExecutorTestWorld();
-  return { cleanup: world.cleanup, async fixture() {
-    const { sessions, crmQueries } = personSessions();
+  return { cleanup: world.cleanup, async fixture(reopen?: "throw" | "wrong") {
+    const { sessions, crmQueries, searches } = personSessions(reopen);
     const { descriptor } = personLookupModule, harness = await world.executorHarness({ descriptor, sessions });
     const { database, path, clock } = harness.authority, admission = boundProfileAdmission(path);
     const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
@@ -90,6 +99,6 @@ export function createPersonLookupReferenceWorld() {
       const events = logs.reader.page({ runId: started.envelope.runId });
       return { run: settled, outcomes, events };
     };
-    return { harness, database, descriptor, spreadsheet, run, canonical, crmQueries };
+    return { harness, database, descriptor, spreadsheet, run, canonical, crmQueries, searches };
   } };
 }

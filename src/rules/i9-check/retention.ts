@@ -1,3 +1,4 @@
+import { deriveStableUuid } from "../identity/stable-uuid.js";
 import type { z } from "zod";
 import type { I9CheckInputValue } from "../../models/workflows/i9-check/input.js";
 import type { I9CheckRow, I9Identity } from "../../models/workflows/i9-check/check.js";
@@ -68,15 +69,21 @@ function rosterEvidence(input: I9CheckInputValue, identity: I9Identity) {
     : { ppsEid: row.ppsEid, separationDate: row.separationDate };
 }
 
-export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>): z.output<typeof ReadRetentionRow.output> {
+export function approvedI9Employee(recordId: string, eid: string) {
+  return deriveStableUuid("i9-check-person", eid) === recordId;
+}
+
+export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>, parentEdgeId?: string): z.output<typeof ReadRetentionRow.output> {
   const { input } = args;
-  const identity = lookupIdentity(args);
+  const observed = lookupIdentity(args);
+  const mismatch = parentEdgeId === "i9-people" && observed.status === "found" && !approvedI9Employee(input.recordId, observed.eid);
+  const identity: I9Identity = mismatch ? { status: "not-found", candidateCount: 1 } : observed;
   const roster = rosterEvidence(input, identity);
   const row: I9CheckRow = {
     recordId: input.recordId, employeeName: input.person.name, ppsEid: roster.ppsEid,
     ucpathEmplId: identity.status === "found" ? identity.eid : "", hireDate: input.person.hireDate === undefined ? "" : input.person.hireDate,
     separationDate: roster.separationDate ?? "", foundInUcpath: identity.status === "found" ? "Yes" : identity.status === "ambiguous" ? "Ambiguous in UCPath" : "Not found in UCPath",
-    action: "", reviewerName: input.reviewerName, notes: "",
+    action: "", reviewerName: input.reviewerName, notes: mismatch ? "Needs review" : "",
   };
   if (identity.status === "ambiguous") {
     row.notes = identity.reason === "missing-hire-date" ? "I-9 hire date missing; review manually."
@@ -87,7 +94,10 @@ export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>): z
     const separation = new Date(`${roster.separationDate}T00:00:00.000Z`);
     const end = Date.UTC(separation.getUTCFullYear() + 5, separation.getUTCMonth(), separation.getUTCDate());
     if (Date.parse(input.asOf) > end) row.action = "Shred";
-    else { row.action = "Keep"; row.notes = `Shred on ${new Date(end + 86400000).toISOString().slice(0, 10)}`; }
+    else {
+      row.action = "Keep";
+      row.notes = `Shred on ${new Date(end + 86400000).toISOString().slice(0, 10)}`;
+    }
   }
   return { identity, row };
 }

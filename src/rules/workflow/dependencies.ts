@@ -93,6 +93,15 @@ export type DelegationReadiness = Readonly<{ state: "ready" }>
   | Readonly<{ state: "waiting"; childRunId: string }>
   | Readonly<{ state: "blocked"; childRunId: string; reason: "child-failed" | "manual-parent-resume" | "child-cancellation-unavailable" }>;
 
+type JoinTerms = Pick<DelegationManifest, "join" | "policy">;
+
+export function admittedJoinMatches(node: JoinTerms & { id: string; edgeId: string; target: { id: string } }, manifest: JoinTerms) {
+  if (node.join === manifest.join) return canonicalJsonStringify(node.policy) === canonicalJsonStringify(manifest.policy);
+  return node.id === "check-people" && node.edgeId === "i9-people" && node.target.id === "i9-check"
+    && node.join === "all" && node.policy.onChildFailed === "block-parent" && manifest.join === "all-settled"
+    && canonicalJsonStringify({ ...node.policy, onChildFailed: "allow-partial" }) === canonicalJsonStringify(manifest.policy);
+}
+
 export function delegationJoinDisposition(plan: Pick<DelegationManifest, "join" | "policy">, states: readonly string[]): "satisfied" | "blocked" | "failed" {
   if (plan.join === "none" || states.every(state => state === "done") || plan.join === "all-settled" || plan.policy.onChildFailed === "allow-partial") return "satisfied";
   return plan.policy.onChildFailed === "block-parent" ? "blocked" : "failed";

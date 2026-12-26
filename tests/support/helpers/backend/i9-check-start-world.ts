@@ -48,7 +48,7 @@ import { ConfigSnapshotRecordSchema } from "../../../../src/models/config/snapsh
 import { PREFERENCES_SNAPSHOT } from "../../fixtures/phase1c-contract-fixtures.js";
 import type { z } from "zod";
 
-type StartOptions = Readonly<{ refuseSecond?: boolean;
+type StartOptions = Readonly<{ wrongEmployee?: boolean; failSigner?: boolean; descriptor?: () => typeof i9CheckStartModule.descriptor;
   dryRun?: boolean; multiSheet?: true | "conflicting" | "two-conflicts" | "blank-pps-id"; nameSearch?: "none" | "multiple"; personMatch?: "none"; singlePdf?: boolean;
   selection?: Pick<Parameters<ReturnType<typeof canonicalChildExecution>["start"]>[2], "selectedStepKeys" | "stepOmissions">;
   checks?: readonly Readonly<{ name: string; sheet: string; fields: readonly string[]; rows: readonly (readonly string[])[] }>[] }>;
@@ -67,7 +67,10 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     { ...i9Candidate, emplId: EidSchema.parse("10000001"), name: "Example, Avery", startDate: "06/01/2020" },
     { ...i9Candidate, emplId: EidSchema.parse("10000002"), name: "Example, Blair", startDate: "06/01/2020" },
   ];
-  const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
+  const sessions = sessionFactoryHarness({ crm: () => healthyCrmDriver(), i9: () => ({
+    ...createDeterministicI9Driver({ lookup: { i9Status: "not-found", signerName: "" }, now: clock.now().toISOString() }),
+    ...(options.failSigner ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}),
+  }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
@@ -76,13 +79,14 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
       ]));
     },
     async searchPersonMatch(input) {
-      if (options.refuseSecond && input.firstName === "Blair") throw new Error("UCPath unavailable");
       if (options.personMatch === "none") return { hits: [], confirmed: [], dropped: [] };
-      const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`).map(candidate => ({ emplId: candidate.emplId, name: candidate.name }));
+      const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`)
+        .map(candidate => ({ emplId: options.wrongEmployee ? EidSchema.parse("10000002") : candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };
     },
   }) });
-  const root = i9CheckStartModule, harness = await world.executorHarness({ descriptor: root.descriptor, stores: registry, sessions });
+  const root = { ...i9CheckStartModule, descriptor: options.descriptor?.() ?? i9CheckStartModule.descriptor };
+  const harness = await world.executorHarness({ descriptor: root.descriptor, stores: registry, sessions });
   const { database, path, clock } = harness.authority, admission = boundProfileAdmission(path);
   const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
@@ -93,7 +97,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     configSnapshotId: snapshot.configSnapshotId, configFingerprint: snapshot.fingerprint, activatedAt: snapshot.capturedAt });
   const artifacts = createContentAddressedArtifactWriter({ admission }); await artifacts.ready;
   const artifactReader = createServerVerifiedArtifactReader({ admission }); await artifactReader.ready;
-  return { publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
+  return { options, publishCalls, fieldReads, projections, pages, candidates, root, harness, database, path, clock, admission, artifacts, artifactReader };
 }
 
 type OpenI9 = Awaited<ReturnType<typeof openI9>>;
@@ -117,11 +121,12 @@ function createRoster({ database, clock, candidates }: OpenI9, options: StartOpt
   return { library, saved, referenceVersion };
 }
 
-function i9Execution({ database, clock, admission, artifacts, candidates, harness, path, projections, fieldReads, publishCalls }: OpenI9,
+function i9Execution({ options, database, clock, admission, artifacts, candidates, harness, path, projections, fieldReads, publishCalls }: OpenI9,
   { library }: ReturnType<typeof createRoster>) {
   const runWorkbooks = createRunWorkbookService({ database, clock }), readRefusals = new Set<string>();
   const projector = composeWorkerArtifactProjector({ admission, database, artifacts, clock });
-  const resolve = (id: string) => (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
+  const resolve = (id: string) => id === "i9-check-start" && options.descriptor !== undefined ? options.descriptor()
+    : (CHILD_ONLY_WORKFLOW_MODULES.find(module => module.descriptor.id === id) ?? SERVER_REGISTRY[id])?.descriptor;
   const canonical = canonicalChildExecution({ ...harness.deps, artifacts, taskNotes: createNoteTimelineWriter({ repository:
     database.authority.timelineEvents, clock }) }, database, path, { resolve, checkpointPublication: createOcrCheckpointPublication, options: { workbooks: library,
     resources: (reader, run) => ({ artifactProjector: { projectOutbox: (...args) => { projections.push(args[0]); return projector.projectOutbox(...args); } }, providers: { configSnapshots: database.authority.configSnapshots, idFactory: { next: randomUUID },
@@ -158,15 +163,19 @@ function i9Execution({ database, clock, admission, artifacts, candidates, harnes
   return { canonical, readRefusals };
 }
 
+export function i9PersonPages(eid: string, firstName: string): readonly I9FixturePage[] {
+  return [
+    { eid, firstName, kind: "i9-section1", dob: "01/15/2000" },
+    { eid, firstName, kind: "i9-section2", hireDate: "06/01/2020" },
+  ];
+}
+
 async function startI9({ database, clock, artifacts, artifactReader, admission, candidates, pages, root }: OpenI9,
   { library, saved, referenceVersion }: ReturnType<typeof createRoster>,
   { canonical }: ReturnType<typeof i9Execution>, options: StartOptions) {
   const sources = createOcrSourceService({ database, reader: canonical.lifecycle, clock, artifacts, artifactReader, assertCurrent: () => admission.assertProfileRuntime() });
   const image = await artifacts.put(Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGvwAAAAASUVORK5CYII=", "base64"), { mediaType: "image/png" });
-  const pagesByPerson = candidates.map((candidate, index): readonly I9FixturePage[] => [
-    { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section1", dob: "01/15/2000" },
-    { eid: candidate.emplId, firstName: index === 0 ? "Avery" : "Blair", kind: "i9-section2", hireDate: "06/01/2020" },
-  ]);
+  const pagesByPerson = candidates.map((candidate, index) => i9PersonPages(candidate.emplId, index === 0 ? "Avery" : "Blair"));
   const documents = [], pagesByDocument = new Map<string, readonly I9FixturePage[]>();
   const packets = options.singlePdf === true ? [pagesByPerson.flat()] : pagesByPerson;
   for (const [index, facts] of packets.entries()) {
@@ -204,7 +213,7 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
     database.authority.workbooks.putType({ ...type, defaultWorkbookId: other.libraryId });
     return other.libraryId;
   };
-  const approveNext = (unresolvedPage?: number) => {
+  const approveNext = () => {
     const child = database.authority.runs.listChildren(run.envelope.runId).find(child => child.envelope.workflow === "ocr" && child.lifecycle.state === "parked-gate"); assert.ok(child);
     let review = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(review);
     const { records, seed } = review;
@@ -217,12 +226,12 @@ function i9Actions({ database, clock }: OpenI9, { library, saved }: ReturnType<t
       const fields = { ...record.fields, answers, answersFingerprint: answersFingerprint(answers) };
       const command: z.input<typeof CommandRequestSchema> = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "ocr-review",
         type: "correct-ocr-record", target: { runId: child.envelope.runId, expectedRevision: review.revision },
-        payload: { recordId: record.recordId, fields, assertedEid: sourcePage === unresolvedPage ? null : eid } };
+        payload: { recordId: record.recordId, fields, assertedEid: eid } };
       assert.equal(canonical.kernel.execute(command).state, "applied");
       const next = database.authority.ocrReviews.latest(child.envelope.runId); assert.ok(next); review = next;
     }
     const current = database.authority.runs.get(child.envelope.runId); assert.ok(current);
-    const selected = review.records.filter((_, index) => index + 1 !== unresolvedPage);
+    const selected = review.records.filter(record => !record.discarded);
     const commandId = randomUUID(), snapshot = OcrApprovedSnapshotSchema.parse({ snapshotId: commandId, sourceRunId: child.envelope.runId, revision: review.revision,
       reviewDigest: ocrReviewDigest(review), selectedRecordIds: selected.map(record => record.recordId), records: selected, approvedBy: "local-operator", approvedAt: clock.now().toISOString() });
     assert.equal(canonical.kernel.execute({ commandId, requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "gate", type: "resolve-gate",
