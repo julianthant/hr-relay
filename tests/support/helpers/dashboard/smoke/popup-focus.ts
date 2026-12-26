@@ -216,15 +216,19 @@ async function checkSubmenu(walk: KeyboardWalk, popup: Popup, found: string[]) {
   return false;
 }
 
+function recordOpeningStyles(walk: KeyboardWalk, start: Stop) {
+  if (start.index !== null && start.resting) walk.resting.set(start.index, start.resting);
+  for (const item of start.appearances) {
+    if (item.index !== start.index) walk.resting.set(item.index, item.look);
+  }
+}
+
 export async function walkPopup(input: Walk, popup: Popup, found: string[]) {
   const start = await input.read(true);
   const initial = !popup.grid && !start.field && input.count > 1 ? start.index : null;
   const walk: KeyboardWalk = { ...input, initial, resting: new Map() };
   if (!start.lost) {
-    if (start.index !== null && start.resting) walk.resting.set(start.index, start.resting);
-    for (const item of start.appearances) {
-      if (item.index !== start.index) walk.resting.set(item.index, item.look);
-    }
+    recordOpeningStyles(walk, start);
     if (popup.grid) await walkGrid(walk);
     else await walkList(walk, start);
   }
