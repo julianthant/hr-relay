@@ -3,7 +3,7 @@ import { Form } from "@heroui/react";
 import { RotateCw, Trash2 } from "lucide-react";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 import { SavingMark } from "../editor/settings-controls.js";
-import { useContext,useRef,useState,type ReactNode } from "react";
+import { useContext, useId, useRef, useState, type ReactNode } from "react";
 import type { NativePathField } from "../../../../models/dashboard/native-path-picker.js";
 import type { EditableSettingsLeafWire } from "../../../../models/dashboard/settings-editor.js";
 import {
@@ -137,6 +137,7 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const [confirming, setConfirming] = useState(false);
   const readOnly = useContext(DashboardAccessContext) !== "installed";
   if (readOnly && confirming) setConfirming(false);
+  const labelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const cancel = useRef<HTMLButtonElement>(null);
   const feedback = useRef<HTMLSpanElement>(null);
@@ -144,10 +145,11 @@ export function DeleteAccountControl({ presentation }: { presentation: DeleteAcc
   const failed = presentation.state === "refused" || presentation.state === "uncertain";
   const note = failed ? presentation.message : deleting ? "Erasing Relay data…" : undefined;
   return <BodySection title="Local data"><FormGroup label="Account">
-    <ResultRow label="Runs, history and settings" description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
+    <ResultRow label={<span id={labelId}>Runs, history and settings</span>}
+      description={note === undefined ? undefined : <span role={failed ? "alert" : deleting ? "status" : undefined} aria-atomic="true"><span ref={feedback} tabIndex={-1}>{note}</span></span>}
       value={<span className="inline-flex items-center gap-2">
         {failed && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden className={dsIcon.sm} />} onClick={() => window.location.reload()} />}
-        <IconButton ref={trigger} label={deleting ? "Erasing Relay data" : "Erase"} variant="ghost" size="sm" loading={deleting}
+        <IconButton ref={trigger} aria-describedby={labelId} label={deleting ? "Erasing Relay data" : "Erase"} variant="ghost" size="sm" loading={deleting}
           disabled={readOnly || presentation.state !== "ready"} icon={<Trash2 aria-hidden className={dsIcon.sm} />} onClick={() => setConfirming(true)} />
       </span>} />
     <Dialog open={!readOnly && confirming && presentation.state === "ready"} onOpenChange={setConfirming}>

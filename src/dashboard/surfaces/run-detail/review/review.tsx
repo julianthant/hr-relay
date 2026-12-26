@@ -29,16 +29,6 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
   } }} />;
 }
 
-function reserveRepair(slot: HTMLDivElement | null) {
-  const notice = slot?.firstElementChild;
-  if (!slot || !notice) return;
-  const observer = new ResizeObserver(() => {
-    slot.style.minHeight = `${notice.getBoundingClientRect().height}px`;
-  });
-  observer.observe(notice);
-  return () => observer.disconnect();
-}
-
 export function ReviewNotice({ feedback, check, reload, repairRecordId, state, reread }: Partial<Pick<OcrEditor,
   "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
   const failed = state === "failed";
@@ -46,14 +36,15 @@ export function ReviewNotice({ feedback, check, reload, repairRecordId, state, r
   const message = failed ? "Could not refresh review" : feedback;
   const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
   if (!message) return null;
-  return <div className="shrink-0" ref={repairRecordId ? reserveRepair : undefined}>
-    {message === "Pending" ? <span role="status" className="sr-only">Pending</span> :
-      <FailureNotice form="row" sentence={toastSentence(message, recover ? message : "Could not save the review")}
+  if (message === "Pending") return <span role="status" className="sr-only">Pending</span>;
+  return <div data-review-notice="" className={cn("absolute left-6 top-9 max-h-[68px] -translate-y-1/2 overflow-y-auto md:left-60",
+    state === "loading" ? "right-36" : "right-16")}>
+      <FailureNotice form="row" className="max-md:px-2 max-md:py-0.5" sentence={toastSentence(message, recover ? message : "Could not save the review")}
         {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
           recover();
           if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
-        } } })} />}
+        } } })} />
   </div>;
 }
 
@@ -141,8 +132,7 @@ export function RecordReview({ runId, subject, cards, readOnly, discarded, appro
     event.preventDefault();
     restore();
     focus.refocus();
-  }} className={cn("-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] mt-3 flex min-h-0 min-w-0 flex-1 flex-col border-t border-ui-stroke text-ui-primary",
-    "first:-mt-[var(--ds-dialog-body-pt)] first:border-t-0")}>
+  }} className="-mx-[var(--ds-dialog-pad)] -mb-[var(--ds-dialog-body-pb)] -mt-[var(--ds-dialog-body-pt)] flex min-h-0 min-w-0 flex-1 flex-col text-ui-primary">
     {fullscreen && <ReviewSourcePreview key={`full:${fullscreen.record.id}`} recordId={`${runId}:${fullscreen.record.id}`}
       subject={subject} pages={fullscreen.pages} recordPage={fullscreen.record.page}
       fullscreen onFullscreenChange={() => focus.setFullscreen(undefined)}
