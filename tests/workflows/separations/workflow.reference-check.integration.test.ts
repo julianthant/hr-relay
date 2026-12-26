@@ -121,7 +121,7 @@ describe("Separations composition with a reference spreadsheet", () => {
   const OMIT_KRONOS = [KRONOS_DONE_BY_HAND];
 
   async function composition(options: Readonly<{ documentEid?: string; searchOutcome?: PersonOrgSearchPageOutcome; beforeKualiFinalization?: () => void;
-    loseTermination?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
+    loseTermination?: () => boolean; failStaging?: () => boolean; personMissing?: () => boolean; onJobSummary?: () => string | undefined }> = {}) {
     const clock = manualClock(new Date(COMPOSITION_NOW));
     const drivers = createSeparationsSessionDrivers(clock, options.documentEid), { kuali, ucpath } = drivers;
     const searches: Parameters<ReturnType<typeof createDeterministicUcpathPersonOrgDriver>["searchPersonOrg"]>[0][] = [];
@@ -136,6 +136,10 @@ describe("Separations composition with a reference spreadsheet", () => {
       ucpath: () => {
         const driver = drivers.ucpathDriver();
         return { ...driver,
+          stageTermination: (input: Parameters<typeof driver.stageTermination>[0]) => {
+            if (options.failStaging?.() === true) throw new Error("Synthetic UCPath outage");
+            return driver.stageTermination(input);
+          },
           commit: async (id: never, capability: never) => {
             if (id !== UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON || options.loseTermination?.() !== true) return driver.commit(id, capability);
             ucpath.events.push(`commit:${UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON}`);
@@ -291,6 +295,45 @@ describe("Separations composition with a reference spreadsheet", () => {
       selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => !omissions.some(omitted => omitted.step === key)) });
     assert.ok(plan.warnings.some(warning => warning.nodeId === "file-termination"), JSON.stringify(plan.warnings));
   });
+
+  it.each([
+    { kind: "dry run", dryRun: true, commits: [], systems: [] },
+    { kind: "live run", dryRun: false, commits: ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"], systems: ["kuali", "ucpath"] },
+  ])("reruns a stopped $kind with no pending termination to clear without asking to confirm one", async ({ dryRun, commits, systems }) => {
+    let outage = true;
+    const c = await composition({ failStaging: () => outage });
+    const stopped = await c.execute(c.begin([], dryRun));
+    assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped.lifecycle));
+    assert.deepEqual(c.database.authority.failures.listByRun(stopped.envelope.runId).map(({ nodeId }) => nodeId), ["file-termination"]);
+    assert.deepEqual(c.commits(), []);
+    outage = false;
+    const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+    const rerunSource = { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun" as const, selectedStepKeys };
+    assert.deepEqual(previewRerunWarnings(c.database.authority, separationsDescriptor, rerunSource).warnings, []);
+    const done = await c.execute(c.start({ documentNumber: COMPOSITION_DOCUMENT }, [], dryRun, { stepOmissions: OMIT_KRONOS, selectedStepKeys, rerunSource }));
+    assert.ok(done.lifecycle.state === "terminal" && done.lifecycle.outcome === "done",
+      JSON.stringify(c.database.authority.failures.listByRun(done.envelope.runId).map(({ nodeId, summary }) => ({ nodeId, summary }))));
+    assert.deepEqual(c.commits(), commits);
+    assert.deepEqual(c.writeIntents(done).map(intent => intent.system).sort(), systems);
+  });
+
+  it.each([{ kind: "dry run", dryRun: true }, { kind: "live run", dryRun: false }])(
+    "stops a $kind rerun when the termination was filed in UCPath after the first run", async ({ dryRun }) => {
+      let outage = true;
+      const c = await composition({ failStaging: () => outage });
+      const stopped = await c.execute(c.begin([], dryRun));
+      assert.ok(stopped.lifecycle.state === "terminal" && stopped.lifecycle.outcome === "failed", JSON.stringify(stopped.lifecycle));
+      outage = false;
+      c.ucpath.rows.push({ transactionId: "T009000002", emplId: COMPOSITION_EID, action: "TER", approvalStatus: "Approved",
+        startDate: COMPOSITION_EFFECTIVE_DATE, displayedName: COMPOSITION_UCPATH_NAME });
+      c.ucpath.employmentRecords.push({ transactionId: "T009000002", emplRecord: "0" });
+      const selectedStepKeys = separationsDescriptor.timeline.map(step => step.key).filter(key => key !== "kronos-timecard");
+      const refused = await c.execute(c.start({ documentNumber: COMPOSITION_DOCUMENT }, [], dryRun, { stepOmissions: OMIT_KRONOS, selectedStepKeys,
+        rerunSource: { runId: stopped.envelope.runId, expectedVersion: stopped.version, intent: "rerun", selectedStepKeys } }));
+      assert.ok(refused.lifecycle.state === "terminal" && refused.lifecycle.outcome === "failed", JSON.stringify(refused.lifecycle));
+      assert.deepEqual(c.database.authority.failures.listByRun(refused.envelope.runId).map(({ nodeId }) => nodeId), ["file-termination"]);
+      assert.deepEqual(c.commits(), []);
+    });
 
   it("settles a saved Kuali finalization behind a committed UCPath termination", async () => {
     const c = await composition({ beforeKualiFinalization: () => {

@@ -11,7 +11,7 @@ import { projectTransactionOutcome } from "../../../models/workflow/graph.js";
 import { orderOnlyOmission, type StepOmissions } from "../../../models/workflow/step-omission.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
-import { RerunPlanSchema, RepeatWarningSchema, repeatEvidenceDigest, type RerunPlan, type RerunSource, type RepeatWarning } from "../../../models/run/rerun.js";
+import { observedWithoutWrite, RerunPlanSchema, RepeatWarningSchema, repeatEvidenceDigest, type RerunPlan, type RerunSource, type RepeatWarning } from "../../../models/run/rerun.js";
 import type { PlannedRun } from "../../../models/run/start-plan.js";
 import { sha256Hex } from "../../../rules/validation/sha256.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -303,6 +303,7 @@ function collectWarnings(context: WarningEvidence, continuation: RerunPlan["cont
       if (intent.status !== "committed" && intent.status !== "observed-present") continue;
       if (intent.taskId !== node.commit.uses.id || !matchesKey(intent, { system, key, digest })) throw new RerunRefusedError("schema-mismatch", "Rerun warning natural key is invalid");
       validateRerunWriteProof(node.commit.uses, intent, schemaReader);
+      if (observedWithoutWrite(node.commit.uses, intent)) continue;
       if (node.commit.uses.writeSafety.idempotency.repeat === "forbidden") {
         throw new RerunRefusedError("invalid-state", "This one-time transaction is already recorded. Check its receipt before starting another run.");
       }
