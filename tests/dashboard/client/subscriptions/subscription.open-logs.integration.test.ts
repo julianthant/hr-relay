@@ -36,7 +36,7 @@ it.each(["alone", "with a later note"])("shows a repeated note once and recovers
   const selected = selection();
   let shown: string[] = [];
   function Logs() {
-    const dayState = useDashboardDay(DAY, binding.authority.epoch, binding.scope.actorId, RUN);
+    const dayState = useDashboardDay(DAY, binding.authority.epoch, binding.scope.actorId, { run: RUN });
     const current = { ...binding, authority: { ...binding.authority, day: DAY, dayState } };
     const run = useRunWiring(client, selected, current);
     shown = [dayState.day.state, run.state, typeof run.onDecision];

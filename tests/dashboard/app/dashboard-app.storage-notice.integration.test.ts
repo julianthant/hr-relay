@@ -28,13 +28,18 @@ it("the storage notice points at Notifications, which the rail offers, and not a
   const { app } = createFixtureBff();
   const transport = createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (url, init) => app.request(url, init) });
   const client = { ...transport, bootstrap: async () => ({ ...await transport.bootstrap(), storage: { authority: "unavailable" as const } }) };
-  const host = document.createElement("div"); document.body.append(host); root = createRoot(host);
-  await act(async () => { root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp) })); await new Promise(resolve => setTimeout(resolve, 30)); });
+  const host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => {
+    root?.render(createElement(DashboardClientProvider, { client, children: createElement(DashboardApp) }));
+    await new Promise(resolve => setTimeout(resolve, 30));
+  });
   await loadLazyPages();
-  const notice = [...host.querySelectorAll('[role="alert"]')].find(alert => /storage is unavailable/iu.test(alert.textContent ?? ""));
+  const notice = [...host.querySelectorAll('[role="alert"]')].find(alert => /Storage unavailable/u.test(alert.textContent ?? ""));
   assert.ok(notice, "the storage alert is visible");
   const text = notice.textContent ?? "";
   assert.doesNotMatch(text, /Open Settings to check storage/u);
-  assert.match(text, /See Notifications for details/iu);
+  assert.equal(text, "Storage unavailable, see Notifications");
   assert.ok(host.querySelector('button[aria-label^="Notifications"]'), "the bell the notice names exists");
 });

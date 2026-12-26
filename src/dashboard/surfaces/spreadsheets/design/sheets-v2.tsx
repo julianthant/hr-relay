@@ -101,6 +101,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     Save not confirmed
     {!readOnly && <IconButton label="Retry" size="xs" variant="ghost" icon={<RotateCcw aria-hidden className={dsIcon.sm} />} onClick={() => recheck(sheet.id)} />}
   </span>;
+  const openMenu = (sheet: Sheet) => readOnly ? undefined : (action: Parameters<typeof menu>[1]) => menu(sheet.id, action);
   const rows: RowActions = {
     pending,
     open: id => {
@@ -124,7 +125,7 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     aria-label="Spreadsheets" className="hub-sheets-library settings-compact-page min-w-0">
     {!open && !importDraft && <PageTop><PageHeading title="Spreadsheets" /></PageTop>}
     <ImportFile {...importFile} />
-    {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={readOnly ? undefined : action => menu(open.id, action)}
+    {open ? (<SheetDetail key={open.id} sheet={open} onBack={onBack} onMenu={openMenu(open)}
       focusRef={focus.detail} mappingReadOnly={columnSave.readOnly} notice={pending(open) || columnSave.notice}>
       {draft ? <SheetDetailGrid sheet={open} draft={draft} fields={workbookFields} {...mapping} {...setup} readOnly={columnSave.readOnly} />
         : openFailure?.id === open.id ? <div data-open-failure ref={element => focus.failure(element)} onKeyDown={event => {

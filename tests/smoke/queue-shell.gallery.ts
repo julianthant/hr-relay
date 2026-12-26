@@ -5,7 +5,8 @@ import { RULE_PROBE_ENTRIES } from "../support/helpers/dashboard/smoke/stories/r
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 
-async function mount(page: Page, story: string) {
+async function mount(page: Page, story: string, width?: number) {
+  if (width !== undefined) await page.setViewportSize({ width, height: 720 });
   await page.goto("/");
   await page.evaluate(id => {
     const mount: unknown = Reflect.get(window, "mount");
@@ -16,8 +17,7 @@ async function mount(page: Page, story: string) {
 
 for (const width of [1024, 1440]) {
   test(`Tab reveals all refused names without moving the card at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "queue/interaction/refused");
+    await mount(page, "queue/interaction/refused", width);
     const title = page.locator("[data-demo-row-title]");
     const names = "Alexandria Montgomery-Rivera, Morgan Bailey, Casey Taylor";
     await expect(title).toHaveText(names);
@@ -29,10 +29,8 @@ for (const width of [1024, 1440]) {
     await expect(page.getByRole("tooltip")).toHaveText(names);
     expect(await title.boundingBox()).toEqual(before);
   });
-
   test(`the Mac save failure, standing rows and toast stay separate at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "shell/banner/combined");
+    await mount(page, "shell/banner/combined", width);
     const field = page.locator('[data-settings-path="preferences.notifications.failures"] [role="switch"]');
     await field.click();
     const save = page.locator(".settings-save-problem");
@@ -52,19 +50,15 @@ for (const width of [1024, 1440]) {
     await expect(save).toBeVisible();
     expect(await field.boundingBox()).toEqual(before);
   });
-
   test(`hidden sidebar clears the first notice exactly once at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "notifications/bell-collapsed/deletion");
+    await mount(page, "notifications/bell-collapsed/deletion", width);
     const controls = await page.locator(".workspace-rail").boundingBox();
     const notice = await page.locator("main [data-notice]").boundingBox();
     expect(controls && notice && notice.y >= controls.y + controls.height).toBe(true);
     await expect(page.locator(".dashboard-queue-column")).toHaveCSS("margin-top", "0px");
   });
-
   test(`a refusal preserves the spreadsheet failure and result position at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "shell/search/sheets-unavailable");
+    await mount(page, "shell/search/sheets-unavailable", width);
     await page.getByRole("button", { name: "Search", exact: true }).click();
     const run = page.locator('[data-value^="run:"]').first();
     await run.scrollIntoViewIfNeeded();
@@ -77,10 +71,8 @@ for (const width of [1024, 1440]) {
     expect(await run.boundingBox()).toEqual(before);
     await expect(page.getByRole("listbox").locator(".search-palette-notice")).toHaveCount(0);
   });
-
   test(`hidden decisions use the existing header space at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "shell/header/decisions");
+    await mount(page, "shell/header/decisions", width);
     const options = page.getByRole("button", { name: /^Options/ });
     const title = page.locator(".queue-header-title");
     const heading = await title.boundingBox();
@@ -101,10 +93,8 @@ for (const width of [1024, 1440]) {
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toHaveText("Waiting on you1");
     await expect(menu.getByRole("menuitemcheckbox", { name: /^Write parked/ })).toHaveText("Write parked2");
   });
-
   test(`worker refusal keeps the panel height at ${width}`, async ({ page }) => {
-    await page.setViewportSize({ width, height: 720 });
-    await mount(page, "sessions/bar/ready");
+    await mount(page, "sessions/bar/ready", width);
     const panel = page.locator(".session-console");
     const bounds = await panel.boundingBox();
     expect(bounds).not.toBeNull();

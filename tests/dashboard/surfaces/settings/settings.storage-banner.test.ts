@@ -19,7 +19,7 @@ describe("the app-wide storage notice", () => {
     }));
 
     assert.equal(healthy, "");
-    assert.match(unavailable, /storage is unavailable/iu);
+    assert.match(unavailable, /Storage unavailable, see Notifications/u);
     assert.doesNotMatch(unavailable, /<button/u);
   });
 });

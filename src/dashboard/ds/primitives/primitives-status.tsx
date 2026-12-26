@@ -12,7 +12,7 @@ const PAUSE = {
   requested: { status: "running", label: "Pausing", meaning: "Pause requested." },
 } as const;
 
-export function StatusPill({ status, age, size = "md", label, pause, meaning, dot }: {
+export function StatusPill({ status, age, size, label, pause, meaning, dot }: {
   status: DsStatus;
   pause?: keyof typeof PAUSE;
   age?: string;
@@ -22,13 +22,14 @@ export function StatusPill({ status, age, size = "md", label, pause, meaning, do
   dot?: DsStatus;
 }) {
   const paused = pause && PAUSE[pause];
-  const explanation = meaning ?? paused?.meaning ?? statusExplanation(status);
+  const spec = paused ?? DS_STATUS[status];
+  const explanation = meaning ?? (paused ? paused.meaning : statusExplanation(status));
   return (
     <Tooltip content={explanation} variant="wrap">
       <span className={cn("inline-flex shrink-0 items-center gap-2 text-ui-primary", dsClip.token, dsText.meta, dsText.flush,
         size === "sm" ? "h-[var(--ds-h-xs)]" : "h-[var(--ds-h-sm)]")}>
-        <span aria-hidden className="ds-table-dot"><StatusDot status={paused?.status ?? dot ?? status} /></span>
-        <span className={dsClip.text}>{label ?? paused?.label ?? DS_STATUS[status].label}</span>
+        <span aria-hidden className="ds-table-dot"><StatusDot status={paused ? paused.status : dot ?? status} /></span>
+        <span className={dsClip.text}>{label ?? spec.label}</span>
         {status === "doneWarnings" && !paused && label === undefined && <span className="sr-only"> with warnings</span>}
         {age && !AGELESS_STATUSES.includes(status) && (
           <span className={cn(dsText.nums, "shrink-0 text-ui-secondary")} aria-label={`for ${age}`}>· {age}</span>

@@ -18,6 +18,10 @@ import { useSettingsFormFocus } from "./settings-autosave-model.js";
 
 type Editor = ReturnType<typeof useEditableSettings>;
 
+function workflowProfile(profileName: string) {
+  return profileName.trim() === "" ? { displayName: undefined, initials: undefined } : { displayName: profileName, initials: profileInitials(profileName) };
+}
+
 function CredentialsSection({ editor, profileName, embedded }: { editor: Editor; profileName: string; embedded: boolean }) {
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (editor.editor.state === "loading") return <SettingsSectionSkeleton section="credentials" contentOnly={embedded} />;
@@ -26,8 +30,7 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   const authority = settingsDocument.protectedSettings;
   const credentials = editor.protectedEditor;
   const Root = embedded ? Fragment : "div";
-  const name = profileName.trim() === "" ? undefined : profileName;
-  const profile = embedded ? undefined : { displayName: name, initials: name === undefined ? undefined : profileInitials(name) };
+  const profile = embedded ? undefined : workflowProfile(profileName);
   const fields = (
   <FormGroup label="UCSD sign-in">
     {authority.rows.filter(row => row.name === "ucpathUserId" || row.name === "ucpathPassword").map(row => embedded

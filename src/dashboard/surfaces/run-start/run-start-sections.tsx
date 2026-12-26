@@ -70,7 +70,7 @@ function SourceNotices({ view, actions }: { view: RunDialogView; actions: Sectio
 
 function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (key: string) => string }) {
   const { warning, stepsView: { snapshot } } = view;
-  if (warning === null) return null;
+  if (warning === null) return view.isRerun ? <FiledBySource view={view} stepLabel={stepLabel} /> : null;
   return <section aria-label="Repeat transaction warning" className="launch-section">
     <Banner form="row" tone="warning" title="Running these already submitted transactions again may create duplicates" />
     <RunList label="Already submitted">{warning.rerun.warnings.map((entry) => {
@@ -124,7 +124,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
 }
 
 export function RunStartSections({ view, actions, reportRef }: { view: RunDialogView; actions: SectionActions; reportRef?: ComponentProps<typeof DialogBody>["ref"] }) {
-  const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, warning, plan, showInput, showSteps, showChecks } = view;
+  const { input, stepsView, currentStage, isRerun, steps, checks, onLastStage, plan, showInput, showSteps, showChecks } = view;
   const { update, fixCheck, recheck } = actions;
   const { workflow, sending } = input;
   const stepLabel = stepLabelOf(steps);
@@ -135,7 +135,6 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
       <section className="launch-sections" {...(onLastStage && plan !== null ? { id: "run-start-plan", "aria-label": "Plan" } : {})}>
         {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
-        {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}
         {showSteps && workflow !== undefined && <RunStartSteps view={stepsView} workflow={workflow} isRerun={isRerun} sending={sending} stepLabel={stepLabel} update={update} />}
         {showChecks && <RunChecksStage checks={checks} onFix={fixCheck} onRecheck={recheck} />}

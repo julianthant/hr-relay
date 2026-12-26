@@ -82,18 +82,28 @@ function signInLink() {
   return link;
 }
 
-it.each(["Connect", "Reopen"])("hands only the sign-in fields to the Mac browser on %s", action => {
+it.each([
+  ["Connect", false, false],
+  ["Connect", true, false],
+  ["Reopen", false, false],
+  ["Reopen", true, false],
+  ["Reopen", true, true],
+] as const)("hands only the sign-in fields to the Mac browser on %s with plan %s and consent %s", (action, plan, consent) => {
   optionsOn("darwin");
   const link = signInLink();
+  if (!plan) link.searchParams.set("scope", "openid profile email");
+  if (!consent) link.searchParams.delete("prompt");
   if (action === "Connect") {
     link.searchParams.set("client_id", "dynamic_agent_client");
     link.searchParams.set("agent_name_hint", "Relay");
   }
   const expected = link.href;
+  if (action === "Reopen") link.searchParams.set("login_hint", "private");
+  expect(electron.register.mock.calls[0][0]({ url: link.href })).toEqual({ action: "deny" });
   link.searchParams.set("login_hint", "private");
   link.searchParams.set("extra", "private");
   expect(electron.register.mock.calls[0][0]({ url: link.href })).toEqual({ action: "deny" });
-  expect(electron.openExternal.mock.calls).toEqual([[expected]]);
+  expect(electron.openExternal.mock.calls).toEqual([[expected], [expected]]);
 });
 
 it.each(["https://example.invalid/auth/callback", "http://127.0.0.1:45123/auth/callback?extra=1", "http://127.0.0.1:65536/auth/callback", "duplicate"])(
