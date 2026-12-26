@@ -8,6 +8,7 @@ import type { QueueGrouping } from './queue-grouping-model.js';
 import { partition } from './queue-items-model.js';
 import { queueItemLayout, type QueueBatch } from './queue-batches-model.js';
 import { memberNeed, openPersonStatuses } from './queue-members-fold-model.js';
+import type { StartFailure } from './queue-lines-model.js';
 import type { QueueSurfaceWire } from './queue-model.js';
 
 export const QUEUE_STATUS_FILTER_GROUPS: readonly { label?: string; statuses: readonly StatusBucket[] }[] = [
@@ -98,8 +99,13 @@ export function queueCards(rows: readonly QueueSurfaceWire[]) {
   return { byRun, running };
 }
 
-export function filterQueueSurfaces(rows: readonly QueueSurfaceWire[], active: readonly StatusBucket[], cards = queueCards(rows)) {
+export function filterQueueSurfaces(rows: readonly QueueSurfaceWire[], active: readonly StatusBucket[], cards = queueCards(rows), starts?: readonly StartFailure[]) {
   const counts = new Map<StatusBucket, number>();
+  function matches(filters: Set<StatusBucket>, count: number) {
+    for (const status of filters) counts.set(status, (counts.get(status) ?? 0) + count);
+    return !active.length || active.some(status => filters.has(status));
+  }
+  const failedStarts = starts?.length && matches(cardFilters('failed', []), starts.length) ? starts : undefined;
   const shown = new Map<Card, boolean>();
   let hidden = 0;
   const surfaces = rows.filter(row => {
@@ -107,11 +113,10 @@ export function filterQueueSurfaces(rows: readonly QueueSurfaceWire[], active: r
     if (!card) throw new Error("queue row has no card");
     const known = shown.get(card);
     if (known !== undefined) return known;
-    for (const status of card.filters) counts.set(status, (counts.get(status) ?? 0) + 1);
-    const visible = !active.length || active.some(status => card.filters.has(status));
+    const visible = matches(card.filters, 1);
     if (!visible && (card.status === 'blocked' || card.status === 'awaiting-approval')) hidden++;
     shown.set(card, visible);
     return visible;
   });
-  return { counts, hidden, surfaces };
+  return { counts, hidden, surfaces, failedStarts };
 }

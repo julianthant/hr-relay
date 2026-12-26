@@ -26,6 +26,17 @@ it.each([
   assert.equal(host.querySelector("[data-queue-open]")?.getAttribute("aria-description"), full);
 });
 
+it("counts a refused Start once beside a completed group when both failure filters match", async () => {
+  const rows = group(10, "August", "done", [["Ann", "done"], ["Ben", "done"]]);
+  const starts = [{ commandId: uuid(50), workflowId: rows[0].workflowId, people: ["Sky Example"] }];
+  const { counts, surfaces, failedStarts } = filterQueueSurfaces(rows, ["failed", "needsYou"], queueCards(rows), starts);
+  assert.deepEqual(Object.fromEntries(counts), { all: 2, done: 1, failed: 1, needsYou: 1 });
+  assert.deepEqual(surfaces, []);
+  await render(surfaces, { listing: { failedStarts, filter: { kind: "status", word: "failed" } } });
+  assert.equal(host.querySelectorAll('[data-queue-mark="failed"]').length, 1);
+  assert.match(host.textContent ?? "", /Sky Example/u);
+});
+
 it("finds an unloaded failed group under Failed and Needs you or failed only once", () => {
   const rows = group(10, "August", "done", [["Ann", "failed"], ["Ben", "done"]]).slice(0, 1);
   const cards = queueCards(rows);

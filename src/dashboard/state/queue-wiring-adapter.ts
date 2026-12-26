@@ -20,6 +20,7 @@ interface QueueScope {
 type QueueWiringInput = Readonly<{
   allRows: readonly QueueSurfaceWire[] | undefined;
   cards?: Parameters<typeof filterQueueSurfaces>[2];
+  starts?: DashboardDayWire["failedStarts"];
   attemptHistory?: DashboardDayWire["attemptHistory"];
   rows: readonly QueueSurfaceWire[];
   activeWorkflowId: string;
@@ -125,7 +126,8 @@ function useQueueHandlers(input: QueueWiringInput): QueueHandlers {
 export function useQueueWiring(input: QueueWiringInput) {
   const { activeWorkflowId, selectedRunId, selectedMember, openWells, now, sort } = input;
   const dayRuns = useDayRuns(input);
-  const { surfaces, counts, hidden } = useMemo(() => filterQueueSurfaces(dayRuns, input.filter, input.cards), [dayRuns, input.filter, input.cards]);
+  const { surfaces, counts, hidden, failedStarts } = useMemo(() => filterQueueSurfaces(dayRuns, input.filter, input.cards, input.starts),
+    [dayRuns, input.filter, input.cards, input.starts]);
   const queueHandlers = useQueueHandlers(input);
 
   const outcomes = useMemo((): ReadonlyMap<string, QueueBusinessOutcome> => new Map(
@@ -148,5 +150,5 @@ export function useQueueWiring(input: QueueWiringInput) {
   );
 
   const actionsOf = useCallback((surface: QueueSurfaceWire): readonly ActionDescriptorWire[] => surface.actions, []);
-  return { surfaces, counts, hidden, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
+  return { surfaces, counts, hidden, failedStarts, outcomes, viewState, sortNowIso, queueHandlers, actionsOf };
 }
