@@ -46,6 +46,7 @@ function* replayEvents(pages: readonly ProjectionEvent[][], fold: RunTimelineFol
         const waiting = pending.get(event.runId) ?? [];
         waiting.push(entry);
         pending.set(event.runId, waiting);
+        yield undefined;
       } else {
         yield entry;
       }
@@ -90,8 +91,8 @@ export class QueueLogsPoll {
     if (!this.rebuilding) return true;
     const rebuilt = new RunTimelineFold();
     let count = 0;
-    for (const { event, line } of replayEvents(this.#replay, rebuilt)) {
-      rebuilt.apply(event, line);
+    for (const entry of replayEvents(this.#replay, rebuilt)) {
+      if (entry !== undefined) rebuilt.apply(entry.event, entry.line);
       if (++count % pageSize === 0) {
         await yieldTurn();
         if (!this.current()) return false;
@@ -170,7 +171,9 @@ export class QueueLogs {
     try {
       const whole = readTimelineRecords(this.#deps.timeline, 0, undefined, PROJECTION_SPAN_TYPES);
       const rebuilt = new RunTimelineFold();
-      for (const { event, line } of replayEvents([projectionEvents(whole.records)], rebuilt)) rebuilt.apply(event, line);
+      for (const entry of replayEvents([projectionEvents(whole.records)], rebuilt)) {
+        if (entry !== undefined) rebuilt.apply(entry.event, entry.line);
+      }
       this.#fold = rebuilt;
       this.#finishRebuild(whole.cursor);
     } catch (error) {
