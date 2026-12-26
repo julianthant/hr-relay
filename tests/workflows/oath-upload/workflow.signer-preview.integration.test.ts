@@ -9,7 +9,11 @@ import { queueStoryRow, QUEUE_STORY_NOW } from "../../support/fixtures/dashboard
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
-import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { DatabaseSync } from "node:sqlite";
+import { editStoredProof } from "../../support/helpers/backend/stored-proof-edit.js";
+import { QueueRow } from "../../../src/dashboard/surfaces/queue/queue-row.js";
+import { WORKFLOW_RECORDS } from "../../../src/backend/app/registries/workflow-descriptors.js";
+import { readQueueRecordMembers, readQueueRecordPresentation } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import { dryRunPreviewForLogs } from "../../../src/backend/runs/queries/run-logs-dry-run.js";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { deriveTerminalFailureDigest, readRunPreviewResult, RunDelegatedDryRunPreviewResultSchema, terminalEvidenceResult } from "../../../src/models/run/result.js";
@@ -269,7 +273,7 @@ function previewScreen(f: Fixture, repositories = f.authority) {
     surface, group: { key: "group", fold: "all" }, members: [], workflowLabelOf: () => "Oath Signature",
     state: { nowIso: QUEUE_STORY_NOW, openWells: new Set<string>() }, handlers: { onSelect: () => undefined },
   }));
-  return { queue, rows, rollup: queueMemberRollup(surface, []) };
+  return { queue, rows, surface, rollup: queueMemberRollup(surface, []) };
 }
 
 it.each([
@@ -349,4 +353,59 @@ it("isolates damaged, missing, obsolete and superseded signer evidence from a he
     expect(rollup.skipped).toBe(0);
   }
   expect(() => previewScreen(f, changed("storage"))).toThrow("database unavailable");
+});
+
+it.each([["damaged", 2], ["missing", 2], ["missing", 1]] as const)(
+  "isolates a %s stored signer result across Queue, Records and Logs for %i signers", async (fault, count) => {
+    const f = await release([], undefined, count);
+    await dispatchSigners(f);
+    await settleSignersAndParent(f);
+    const parent = f.authority.runs.get(f.id);
+    assert.ok(parent);
+    const target = previewScreen(f).rows.members.at(-1)?.target.runId;
+    assert.ok(target);
+    const raw = new DatabaseSync(f.path);
+    try {
+      if (fault === "missing") editStoredProof(raw, "run_results_owner_delete", "DELETE FROM run_results WHERE run_id=?", [target]);
+      else editStoredProof(raw, "run_results_immutable", "UPDATE run_results SET payload_json='{}' WHERE run_id=?", [target]);
+    } finally {
+      raw.close();
+    }
+    const children = f.authority.runs.listChildren(f.id);
+    f.database.withAuthorityReadSnapshot(() => {
+      const { rows, surface, queue } = previewScreen(f);
+      expect(f.authority.dependencies.parents(children.map(child => child.envelope)).get(target)?.runId).toBe(f.id);
+      const records = readQueueRecordPresentation({ repositories: f.authority, reader: f.canonical.lifecycle }, parent, children, WORKFLOW_RECORDS);
+      expect(records?.presentation.members).toEqual(rows.members);
+      expect(rows.members).toHaveLength(count);
+      expect(queue).toContain("Save preview unavailable");
+      const card = renderToStaticMarkup(createElement(QueueRow, { surface, state: { nowIso: QUEUE_STORY_NOW, openWells: new Set<string>() },
+        handlers: { onSelect: () => undefined }, workflowLabelOf: () => "Oath Upload" }));
+      expect(card.replace(/<[^>]+>/gu, "")).toContain(count === 2 ? "1 of 2 done · 1 unavailable" : "0 of 1 done · 1 unavailable");
+      for (const member of rows.members) {
+        const child = f.authority.runs.get(member.target.runId);
+        assert.ok(child);
+        const logs = dryRunPreviewForLogs({ canonical: { database: f.database, descriptors: { resolve: f.resolve } },
+          authority: { getRun: id => f.authority.runs.get(id) } }, child, undefined);
+        assert.ok(logs);
+        const markup = renderToStaticMarkup(createElement(DryRunPreviewRegion, { preview: logs }));
+        if (member.target.runId === target) {
+          expect(member).toMatchObject({ statusLabel: "Save preview unavailable", previewState: "unavailable" });
+          expect(markup).toContain("Save preview unavailable");
+        } else {
+          expect(member).toMatchObject({ statusLabel: "Previewed", previewState: "previewed" });
+          expect(markup).toContain("Proposed oath date");
+        }
+      }
+      expect(() => f.authority.dependencies.groups(f.id)).toThrow(fault === "damaged" ? "run-result-payload-invalid" : "delegation-child-terminal-evidence-unavailable");
+      expect(f.authority.runs.get(f.id)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+    });
+  });
+
+it("freezes the upload and signer presentation facts at definition and compilation", () => {
+  for (const id of ["oath-upload", "oath-signature"]) {
+    const workflow = workflowModuleOf(id);
+    expect(Object.isFrozen(workflow.definition.presentation)).toBe(true);
+    expect(Object.isFrozen(workflow.descriptor.presentation)).toBe(true);
+  }
 });

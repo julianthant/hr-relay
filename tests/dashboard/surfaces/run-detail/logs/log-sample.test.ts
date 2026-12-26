@@ -5,6 +5,8 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
 import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { queueStoryRow } from "../../../../support/fixtures/dashboard/queue-row-story-surfaces.js";
+import { MemberRunControls } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js";
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
@@ -291,3 +293,37 @@ describe('compact run headers', () => {
     assert.match(text, /3 exercised · 2 skipped · 1 unavailable/);
   });
 });
+
+it.each([["oath-signature", "Oath Signature 2", "10000001"], ["ocr", "OCR", "Reed.pdf"]])(
+  "names running %s controls safely on hover and for assistive technology with and without a rename", async (workflowId, workflowLabel, title) => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const base = queueStoryRow("running", 72);
+      const pause = { key: "pause", kind: "command", command: "pause", expectedVersion: base.rowRevision,
+        label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] };
+      for (const displayName of [base.displayName, { state: "present", value: "Private rename" }]) {
+        const row = queueStoryRow("running", 72, { workflowId, title, logTitle: workflowLabel, displayName,
+          parent: queueParentFixture(queueStoryRow("running", 71).runId), actions: [pause, ...base.actions] });
+        await act(async () => root.render(createElement(TooltipProvider, null, createElement(MemberRunControls, { selection: { row, workflowLabel } }))));
+        for (const verb of ["Pause", "Stop"]) {
+          const label = `${verb} ${workflowLabel}`;
+          const button = host.querySelector(`button[aria-label="${label}"]`);
+          assert.ok(button);
+          const event = new MouseEvent("pointermove", { bubbles: true });
+          Object.defineProperty(event, "pointerType", { value: "mouse" });
+          await act(async () => { button.dispatchEvent(event); });
+          await act(async () => { await vi.advanceTimersByTimeAsync(520); });
+          assert.equal(document.querySelector('[role="tooltip"]')?.textContent, label);
+          await act(async () => { button.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+          await act(async () => { await vi.advanceTimersByTimeAsync(520); });
+        }
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.useRealTimers();
+    }
+  });

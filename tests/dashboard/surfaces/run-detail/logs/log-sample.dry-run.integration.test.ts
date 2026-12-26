@@ -40,7 +40,8 @@ describe("the logs of a separations dry run", () => {
     assert.equal(text.match(/Unavailable/gu)?.length ?? 0, unavailable, "every stage that needs a real submit says so");
     assert.equal(text.match(/Not clicked/gu)?.length, 3, text);
     assert.ok(preview.querySelector('[aria-label="Dry-run sample"]'), "a made-up transaction number is marked as a sample");
-    assert.match(text, /Filled, verified and captured without submitting\./u);
+    const details = [...preview.querySelectorAll("dt span")].map(span => span.textContent);
+    assert.equal(details.filter(detail => detail === "Filled, verified and captured without submitting").length, 3);
     const lastTime = [...feed()?.querySelectorAll("time") ?? []].at(-1);
     assert.ok(lastTime);
     assert.equal(lastTime.compareDocumentPosition(preview), Node.DOCUMENT_POSITION_FOLLOWING, "the result comes after the last step");
