@@ -71,26 +71,31 @@ it("shuts down after a committed screenshot fails readback while its staging lin
     const digest = createHash("sha256").update(bytes).digest("hex");
     const path = join(admission.artifactRoot, `${digest}.artifact`);
     const bundles = f.db.authority.diagnosticBundles;
+    const readError = new Error("committed-read-failed");
     const service = createDiagnosticCaptureService({
       artifacts: createContentAddressedArtifactWriter({ admission }),
       clock: f.clock, ids: { uuid: randomUUID },
       authority: { diagnosticBundles: { ...bundles, get(id) {
         assert.equal(bundles.get(id)?.attachments[0]?.digest, digest);
         assert.equal(lstatSync(path).nlink, 2);
-        throw new Error("committed-read-failed");
+        throw readError;
       } } },
     });
     await assert.rejects(service.capture({
       trigger: "operator-request", requestedBy: "local-operator", runId: f.run.envelope.runId,
       configFingerprint: f.snapshot.fingerprint, descriptorFingerprint: f.run.envelope.contractFingerprint, fields: [],
       attachments: [{ kind: "screenshot", mediaType: "image/png", sensitivity: "restricted", bytes, width: 1, height: 1 }],
-    }), /committed-read-failed/u);
+    }), (error: unknown) => error === readError);
     terminalizeFixtureFailure(f, f.run, failure());
     stopSyntheticDatabaseWorkers({ database: f.db, path: f.path });
     const inventory = composeProfileClosureInventory({ admission, database: f.db, clock: f.clock, hostFacts: { primaryDisplay: null } });
     await inventory.prepareShutdown();
     assert.equal(lstatSync(path).nlink, 1);
-    assert.equal(bundles.listByRun(f.run.envelope.runId)[0]?.attachments[0]?.digest, digest);
+    const attachment = bundles.listByRun(f.run.envelope.runId)[0]?.attachments[0];
+    assert.equal(attachment?.digest, digest);
+    const saved = decodeStoredArtifact(JSON.parse(readFileSync(path, "utf8")), digest);
+    assert.deepEqual(saved.bytes, Uint8Array.from(bytes));
+    assert.equal(saved.ref.id, attachment?.artifactId);
   } finally {
     await f.dispose();
   }

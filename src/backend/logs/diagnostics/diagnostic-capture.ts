@@ -87,7 +87,8 @@ function assertAttachmentShape(source: DiagnosticAttachmentSource): void {
   }
 }
 
-type Preparations = WeakMap<object, { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle }>;
+type Preparation = { bundle: DiagnosticBundle; stages: StagedDiagnosticArtifact[]; settled?: DiagnosticBundle };
+type Preparations = WeakMap<object, Preparation>;
 
 const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: boolean) => {
   const failures: unknown[] = [];
@@ -99,6 +100,22 @@ const dispose = (stages: readonly StagedDiagnosticArtifact[], unpublishedOnly: b
   }
   if (failures.length > 0) throw new AggregateError(failures, "diagnostic-stage-disposal-failed");
 };
+
+function settleCommitted(dependencies: DiagnosticCaptureDependencies, owner: Preparation) {
+  try {
+    const stored = dependencies.authority.diagnosticBundles.get(owner.bundle.bundleId);
+    if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
+    owner.settled = stored;
+  } catch (error) {
+    try {
+      dispose(owner.stages, false);
+    } catch (cleanup) {
+      throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: error });
+    }
+    throw error;
+  }
+  dispose(owner.stages, false);
+}
 
 function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Preparations, bundleInput: unknown): DiagnosticBundle {
   const bundle = DiagnosticBundleSchema.parse(bundleInput);
@@ -131,15 +148,7 @@ function persistBundle(dependencies: DiagnosticCaptureDependencies, prepared: Pr
             descriptorFingerprint: bundle.descriptorFingerprint, redaction: bundle.redaction, attachments,
             ...(bundle.operation === undefined ? {} : { operation: bundle.operation }) }) });
       },
-      committed: () => {
-        try {
-          const stored = dependencies.authority.diagnosticBundles.get(bundle.bundleId);
-          if (stored === undefined) throw new Error("diagnostic-commit-owner-missing");
-          owner.settled = stored;
-        } finally {
-          dispose(owner.stages, false);
-        }
-      },
+      committed: () => settleCommitted(dependencies, owner),
     }).record;
   } catch (error) {
     try { dispose(owner.stages, true); } catch (cleanup) { throw new AggregateError([error, cleanup], "diagnostic-capture-settlement-failed", { cause: cleanup }); }
