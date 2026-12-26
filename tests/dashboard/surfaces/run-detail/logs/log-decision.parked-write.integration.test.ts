@@ -194,6 +194,7 @@ describe("a termination whose Submit did not confirm", () => {
       await checkCancelledQueue(scope, relay);
       const pending = await other.runSection(relay.runId, "parked-write");
       assert.ok(pending.section === "parked-write" && pending.payload.decision?.answer);
+      assert.equal(pending.payload.decision.answer.optionId, "saved");
       relay.breakUcpath();
     } finally {
       relay.worker.releaseSearch();

@@ -59,6 +59,8 @@ it.each([1, 2])("shows a damaged Mark as failed filing under Needs you instead o
   const { database, clock } = f;
   const parked = database.authority.runs.listByWorkflow("onbase").find(run => run.lifecycle.state === "parked-write");
   assert.ok(parked?.lifecycle.state === "parked-write");
+  assert.equal(f.filing.imports(), 1);
+  assert.equal(f.filing.saved().length, 1);
   const { runId } = parked.envelope;
   const { writeIntentId } = parked.lifecycle;
   assert.equal(answerParkedSave({ database, clock, kernel: f.canonical.kernel }, runId, "fail-read-back").state, "applied");
