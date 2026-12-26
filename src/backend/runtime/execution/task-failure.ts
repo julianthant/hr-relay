@@ -42,16 +42,11 @@ class PrivateTaskError extends TaskError {
   readonly signInRefusal;
 
   constructor(taskId: TaskId, code: string, message: string, error: unknown) {
-    const nested = taskErrorCause(error);
-    const login = browserLoginFailure(error);
-    const task = error instanceof TaskError || nested?.code === "BROWSER_SCREENSHOT_CAPTURE_FAILED" || login === undefined
-      ? nested : undefined;
-    const candidate = task?.code ?? login?.code;
-    super(taskId, candidate !== undefined && privateTaskCodes.has(candidate) ? candidate : code, message, {
+    const task = recognizedTaskFailure(taskId, error);
+    super(taskId, task !== undefined && privateTaskCodes.has(task.code) ? task.code : code, message, {
       transient: task?.transient ?? false,
-      ...(task?.earlierWriteIntentId === undefined ? {} : { earlierWriteIntentId: task.earlierWriteIntentId }),
     });
-    this.signInRefusal = loginMetadata(login);
+    this.signInRefusal = loginMetadata(browserLoginFailure(error));
     this.stack = this.message;
   }
 }
@@ -71,7 +66,6 @@ export function signInRefusalFrom(error: Error) {
 export function runtimeTaskFailer(taskId: TaskId): TaskCtxCommon<readonly string[]>["fail"] {
   return (code, message, options) => {
     if (options !== undefined && "privateCause" in options) {
-      propagateControlFailure(options.privateCause);
       throw new PrivateTaskError(taskId, code, message, options.privateCause);
     }
     throw new TaskError(taskId, code, message, options);
