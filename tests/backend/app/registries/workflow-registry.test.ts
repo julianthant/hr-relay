@@ -155,10 +155,19 @@ it.each(["production", "staging", "development"] as const)("lists Work-Study onl
   expect(listed.filter(module => module.descriptor.id !== "work-study")).toEqual(WORKFLOW_MODULES.filter(module => module.descriptor.id !== "work-study"));
 });
 
-it.each(["production", "staging", "development"] as const)("keeps the Work-Study family out of release Explorer lists on %s", profile => {
+it.each(["production", "staging", "development"] as const)("keeps the Work-Study family out of release Explorer lists on %s", async profile => {
   const modules = [...STEP_PROOF_MODULES, syntheticModule("work-study-synthetic"), syntheticModule("work-studycase")];
   const hidden = ["work-study-transaction", "work-study-ucpath-auth", "work-study-reference-check", "work-study-synthetic"];
   expect(listedWorkflowModules(modules, profile).map(({ descriptor }) => descriptor.id)).toEqual(
     modules.map(({ descriptor }) => descriptor.id).filter(id => profile === "development" || !hidden.includes(id)),
   );
+  const { listsWorkflow } = await import("../../../../src/backend/app/registries/workflow-registry.js");
+  for (const surface of ["dashboard", "explorer"] as const) {
+    for (const id of ["work-study", ...hidden]) {
+      expect(listsWorkflow(id, profile, surface)).toBe(profile === "development");
+    }
+    expect(listsWorkflow("work-studycase", profile, surface)).toBe(true);
+    expect(listsWorkflow("onbase-import", profile, surface)).toBe(surface === "explorer" || profile === "development");
+    expect(listsWorkflow("onbase-import-synthetic", profile, surface)).toBe(true);
+  }
 });
