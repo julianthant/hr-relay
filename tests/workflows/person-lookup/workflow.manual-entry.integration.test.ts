@@ -9,7 +9,7 @@ import type { StepOmissions } from "../../../src/models/workflow/step-omission.j
 import { PersonLookupResultSchema } from "../../../src/models/workflows/person-lookup/result.js";
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
-import { createPersonLookupReferenceWorld, REFERENCE_PERSON } from "../../support/helpers/backend/person-lookup-reference-world.js";
+import { assertCrmReopenFailure, createPersonLookupReferenceWorld, REFERENCE_PERSON } from "../../support/helpers/backend/person-lookup-reference-world.js";
 
 const world = createPersonLookupReferenceWorld();
 afterEach(world.cleanup);
@@ -99,8 +99,8 @@ describe("Person Lookup Read employment status typed by hand", () => {
     const f = await world.fixture(failure);
     const { run } = await f.run({ name: REFERENCE_PERSON.name, includeCrmDates: true }, [], except("active-status"), [{ step: "active-status", facts: STATUS }]);
     const { authority } = f.database;
-    assert.deepEqual(authority.failures.listByRun(run.envelope.runId).map(entry => entry.code), ["PERSON_LOOKUP_CRM_CHECK_FAILED"]);
-    assert.equal(authority.runResults.get(run.envelope.runId), undefined);
+    assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed");
+    assert.equal(assertCrmReopenFailure(authority, run.envelope.runId), run.lifecycle.failureId);
     assert.deepEqual(f.searches, ["by-name"]);
     assert.deepEqual(authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "crm-dates", run.envelope.attempt), []);
   });

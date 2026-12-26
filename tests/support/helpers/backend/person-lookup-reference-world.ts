@@ -1,3 +1,7 @@
+import type { AuthorityRepositories } from "../../../../src/backend/storage/sqlite/authority-repositories.js";
+import { deriveTerminalFailureDigest, terminalEvidenceResult } from "../../../../src/models/run/result.js";
+import { PersonLookupResultSchema } from "../../../../src/models/workflows/person-lookup/result.js";
+import type { RunId } from "../../../../src/rules/identity/ids.js";
 import { createNoteTimelineWriter } from "../../../../src/backend/storage/events/note-timeline-writer.js";
 import assert from "node:assert/strict";
 import { bindFixtureLogFiles } from "../storage/captured-logs.js";
@@ -34,6 +38,22 @@ export const REFERENCE_PERSON = UcpathCandidateSchema.parse({ emplId: "10000001"
 
 const CRM_RECORD = CrmDiscoveredRecordSchema.parse({ recordId: "ONB-1", recordUrl: "https://act-crm.my.site.com/hr/ONB_ViewOnboarding?id=ONB-1", emplId: REFERENCE_PERSON.emplId,
   name: REFERENCE_PERSON.name, department: REFERENCE_PERSON.department, firstDayOfService: "07/01/2026", dateSigned: "06/25/2026" });
+
+export function assertCrmReopenFailure(authority: AuthorityRepositories, runId: RunId) {
+  const failures = authority.failures.listByRun(runId);
+  assert.deepEqual(failures.map(entry => entry.code), ["PERSON_LOOKUP_CRM_CHECK_FAILED"]);
+  const [failure] = failures;
+  assert.ok(failure);
+  const stored = authority.runResults.get(runId);
+  assert.ok(stored);
+  const terminal = terminalEvidenceResult(stored);
+  assert.ok(terminal?.kind === "failed-evidence");
+  assert.equal(terminal.authorization.runId, runId);
+  assert.equal(terminal.authorization.failureId, failure.failureId);
+  assert.equal(terminal.failureDigest, deriveTerminalFailureDigest(failure));
+  assert.equal(PersonLookupResultSchema.safeParse(stored.result.value).success, false);
+  return failure.failureId;
+}
 
 function personSessions(reopen?: "throw" | "wrong") {
   const searches: string[] = [];
