@@ -181,14 +181,14 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
 }
 
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
-  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; skipped?: number; unavailable?: number } {
+  OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
   const lines = queueMemberLines(surface, members, membersOf);
   const statuses = lines.map(memberLineStatus);
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;
   return { total: statuses.length, terminal: statuses.filter(status => isTerminalQueueStatus(status)).length,
-    skipped: count("skipped"), unavailable: count("unavailable"),
+    partial: statuses.includes("partial"), skipped: count("skipped"), unavailable: count("unavailable"),
     failed: statuses.filter(status => status === "failed").length,
     interrupted: statuses.filter(status => status === "interrupted").length,
     cancelled: statuses.filter(status => status === "cancelled").length };

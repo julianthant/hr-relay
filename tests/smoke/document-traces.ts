@@ -218,7 +218,7 @@ export async function failContact({ dashboard, seeded, page, failures }: TraceFi
   expect(run.position).toEqual({ at: "step", nodeId: "read-contacts" });
   expect(await run.fail()).toMatchObject({ at: "settled" });
   await expect(row.locator('[data-queue-mark="failed"]')).toBeVisible();
-  await expect(row).toContainText("0 of 1 done");
+  await expect(row).toContainText("1 of 1 ended");
   await expect(row).toContainText("Failed");
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
