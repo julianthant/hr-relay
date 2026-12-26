@@ -155,12 +155,13 @@ function reconcileAttempts(directory: string, assertHeld: () => void) {
     const held = () => {
       assertHeld();
       if (!scope.active) throw new Error("windows-backup-custody-required");
-      if (isolated) return;
+      if (isolated) return false;
       try { scope.held(); }
       catch (error) {
         if (!(error instanceof LinkedCustodyFileError) || !linkedAttempt(directory, error.path)) throw error;
         isolated = true;
       }
+      return !isolated;
     };
     const recovered = recoverWindowsAttempts(directory, held, folder => {
       if (isolated) scope.checkFolder(folder);

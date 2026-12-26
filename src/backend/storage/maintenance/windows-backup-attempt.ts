@@ -102,7 +102,7 @@ export function linkedAttempt(directory: string, path: string) {
   return dirname(parent) === directory && attemptName.test(basename(parent)) && parent.endsWith(".logs.tmp");
 }
 
-function recover(prefix: string, held: () => void, outside: boolean, checkFolder: (folder: string) => void) {
+function recover(prefix: string, held: () => boolean, outside: boolean, checkFolder: (folder: string) => void) {
   const path = prefix + ".attempt";
   const { note, ids } = readAttempt(path);
   const root = prefix + ".logs.tmp";
@@ -122,11 +122,12 @@ function recover(prefix: string, held: () => void, outside: boolean, checkFolder
     held();
     native.removeBackup(root, folder, true);
   }
-  held();
+  if (!held()) return false;
   setAsideManifest(prefix, ids, outside);
-  held();
+  if (!held()) return false;
   native.removeBackup(path, note);
   fsyncPath(dirname(path));
+  return true;
 }
 
 function interrupted(names: string[]) {
@@ -144,16 +145,24 @@ function interrupted(names: string[]) {
   return attempts;
 }
 
-function reportAttempt(prefix: string, failures: unknown[]) {
-  try { writePrivateStage(prefix + ".reported", Buffer.alloc(0)); }
-  catch (error) {
-    if (hasUnprovedSourceClosure(error)) throw error;
-    failures.push(error);
+const isolatedWarnings = new Set<string>();
+
+function reportAttempt(prefix: string, failures: unknown[], fullCustody: boolean) {
+  if (fullCustody) {
+    try { writePrivateStage(prefix + ".reported", Buffer.alloc(0)); }
+    catch (error) {
+      if (hasUnprovedSourceClosure(error)) throw error;
+      failures.push(error);
+    }
+    if (isolatedWarnings.delete(prefix)) return;
+  } else {
+    if (isolatedWarnings.has(prefix)) return;
+    isolatedWarnings.add(prefix);
   }
   process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
 }
 
-export function recoverWindowsAttempts(directory: string, held: () => void, checkFolder: (folder: string) => void) {
+export function recoverWindowsAttempts(directory: string, held: () => boolean, checkFolder: (folder: string) => void) {
   if (!noSymlinkAncestry(directory, new Map())) return 0;
   statDirectory(directory, "authority backup", 0o700);
   let count = 0;
@@ -164,13 +173,12 @@ export function recoverWindowsAttempts(directory: string, held: () => void, chec
     const prefix = join(directory, ".authority-" + token);
     try {
       z.uuidv4().parse(token);
-      recover(prefix, held, outside, checkFolder);
-      count++;
+      if (recover(prefix, held, outside, checkFolder)) count++;
     } catch (error) {
       if (hasUnprovedSourceClosure(error)) throw error;
-      held();
+      const fullCustody = held();
       if (names.includes(".authority-" + token + ".reported")) continue;
-      reportAttempt(prefix, failures);
+      reportAttempt(prefix, failures, fullCustody);
     }
   }
   if (failures.length) throw new AggregateError(failures, "windows-backup-warning-failed");
