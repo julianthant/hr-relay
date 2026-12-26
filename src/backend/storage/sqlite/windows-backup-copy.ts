@@ -55,7 +55,7 @@ export function copyWindowsBackup({ path, sources }: Copy) {
   const names = new Set(sources.map(source => basename(source.path).toLowerCase()));
   const membership = () => readdirSync(root).filter(name => names.has(name.toLowerCase())).sort().join("\0");
   const original = membership();
-  const held: Held[] = [];
+
   const check = (duringCopy: boolean) => {
     const current = lstatSync(root, { bigint: true });
     if (current.dev !== directory.dev || current.ino !== directory.ino || duringCopy && marker(current) !== marker(directory)) {
@@ -64,21 +64,25 @@ export function copyWindowsBackup({ path, sources }: Copy) {
     if (privatePathRejects(root, current, "directory-0700") || membership() !== original) throw new Error("authority-readonly-source-changed");
     sources.forEach(inspect);
   };
-  function acquire(index: number): void {
+  function acquire(index: number, held: Held[], publish?: () => void): void {
     const source = sources[index];
     if (!source) {
-      check(true);
-      held.forEach(copyHeld);
-      check(true);
+      check(!publish);
+      if (publish) publish();
+      else held.forEach(copyHeld);
+      check(!publish);
       return;
     }
     const stat = inspect(source);
-    if (!stat || source.suffix === "-shm") return acquire(index + 1);
+    if (!stat || source.suffix === "-shm") return acquire(index + 1, held, publish);
     native.readBackup(source.path, stat, read => {
-      if (source.suffix !== "-journal") held.push({ target: path + source.suffix, size: stat.size, read });
-      acquire(index + 1);
+      if (!publish && source.suffix !== "-journal") held.push({ target: path + source.suffix, size: stat.size, read });
+      acquire(index + 1, held, publish);
     });
   }
-  native.readBackup(root, directory, () => acquire(0));
-  return () => check(false);
+  native.readBackup(root, directory, () => acquire(0, []));
+  return (publish?: () => void) => {
+    if (!publish) return check(false);
+    native.readBackup(root, directory, () => acquire(0, [], publish));
+  };
 }

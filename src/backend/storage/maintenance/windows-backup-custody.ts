@@ -12,7 +12,7 @@ type Scope = {
   root: string;
   held: () => void;
   census: () => void;
-  sources: Map<string, () => void>;
+  sources: Map<string, (publish?: () => void) => void>;
   probed?: true;
   logCreated?: (path: string) => void;
   verify?: () => void;
@@ -66,14 +66,25 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     check(stage);
     return loadNative().publishBackupLog(stage, path);
   }
-  if (basename(path).endsWith(".manifest.json")) {
-    for (const name of ["state.db", "timeline.db", "dashboard.db"]) {
-      if (!scope.sources.has(join(scope.root, name))) throw new Error("windows-backup-source-unproved");
-    }
-  }
   verifyWindowsBackup();
-  check(stage);
-  publishWindowsPrivateFile(stage, path);
+  const publish = () => {
+    check(stage);
+    publishWindowsPrivateFile(stage, path);
+  };
+  if (!basename(path).endsWith(".manifest.json")) return publish();
+  const hold = (name: string) => {
+    const source = scope.sources.get(join(scope.root, name));
+    if (!source) throw new Error("windows-backup-source-unproved");
+    return source;
+  };
+  const state = hold("state.db");
+  const timeline = hold("timeline.db");
+  const dashboard = hold("dashboard.db");
+  const commit = () => {
+    for (const verify of scope.sources.values()) verify();
+    publish();
+  };
+  state(() => timeline(() => dashboard(commit)));
 }
 
 function identity(path: string) {
