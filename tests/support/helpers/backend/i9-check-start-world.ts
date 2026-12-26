@@ -88,7 +88,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     ...(options.failSigner ? { async readSection2Signer(): Promise<never> { throw new Error("Signer unavailable"); } } : {}),
   }), ucpath: (): UcpathPersonOrgDriver => ({ ...createDeterministicUcpathPersonOrgDriver(),
     async searchPersonOrg(input) {
-      if (options.savedMiss && input.kind === "by-name" && input.name === "Example, Avery") return i9Search([]);
+      if (options.savedMiss && input.kind === "by-name" && input.name === `Example, ${searches[0]}`) return i9Search([]);
       const found = candidates.filter(candidate => input.kind === "by-name" ? candidate.name === input.name : candidate.emplId === input.emplId);
       if (input.kind !== "by-name" || options.nameSearch === undefined) return i9Search(found);
       return i9Search(options.nameSearch === "none" ? [] : found.flatMap(candidate => [
@@ -98,7 +98,7 @@ async function openI9(world: ReturnType<typeof createRunExecutorTestWorld>, opti
     async searchPersonMatch(input) {
       searches.push(input.firstName);
       if (options.failOnce && input.firstName === "Blair" && searches.filter(name => name === "Blair").length === 1) throw new Error("UCPath unavailable");
-      if (options.personMatch === "none" || options.savedMiss && input.firstName === "Avery") return { hits: [], confirmed: [], dropped: [] };
+      if (options.personMatch === "none" || options.savedMiss && searches.length === 1) return { hits: [], confirmed: [], dropped: [] };
       const confirmed = candidates.filter(candidate => candidate.name === `${input.lastName}, ${input.firstName}`)
         .map(candidate => ({ emplId: options.wrongEmployee ? EidSchema.parse("10000002") : candidate.emplId, name: candidate.name }));
       return { hits: confirmed, confirmed, dropped: [] };

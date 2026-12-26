@@ -73,17 +73,25 @@ export function approvedI9Employee(recordId: string, eid: string) {
   return deriveStableUuid("i9-check-person", eid) === recordId;
 }
 
+export const I9_ID_MISMATCH = Object.freeze({
+  foundInUcpath: "Ambiguous in UCPath", notes: "Needs review", label: "Employee ID does not match",
+} as const);
+
 export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>, parentEdgeId?: string): z.output<typeof ReadRetentionRow.output> {
   const { input } = args;
-  const observed = lookupIdentity(args);
-  const mismatch = parentEdgeId === "i9-people" && observed.status === "found" && !approvedI9Employee(input.recordId, observed.eid);
-  const identity: I9Identity = mismatch ? { status: "not-found", candidateCount: 1 } : observed;
+  const identity = lookupIdentity(args);
+  if (parentEdgeId === "i9-people" && identity.status === "found" && !approvedI9Employee(input.recordId, identity.eid)) {
+    return { identity: { status: "not-found", candidateCount: 1 }, row: {
+      recordId: input.recordId, employeeName: input.person.name, ppsEid: "", ucpathEmplId: "", hireDate: "", separationDate: "",
+      foundInUcpath: I9_ID_MISMATCH.foundInUcpath, action: "", reviewerName: input.reviewerName, notes: I9_ID_MISMATCH.notes,
+    } };
+  }
   const roster = rosterEvidence(input, identity);
   const row: I9CheckRow = {
     recordId: input.recordId, employeeName: input.person.name, ppsEid: roster.ppsEid,
     ucpathEmplId: identity.status === "found" ? identity.eid : "", hireDate: input.person.hireDate === undefined ? "" : input.person.hireDate,
     separationDate: roster.separationDate ?? "", foundInUcpath: identity.status === "found" ? "Yes" : identity.status === "ambiguous" ? "Ambiguous in UCPath" : "Not found in UCPath",
-    action: "", reviewerName: input.reviewerName, notes: mismatch ? "Needs review" : "",
+    action: "", reviewerName: input.reviewerName, notes: "",
   };
   if (identity.status === "ambiguous") {
     row.notes = identity.reason === "missing-hire-date" ? "I-9 hire date missing; review manually."

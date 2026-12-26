@@ -53,7 +53,9 @@ function lookupState(input: StatusRead["input"], identity: ResolvedIdentity, sel
   let reason = ""; let code: string | null = null;
   if (identity.state === "multiple-matches") { state = "multiple-matches"; const failure = input.mode === "match" ? new PersonLookupMatchMultipleMatchesError() : new PersonLookupMultipleMatchesError(); code = failure.code; reason = failure.message; }
   else if (input.mode === "match") { state = !hasMatch ? "not-found-in-ucpath" : "found"; }
-  else if (selected === null) {
+  else if (selected === null && identity.crmErrorCode !== null) {
+    return { state: "undetermined" as const, code: identity.crmErrorCode, reason: new PersonLookupCrmCheckError(undefined).message };
+  } else if (selected === null) {
     state = crm === null ? "not-found" : "crm-only";
     if (state === "not-found") { const failure = new PersonLookupNotFoundError(); code = failure.code; reason = failure.message; }
   } else return employmentState(selected);

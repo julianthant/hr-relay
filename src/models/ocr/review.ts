@@ -52,6 +52,7 @@ function lookupStatus(seed: OcrSeed, recordId: StableRecordId) {
   if (outcome.state !== "done") return { hold: "lookup-failed" } as const;
   if (!("activeStatus" in outcome.output)) return { hold: "not-looked-up" } as const;
   const status = outcome.output.activeStatus;
+  if (status.code === "PERSON_LOOKUP_CRM_CHECK_FAILED" && status.details.eid === null) return { hold: "lookup-failed" } as const;
   if (status.ucpathSelection === "ambiguous") return { hold: "multiple-matches" } as const;
   if (status.ucpathSelection !== "resolved" || status.details.ucpath !== "Found" || status.details.foundInUcpath === false) return { hold: "no-match" } as const;
   return { details: status.details };

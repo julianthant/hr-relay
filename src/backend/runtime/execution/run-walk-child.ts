@@ -1,4 +1,5 @@
-import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
+import { ReadI9CheckRows } from "../../../models/workflows/i9-check-start/read-rows.js";
+import { admittedJoinMatches, savedI9Group, type DelegationManifest } from "../../../rules/workflow/dependencies.js";
 import { flushSettlementDiagnostics } from "./settlement-diagnostics.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
@@ -130,6 +131,17 @@ async function releaseChild(walk: Walk, node: ChildRunRuntimeNode, owner: ChildR
   return RunExecutionOutcomeSchema.parse({ ...pending.data, state: "yielded-delegation" });
 }
 
+function collectedOutput(manifest: DelegationManifest, output: unknown) {
+  if (!savedI9Group(manifest)) return output;
+  const outcomes = ReadI9CheckRows.input.shape.outcomes.parse(output);
+  for (const [index, outcome] of outcomes.entries()) {
+    if (outcome.state !== "done" || outcome.runId !== manifest.children[index]?.childRunId) continue;
+    const { identity, row } = outcome.output;
+    if (identity.status === "not-found" && row.foundInUcpath === "Not found in UCPath" && row.ucpathEmplId === "" && row.action === "Shred") row.action = "";
+  }
+  return outcomes;
+}
+
 function settleChild(walk: Walk, node: ChildRunRuntimeNode, entry: Entry, result: { raw: unknown; sourceEvidence: ReturnType<typeof childSourceEvidence> }) {
   const { deps, claim, envelope, runId, getRun, requireOriginalClaim, pauseAtBoundary } = walk.context;
   const { outputs, assertAccounting, childResultEvidence, dryRunSteps, previewOnly } = walk.state;
@@ -156,7 +168,7 @@ function settleChild(walk: Walk, node: ChildRunRuntimeNode, entry: Entry, result
     dryRunSteps.set(String(node.id), { nodeId: node.id, state: "delegation-preview" });
     return;
   }
-  outputs[String(node.id)] = JsonValueSchema.parse(resolution.output);
+  outputs[String(node.id)] = JsonValueSchema.parse(collectedOutput(evidence.manifest, resolution.output));
   const joinSpanPath = `${envelope.traceId}/${node.id}#join-${evidence.manifest.manifestId}`;
   if (evidence.parentRunId === runId && evidence.manifest.join !== "none" && !stepFinished(joinSpanPath)) {
     settleStep(node, evidence.manifest.children.length === 0 ? walk.CONDITION_SKIP : { outcome: "done" }, joinSpanPath);

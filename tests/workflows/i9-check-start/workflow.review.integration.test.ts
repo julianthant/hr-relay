@@ -154,6 +154,11 @@ it("opens both PDFs and each failed signer from Queue without showing conflictin
   const row = card(avery.id);
   assert.ok(row);
   assert.equal(row.textContent?.includes("10000002"), false);
+  const person = row.querySelector<HTMLButtonElement>("button[aria-pressed]");
+  assert.ok(person);
+  await act(async () => { person.click(); });
+  await opened(relay, avery.id, "logs");
+  await relay.waitFor(() => document.body.textContent?.includes("Employee ID does not match") ? true : undefined, "the conflict in the person’s Logs");
   const output = I9CheckStartResultSchema.parse(RunResultRecordSchema.parse(relay.stored.result(id)).result.value);
   assert.deepEqual((await relay.spreadsheetRows(output.workbook.libraryId))[0].slice(1, 7), ["", "", "", "", "Employee ID does not match", ""]);
 }, 180_000);
@@ -202,6 +207,9 @@ it.each(["retry", "cancel"] as const)("keeps the approved people on screen throu
   assert.equal((await relay.client.executeCommand(request)).state, "already-applied");
   assert.deepEqual(relay.stored.result(first.id), retained);
   if (action === "cancel") {
+    const ended = await relay.queueRow(failed.id);
+    assert.equal(ended.actions.some(action => action.kind === "command" && action.command === "retry"), false);
+    assert.equal((await relay.client.runDetail(failed.id)).childRetry, undefined);
     assert.deepEqual(relay.i9Searches().sort(), ["Avery", "Blair"]);
     assert.deepEqual(relay.stored.publications(id), empty);
     return;
