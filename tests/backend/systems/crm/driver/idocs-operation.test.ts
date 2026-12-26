@@ -118,3 +118,24 @@ it("distinguishes an expired document session from a failed file", async () => {
   await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), CrmSessionLost);
   assert.ok(f.requests[0]?.disposed);
 });
+
+it.each(["replaced", "detached", "duplicate", "identity"] as const)("refuses a %s viewer binding during the request even at the same URL", async change => {
+  const f = await createCrmIdocsFixturePage();
+  const [original] = f.page.frames();
+  assert.ok(original);
+  const { request } = f.page.context();
+  const alternate = createCrmHireFixturePage(() => ({ html: `<table><tbody><tr><th>UCPath Employee ID</th><td>10000001</td></tr>
+    <tr><th>UCSD Email Address</th><td>changed@example.test</td></tr><tr><th>Personal Email Address</th><td></td></tr></tbody></table>` }));
+  await alternate.page.goto(f.page.url());
+  Object.assign(f.page, { context: () => ({ request: { async get(url: string) {
+    const response = await request.get(url);
+    if (change === "identity") Object.assign(f.page, { locator: alternate.page.locator });
+    if (change === "detached") Object.assign(original, { isDetached: () => true });
+    if (change === "duplicate") Object.assign(f.page, { frames: () => [original, original] });
+    if (change === "replaced") Object.assign(f.page, { frames: () => [{ ...original }] });
+    return response;
+  } } }) });
+  await assert.rejects(readCrmIdocsOnPage(() => {}, f.page, subject), /viewer changed|identity mismatch/u);
+  assert.equal(f.requests.length, 1);
+  assert.ok(f.requests[0]?.disposed);
+});

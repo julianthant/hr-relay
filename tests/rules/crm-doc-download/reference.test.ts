@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { it } from "vitest";
 import { CrmDownloadedPeopleSchema } from "../../../src/models/systems/crm/documents.js";
 import { CrmDocumentRowsSchema, CrmDocumentRowChoiceSchema } from "../../../src/models/workflows/crm-doc-download/read-document-rows.js";
-import { bindCrmWorksheetPeople, crmDocumentReferenceKeys, resolveCrmDocumentRows } from "../../../src/rules/crm-doc-download/reference.js";
+import { crmRowBindings, bindCrmWorksheetPeople, crmDocumentReferenceKeys, resolveCrmDocumentRows } from "../../../src/rules/crm-doc-download/reference.js";
 import { CRM_DOCUMENT_RECORDS_FIXTURE as records, crmDocumentReferenceFixture as reference } from "../../support/fixtures/crm-doc-download.js";
 
 const digest = "a".repeat(64);
@@ -140,3 +140,23 @@ it.each([[0, "download"], [1, "download"], [0, "empty"], [1, "empty"]] as const)
       } }] }) });
     assert.throws(() => bindCrmWorksheetPeople(downloads, rows), /repeats a reference row/u);
   });
+
+it("requires a fresh choice when the failed person's only remaining match belonged to a successful person", () => {
+  const source = reference();
+  const [first, second] = records.records;
+  assert.ok(first && second);
+  const shared = { ...second, identity: { ...second.identity, personalEmail: first.identity.workEmail } };
+  const prior = rowsOf(source);
+  const selected = CrmDocumentRowsSchema.parse({ state: "resolved", referenceDigest: digest, sourceDigests: [digest],
+    people: prior.map(person => person.subject.value === second.subject.value ? { ...person, identity: shared.identity } : person) });
+  const bindings = crmRowBindings(selected);
+  const [one, two] = source.snapshot.rows;
+  assert.ok(one && two);
+  source.request.keys = [two.key, one.key];
+  source.snapshot.rows = [{ ...two, state: "missing", matches: [] }, one];
+  const people = resolveCrmDocumentRows({ records: [shared] }, [{ referenceDigest: "b".repeat(64), reference: source }], bindings);
+  const result = CrmDocumentRowsSchema.parse({ state: "resolve-required", referenceDigest: "b".repeat(64), sourceDigests: ["b".repeat(64)], people });
+  const choice = result.people[0]?.resolution;
+  assert.ok(choice?.state === "resolve-required");
+  assert.deepEqual(choice.candidates.map(candidate => candidate.key), [one.key]);
+});
