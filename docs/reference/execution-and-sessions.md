@@ -507,7 +507,9 @@ composition drains the supervisor with `pool.stopAll("shutdown")` and requires a
 escalation policy, then observes owned child exits. Failure to observe exit is a shutdown failure.
 After workers and commands stop, the dashboard closes evidence writes for the profile and waits
 for them before checking file custody. These waits share the existing shutdown limits.
-A second hard link still blocks the custody check.
+A second hard link still blocks the custody check. When the profile file walk refuses an unsafe
+entry, the shutdown log names the check and file kind, such as `unsafe-link-count-evidence`.
+It omits the entry name, path, owner and observed values.
 Run recovery follows an observed child exit once the worker's shared-browser tabs are proved
 closed, even if log reconciliation fails. A tab closure failure holds the worker's runs and leases.
 Either failure still refuses custody. On uncertain dashboard shutdown, Relay reports the named refusal
