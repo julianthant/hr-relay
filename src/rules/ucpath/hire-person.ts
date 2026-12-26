@@ -1,14 +1,15 @@
 import { z } from "zod";
+import { HireEmployeeSchema } from "../../models/people/hire-employee.js";
 import type { EarlierWriteEvidence } from "../../models/task/competing-write.js";
 import { ucpathHireKey, UcpathHireFindingSchema, type UcpathHireFinding, type UcpathHireQuery, type UcpathHireScan } from "../../models/ui/ucpath-hire.js";
 
 const StoredHireSchema = z.object({ hire: z.object({
-  emplId: z.string().nullable(),
-  employee: z.object({ firstName: z.string(), lastName: z.string(), dob: z.string(), email: z.string(), ssn: z.string().nullable(),
-    effectiveDate: z.string(), positionNumber: z.string() }),
+  emplId: UcpathHireFindingSchema.shape.emplId,
+  employee: HireEmployeeSchema.pick({ firstName: true, lastName: true, dob: true, email: true, ssn: true,
+    effectiveDate: true, positionNumber: true }).strip(),
 }) });
 const SavedTransactionSchema = z.object({ transactionId: UcpathHireFindingSchema.shape.transactionId });
-const SavedHireSchema = z.object({ displayedName: z.string(), emplId: z.string().nullable(), email: z.string(), dob: z.string() });
+const SavedHireSchema = UcpathHireFindingSchema.pick({ displayedName: true, emplId: true, email: true, dob: true }).strip();
 type HirePerson = z.infer<typeof StoredHireSchema>["hire"];
 
 export const normalizedHireName = (value: string): string => value.trim().replace(/\s+/gu, " ").toLowerCase();
@@ -50,9 +51,9 @@ function mayBeSameHirePerson(input: UcpathHireQuery, { idempotencyKey, storedInp
     && employee.positionNumber === positionNumber);
   if (stored.length > 0) return stored.some(earlier => isSameHirePerson(input, earlier)
     || earlier.employee.dob === input.employee.dob && (saved === undefined || sharesName(input, earlier)));
+  if (subjectNameMatches || email === input.employee.email.toLowerCase()) return true;
   if (proof.success) return false;
-  if (system !== ucpathHireKey(input).split("|")[0] || !email || subjectNameMatches === undefined) return true;
-  return subjectNameMatches || email === input.employee.email.toLowerCase();
+  return system !== ucpathHireKey(input).split("|")[0] || !email || subjectNameMatches === undefined;
 }
 
 export function hireBlocksAnother(input: UcpathHireQuery, earlier: EarlierWriteEvidence): boolean {

@@ -33,20 +33,29 @@ export function refuseOpenSubjectWrite(repositories: OpenWriteRepositories, writ
   if (policy === undefined) return;
   const recorded = repositories.writeIntents.listBySystem(system, "recorded").filter(other => other.taskId === commitContract.id);
   if (recorded.some(own => own.idempotencyKey === key && savedEffect(own) !== undefined)) return;
-  const earlier = recorded.find(other => {
-    if (other.idempotencyKey === key) return false;
-    const storedInputs = !("runId" in other) ? []
-      : repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
-        .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
-    return z.boolean().parse(Reflect.apply(policy.blocks, undefined, [commitInput,
-      EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
-        subjectNameMatches: subjectNameMatches(repositories, write, other), saved: savedEffect(other) })]));
-  });
-  if (earlier === undefined) return;
+  for (const other of recorded) {
+    if (other.idempotencyKey === key) continue;
+    let storedInputs: unknown[];
+    let nameMatches: boolean | undefined;
+    try {
+      storedInputs = !("runId" in other) ? []
+        : repositories.runCheckpoints.listByRunAttempt(other.workflowId, other.itemId, other.runId, other.runAttempt)
+          .filter(row => row.nodeId === policy.sourceNode).map(row => row.output.value);
+      nameMatches = subjectNameMatches(repositories, write, other);
+    } catch (cause) {
+      throw earlierWriteError(commitContract, other, cause);
+    }
+    const evidence = EarlierWriteEvidenceSchema.parse({ idempotencyKey: other.idempotencyKey, storedInputs,
+      subjectNameMatches: nameMatches, saved: savedEffect(other) });
+    if (z.boolean().parse(Reflect.apply(policy.blocks, undefined, [commitInput, evidence]))) throw earlierWriteError(commitContract, other);
+  }
+}
+
+function earlierWriteError(commitContract: AnyCommitTaskContract, earlier: WriteIntentRecord, cause?: unknown) {
   const [code, message] = savedEffect(earlier) === undefined
     ? ["EARLIER_SAVE_UNRESOLVED", "An earlier save for this person is not settled, so Relay will not submit another one."] as const
     : ["EARLIER_SAVE_NOT_REVIEWED", "An earlier save for this person was not in this run's review, so Relay will not submit another one."] as const;
-  throw new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId });
+  return new TaskError(commitContract.id, code, message, { earlierWriteIntentId: earlier.writeIntentId, cause });
 }
 
 export function refuseStoredAbsence({ node, commitContract }: Readonly<{ node: TransactionRuntimeNode; commitContract: AnyCommitTaskContract }>,
