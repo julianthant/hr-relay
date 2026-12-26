@@ -3,7 +3,8 @@ import { PositiveIntSchema } from "../../../../src/rules/identity/ids.js";
 import { cancelParkedSave } from "../../../support/helpers/backend/cancelled-save-harness.js";
 import { parkedSection } from "../../../support/helpers/backend/parked-write-section.js";
 import { createParkedWriteRoundTripTestWorld } from "../../../support/helpers/backend/parked-write-round-trip-world.js";
-import { lifecycleCommandId } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
+import { testRunService } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { lifecycleCommandId, resumeSystemPausedRuns } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
@@ -329,4 +330,34 @@ describe("post-fence park → typed outcome arm → typed operator resolution", 
     assert.deepEqual(harness.database.authority.writeIntents.get(intent.writeIntentId), intent);
     assert.deepEqual(harness.database.authority.runs.get(WRITE_FIXTURE_RUN_ID), parked);
   });
+});
+
+it.each(["recheck-write", "resolve-write-absent"] as const)("closes after %s and confirms the original save after restart", async answer => {
+  const harness = await roundTrip();
+  await harness.park();
+  const { database, clock, kernel, world } = harness;
+  const intent = parkedIntent(database);
+  const run = database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+  assert.ok(run?.lifecycle.state === "parked-write" && intent.status === "parked");
+  const target = { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation };
+  assert.equal(kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
+  const queued = database.authority.runs.get(target.runId);
+  assert.ok(queued?.lifecycle.state === "queued");
+  assert.equal(testRunService(database, clock).pause({ commandId: randomUUID(), runId: target.runId, expectedVersion: queued.version, origin: "shutdown" }).state, "applied");
+  const facts = database.custody.readProfileResourceCustody();
+  assert.doesNotThrow(() => assertShutdownResourcesClosed(facts));
+  assert.throws(() => assertLogoutResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+  assert.throws(() => assertCredentialCopyResourcesClosed(facts), /credential-maintenance-custody-unproved/u);
+
+  const restarted = harness.restart();
+  resumeSystemPausedRuns(restarted.database, testRunService(restarted.database, clock));
+  assert.equal(restarted.database.authority.runs.get(target.runId)?.pause, undefined);
+  world.events.length = 0;
+  world.probeResults.push({ state: "present", proof: { transactionId: "T998877" } });
+  assert.equal((await restarted.resume()).outcomes[0]?.state, "done");
+  assert.deepEqual(world.events, ["probe"]);
+  const saved = restarted.database.authority.writeIntents.get(intent.writeIntentId);
+  assert.ok(saved?.status === "committed");
+  assert.equal(saved.resolution?.writeAttemptId, intent.currentAttemptId);
+  assert.equal(restarted.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
 });

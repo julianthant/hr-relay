@@ -469,17 +469,22 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assert.throws(() => assertLogoutResourcesClosed(custody), /credential-maintenance-custody-unproved/u);
   });
 
-  it.each(BROKEN_PROOFS)("refuses the ending with %s", async (_name, change) => {
-    const { harness } = await recordedEnding();
-    pauseForClose(harness);
-    assert.doesNotThrow(() => closeForShutdown(harness));
-    const answer = parkedIntent(harness.database);
-    assert.ok(answer.status === "parked" && answer.recheck !== undefined);
-    change(harness, answer.recheck.commandId);
-    const custody = harness.database.custody.readProfileResourceCustody();
-    assert.deepEqual(custody.writeIntents.map(({ writeIntentId, status }) => [writeIntentId, status]), [[answer.writeIntentId, "parked"]]);
-    assert.equal(custody.recordedEndingWriteAttempts, undefined);
-    assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
+  describe.each(["fail-read-back", "recheck-write", "resolve-write-absent"] as const)("after %s", type => {
+    it.each(BROKEN_PROOFS)("refuses shutdown with %s", async (_name, change) => {
+      const { harness, target } = await lostSave();
+      assert.equal(harness.kernel.execute(resolutionCommand(type, target, {})).state, "applied");
+      pauseForClose(harness);
+      assert.doesNotThrow(() => closeForShutdown(harness));
+      const answer = parkedIntent(harness.database);
+      assert.ok(answer.status === "parked" && answer.recheck !== undefined);
+      change(harness, answer.recheck.commandId);
+      const custody = harness.database.custody.readProfileResourceCustody();
+      assert.deepEqual(custody.writeIntents.map(({ writeIntentId, status }) => [writeIntentId, status]), [[answer.writeIntentId, "parked"]]);
+      assert.equal(custody.recordedEndingWriteAttempts, undefined);
+      assert.throws(() => assertShutdownResourcesClosed(custody), /profile-shutdown-custody-unproved/u);
+      resumeSystemPausedRuns(harness.database, testRunService(harness.database, harness.clock));
+      assert.equal(queuedRun(harness.database).pause?.state, "paused");
+    });
   });
 
   it("closes and ends the run once after a backup from that moment is restored", async () => {
@@ -492,14 +497,6 @@ describe("closing Relay between Mark as failed and the end of the run", () => {
     assertEndedUnresolved({ ...harness, database }, intent, events);
     assert.equal(database.authority.failures.listByRun(WRITE_FIXTURE_RUN_ID).length, 1);
     assert.doesNotThrow(() => closeForShutdown({ database }));
-  });
-
-  it.each(["recheck-write", "resolve-write-absent"] as const)("still refuses while %s waits", async answer => {
-    const { harness, target } = await lostSave();
-    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
-    pauseForClose(harness);
-    assert.equal(harness.database.custody.readProfileResourceCustody().recordedEndingWriteAttempts, undefined);
-    assert.throws(() => closeForShutdown(harness), /profile-shutdown-custody-unproved/u);
   });
 });
 
@@ -571,10 +568,12 @@ describe("an interruption between Mark as failed and the end of the run", () => 
 });
 
 describe("a run without a recorded ending", () => {
-  it.each(["recheck-write", "resolve-write-absent"] as const)("stays paused after a reopen while %s waits", async answer => {
+  it("refuses shutdown and stays paused after a reopen while Check again waits", async () => {
     const { harness, target, events } = await lostSave();
-    assert.equal(harness.kernel.execute(resolutionCommand(answer, target, {})).state, "applied");
+    const command = resolutionCommand("recheck-write", target, {});
+    assert.equal(harness.kernel.execute({ ...command, payload: { occurrenceKeyDigest: command.payload.occurrenceKeyDigest } }).state, "applied");
     pauseForClose(harness);
+    assert.throws(() => closeForShutdown(harness), /profile-shutdown-custody-unproved/u);
     const { database } = harness.restart();
     const paused = queuedRun(database);
     assert.equal(paused.pause?.state, "paused");
