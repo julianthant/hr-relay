@@ -195,7 +195,7 @@ function refuseBlockingIntent(
   const { keyDigest } = identity;
   if (decision.kind === "refuse-foreign") {
     const existing = decision.record;
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: input.commitContract.id, runId: input.envelope.runId }, [existing],
       `another run (${existing.runId} attempt ${String(existing.runAttempt)}) is mid-submit for `
       + `${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} — refusing to double-fence`,
     );
@@ -369,8 +369,8 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
       savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
+  if (replay === undefined && recheck === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, owner: envelope });
   assertOccurrenceConsent(deps, input, identity);
-  if (replay === undefined && recheck === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key });
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({
       context, commitContract, commitInput, stored: replay, envelope, system, key, keyDigest,

@@ -33,7 +33,8 @@ export function requestedParkedWriteRecheck(
 export function unresolvedSaveRefusal(
   { taskId, runId }: Readonly<{ taskId: AnyCommitTaskContract["id"]; runId: string }>, saves: readonly WriteIntentRecord[], message: string,
 ): Error {
-  const earlier = saves.find(save => save.status === "parked" && save.runId !== runId);
+  const earlier = saves.find(save => save.status === "attempting" && save.runId !== runId)
+    ?? saves.find(save => (save.status === "parked" || save.status === "retryable" && save.taskId === "ucpath/create-hire") && save.runId !== runId);
   return earlier === undefined ? new Error(message)
     : new TaskError(taskId, "EARLIER_SAVE_UNRESOLVED", message, { earlierWriteIntentId: earlier.writeIntentId });
 }

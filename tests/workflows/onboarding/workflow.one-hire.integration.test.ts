@@ -4,6 +4,7 @@ import { afterEach, describe, it } from "vitest";
 import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
+import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { manualFinish } from "../../../src/backend/runs/decisions/decision-catalog.js";
 import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/write-sequencer.js";
 import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
@@ -69,6 +70,9 @@ describe("one hire Submit per person", () => {
     assert.throws(() => refuseOpenSubjectWrite({ ...authority, writeIntents: { listBySystem: () => [retryable] } },
       { commitContract: UcpathCreateHire, commitInput, system: "ucpath", key: "ucpath:hire|corrected@example.test|09/12/2026|12345678" }),
     /not settled/u);
+    assert.throws(() => refuseOpenSubjectWrite({ ...authority, writeIntents: { listBySystem: () => [retryable] } },
+      { commitContract: UcpathCreateHire, commitInput, system: "ucpath", key: parked.idempotencyKey }),
+    error => error instanceof TaskError && error.code === "EARLIER_SAVE_UNRESOLVED" && error.earlierWriteIntentId === parked.writeIntentId);
   });
 
   it("tells the operator what to do after an ended hire save", () => {
@@ -102,8 +106,8 @@ describe("one hire Submit per person", () => {
     const earlier = earlierSaveOf({ database: h.database, reader }, failure);
     assert.ok(earlier?.state === "ended");
     assert.equal(earlier.run?.runId, first.envelope.runId);
-    assert.equal(`${earlier.sentence} ${earlier.next}`, "An earlier hire may match. It was missing from the review. "
-      + "Check both people in UCPath. If they differ, file the intended hire there. If they match, restart the run to review the saved hire.");
+    assert.equal(`${earlier.sentence} ${earlier.next}`, "Check the earlier transaction in UCPath. "
+      + "File by hand only if this is a different hire and no earlier save is still open.");
   });
 
   it("refuses a corrected first name and email after the run of the saved hire was deleted", async () => {

@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { DatabaseSync } from "node:sqlite";
+import { withTriggersDropped } from "../../support/fixtures/storage/predecessor-worker-custody.js";
+import { UcpathCreateHire } from "../../../src/models/systems/ucpath/create-hire.js";
+import { refuseOpenSubjectWrite } from "../../../src/backend/runtime/writes/write-sequencer.js";
+import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { afterEach, it } from "vitest";
 import { earlierSaveBlocksRetry, earlierSaveContext, earlierSaveOf } from "../../../src/backend/runs/queries/run-detail/failure-retry.js";
-import { DateOnlySchema, ErrorCodeSchema, RunIdSchema } from "../../../src/rules/identity/ids.js";
+import { DateOnlySchema, ErrorCodeSchema, RunIdSchema, WriteIntentIdSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { createOnboardingWriteWorld } from "../../support/helpers/backend/onboarding-write-world.js";
 
@@ -54,7 +59,7 @@ it.each(["committed", "parked"] as const)("stops on unreadable %s hire history w
   assert.equal(earlier.run?.runId, first.envelope.runId);
   assert.equal(earlierSaveBlocksRetry(earlier), true);
   assert.equal(earlierSaveContext(earlier, { writeState: "not-attempted" }),
-    "Relay could not read an earlier hire record. Nothing was submitted. Do not file by hand until that record is settled.");
+    "Relay could not read earlier hire history. Ask support to repair it before starting this hire again.");
 });
 
 it("gives manual instructions when an attempting hire has a terminal or missing owner", async () => {
@@ -85,8 +90,87 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   assert.equal(earlierSaveBlocksRetry(unavailable), true);
   assert.equal(unavailable.run, undefined);
   assert.equal(earlierSaveContext(unavailable, { writeState: "not-attempted" }),
-    "Relay could not read the earlier run. Check again before retrying or filing by hand.");
+    "Relay could not check the earlier run. Wait until you know the other save has ended.");
   runId = run.envelope.runId;
   reader.read = () => ({ state: "present", disposition: "live", run: { ...run, lifecycle: { state: "queued" } } });
   assert.equal(earlier()?.state, "attempting");
+});
+
+it.each(["write_attempts", "run_checkpoints"])("keeps private text from damaged %s out of another hire and its logs", async table => {
+  const h = await world.harness({}, {});
+  const first = await h.run();
+  const { authority } = h.database;
+  const [save] = authority.writeIntents.listBySystem("ucpath", "recorded");
+  assert.ok(save?.status === "committed");
+  const secret = "invented-private-quill-6721";
+  const raw = new DatabaseSync(h.path);
+  try {
+    withTriggersDropped(raw, [table], () => {
+      const result = table === "write_attempts"
+        ? raw.prepare("UPDATE write_attempts SET payload_json=json_set(payload_json, ?, 1) WHERE id=?").run(`$."${secret}"`, save.currentAttemptId)
+        : raw.prepare("UPDATE run_checkpoints SET payload_json=json_set(payload_json, ?, 1) WHERE run_id=? AND node_id='hire-create'").run(`$."${secret}"`, save.runId);
+      assert.equal(result.changes, 1);
+    });
+  } finally {
+    raw.close();
+  }
+  assert.throws(() => authority.writeIntents.get(save.writeIntentId), new RegExp(secret, "u"));
+  const second = await h.run(false, { ...h.example, email: "another@example.test", firstName: "Another", expectedName: `Another ${h.example.lastName}` });
+  const [failure] = authority.failures.listByRun(second.envelope.runId);
+  assert.ok(failure);
+  assert.equal(failure.code, "EARLIER_HIRE_UNREADABLE");
+  assert.equal(failure.transient, false);
+  assert.equal(failure.earlierWriteIntentId, save.writeIntentId);
+  assert.deepEqual(failure.debug?.causes, []);
+  const earlier = earlierSaveOf({ database: h.database, reader: testRunService(h.database, h.clock) }, failure);
+  assert.equal(earlier?.state, "unavailable");
+  assert.equal(earlier?.run?.runId, first.envelope.runId);
+  assert.equal(earlierSaveBlocksRetry(earlier), true);
+  assert.equal(JSON.stringify([failure, earlier, h.logs()]).includes(secret), false);
+  assert.equal(h.hire.events.filter(event => event === "commit:hire").length, 1);
+});
+
+it.each([true, false])("waits for every matching attempt even after the other save settles, attempt first %s", async attemptFirst => {
+  const h = await world.harness({}, { submitFailure: new Error("lost response") });
+  const run = await h.run();
+  const { authority } = h.database;
+  const [parked] = authority.writeIntents.listBySystem("ucpath", "recorded");
+  assert.ok(parked?.status === "parked");
+  const active = { ...parked, status: "attempting" as const, writeIntentId: WriteIntentIdSchema.parse(randomUUID()), runId: RunIdSchema.parse(randomUUID()),
+    idempotencyKey: parked.idempotencyKey.replace("09/11/2026", "09/10/2026") };
+  const records = attemptFirst ? [active, parked] : [parked, active];
+  const writeIntents = { ...authority.writeIntents, listBySystem: () => records, listUnresolved: () => records };
+  const database = { authority: { ...authority, writeIntents }, withAuthorityReadSnapshot: h.database.withAuthorityReadSnapshot.bind(h.database) };
+  const commitInput = { employee: { email: h.example.email }, expectedName: h.example.expectedName };
+  assert.throws(() => refuseOpenSubjectWrite(database.authority, { commitContract: UcpathCreateHire, commitInput, system: "ucpath", key: "different" }),
+    error => error instanceof TaskError && error.earlierWriteIntentId === active.writeIntentId);
+  const failure = { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), taskId: UcpathCreateHire.id, earlierWriteIntentId: parked.writeIntentId };
+  const reader = testRunService(h.database, h.clock);
+  const read = reader.read.bind(reader);
+  reader.read = id => id === active.runId
+    ? { state: "present", disposition: "live", run: { ...run, envelope: { ...run.envelope, runId: active.runId }, lifecycle: { state: "queued" } } }
+    : read(id);
+  const check = () => {
+    const shown = earlierSaveOf({ database, reader }, failure);
+    assert.ok(shown?.state === "attempting");
+    assert.equal(shown.run?.runId, active.runId);
+    assert.equal(earlierSaveBlocksRetry(shown), true);
+    assert.doesNotMatch(earlierSaveContext(shown, { writeState: "not-attempted" }), /file|retry/iu);
+  };
+  check();
+  records.splice(records.indexOf(parked), 1);
+  const settled = await world.harness({}, {});
+  await settled.run();
+  const [committed] = settled.database.authority.writeIntents.listBySystem("ucpath", "recorded");
+  assert.ok(committed?.status === "committed");
+  writeIntents.get = () => ({ ...committed, writeIntentId: parked.writeIntentId });
+  check();
+  reader.read = id => {
+    if (id !== active.runId) return read(id);
+    throw new Error("unreadable second owner");
+  };
+  const unavailable = earlierSaveOf({ database, reader }, failure);
+  assert.ok(unavailable?.state === "unavailable");
+  assert.equal(earlierSaveBlocksRetry(unavailable), true);
+  assert.doesNotMatch(earlierSaveContext(unavailable, { writeState: "not-attempted" }), /file|retry/iu);
 });

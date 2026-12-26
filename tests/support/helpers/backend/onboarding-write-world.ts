@@ -150,7 +150,8 @@ export function createOnboardingWriteWorld() {
     const ucpath = { ...baseUcpath, ...hire, read: async (id: Parameters<typeof baseUcpath.read>[0]) =>
       id === UCPATH_HIRE_SUBJECT ? hire.readHireSubject() : baseUcpath.read(id) };
     const sessions = sessionFactoryHarness({ i9: () => driver, ucpath: () => ucpath });
-    const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), log = recordingLogger().log;
+    const scheduler = new ManualScheduler(clock), ids = sequentialIdFactory("c"), logger = recordingLogger();
+    const { log } = logger;
     const emitter = recordingTimelineEmitter(database, clock);
     const captures: string[] = [];
     async function run(dryRun = false, input = example, itemId: string = randomUUID(), poolIndex = 1) {
@@ -181,7 +182,7 @@ export function createOnboardingWriteWorld() {
       const current = database.authority.runs.get(runId); assert.ok(current);
       return current;
     }
-    return { database, clock, driver, hire, captures, run, example };
+    return { database, clock, driver, hire, captures, run, example, logs: logger.entries, path: profile.path };
   }
   return { harness, cleanup: async () => { for (const dispose of disposers.splice(0).reverse()) await dispose(); } };
 }

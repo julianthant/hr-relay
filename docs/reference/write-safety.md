@@ -566,8 +566,9 @@ submitted again, also after an acknowledged repeat warning. Another hire save of
   reviewed its transaction ID in the current review or in approved evidence retained for recovery.
   A saved hire without a readable transaction ID cannot get review credit.
 
-Both link the earlier run when Relay can open it. The comparison runs during preview and normal admission.
-A saved result for the same key ends the comparison early. A parked recheck skips normal admission.
+Both identify the earlier save and link its run when available. Preview and normal admission check other
+hires even when the same key has a saved result. Another run's attempt and a retryable hire on the same
+key also identify the blocking save. A parked recheck skips normal admission.
 The check inside the fence transaction decides between competing runs.
 
 The same person means the same Employee ID, SSN or email, or the same birth date with the same first and
@@ -575,10 +576,12 @@ last name. While the earlier hire is unresolved, an equal birth date alone is en
 birth date with an equal first or last name is enough. These values come from the
 earlier run's `write-plan` checkpoint and, for a saved hire, its proof. When no matching plan has valid comparison
 fields, an equal email in the write key or an equal subject name digest also blocks Submit, even with a saved proof.
-A save with no usable comparison blocks Submit. Relay reads only the earlier run's `write-plan` rows for that
-attempt. If it cannot read those rows or the attempt proof, it records `EARLIER_HIRE_UNREADABLE` with the
-intent ID, without copying the exception. This can stop an unrelated hire. Settle the earlier record before filing
-by hand. If listing UCPath intents fails before Relay identifies a hire, no earlier run link is guaranteed.
+A save with no usable comparison blocks Submit. The plan query selects only the earlier run's
+`write-plan` rows for that attempt. Listing recorded UCPath saves also verifies their publications,
+including committed attempts and transaction checkpoints, before filtering by task or person.
+Damage there can stop an unrelated hire. Relay records `EARLIER_HIRE_UNREADABLE` with fixed text
+and the intent ID when known and valid. The failure carries no exception details. Support must repair
+the history before the operator starts this hire again.
 
 The review includes transactions with a different date or position that share a candidate Employee ID, email
 or birth date. The dashboard sends the choice, optional candidate and version. The server adds the transaction
@@ -601,13 +604,17 @@ These cases remain open:
   still count. If the email and name digest differ and the proof does not match, a shared SSN alone cannot block
   Submit. A hire found in UCPath has no SSN or attempt digest to compare.
 
-Shared names or birth dates can block different people. Check both people in UCPath. If they differ, file the
-intended hire there. If they match, review the saved hire or answer the earlier save. After Mark as failed,
-Relay cannot submit that hire again. Check UCPath and file only a missing hire there.
+Run Detail checks linked saves and matching hires again, even if the save named in the failure has
+settled. A save that may still be in progress takes priority over unreadable history, then unclear saves,
+then saved hires. Without the failed run's plan, Relay treats every attempting hire as a possible match.
+For any attempting save, a nonterminal run means wait. It does not prove a worker is active. Only a
+terminal or explicitly absent owner rules out a pending Submit. While any attempt remains possible or
+Relay cannot check its owner, it withholds Retry and manual filing advice and links the run when available.
 
-For an attempting save in any system, a nonterminal run means wait. It does not prove a worker is active.
-Only a terminal or explicitly absent run gets manual instructions. If Relay cannot read the run, Retry stays
-blocked. Check again before taking action.
+Shared names or birth dates can block different people. Once all attempts have ended, the operator
+checks both people in UCPath and answers any earlier unclear save. After Mark as failed, Relay cannot
+submit that hire again. If the search omits a saved hire, the operator checks the earlier transaction
+directly in UCPath and files by hand only for a different hire with no earlier save still open.
 
 For a receipt recheck, or a Not saved answer behind an earlier save, child run or branch, the planner reads the native checkpoint history up to the original park.
 After pause and resume, continuation validation still applies. Only steps before the parked transaction

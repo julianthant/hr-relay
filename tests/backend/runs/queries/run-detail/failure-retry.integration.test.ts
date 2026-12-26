@@ -119,6 +119,20 @@ describe("the served text follows the earlier save", () => {
     assert.equal(retry, undefined);
   });
 
+  it("withholds Retry when hire history failed before a save could be identified", async () => {
+    const { harness } = await waitingSave();
+    const { runId, failure } = await refusedRun(harness, false);
+    const { earlierWriteIntentId: _id, ...stored } = failure;
+    const unreadable = FailureRecordSchema.parse({ ...stored, code: "EARLIER_HIRE_UNREADABLE" });
+    const { decision, retry } = served(harness, runId, deps => {
+      assert.ok(deps.trust);
+      return { ...deps, trust: { ...deps.trust, getFailure: () => unreadable } };
+    });
+    assert.equal(retry, undefined);
+    assert.equal(decision?.earlierRun, undefined);
+    assert.match(decision?.context ?? "", /repair it before starting this hire again/u);
+  });
+
   it("keeps the plain sentence and Retry step for a failure stored before the earlier save was recorded", async () => {
     const { harness } = await waitingSave();
     const { runId, failure } = await refusedRun(harness, false);

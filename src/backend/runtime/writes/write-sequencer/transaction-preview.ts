@@ -146,7 +146,7 @@ function refuseUnsafePreview(state: PreviewState): void {
     throw new TaskError(state.commitContract.id, "capability-unavailable", "Rerun cannot repeat a one-time transaction. Check the original receipt.");
   }
   if (durable.status === "attempting") {
-    throw new Error(
+    throw unresolvedSaveRefusal({ taskId: state.commitContract.id, runId: state.envelope.runId }, [durable],
       `preview of "${node.id}" found ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} mid-submit under run `
       + `${durable.runId} attempt `
       + `${String(durable.runAttempt)}; a preview may not run recovery, and reporting a settlement `

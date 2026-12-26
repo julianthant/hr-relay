@@ -6,6 +6,10 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
 import { ErrorCodeSchema, LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { UcpathCreateHire } from "../../../../models/systems/ucpath/create-hire.js";
+import { OnboardingWritePlanSchema } from "../../../../models/workflows/onboarding/read-write-plan.js";
+import { ucpathHireKey } from "../../../../models/ui/ucpath-hire.js";
+import { subjectMatches, UnreadableWrite } from "../../../storage/sqlite/subject-writes.js";
 import { checkEarlierSaves } from "../../../storage/sqlite/earlier-save.js";
 import type { WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
@@ -18,36 +22,108 @@ import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
   & (Readonly<{ state: "attempting" | "settled" | "unavailable" }> | Readonly<{ state: "waiting"; next?: string }> | Readonly<{ state: "ended"; next: string }>);
 
-function earlierRunOf({ reader }: SaveReader, save: WriteIntentRecord, unreadable: boolean): RunRecord | "unavailable" | undefined {
-  if (!("runId" in save)) return undefined;
+type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
+type SaveFailure = Pick<FailureRecord, "code" | "earlierWriteIntentId"> & Partial<Pick<FailureRecord, "runId" | "taskId" | "attempt">>;
+const unknownOwner: EarlierSave = { state: "unavailable", sentence: "Relay could not check the earlier run. Wait until you know the other save has ended." };
+
+function earlierRunOf({ reader }: SaveReader, runId: string | undefined): RunRecord | "unavailable" | undefined {
+  if (runId === undefined) return undefined;
   try {
-    const source = reader.read(save.runId);
-    if (source.state === "deleted" && save.status === "attempting") return "unavailable";
+    const source = reader.read(runId);
+    if (source.state === "deleted") return "unavailable";
     return source.state === "present" ? source.run : undefined;
-  } catch (error) {
-    if (save.status !== "attempting" && !unreadable) throw error;
+  } catch {
     return "unavailable";
   }
 }
 
-type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
+function link(earlier: RunRecord | undefined) {
+  return earlier === undefined ? undefined
+    : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
+}
 
-export function earlierSaveOf(canonical: SaveReader | undefined, failure: Pick<FailureRecord, "code" | "earlierWriteIntentId">): EarlierSave | undefined {
-  const { earlierWriteIntentId } = failure;
-  if (canonical === undefined || earlierWriteIntentId === undefined) return undefined;
-  const sentence = operatorFailureSentence(failure.code);
+function historyUnavailable(canonical: SaveReader, runId?: string): EarlierSave {
+  const earlier = earlierRunOf(canonical, runId);
+  return { state: "unavailable", sentence: operatorFailureSentence("EARLIER_HIRE_UNREADABLE"), run: earlier === "unavailable" ? undefined : link(earlier) };
+}
+
+function hireCandidates(canonical: SaveReader, run: RunRecord | undefined, attempt: number | undefined) {
+  const repositories = canonical.database.authority;
+  const records = repositories.writeIntents.listBySystem("ucpath", "recorded").filter(save => save.taskId === UcpathCreateHire.id);
+  const plans = run === undefined ? [] : repositories.runCheckpoints.listByRunNodeAttempt({
+    workflowId: run.envelope.workflow, itemId: run.envelope.itemId, runId: run.envelope.runId, attempt: attempt ?? run.envelope.attempt, nodeId: "write-plan",
+  }).map(row => OnboardingWritePlanSchema.parse(row.output.value).hire);
+  if (plans.length === 0) return records.filter(save => save.status === "attempting");
+  return records.filter(save => plans.some(commitInput => subjectMatches(repositories,
+    { commitContract: UcpathCreateHire, commitInput, system: "ucpath", key: ucpathHireKey(commitInput) }, save)));
+}
+
+function checkOwners(canonical: SaveReader, candidates: readonly WriteIntentRecord[]): EarlierSave | undefined {
+  let blocked: EarlierSave | undefined;
+  for (const save of candidates) {
+    if (save.status !== "attempting" && save.status !== "parked" && save.status !== "retryable") continue;
+    const earlier = earlierRunOf(canonical, save.runId);
+    if (earlier === "unavailable") blocked ??= unknownOwner;
+    else if (save.status === "attempting" && earlier !== undefined && earlier.lifecycle.state !== "terminal") {
+      return { state: "attempting", sentence: operatorFailureSentence("EARLIER_SAVE_UNRESOLVED"), run: link(earlier) };
+    }
+  }
+  return blocked;
+}
+
+function candidateSaves(canonical: SaveReader, failure: SaveFailure, primary: WriteIntentRecord | undefined) {
+  const { authority } = canonical.database;
+  const run = failure.runId === undefined ? undefined : authority.runs.get(failure.runId);
+  const check = run === undefined ? undefined : checkEarlierSaves(authority, run);
+  if (check?.state === "chain-unavailable" || check?.state === "source-deleted") throw new Error("Earlier save history is incomplete.");
+  const linked = check?.state === "unresolved" ? check.saves : [];
+  const hire = failure.taskId === UcpathCreateHire.id || primary?.taskId === UcpathCreateHire.id || failure.code === "EARLIER_HIRE_UNREADABLE";
+  const matches = hire ? hireCandidates(canonical, run, failure.attempt) : [];
+  return [...linked, ...matches, ...(primary === undefined ? [] : [primary])];
+}
+
+function showSave(canonical: SaveReader, save: WriteIntentRecord): EarlierSave {
+  const owner = earlierRunOf(canonical, "runId" in save ? save.runId : undefined);
+  if (owner === "unavailable") return unknownOwner;
+  if (save.taskId === UcpathCreateHire.id && (save.status === "committed" || save.status === "observed-present")) {
+    return { sentence: operatorFailureSentence("EARLIER_SAVE_NOT_REVIEWED"), state: "ended", run: link(owner), next: manualFinish(save.taskId, true) };
+  }
+  return saveStatus(save, owner, { sentence: operatorFailureSentence("EARLIER_SAVE_UNRESOLVED"), run: link(owner) });
+}
+
+function earlierSaveInSnapshot(canonical: SaveReader, failure: SaveFailure): EarlierSave {
+  const { writeIntents } = canonical.database.authority;
+  const primary = failure.earlierWriteIntentId === undefined ? undefined : writeIntents.get(failure.earlierWriteIntentId);
+  const candidates = candidateSaves(canonical, failure, primary);
+  const blocked = checkOwners(canonical, candidates);
+  if (blocked !== undefined) return blocked;
+  if (failure.code === "EARLIER_HIRE_UNREADABLE") return historyUnavailable(canonical, primary && "runId" in primary ? primary.runId : undefined);
+  const save = candidates.find(other => other.status === "parked" || other.status === "retryable" || other.status === "attempting")
+    ?? candidates.find(other => other.taskId === UcpathCreateHire.id) ?? primary;
+  return save === undefined ? unknownOwner : showSave(canonical, save);
+}
+
+function damagedHistory(canonical: SaveReader, failure: SaveFailure): EarlierSave {
+  const { writeIntents } = canonical.database.authority;
+  try {
+    const attempts = writeIntents.listBySystem("ucpath", "unresolved").filter(save => save.taskId === UcpathCreateHire.id);
+    const blocked = checkOwners(canonical, attempts);
+    if (blocked !== undefined) return blocked;
+    writeIntents.listBySystem("ucpath", "recorded");
+  } catch (error) {
+    if (error instanceof UnreadableWrite && error.intentId !== undefined && error.intentId === failure.earlierWriteIntentId) return historyUnavailable(canonical, error.runId);
+  }
+  return historyUnavailable(canonical);
+}
+
+export function earlierSaveOf(canonical: SaveReader | undefined, failure: SaveFailure): EarlierSave | undefined {
+  if (canonical === undefined || (failure.earlierWriteIntentId === undefined && failure.code !== "EARLIER_HIRE_UNREADABLE")) return undefined;
   return canonical.database.withAuthorityReadSnapshot(() => {
-    const save = canonical.database.authority.writeIntents.get(earlierWriteIntentId);
-    const unreadable = failure.code === "EARLIER_HIRE_UNREADABLE";
-    if (save === undefined) return { sentence, state: unreadable ? "unavailable" : "settled" };
-    const earlier = earlierRunOf(canonical, save, unreadable);
-    if (earlier === "unavailable") return { state: "unavailable",
-      sentence: unreadable ? sentence : "Relay could not read the earlier run. Check again before retrying or filing by hand." };
-    const run = earlier === undefined ? undefined
-      : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
-    if (unreadable) return { sentence, state: "unavailable", run };
-    if (failure.code === "EARLIER_SAVE_NOT_REVIEWED") return { sentence, state: "ended", run, next: manualFinish(save.taskId, true) };
-    return saveStatus(save, earlier, { sentence, run });
+    try {
+      return earlierSaveInSnapshot(canonical, failure);
+    } catch {
+      return failure.code === "EARLIER_HIRE_UNREADABLE" || failure.taskId === UcpathCreateHire.id ? damagedHistory(canonical, failure) : unknownOwner;
+    }
   });
 }
 
@@ -65,7 +141,7 @@ export function otherUnresolvedSave(canonical: SaveReader | undefined, run: RunR
   if (canonical === undefined) return undefined;
   const check = checkEarlierSaves(canonical.database.authority, run);
   return check.state === "unresolved"
-    ? earlierSaveOf(canonical, { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: check.save.writeIntentId }) : undefined;
+    ? earlierSaveOf(canonical, { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: check.save.writeIntentId, runId: run.envelope.runId }) : undefined;
 }
 
 export function earlierSaveBlocksRetry(earlier: EarlierSave | undefined): boolean {
