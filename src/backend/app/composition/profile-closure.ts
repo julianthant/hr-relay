@@ -27,7 +27,7 @@ export function composeProfileClosureInventory(input: Readonly<{ admission: Runt
     else await probeRetainedBrowsersClosed({ browserClosure: profileBrowserClosure, admission, custody, config,
       clock: input.clock, signal: new AbortController().signal });
     admission.assertReadable();
-    enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, { ...profileBrowserClosure, shutdown: purpose === "shutdown" });
+    enumerateProfileCredentialMembership(admission, custody, config.paths.browserProfileRoot, profileBrowserClosure);
   };
   const prepareCurrent = async (purpose: "logout" | "shutdown"): Promise<void> => {
     input.admission.assertProfileRuntime();

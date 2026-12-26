@@ -1,5 +1,4 @@
-import { fileStatus, fileIdentityObservation, privateFileNumber, sameDirectory } from "../file-identity.js";
-import { isDeepStrictEqual } from "node:util";
+import { fileStatus, fileIdentityObservation, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, readlinkSync, readdirSync } from "node:fs";
 import { basename, dirname, join, relative, sep } from "node:path";
@@ -23,10 +22,7 @@ function unsafePath(reason: "symlink" | "type" | "link-count" | "owner" | "mode"
 }
 
 export function inventoryFileIdentity(path: string) {
-  return checkedIdentity(path, fileStatus(path));
-}
-
-function checkedIdentity(path: string, info: NonNullable<ReturnType<typeof fileStatus>>) {
+  const info = fileStatus(path);
   if (info.isSymbolicLink()) unsafePath("symlink");
   if (!info.isFile() && !info.isDirectory()) unsafePath("type");
   if (info.isFile() && privateFileNumber(info.nlink) !== 1) unsafePath("link-count");
@@ -44,7 +40,6 @@ function staleChromeVersionLink(path: string, profileDirectories: ReadonlySet<st
 export function enumerateProfileCredentialMembership<Custody extends CredentialMembershipCustody>(
   admission: RuntimeAdmission, custody: Custody, savedBrowserRoot: string,
   browserClosure: Pick<ProfileBrowserClosure, "workerDirectory"> & Readonly<{
-    shutdown?: boolean;
     ownedWriter?: Readonly<{ acquisitionId: string; pid: number }>; ownedCredentialStages?: readonly string[];
   }>) {
   const { ownedWriter, ownedCredentialStages = [] } = browserClosure;
@@ -66,7 +61,7 @@ export function enumerateProfileCredentialMembership<Custody extends CredentialM
 type MembershipInput<Custody extends CredentialMembershipCustody> = {
   root: string; flat: boolean; custody: Custody; savedBrowserRoot: string; assertPath: (path: string) => void;
   suspects: readonly Readonly<{ path: string; sha256: string; companion: boolean }>[];
-  browserClosure: Pick<ProfileBrowserClosure, "workerDirectory"> & { readonly shutdown?: boolean };
+  browserClosure: Pick<ProfileBrowserClosure, "workerDirectory">;
   ownedWriter: Readonly<{ acquisitionId: string; pid: number }> | undefined;
   ownedCredentialStages: readonly string[];
   registry: BrowserRegistryMembership | undefined;
@@ -162,77 +157,38 @@ function skipLocalFile({ flat, local }: { flat: boolean; local: string }, path: 
   return false;
 }
 
-type Entry = ReturnType<typeof inventoryFileIdentity>;
-
-function transientFile(walk: Walk, path: string, insideBrowserProfile: boolean) {
-  const local = relative(walk.root, path);
-  if (insideBrowserProfile || local === join("logs", "boot.jsonl")) return true;
-  if (local === "state.db-wal" || local === "state.db-shm") return true;
-  if (walk.flat) return false;
-  return PROFILE_LOG_FILES.includes(local) && !local.endsWith(".db") || isStartupReceiptFile(local) && local.endsWith(".tmp");
-}
-
-function visitChildren(walk: Walk, parent: Entry, insideBrowserProfile = false) {
-  if (!walk.browserClosure.shutdown) {
-    for (const name of readdirSync(parent.path).sort()) visit(walk, join(parent.path, name), insideBrowserProfile);
-    return;
-  }
-  const children = readdirSync(parent.path, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
-  const start = walk.identities.length;
-  for (const child of children) {
-    const path = join(parent.path, child.name);
-    if (visit(walk, path, insideBrowserProfile, child.isFile()) !== "missing") continue;
-    const remaining = children.filter(entry => entry !== child).map(entry => entry.name);
-    verifyRemoval(parent, remaining, walk.identities.slice(start));
-  }
-}
-
-function verifyRemoval(parent: Entry, remaining: string[], previous: Entry[]) {
-  const current = inventoryFileIdentity(parent.path);
-  if (!current.directory || !sameDirectory(parent, current) || current.mode !== parent.mode) throw new Error("profile-inventory-directory-changed");
-  if (!isDeepStrictEqual(readdirSync(parent.path).sort(), remaining) || !isDeepStrictEqual(current, inventoryFileIdentity(parent.path))) {
-    throw new Error("profile-inventory-directory-changed");
-  }
-  for (const entry of previous) {
-    if (!isDeepStrictEqual(entry, inventoryFileIdentity(entry.path))) throw new Error("profile-inventory-file-changed");
-  }
-}
-
-function visit(walk: Walk, path: string, insideBrowserProfile = false, listedFile = false): void | "missing" {
+function visit(walk: Walk, path: string, insideBrowserProfile = false): void {
   const { root, assertPath, browserRoots, flat, identities, copies, unsupported } = walk;
   assertPath(path);
-  if (!listedFile && staleChromeVersionLink(path, browserRoots)) return;
+  if (staleChromeVersionLink(path, browserRoots)) return;
   const local = relative(root, path), parts = local.split(sep), top = parts[0];
   const startupReceipt = !flat && isStartupReceiptFile(local);
-  const info = listedFile && transientFile(walk, path, insideBrowserProfile) ? fileStatus(path, true) : fileStatus(path);
-  if (info === undefined) return "missing";
-  const entry = checkedIdentity(path, info);
-  if (listedFile && entry.directory) unsafePath("type");
+  const entry = inventoryFileIdentity(path);
   identities.push(entry);
   if (skipLocalFile({ flat, local }, path, entry, startupReceipt)) return;
   if (top === "files") {
-    if (entry.directory) visitChildren(walk, entry);
+    if (entry.directory) for (const name of readdirSync(path).sort()) visit(walk, join(path, name));
     else { copies.push(path); unsupported.push(path); }
     return;
   }
   if (local === "") {
-    visitChildren(walk, entry);
+    for (const name of readdirSync(path).sort()) visit(walk, join(path, name));
     return;
   }
-  visitOwned(walk, path, { top, parts, insideBrowserProfile }, entry);
+  visitOwned(walk, path, { top, parts, insideBrowserProfile }, entry.directory);
 }
 
-function visitOwned(walk: Walk, path: string, { top, parts, insideBrowserProfile }: { top: string | undefined; parts: string[]; insideBrowserProfile: boolean }, entry: Entry) {
+function visitOwned(walk: Walk, path: string, { top, parts, insideBrowserProfile }: { top: string | undefined; parts: string[]; insideBrowserProfile: boolean }, directory: boolean) {
   const { browserRootPaths, browserRoots } = walk;
   const configuredBrowserRoot = browserRootPaths.find(browserRoot => path === browserRoot || path.startsWith(`${browserRoot}${sep}`));
   const browserAncestor = browserRootPaths.some(browserRoot => browserRoot.startsWith(`${path}${sep}`));
   if (top === undefined || !configuredBrowserRoot && !browserAncestor && !["credentials", "backups", "browsers", "artifacts", "logs", "scratch", "state.db", "state.db-wal", "state.db-shm"].includes(top)) {
     throw new Error("profile-inventory-unowned-entry");
   }
-  if (entry.directory) {
+  if (directory) {
     checkBrowserDirectory(walk, path, configuredBrowserRoot, insideBrowserProfile);
     checkDirectory(top, parts);
-    visitChildren(walk, entry, insideBrowserProfile || browserRoots.has(path));
+    for (const name of readdirSync(path).sort()) visit(walk, join(path, name), insideBrowserProfile || browserRoots.has(path));
     return;
   }
   visitFile(walk, path, parts, { top, configuredBrowserRoot, insideBrowserProfile });
