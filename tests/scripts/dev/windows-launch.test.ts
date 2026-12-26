@@ -175,8 +175,8 @@ it.each(["exit", "later interrupt"])("waits after one successful force for a zer
   expect(await stopped).toBe(false);
   expect(await backend.closed).toBe(false);
   expect(signals.listenerCount("SIGINT")).toBe(0);
-  expect(close).toHaveBeenCalledOnce();
   if (end !== "exit") child.finish();
+  expect(close).toHaveBeenCalledOnce();
 });
 
 it.each([["darwin", true], ["win32", false]] as const)("handles a late error followed by successful exit on %s", async (platform, expected) => {
