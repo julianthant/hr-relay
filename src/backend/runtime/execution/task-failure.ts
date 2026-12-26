@@ -4,7 +4,7 @@ import { TaskError, taskErrorCause } from "../../../workflow-kit/errors.js";
 import type { TaskCtxCommon } from "../../../workflow-kit/task.js";
 import { WorkerLogChannelError } from "../../storage/events/log-mutations.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
+import { BrowserLoginError, browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
 import { RunAbandonedError } from "./run-execution-outcome.js";
 
 function propagateControlFailure(error: unknown) {
@@ -51,7 +51,15 @@ class PrivateTaskError extends TaskError {
 }
 
 export function signInRefusalFrom(error: Error) {
-  return error instanceof PrivateTaskError ? error.signInRefusal : loginMetadata(browserLoginFailure(error));
+  const seen = new Set<Error>();
+  let current: unknown = error;
+  while (current instanceof Error && !seen.has(current)) {
+    if (current instanceof PrivateTaskError) return current.signInRefusal;
+    if (current instanceof BrowserLoginError) return loginMetadata(current);
+    seen.add(current);
+    current = current.cause;
+  }
+  return undefined;
 }
 
 export function runtimeTaskFailer(taskId: TaskId): TaskCtxCommon<readonly string[]>["fail"] {

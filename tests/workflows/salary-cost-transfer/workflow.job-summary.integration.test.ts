@@ -32,12 +32,33 @@ async function preview(...errors: Error[]) {
   return { attempts, events, failures, lifecycle: run.lifecycle };
 }
 
-it("keeps the UCPath sign-in code when transfer Job Summary loses its session", async () => {
-  const login = new BrowserLoginError("ucpath", "verify-landing", "PrivateLookupMarker detail", {
+function loginFailure() {
+  return new BrowserLoginError("ucpath", "verify-landing", "PrivateLookupMarker detail", {
     observedUrl: `${UCPATH_PUBLIC_ORIGIN}/psc/ucphrprd/EMPLOYEE/HRMS/PrivateLookupMarker`, check: "positive-evidence",
     options: { cause: new Error("PrivateLookupMarker inner") },
   });
-  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: login }));
+}
+
+it("retains registered sign-in evidence through a bounded transfer probe refusal", async () => {
+  const { driver, events } = sctDriver();
+  const probeSalaryCostTransfer = vi.fn(async () => {
+    throw new Error("PrivateLookupMarker wrapper", { cause: loginFailure() });
+  });
+  const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, probeSalaryCostTransfer }) });
+  const h = await world.fixture(syntheticTransferDescriptor, sessions);
+  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, []));
+  expect(probeSalaryCostTransfer).toHaveBeenCalledTimes(1);
+  expect(events).toEqual(["payroll"]);
+  expect(h.database.authority.writeIntents.listByRun(run.envelope.runId)).toEqual([]);
+  const failures = h.database.authority.failures.listByRun(run.envelope.runId);
+  expect(failures).toMatchObject([{ writeAuthorityReason: { code: "prewrite-probe-exception" },
+    debug: { signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
+      pageOrigin: UCPATH_PUBLIC_ORIGIN, pagePath: "/psc/ucphrprd/EMPLOYEE/HRMS/" } } }]);
+  expect(JSON.stringify([failures, h.events(run)])).not.toContain("PrivateLookupMarker");
+});
+
+it("keeps the UCPath sign-in code when transfer Job Summary loses its session", async () => {
+  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: loginFailure() }));
   expect(result.attempts).toBe(1);
   expect(result.failures).toMatchObject([{ nodeId: "job", code: "UCPATH_SIGN_IN_FAILED", transient: false,
     debug: { causes: [], signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
