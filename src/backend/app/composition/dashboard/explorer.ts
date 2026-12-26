@@ -1,3 +1,4 @@
+import { listedWorkflow } from "./shell-reads.js";
 import type { Clock } from "../../../../rules/time/clock.js";
 import type { Fingerprint } from "../../../../rules/identity/ids.js";
 import { READABLE_WORKFLOW_MODULES, readPendingImplBindings } from "../../registries/workflow-registry.js";
@@ -29,7 +30,8 @@ export function composeExplorer(input: { clock: Clock; descriptorSetHash: Finger
   const processCatalog = modules === READABLE_WORKFLOW_MODULES;
   const retained = processCatalog ? registered.get(input.descriptorSetHash) : undefined;
   if (retained !== undefined) return retained;
-  const deps = Object.freeze({ explorer: catalogOnFirstRead(() => registerExplorerCatalog({ ...input, modules,
+  const deps = Object.freeze({ explorer: catalogOnFirstRead(() => registerExplorerCatalog({ ...input,
+    modules: modules.filter(({ descriptor }) => listedWorkflow(descriptor)),
     pendingImplBindings: readPendingImplBindings(EXPLORER_SOURCE_ROOT), uiTaskLinks: buildUiTaskLinks(),
     listScenarioSources: () => readScenarioSources(EXPLORER_SOURCE_ROOT) }, yieldToTimersAndRequests)) });
   if (processCatalog) registered.set(input.descriptorSetHash, deps);

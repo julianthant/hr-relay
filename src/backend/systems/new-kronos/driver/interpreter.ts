@@ -1,3 +1,4 @@
+import { compensationWorkHistoryReader } from "./compensation-history.js";
 import type { Page } from "playwright";
 import type { Clock } from "../../../../rules/time/clock.js";
 import { IsoInstantSchema } from "../../../../rules/identity/ids.js";
@@ -14,6 +15,8 @@ import { POLL_INTERVAL_MS, NewKronosDriverError, tick } from "./driver-controls.
 import { searchEmployee } from "./employee-panel.js";
 import type { TimecardInput } from "./timecard-visit.js";
 import { visitTimecard } from "./timecard-visit.js";
+
+export type NewKronosGridReader = typeof readGrid;
 
 class NewKronosRowPairingError extends NewKronosDriverError {
   override name = "NewKronosRowPairingError";
@@ -71,6 +74,7 @@ export function createNewKronosTimecardDriver(assertCurrent: () => void, page: P
   const visit = { assertCurrent, page, clock, nowIso };
   const driver: NewKronosTimecardDriver = {
     system: "new-kronos",
+    readCompensationWorkHistory: compensationWorkHistoryReader(visit, readGrid),
     searchEmployee: input => searchEmployee(visit, input),
     readSeparationTimecard: input => readSeparationTimecard(visit, input),
   };

@@ -1,3 +1,4 @@
+import { refuseCompensationOperations } from "./compensation-fake.js";
 import { refuseHireOperations } from "./hire-fake.js";
 import { refuseOathOperations } from "./oath-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
@@ -82,6 +83,7 @@ export function createDeterministicUcpathPersonOrgDriver(
     ...refuseHireOperations(),
     ...refuseOathOperations(),
     ...refusePayPathOperations(),
+    ...refuseCompensationOperations(),
     ...deterministicContactOperations(contactPage, contactSave),
     ...refuseUnimplementedSmartHrHalf("the Person Org fixture"),
     system: "ucpath",

@@ -22,7 +22,7 @@ import { separationsReferenceRows } from "./evidence-classification/separations-
 import { separationsRows } from "./evidence-classification/separations.js";
 import { evidenceScopeKey, taskOutput } from "./evidence-classification/support/row-builders.js";
 import * as ucpathReadEvidence from "./evidence-classification/ucpath-check.js";
-import { ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
+import { compensationRows, ucpathWriteWorkflowRows } from "./evidence-classification/ucpath-write-workflows.js";
 
 export { evidenceScopeKey, maskObservedOcrSsn };
 export {
@@ -31,7 +31,13 @@ export {
 } from "./evidence-field.js";
 export { evidenceLeaves, type EvidenceLeaf } from "./evidence-leaf.js";
 
-export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
+function classification(entry: unknown): EvidenceFieldClassification {
+  return Object.freeze(EvidenceFieldClassificationSchema.parse(entry));
+}
+
+const compensationFields = new Set(compensationRows.map(classification));
+
+const otherRows = [
   ...ucpathWriteWorkflowRows,
   ...separationsReferenceRows,
   ...ocrAndIntakeRows,
@@ -46,7 +52,11 @@ export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassificatio
   ...ocrFormPageRows,
   ...separationsFixtureRows,
   ...fixtureRows,
-].map((entry) => Object.freeze(EvidenceFieldClassificationSchema.parse(entry))));
+];
+
+export const EVIDENCE_FIELD_CLASSIFICATIONS: readonly EvidenceFieldClassification[] = Object.freeze([
+  ...compensationFields, ...otherRows.map(classification),
+]);
 
 const BY_SCOPE_AND_PATH = new Map<string, EvidenceFieldClassification>();
 for (const entry of EVIDENCE_FIELD_CLASSIFICATIONS) {
@@ -89,6 +99,9 @@ export function redactEvidenceLeaf(
   leaf: EvidenceLeaf,
 ): z.infer<typeof RedactedFieldSchema> {
   const declared = classifyEvidenceLeaf(scope, leaf.path);
+  if (compensationFields.has(declared) && (declared.transform === "last4" || declared.transform === "drop")) {
+    return RedactedFieldSchema.parse({ key: leaf.path, ...redactValue(declared.classification, "drop", leaf.value) });
+  }
   if (leaf.field === "ssn" || scope.kind === "task-output" && scope.taskId === CompareReferenceFields.id && declared.transform === "drop") {
     return RedactedFieldSchema.parse({ key: leaf.path, ...redactValue(declared.classification, declared.transform, leaf.value) });
   }

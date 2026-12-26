@@ -7,7 +7,7 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "617f12dbbec80d72036e2d0c14d8f53cc65f1cc927e6fe861d035738c780ac5f";
+const EXPECTED_DIGEST = "31b107e5add5ebb394db4a5901d161cc54ae2640b6c6a6339ebdc66fe581e90e";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +16,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4195);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4450);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -171,5 +171,14 @@ it.each([
   }
   for (const path of ["attachment.bytes", "attachment.mediaType"]) {
     assert.deepEqual(classification(scope, prefix + path), diagnostic);
+  }
+});
+
+it("keeps compensation rates and exact employee-record receipts private", () => {
+  for (const scope of ["workflow-result:comp-update", "task-output:workflow:comp-update/read-outcome"]) {
+    for (const path of ["target.oldRate", "target.newRate", "target.emplRecord", "target.positionNumber", "receipt.transactionId"]) {
+      assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
+    }
+    assert.deepEqual(classification(scope, "receipt.expectedName"), identifier);
   }
 });

@@ -1,8 +1,11 @@
+import type { z } from "zod";
+import type { EidSchema } from "../../rules/identity/ids.js";
+import type { CompensationTarget, CompensationSourceSchema, CompensationStagedSchema, CompensationProbeReadSchema } from "./ucpath-compensation.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathOathDriver } from "./ucpath-oath-signature.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
 import type { UcpathExactTransactionInput, UcpathExactTransactionRead } from "../systems/ucpath/read-exact-transaction.js";
-import type { SystemDriver } from "./driver.js";
+import type { MutationCapability, SystemDriver } from "./driver.js";
 import type { UcpathContactObservations, UcpathEmergencyContactDriver } from "./ucpath-emergency-contact.js";
 import type {
   UcpathPersonOrgDriver,
@@ -26,6 +29,14 @@ type UcpathNavigationDriver = SystemDriver<
   UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string; "ucpath.oath.displayed-eid": string }
 >;
 
+interface UcpathCompensationDriver {
+  readCompensationSource(input: Readonly<{ emplId: z.output<typeof EidSchema> }>, capture: () => Promise<void>): Promise<z.output<typeof CompensationSourceSchema>>;
+  stageCompensation(input: CompensationTarget, capture: () => Promise<void>): Promise<z.output<typeof CompensationStagedSchema>>;
+  probeCompensation(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
+  submitCompensation(input: CompensationTarget, capability: MutationCapability): Promise<void>;
+  readCompensationReceipt(input: CompensationTarget): Promise<z.output<typeof CompensationProbeReadSchema>>;
+}
+
 export type UcpathStoreDriver =
   & UcpathNavigationDriver
   & Pick<UcpathPersonOrgDriver, "searchPersonOrg" | "searchPersonMatch" | "readJobSummary">
@@ -34,4 +45,5 @@ export type UcpathStoreDriver =
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
   & UcpathOathDriver
-  & UcpathPayPathDriver;
+  & UcpathPayPathDriver
+  & UcpathCompensationDriver;

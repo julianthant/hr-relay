@@ -1,3 +1,4 @@
+import { CompensationTimecardDriverSchema } from "./new-kronos-compensation.js";
 import { z } from "zod";
 import {
   EidSchema,
@@ -172,6 +173,7 @@ const ReadSeparationTimecardOperationSchema = z.custom<(
 ) => Promise<NewKronosTimecardRead>>((value) => typeof value === "function");
 
 export const NewKronosTimecardDriverSchema = z.strictObject({
+  ...CompensationTimecardDriverSchema.shape,
   system: z.literal("new-kronos"),
   searchEmployee: SearchEmployeeOperationSchema,
   readSeparationTimecard: ReadSeparationTimecardOperationSchema,

@@ -1,5 +1,4 @@
 import { ErrorCatalogCodeSchema, type ErrorCatalogCode } from "./error-catalog.js";
-
 const UNLISTED_STORAGE_FAILURES: ReadonlySet<ErrorCatalogCode> = new Set<ErrorCatalogCode>([
   "WORKBOOK_OPERATION_CONFLICT", "WORKBOOK_METADATA_UNSUPPORTED", "WORKBOOK_REVISION_UNAVAILABLE", "WORKBOOK_OUTPUT_SOURCE_UNAVAILABLE",
   "WORKBOOK_STORAGE_FAILED", "WORKBOOK_STORAGE_CORRUPT", "WORKBOOK_NOT_FOUND", "WORKBOOK_INVALID", "WORKBOOK_VERSION_CONFLICT",
@@ -17,6 +16,7 @@ const FAILURE_LABELS: Readonly<Partial<Record<ErrorCatalogCode, string>>> = {
   BULK_CHILD_ERRORED: "Batch stopped at this person",
   CAPABILITY_UNAVAILABLE: "Something it needs is unavailable",
   COMMENTS_CHANGED_SINCE_READ: "Kuali comments changed",
+  COMPENSATION_RECONCILE_REQUIRED: "Compensation target differs",
   CONCURRENT_ACTIVE_EMPLOYMENTS: "Several active jobs",
   CONTACT_APPROVED_FIELDS_INVALID: "Approved contact incomplete",
   CONTACT_APPROVED_PLAN_CONFLICT: "Approved contacts conflict",

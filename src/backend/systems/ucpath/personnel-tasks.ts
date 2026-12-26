@@ -16,8 +16,10 @@ import { stagePayPathWorkStudyTask } from "./tasks/stage-paypath-work-study.js";
 import { submitPayPathWorkStudyTask } from "./tasks/submit-paypath-work-study.js";
 import { matchPayPathWorkStudyTask } from "./tasks/match-paypath-work-study.js";
 import { verifyPayPathWorkStudyTask } from "./tasks/verify-paypath-work-study.js";
+import { compensationTasks } from "./compensation-tasks.js";
 
 export const personnelTasks = Object.freeze({
+  ...compensationTasks,
   readContactsWithOtherPhones: readContactsWithOtherPhonesTask,
   readEmergencyContacts: readEmergencyContactsTask, stageEmergencyContact: stageEmergencyContactTask,
   probeEmergencyContact: probeEmergencyContactTask, verifyEmergencyContact: verifyEmergencyContactTask, saveEmergencyContact: saveEmergencyContactTask,

@@ -172,12 +172,12 @@ src/
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
 │          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          comp-update,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
-│              work-study}/
+│              comp-update,work-study}/
 └── cli.ts
 ```
 
@@ -453,6 +453,12 @@ protected Person Profile Save. The signer input contract and delegated-input bui
 `src/rules/ucpath/oath-signature.ts`. The browser readers live in
 `src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
 live in the adjacent oath files.
+
+`workflow-kit/validation/workflow-module-audit.ts` binds registered delegation targets and checks row selection.
+
+`src/workflows/comp-update/` checks one eligible job and recent work before PayPath preparation.
+`src/rules/comp-update/` evaluates employment history, timecards and exact receipts. The UCPath
+and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare
