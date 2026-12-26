@@ -238,7 +238,7 @@ it("records a source only for a nonempty confirmed Start and keeps the latest ac
   expect(f.repository.lastUsed(descriptor.id)).toEqual(latest);
 });
 
-async function failedPreferenceInsert(failAudit: boolean) {
+async function failedPreferenceInsert() {
   const f = await fixture();
   const plan = f.plan();
   const command = world.startCommand(plan);
@@ -246,30 +246,35 @@ async function failedPreferenceInsert(failAudit: boolean) {
   assert.ok(profile);
   using raw = new DatabaseSync(profile.path);
   raw.exec("CREATE TRIGGER reject_start_selection BEFORE INSERT ON workflow_workbook_selections BEGIN SELECT RAISE(ABORT, 'injected preference failure'); END");
-  if (failAudit) raw.exec("CREATE TRIGGER reject_start_audit BEFORE INSERT ON command_audits BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END");
+  return { f, plan, command, path: profile.path };
+}
+
+function isPreferenceFailure(error: unknown) {
+  return error instanceof WorkbookLibraryError && error.code === "WORKBOOK_STORAGE_FAILED"
+    && error.cause instanceof Error && error.cause.message === "injected preference failure";
+}
+
+it("rolls back a confirmed Start when the real preference insert fails", async () => {
+  const { f, plan, command, path } = await failedPreferenceInsert();
+  using raw = new DatabaseSync(path);
+  raw.exec(`CREATE TRIGGER reject_start_audit BEFORE INSERT ON command_audits
+    WHEN NEW.code = 'RUN_START_FAILED'
+    BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END`);
   const generation = f.database.getMeta().authorityGeneration;
   assert.throws(() => f.kernel.execute(command), (error: unknown) => {
-    if (failAudit) {
-      assert.ok(error instanceof AggregateError);
-      assert.equal(error.errors.length, 2);
-      assert.ok(error.errors[1] instanceof Error && error.errors[1].message === "injected audit failure");
-      error = error.errors[0];
-    }
-    return error instanceof WorkbookLibraryError && error.code === "WORKBOOK_STORAGE_FAILED"
-      && error.cause instanceof Error && error.cause.message === "injected preference failure";
+    assert.ok(error instanceof AggregateError);
+    assert.equal(error.errors.length, 2);
+    assert.ok(isPreferenceFailure(error.errors[0]));
+    assert.ok(error.errors[1] instanceof Error && error.errors[1].message === "injected audit failure");
+    return true;
   });
   raw.exec("DROP TRIGGER reject_start_selection");
-  if (failAudit) raw.exec("DROP TRIGGER reject_start_audit");
+  raw.exec("DROP TRIGGER reject_start_audit");
   expect(f.repository.lastUsed(descriptor.id)).toBeUndefined();
   expect(f.database.authority.startPlans.get(plan.startPlanId)?.consumedBy).toBeUndefined();
   expect(f.database.authority.runs.listByWorkflow(descriptor.id)).toEqual([]);
   expect(f.database.authority.runSessions.listByWorkflow(descriptor.id)).toEqual([]);
   expect(f.database.authority.commands.get(command.commandId)?.commandId).toBe(command.commandId);
-  return { f, plan, command, generation };
-}
-
-it("rolls back a confirmed Start when the real preference insert fails", async () => {
-  const { f, command, generation } = await failedPreferenceInsert(true);
   expect(f.database.authority.commandAudits.findByCommand(command.commandId)).toBeUndefined();
   expect(f.database.getMeta().authorityGeneration).toBe(generation + 1);
   expect(f.kernel.execute(command).state).toBe("applied");
@@ -277,8 +282,15 @@ it("rolls back a confirmed Start when the real preference insert fails", async (
 });
 
 it("records one failed Start after a preference failure and saves the selection on a fresh Start", async () => {
-  const { f, plan, command } = await failedPreferenceInsert(false);
+  const { f, plan, command, path } = await failedPreferenceInsert();
+  using raw = new DatabaseSync(path);
+  assert.throws(() => f.kernel.execute(command), isPreferenceFailure);
+  raw.exec("DROP TRIGGER reject_start_selection");
   const { authority } = f.database;
+  expect(f.repository.lastUsed(descriptor.id)).toBeUndefined();
+  expect(authority.startPlans.get(plan.startPlanId)?.consumedBy).toBeUndefined();
+  expect(authority.runSessions.listByWorkflow(descriptor.id)).toEqual([]);
+  expect(authority.commands.get(command.commandId)?.commandId).toBe(command.commandId);
   const audit = authority.commandAudits.findByCommand(command.commandId);
   assert.ok(audit?.result.state === "rejected");
   expect(audit.result.code).toBe("RUN_START_FAILED");
