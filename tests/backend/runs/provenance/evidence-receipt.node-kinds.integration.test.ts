@@ -28,14 +28,12 @@ import {
 } from "../../../support/helpers/registered-workflows.js";
 
 function assertWholeReceipt(receipt: RunEvidenceReceipt, expectedSha256: string): void {
-  // Hash the canonical receipt so every field and the order of every lane are pinned.
   const digest = createHash("sha256").update(canonicalJsonStringify(receipt)).digest("hex");
   assert.equal(digest, expectedSha256, "canonical receipt bytes changed");
 }
 
 function withFixedConfig(run: RunRecord, result: RunResultRecord | undefined) {
   assert.ok(result, "the settled fixture must have a result");
-  // The SQLite fixture hashes host paths into its config fingerprint.
   return {
     run: { ...run, envelope: { ...run.envelope, configFingerprint: CONFIG_FINGERPRINT } },
     result: { ...result, configFingerprint: CONFIG_FINGERPRINT },
@@ -49,7 +47,7 @@ it("pins the whole receipt for a verified write", () => {
   });
 
   assert.equal(receipt.actions.find(action => action.kind === "commit")?.writeState, "verified");
-  assertWholeReceipt(receipt, "b32fb885776eac65baa522653d18bd6a2000df271dac3c11291ac4ae445a1d45");
+  assertWholeReceipt(receipt, "15f075f110456b1b3e2a880d13df4292a7155251d72b2bffd9a93549fc7b4c65");
 });
 
 it("pins the whole receipt for an operator-approved gate", () => {
@@ -133,7 +131,7 @@ it("pins the whole receipt when a declared obligation finds a mismatch", () => {
   const obligation = receipt.verification.find(row => row.obligation === "write.timekeeper-matches-request");
   assert.equal(obligation?.verdict, "ambiguous");
   assert.equal(receipt.result, "partial");
-  assertWholeReceipt(receipt, "b738676b5df41e459e60a6fa3e33c0660c2ce99646540cf1777e9753e4fcb772");
+  assertWholeReceipt(receipt, "56eee42a862e3594bc5044049efb733590a47624e0505aa78834ebf679e2f520");
 });
 
 it("refuses a malformed stored run before reading other evidence or inserting a receipt", () => {
