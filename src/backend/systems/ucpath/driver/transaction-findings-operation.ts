@@ -6,8 +6,10 @@ import type { Eid, ElementId } from "../../../../rules/identity/ids.js";
 import { UcpathExactTransactionInput, UcpathExactTransactionResult } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import type { UcpathExactTransactionRead } from "../../../../models/systems/ucpath/read-exact-transaction.js";
 import { ucpathUnsupportedApprovalStatusScan } from "../../../../models/systems/ucpath/search-transactions.js";
-import { readTerminationJob } from "./termination-job.js";
-import { UcpathTransactionScanSchema, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation } from "../../../../models/ui/ucpath-smart-hr-termination.js";
+import { assertSingleSubject, readTerminationJob } from "./termination-job.js";
+import {
+  UcpathTransactionScanSchema, isClassifiedTransaction, isUcpathTerminationAction, type UcpathTerminationEmploymentRecordObservation,
+} from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSsSmartHrSettlementDiagnostic, UcpathTransactionScan } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import {
   UCPATH_SS_SMART_HR_RECEIPT_DISPLAY,
@@ -249,25 +251,25 @@ function unreadableFindings(
   });
 }
 
+type JobRead = { effectiveDate: string; records: UcpathTerminationEmploymentRecordObservation[] };
+
 async function leaveFindingDetail(
-  assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, records?: UcpathTerminationEmploymentRecordObservation[],
+  assertCurrent: () => void, page: Page, row: UcpathTransactionFinding, job?: JobRead,
 ) {
-  if (records === undefined || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page);
-  const job = await readTerminationJob(assertCurrent, page, row);
-  if (job === undefined) {
-    await returnToFindingList(assertCurrent, page);
-  } else {
-    records.push(job);
-    const refreshed = await searchFindings(assertCurrent, page, row.emplId);
-    if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page);
-    else if (refreshed.state !== "rows") throw new Error("UCPath could not return to the same transaction list after reading the job");
-  }
+  if (!job) return returnToFindingList(assertCurrent, page);
+  await assertSingleSubject(assertCurrent, page, row.startDate === job.effectiveDate);
+  if (!isClassifiedTransaction(row, job.effectiveDate)) throw new Error("Review the UCPath transaction date and action.");
+  if (row.startDate !== job.effectiveDate || !isUcpathTerminationAction(row.action)) return returnToFindingList(assertCurrent, page);
+  job.records.push(await readTerminationJob(assertCurrent, page, row));
+  const refreshed = await searchFindings(assertCurrent, page, row.emplId);
+  if (refreshed.state === "single-detail") await returnToFindingList(assertCurrent, page);
+  else if (refreshed.state !== "rows") throw new Error("Review the UCPath transaction list.");
 }
 
 export async function readTransactionFindingsOnPage(
   assertCurrent: () => void,
   page: Page,
-  input: Readonly<{ emplId: Eid; records?: UcpathTerminationEmploymentRecordObservation[] }>,
+  input: Readonly<{ emplId: Eid; job?: JobRead }>,
   observedAt: string,
 ): Promise<UcpathTransactionFindings> {
   try {
@@ -288,7 +290,7 @@ export async function readTransactionFindingsOnPage(
     for (const binding of initial.bindings) {
       const row = await readFindingDetail(assertCurrent, page, binding);
       rows.push(row);
-      await leaveFindingDetail(assertCurrent, page, row, input.records);
+      await leaveFindingDetail(assertCurrent, page, row, input.job);
       await ensureCompleteFindingList(assertCurrent, page, initial.reported);
     }
     const final = await readFindingList(assertCurrent, page, input.emplId, initial.reported);
@@ -355,11 +357,13 @@ export async function readExactTransactionOnPage(
 export async function scanTerminationTransactionsOnPage(
   assertCurrent: () => void,
   page: Page,
-  input: Readonly<{ emplId: Eid; transactionId?: string }>,
+  input: Readonly<{ emplId: Eid; transactionId?: string; effectiveDate?: string }>,
   observedAt: string,
 ): Promise<UcpathTransactionScan> {
   const records: UcpathTerminationEmploymentRecordObservation[] = [];
-  const findings = await readTransactionFindingsOnPage(assertCurrent, page, { emplId: input.emplId, records }, observedAt);
+  const query = input.effectiveDate === undefined ? { emplId: input.emplId }
+    : { emplId: input.emplId, job: { effectiveDate: input.effectiveDate, records } };
+  const findings = await readTransactionFindingsOnPage(assertCurrent, page, query, observedAt);
   if (findings.state === "unreadable") return UcpathTransactionScanSchema.parse(findings);
   if (findings.completeness.state !== "complete") {
     return UcpathTransactionScanSchema.parse({ state: "unreadable", emplId: input.emplId,

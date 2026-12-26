@@ -35,7 +35,7 @@ import type {
   UcpathTransactionRow,
   UcpathTransactionScan,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
-import { worldCommit, worldSweep } from "./smart-hr-world-writes.js";
+import { worldCommit, worldPendingIds, worldSweep } from "./smart-hr-world-writes.js";
 
 function refuse(half: string, operation: string): never {
   throw new Error(
@@ -287,6 +287,7 @@ function scanWorld(world: UcpathSmartHrFakeWorld, observedAt: () => string): Ucp
     state: "read",
     emplId: world.emplId,
     rows: world.rows,
+    pendingGridIds: worldPendingIds(world),
     ...(world.employmentRecordsReadable ? { employmentRecords: world.employmentRecords } : {}),
     scannedRowCount: world.rows.length,
     observedAt: observedAt(),

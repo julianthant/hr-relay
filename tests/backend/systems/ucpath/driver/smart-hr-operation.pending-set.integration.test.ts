@@ -4,7 +4,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, type Page } from "playwright";
 import { describe, it, vi } from "vitest";
 import { ucpathTerminationVerdict } from "../../../../../src/backend/systems/ucpath/termination-verdict.js";
-import { joinPendingSweepGridRows, readInProgressSubjectOnPage, ucpathSmartHrOperations } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-operation.js";
+import { readInProgressSubjectOnPage, ucpathSmartHrOperations } from "../../../../../src/backend/systems/ucpath/driver/smart-hr-operation.js";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathPendingSweepTarget, UcpathTransactionRow } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import { EidSchema, FingerprintSchema, IsoInstantSchema, PositiveIntSchema } from "../../../../../src/rules/identity/ids.js";
@@ -35,56 +35,7 @@ function sweepTarget(
   };
 }
 
-function gridRow(overrides: Partial<Readonly<{
-  transactionType: string;
-  effectiveDate: string;
-  displayedName: string;
-  emplId: typeof EID;
-  action: string;
-  country: string;
-}>> = {}) {
-  return {
-    transactionType: "Termination",
-    effectiveDate: "06/11/2026",
-    displayedName: "Deterministic Person",
-    emplId: EID,
-    action: "Terminatn",
-    country: "USA",
-    ...overrides,
-  };
-}
-
-describe("Transactions in Progress exact-set join", () => {
-  it("joins the stable T id through the complete shared facts and excludes protected filings", () => {
-    const eligible = transactionRow();
-    const protectedFiling = transactionRow({
-      transactionId: "T009000002",
-      approvalStatus: "Approved",
-    });
-    assert.deepEqual(
-      joinPendingSweepGridRows(sweepTarget([eligible], [protectedFiling]), [gridRow()]),
-      [{ candidateIndex: 0, selected: { ...gridRow(), transactionId: eligible.transactionId } }],
-    );
-  });
-
-  it("refuses changed, newly appeared and ambiguous rows before selection", () => {
-    const first = transactionRow();
-    const second = transactionRow({ transactionId: "T009000002" });
-    assert.throws(() => joinPendingSweepGridRows(sweepTarget([first]), []));
-    assert.throws(
-      () => joinPendingSweepGridRows(sweepTarget([first]), [gridRow({ effectiveDate: "06/12/2026" })]),
-      /joined 0 Transactions in Progress rows/u,
-    );
-    assert.throws(
-      () => joinPendingSweepGridRows(sweepTarget([first]), [gridRow(), gridRow({ effectiveDate: "06/12/2026" })]),
-      /exposed 2 eligible rows/u,
-    );
-    assert.throws(
-      () => joinPendingSweepGridRows(sweepTarget([first, second]), [gridRow(), gridRow()]),
-      /joined 2 Transactions in Progress rows/u,
-    );
-  });
-
+describe("Transactions in Progress subject", () => {
   it("reads the staged subject through named row controls and refuses conflicting names", async () => {
     const page = (rows: readonly Readonly<{ eid: string; name: string }>[]): Page => ({
       locator: () => ({
@@ -115,7 +66,7 @@ describe("Transactions in Progress exact-set join", () => {
 });
 
 async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "exact"): Promise<void> {
-  const row = transactionRow();
+  const row = transactionRow(detail === "blocked" ? { approvalStatus: "Approved" } : {});
   const result = `
     <p>1-1 of 1</p>
     <table><tr id="trPTS_CFG_CL_STD_RSL0">
@@ -133,12 +84,22 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
       <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${row.transactionId}</span>
       <span id="UC_SS_TRANSACT_APPR_STATUS">${row.approvalStatus}</span>
       <span id="UC_SS_TRANSACT_DTTM_CREATED">06/10/26 9:12:34.123456AM</span>
-      <span id="NAME$span$0"><button id="NAME$0" onclick="show('job')">${row.displayedName}</button></span>
-      <span id="UC_SS_TBH_VW_ACTION$0">${row.action}</span>
-      <span id="UC_SS_TBH_VW_START_DT$0">${row.startDate}</span>
+      <span id="NAME$span$0"><button id="NAME$0" onclick="advance('${detail === "chooser" ? "chooser" : "job"}')">${row.displayedName}</button></span>
+      <span id="UC_SS_TBH_VW_ACTION$0">${detail === "hire first" ? "HIR" : row.action}</span>
+      ${["hire first", "old first", "termination first"].includes(detail) ? `
+        <a id="NAME$1">${row.displayedName}</a>
+        <span id="UC_SS_TBH_VW_ACTION$1">${detail === "hire first" ? "TER" : "HIR"}</span>
+        <span id="UC_SS_TBH_VW_START_DT$1">${row.startDate}</span>` : ""}
+      <span id="UC_SS_TBH_VW_START_DT$0">${detail === "old first" ? "01/01/2025" : row.startDate}</span>
       <button id="#ICList" onclick="show('result')">Return to list</button>
     </template>
+    <template id="chooser">
+      <select aria-label="Employment Record Number"><option>0</option></select>
+      <button onclick="advance('job')">Continue</button>
+    </template>
     <template id="job">
+      ${detail === "blocked" ? '<div role="dialog">Access denied</div>' : ""}
+      ${detail === "malformed" ? "Employee Record: invalid" : ""}
       <span id="UC_SS_TRANSACT_UC_TRANSACT_ID">${detail === "different receipt" ? "T009999999" : row.transactionId}</span>
       Employee ID: ${row.emplId} Employee Record: ${detail === "foreign" ? "1" : "0"} (Fixture)
       Effective Date: ${row.startDate}
@@ -148,7 +109,11 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
       <textarea id="UC_SS_TRANSACT_COMMENTS">Synthetic request</textarea>
     </template>
     <div id="surface"></div>
-    <script>function show(id) {
+    <script>function advance(id) {
+      document.getElementById('surface').insertAdjacentHTML('beforeend', '<div id="WAIT_win0">Processing</div>');
+      requestAnimationFrame(() => requestAnimationFrame(() => show(id)));
+    }
+    function show(id) {
       document.getElementById('surface').replaceChildren(document.getElementById(id).content.cloneNode(true));
     }</script>`;
   const wizardRow = (index: number, eid: string, checked: boolean) => `
@@ -177,14 +142,14 @@ function expiringCapability(budgetMs: number) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => expires - performance.now());
 }
 
-it.each(["exact", "missing", "foreign", "ambiguous", "position", "comments", "different receipt"])(
+it.each(["exact", "chooser", "blocked", "malformed", "old first", "hire first", "termination first", "missing", "foreign", "ambiguous", "position", "comments", "different receipt"])(
   "binds the employee drill-in to the exact receipt with %s detail", async detail => {
     const browser = await chromium.launch({ headless: true });
     try {
       const page = await browser.newPage();
       await routeSweepFixture(page, false, detail);
-      const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID }, OBSERVED_AT);
-      if (["missing", "ambiguous", "different receipt"].includes(detail)) {
+      const scan = await ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { emplId: EID, effectiveDate: transactionRow().startDate }, OBSERVED_AT);
+      if (["blocked", "malformed", "old first", "hire first", "termination first", "missing", "ambiguous", "different receipt"].includes(detail)) {
         assert.equal(scan.state, "unreadable");
       } else {
         assert.ok(scan.state === "read");
@@ -196,13 +161,29 @@ it.each(["exact", "missing", "foreign", "ambiguous", "position", "comments", "di
         effectiveDate: transactionRow().startDate, initiatorComments: "Synthetic request", template: "UC_VOL_TERM",
         lastDateWorked: "06/10/2026", reasonCode: "Resign - No Reason Given",
       }, scan);
-      assert.equal(verdict.state, detail === "exact" ? "present" : "unknown");
+      assert.equal(verdict.state, ["exact", "chooser"].includes(detail) ? "present" : "unknown");
       assert.equal(await page.locator("#HR_TBH_WRK_DELETE_BTN").count(), 0);
     } finally {
       await browser.close();
     }
   },
 );
+
+it("skips a blocked historical job during a typed recheck but refuses it on the requested date", async () => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await routeSweepFixture(page, false, "blocked");
+    const query = { emplId: EID, transactionId: "T009000002" };
+    const scan = (effectiveDate: string) => ucpathSmartHrOperations.scanTerminationTransactions(() => undefined, page, { ...query, effectiveDate }, OBSERVED_AT);
+    const previous = await scan("06/20/2026");
+    assert.ok(previous.state === "read");
+    assert.deepEqual(previous.rows, []);
+    assert.equal((await scan(transactionRow().startDate)).state, "unreadable");
+  } finally {
+    await browser.close();
+  }
+});
 
 describe("browser dispatch of a fenced click", () => {
   it("refuses a real click queued before expiry and delivered afterwards", async () => {
@@ -345,166 +326,33 @@ describe("browser dispatch of a fenced click", () => {
   });
 });
 
-describe("Transactions in Progress selection at the delete boundary", () => {
-  it("refuses Delete Selected when the probe expires while the driver waits for the control", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      const button = page.locator("#HR_TBH_WRK_DELETE_BTN");
-      await button.evaluate(element => element.setAttribute("hidden", ""));
-      let remainingMs = 100;
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => remainingMs);
-      const refused = assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /probe deadline/u,
-      );
-      remainingMs = 0;
-      await button.evaluate(element => element.removeAttribute("hidden"));
-      await refused;
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally { await browser.close(); }
-  });
-
-  it("bounds Playwright's actionability wait by the remaining probe budget", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      const button = page.locator("#HR_TBH_WRK_DELETE_BTN");
-      await button.evaluate(element => element.setAttribute("disabled", ""));
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 125);
-      await assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /probe deadline/u,
-      );
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally { await browser.close(); }
-  });
-
-  it("refuses a pre-checked foreign row before checking the authorized row", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, true);
-      await assert.rejects(
-        ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT),
-        /checked outside the authorized pending sweep/u,
-      );
-      assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), false);
-      assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), true);
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally {
-      await browser.close();
-    }
-  });
-
-  it("refuses a foreign row checked after staging and before Delete Selected", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      await page.locator('[id="SELECT$1"]').check();
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
-      await assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /checked outside the authorized pending sweep/u,
-      );
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally {
-      await browser.close();
-    }
-  });
-
-  it("blocks Delete Selected if the checked set changes while the button is disabled after the census", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      await page.evaluate(() => {
-        const button = document.querySelector<HTMLButtonElement>("#HR_TBH_WRK_DELETE_BTN");
-        const foreign = document.querySelector<HTMLInputElement>('[id="SELECT$1"]');
-        const checked = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "checked");
-        if (!button || !foreign || !checked?.get || !checked.set) throw new Error("missing fixture controls");
-        const readChecked = checked.get.bind(foreign);
-        button.disabled = true;
-        Object.defineProperty(foreign, "checked", {
-          set: checked.set.bind(foreign),
-          get() {
-            document.documentElement.dataset.sweepCensused = "true";
-            return readChecked() === true;
-          },
-        });
-      });
-
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
-      const refused = assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /checked set changed at Delete Selected dispatch/u,
-      );
-      const changeSelection = async () => {
-        await page.locator('html[data-sweep-censused="true"]').waitFor({ state: "attached" });
-        await page.evaluate(() => {
-          const button = document.querySelector<HTMLButtonElement>("#HR_TBH_WRK_DELETE_BTN");
-          const foreign = document.querySelector<HTMLInputElement>('[id="SELECT$1"]');
-          if (!button?.disabled || !foreign) throw new Error("fixture must change the selection while Delete Selected is disabled");
-          foreign.checked = true;
-          button.disabled = false;
-        });
-      };
-      await Promise.all([refused, changeSelection()]);
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally {
-      await browser.close();
-    }
-  });
-
-  it("blocks the delete handler if a row becomes checked on pointerdown", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      await page.evaluate(() => {
-        const button = document.querySelector("#HR_TBH_WRK_DELETE_BTN");
-        const foreign = document.querySelector<HTMLInputElement>('[id="SELECT$1"]');
-        if (!button || !foreign) throw new Error("missing fixture controls");
-        button.addEventListener("pointerdown", () => { foreign.checked = true; }, { once: true });
-      });
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
-      await assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /checked set changed at Delete Selected dispatch/u,
-      );
-      assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), true);
-      assert.equal(await page.locator("#ALERTMSG").textContent(), "");
-    } finally {
-      await browser.close();
-    }
-  });
-
-  it("clicks Delete Selected when precisely the authorized rows remain checked", async () => {
-    const browser = await chromium.launch({ headless: true });
-    try {
-      const page = await browser.newPage();
-      await routeSweepFixture(page, false);
-      const staging = await ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT);
-      assert.deepEqual(staging.selected.map(selection => selection.transactionId), [transactionRow().transactionId]);
-      assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), true);
-      assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), false);
-      const capability = mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => 30_000);
-      await assert.rejects(
-        ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, capability),
-        /Synthetic delete clicked/u,
-      );
-      assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), true);
-      assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), false);
-    } finally {
-      await browser.close();
-    }
-  });
+it.each([false, true])("refuses a substituted pending job with a foreign checkbox set to %s", async foreignChecked => {
+  const browser = await chromium.launch({ headless: true });
+  try {
+    const page = await browser.newPage();
+    await routeSweepFixture(page, foreignChecked);
+    const scan = await ucpathSmartHrOperations.scanTerminationTransactions(
+      () => undefined, page, { emplId: EID, effectiveDate: transactionRow().startDate }, OBSERVED_AT,
+    );
+    assert.ok(scan.state === "read");
+    assert.equal(scan.employmentRecords?.[0]?.emplRecord, "0");
+    await page.goto("https://fixture.invalid/job-1");
+    await page.evaluate(() => {
+      document.addEventListener("change", () => document.body.setAttribute("data-selected", "yes"));
+    });
+    await assert.rejects(
+      ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT),
+      /review/iu,
+    );
+    await assert.rejects(
+      ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, expiringCapability(1000)),
+      /review/iu,
+    );
+    assert.equal(await page.locator("body").getAttribute("data-selected"), null);
+    assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), false);
+    assert.equal(await page.locator('[id="SELECT$1"]').isChecked(), foreignChecked);
+    assert.equal(await page.locator("#ALERTMSG").textContent(), "");
+  } finally {
+    await browser.close();
+  }
 });

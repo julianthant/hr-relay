@@ -10,7 +10,7 @@ export const verifyTerminationFilingPresentTask = defineTask(
   {
     sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
     async run({ input, ctx }) {
-      const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId });
+      const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId, effectiveDate: input.effectiveDate });
       const verdict = ucpathTerminationFilingPresence(input, scan, input.expectedEmplRecord === undefined ? undefined : {
         emplRecord: input.expectedEmplRecord, positionNumber: input.positionNumber, initiatorComments: input.initiatorComments,
       });

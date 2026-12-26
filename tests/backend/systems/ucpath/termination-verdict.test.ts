@@ -38,7 +38,7 @@ const TARGET = {
 
 const { row } = createUcpathPendingRowFixtures(EID, NAME, EFFDT);
 
-function scan(rows: readonly UcpathTransactionRow[], employmentRecords: UcpathTerminationEmploymentRecordObservation[] = []): UcpathTransactionScan {
+function scan(rows: readonly UcpathTransactionRow[], employmentRecords: UcpathTerminationEmploymentRecordObservation[] = []): Extract<UcpathTransactionScan, { state: "read" }> {
   return { state: "read", emplId: EID, rows: [...rows], employmentRecords, scannedRowCount: rows.length, observedAt: OBSERVED_AT };
 }
 
@@ -58,6 +58,34 @@ const SWEEP_TARGET = { emplId: EID, expectedName: NAME, observedSet: EMPTY_SET }
 
 describe("ucpath termination verdicts", () => {
 
+  it("allows manual identity on a complete empty search but holds an unproved duplicate", () => {
+    const manual = { ...TARGET, positionNumber: undefined };
+    assert.equal(ucpathTerminationVerdict(manual, scan([])).state, "absent");
+    const partial = { transactionId: row().transactionId, emplRecord: TARGET.emplRecord };
+    assert.equal(ucpathTerminationVerdict(manual, scan([row()], [partial])).state, "unknown");
+    assert.equal(ucpathTerminationVerdict(manual, scan([row()], [record()])).state, "unknown");
+  });
+
+  it("ignores an old job without losing a duplicate on the requested date", () => {
+    const old = row({ transactionId: "T009001234", startDate: "01/02/2025", approvalStatus: "Approved" });
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([old])).state, "absent");
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([old, row()])).state, "unknown");
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([old, row()], [record()])).state, "present");
+  });
+
+  it.each(["02/30/2026", "06/11/26", ""])("never treats an unreadable date %j as historical", startDate => {
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([row({ startDate })])).state, "unknown");
+  });
+
+  it.each(["(blank)", "TER - unknown", "Terminates later", "   "])("holds an unknown action %j alone and beside stale pending work", action => {
+    const unknown = row({ action });
+    const stale = row({ transactionId: "T009001234", startDate: "01/02/2025" });
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([unknown])).state, "unknown");
+    assert.equal(ucpathPendingSweepVerdict({
+      ...SWEEP_TARGET, filing: TARGET, observedSet: { ...EMPTY_SET, eligible: [stale], protected: [unknown] },
+    }, { ...scan([stale, unknown], [record(stale.transactionId)]), pendingGridIds: [stale.transactionId] }).state, "unknown");
+  });
+
   it("folds the four-row scan to `present` on the matching date with an exact record observation", () => {
 
     const verdict = ucpathTerminationVerdict(TARGET, scan([
@@ -70,6 +98,14 @@ describe("ucpath termination verdicts", () => {
     if (verdict.state !== "present") return;
     assert.equal(verdict.proof.transactionId, "T002209631");
     assert.equal(verdict.proof.approvalStatus, "Pending");
+  });
+
+  it("holds a proven stale job when the grid cannot identify it independently", () => {
+    const pending = row();
+    const target = { ...SWEEP_TARGET, filing: { ...TARGET, effectiveDate: "06/12/2026" }, observedSet: { ...EMPTY_SET, eligible: [pending] } };
+    const observed = scan([pending], [record()]);
+    assert.equal(ucpathPendingSweepVerdict(target, observed).state, "unknown");
+    assert.equal(ucpathPendingSweepVerdict(target, { ...observed, pendingGridIds: ["T009000002"] }).state, "unknown");
   });
 
   it("an unreadable scan is unknown, never absent", () => {
@@ -128,9 +164,10 @@ describe("ucpath termination verdicts", () => {
     );
 
     const pending = row();
+    const identified = scan([pending], [record()]);
     const dirty = ucpathPendingSweepVerdict(
       { ...SWEEP_TARGET, filing: { ...TARGET, effectiveDate: "06/12/2026" }, observedSet: { ...EMPTY_SET, eligible: [pending] } },
-      scan([pending], [record()]),
+      { ...identified, pendingGridIds: [pending.transactionId] },
     );
     assert.equal(dirty.state, "absent");
   });

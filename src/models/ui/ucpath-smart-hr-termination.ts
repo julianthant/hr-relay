@@ -188,7 +188,7 @@ export type UcpathSmartHrObservations = Readonly<{
 export type UcpathSmartHrTerminationDriver = Readonly<{
   readTransactionFindings(input: Readonly<{ emplId: Eid }>): Promise<UcpathTransactionFindings>;
   scanTerminationTransactions(
-    input: Readonly<{ emplId: Eid; transactionId?: string }>,
+    input: Readonly<{ emplId: Eid; transactionId?: string; effectiveDate?: string }>,
   ): Promise<UcpathTransactionScan>;
   stageTermination(input: UcpathTerminationTarget): Promise<UcpathTerminationStaging>;
   stagePendingTerminationSweep(

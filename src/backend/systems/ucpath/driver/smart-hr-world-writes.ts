@@ -9,8 +9,13 @@ import {
   UCPATH_SMART_HR_TERMINATION_STAGED,
   UcpathCommitRefusedError,
   UcpathPendingSweepStagingSchema,
+  isUcpathTerminationInProgress,
 } from "../../../../models/ui/ucpath-smart-hr-termination.js";
 import type { UcpathSmartHrFakeWorld } from "./smart-hr-fake.js";
+
+export function worldPendingIds(world: UcpathSmartHrFakeWorld) {
+  return world.rows.filter(isUcpathTerminationInProgress).map(row => row.transactionId);
+}
 
 export function worldSweep(world: UcpathSmartHrFakeWorld, half: string, observedAt: () => string):
   Pick<UcpathStoreDriver, "stagePendingTerminationSweep"> {
@@ -18,7 +23,7 @@ export function worldSweep(world: UcpathSmartHrFakeWorld, half: string, observed
     async stagePendingTerminationSweep(input) {
       const verdict = ucpathPendingSweepVerdict(input, {
         state: "read", emplId: world.emplId, rows: world.rows, scannedRowCount: world.rows.length,
-        observedAt: input.observedSet.observedAt,
+        observedAt: input.observedSet.observedAt, pendingGridIds: worldPendingIds(world),
         ...(world.employmentRecordsReadable ? { employmentRecords: world.employmentRecords } : {}),
       });
       if (verdict.state !== "absent") {

@@ -15,6 +15,7 @@ import {
   UcpathPendingTransactionSetSchema,
   UcpathTerminationEmploymentRecordObservationSchema,
   isUcpathTerminationAction,
+  isClassifiedTransaction,
   isUcpathTerminationInProgress,
   ucpathPendingTransactionIdList,
 } from "../../../models/ui/ucpath-smart-hr-termination.js";
@@ -105,19 +106,22 @@ function hasExactEmploymentRecord(scan: ReadScan, row: UcpathTransactionRow, exp
 }
 
 const EMPLOYMENT_RECORD_UNPROVEN =
-  "the SS Smart HR detail did not prove the expected employment record, position and required comments for the exact termination T-number";
+  "Review the termination and selected job in UCPath.";
 
 function sweepRefusal(target: UcpathPendingSweepTarget, scan: ReadScan, current: UcpathPendingTransactionSet) {
   if (scan.scannedRowCount !== scan.rows.length || scan.emplId !== target.emplId) return "UCPath did not prove the complete transaction set for the selected person";
-  if (current.eligible.length === 0) return undefined;
   const filing = target.filing;
-  if (filing === undefined) return "pending cleanup lacks an independently selected person and job";
-  const terminations = scan.rows.filter(row => isUcpathTerminationAction(row.action));
-  if (terminations.some(row => !hasExactEmploymentRecord(scan, row, filing, row.startDate === filing.effectiveDate))) {
-    return EMPLOYMENT_RECORD_UNPROVEN;
+  if (filing && scan.rows.some(row => !isClassifiedTransaction(row, filing.effectiveDate))) {
+    return "Review the transaction action in UCPath.";
   }
-  if (terminations.some(row => row.startDate === filing.effectiveDate)) {
-    return "a termination already exists on the requested date. Preserve it and review the pending set before cleanup";
+  if (current.eligible.length === 0) return undefined;
+  const gridIds = scan.pendingGridIds?.slice().sort();
+  if (!gridIds || gridIds.length !== current.eligible.length || current.eligible.some((row, index) => row.transactionId !== gridIds[index])) {
+    return "Review pending terminations in UCPath.";
+  }
+  if (!filing || current.eligible.some(row => !hasExactEmploymentRecord(scan, row, filing, false))
+    || scan.rows.some(row => row.startDate === filing.effectiveDate && isUcpathTerminationAction(row.action))) {
+    return "Review pending terminations in UCPath.";
   }
   return undefined;
 }
@@ -136,10 +140,10 @@ export function ucpathTerminationVerdict(
   const matches = scan.rows.filter(
     (row) => isUcpathTerminationAction(row.action) && row.startDate === target.effectiveDate,
   );
-  if (scan.emplId !== target.emplId || target.positionNumber === undefined || scan.scannedRowCount !== scan.rows.length
+  if (scan.emplId !== target.emplId || scan.scannedRowCount !== scan.rows.length
     || new Set(scan.rows.map(row => row.transactionId)).size !== scan.rows.length
-    || scan.rows.some(row => isUcpathTerminationAction(row.action)
-      && !hasExactEmploymentRecord(scan, row, target, row.startDate === target.effectiveDate))) {
+    || scan.rows.some(row => !isClassifiedTransaction(row, target.effectiveDate))
+    || matches.some(row => !hasExactEmploymentRecord(scan, row, target))) {
     return UcpathTerminationVerdictSchema.parse({
       state: "unknown",
       reason: EMPLOYMENT_RECORD_UNPROVEN,
@@ -308,6 +312,9 @@ export function ucpathTerminationFilingPresence(
       reason: "the fresh UCPath filing search was for a different EID than the durable receipt",
       observedAt: scan.observedAt,
     };
+  }
+  if (scan.scannedRowCount !== scan.rows.length || scan.rows.some(row => !isClassifiedTransaction(row, receipt.effectiveDate))) {
+    return { state: "unknown", reason: EMPLOYMENT_RECORD_UNPROVEN, observedAt: scan.observedAt };
   }
   const matches = scan.rows.filter((row) => row.transactionId === receipt.transactionNumber);
   if (matches.length !== 1) {

@@ -8,7 +8,7 @@ import { firstDisagreeingName, ucpathTerminationVerdict } from "../termination-v
 export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatchExistingTermination, {
   sessions: [{ system: "ucpath", access: "read", session: "reuse-worker" }],
   async run({ input, ctx }) {
-    const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId });
+    const scan = await ctx.driver.scanTerminationTransactions({ emplId: input.emplId, effectiveDate: input.effectiveDate });
     const disagreeing = firstDisagreeingName(scan, input.expectedName);
     if (disagreeing !== undefined) {
       return ctx.fail(
