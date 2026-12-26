@@ -139,8 +139,7 @@ export function bindRunLifecycle(session: SessionReader<"admission" | "assertOpe
     repairInterruptedWrite: (runId: string, lock: RuntimeLifetimeLock) => session().withAuthorityTransaction(repositories => {
       const run = repositories.runs.get(runId);
       if (run === undefined) throw new Error("crash-recovery-claim-changed");
-      authenticateFinishedEmergencyContactFilingRetry(repositories, run);
-      repairInterruptedWrite(repositories, run, lock);
+      return repairInterruptedWrite(session().crashRecoveryConnection, repositories, run, lock);
     }),
     recoverCrashedRun: (input: unknown, lock: RuntimeLifetimeLock): RunRecord => recoverCrashedRun(session().crashRecoveryConnection, input, lock),
     terminalizeFailure: (descriptor: AnyWorkflowDescriptor | undefined, input: unknown): FailureTerminalizationReport => terminalizeFailure(session().terminalizationConnection, descriptor, input),

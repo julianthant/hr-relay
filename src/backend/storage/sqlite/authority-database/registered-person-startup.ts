@@ -192,6 +192,8 @@ function startupRecoveryPending(database: DatabaseSync, today: string): boolean 
   const runs = RecoveryRunRowsSchema.parse(database.prepare(`SELECT state,claim_generation,enqueued_at FROM runs INDEXED BY runs_nonterminal_idx
     WHERE state<>'terminal' OR json_extract(lifecycle_json,'$.lifecycle.state') IS NOT 'terminal'`).all());
   return runs.some(run => runNeedsStartupRecovery(run, today))
+    || database.prepare(`SELECT 1 FROM write_intents AS intent JOIN runs ON runs.id=intent.run_id
+      WHERE intent.status='attempting' AND runs.state='parked-write' LIMIT 1`).get() !== undefined
     || database.prepare("SELECT 1 FROM auth_leases WHERE state='held' LIMIT 1").get() !== undefined
     || database.prepare("SELECT 1 FROM exclusive_session_leases WHERE released_at IS NULL LIMIT 1").get() !== undefined;
 }
