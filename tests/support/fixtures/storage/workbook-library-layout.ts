@@ -17,6 +17,7 @@ export function installCurrentWorkbookTables(database: DatabaseSync): void {
 }
 
 function restorePayloadTable(database: DatabaseSync) {
+  database.exec("DROP INDEX commands_target_write_attempt_idx");
   database.exec("CREATE TEMP TABLE previous_payloads AS SELECT * FROM workbook_payloads; DROP TABLE workbook_payloads; DROP TABLE workbook_run_versions");
   database.exec(WORKBOOK_PAYLOAD_MIGRATION.table.statements[0]);
   database.exec("INSERT INTO workbook_payloads SELECT * FROM previous_payloads; DROP TABLE previous_payloads");

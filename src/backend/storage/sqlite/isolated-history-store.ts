@@ -398,7 +398,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   },
   57: () => undefined, 58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
-  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings, 63: () => undefined, 64: upgradeArchivedWorkbooks,
+  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings, 63: () => undefined, 64: upgradeArchivedWorkbooks, 65: () => undefined,
 };
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });
