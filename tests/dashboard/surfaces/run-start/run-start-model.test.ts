@@ -10,10 +10,17 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 describe("canonical Person Lookup launch input", () => {
   const surface = DESCRIPTORS.find(workflow => workflow.id === "person-lookup")?.surfaces.inputRun;
   assert.ok(surface);
-  it.each(["10000001, Bad!!, 12", "10000001, 10000002", "Rivera, Ana, Chen, Lee", "Rivera, Ana\n10000001, Chen"])("refuses an ambiguous list in Search: %s", text => {
+  it.each(["10000001, Bad!!, 12", "10000001, 10000", "Rivera, Ana, Chen, Lee", "Rivera, Ana\n10000001, Chen"])("refuses an ambiguous list in Search: %s", text => {
     const preview = previewRunInput(surface, text);
-    assert.equal(preview.problem, "Separate people with a new line or semicolon");
+    assert.equal(preview.problem, `Check row ${text.includes("\n") ? 2 : 1} and separate people with a new line`);
     assert.deepEqual(preview.submissions, []);
+  });
+  it("splits clear identifiers in Search without reinterpreting saved input", () => {
+    const text = "10000001, 10000002";
+    const options = { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true };
+    const original = { ...options, name: text };
+    assert.deepEqual(previewRunInput(surface, text).submissions, ["10000001", "10000002"].map(emplId => ({ ...options, emplId })));
+    assert.deepEqual(previewRunInput(surface, text, {}, original).submissions, [original]);
   });
   it("merges duplicate Search people and retains selected CRM options", () => {
     const preview = previewRunInput(surface, "10000001; 10000001\nExample, Person", { mode: "search", crmCheck: true, includeCrmDates: true });
@@ -228,9 +235,9 @@ describe("planRefusalNotice", () => {
   const refused = (code: string) => [{ entry: 1, code, message: "" }] as unknown as Parameters<typeof planRefusalNotice>[0];
   it("sends a rerun with a protected input or no dry run to Start run", () => {
     assert.equal(planRefusalNotice(refused("input-invalid"), undefined, true)?.sentence, "The original input cannot be reused; use Start run.");
-    assert.equal(planRefusalNotice(refused("dry-run-unsupported"), undefined, true)?.sentence, "Use Start run to start without a dry run");
+    assert.equal(planRefusalNotice(refused("dry-run-unsupported"), undefined, true)?.sentence, "Dry run is unavailable, use Start run for a live run");
     assert.equal(planRefusalNotice(refused("input-invalid"))?.sentence, "Cannot use this item");
-    assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "Turn off Dry run for this workflow");
+    assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "Dry run is unavailable for this workflow");
   });
   it("leaves a failed check to its row in Checks, and names the served reason otherwise", () => {
     const message = "The worker pool is paused.";

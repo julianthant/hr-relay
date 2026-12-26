@@ -1,7 +1,8 @@
 import type { ComponentProps } from "react";
-import { FailureNotice } from "../../ds/primitives/failure-notice.js";
+import { TriangleAlert } from "lucide-react";
+import { FailureNotice, NoticeLine } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
-import { Banner, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
+import { Banner, Button, Tooltip, DialogBody, KeyValueList, Skeleton, Table, TBody, TD, TH, THead, TR } from "../../ds/ui.js";
 import { SYSTEM_NAME } from "../../../models/dashboard/status-vocabulary.js";
 import { LoadingRegion } from "../shared/loading/loading.js";
 import type { RunCheckRow } from "./run-checks-model.js";
@@ -117,7 +118,8 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" locked={sending} checked={dryRun}
+      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
+        locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
@@ -154,12 +156,16 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
   view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
 }) {
   const { unanswered, error, planRefusal } = view;
-  if (!unanswered && error === null && planRefusal === null && notice === null) return null;
-  const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
-  return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
-    {unanswered && <Banner form="row" title="Check the Queue before starting again because Relay has not answered yet" />}
+  const name = planRefusal?.name;
+  return <div className="flex min-h-[60px] shrink-0 flex-col gap-2 px-5 pt-3">
+    {unanswered && <Banner form="row" title="The run may have started, check the Queue first" />}
     {error !== null && <FailureNotice form="row" sentence={error} />}
-    {planRefusal !== null && <FailureNotice form="row" sentence={planRefusal.sentence} {...(queue === undefined ? {} : { action: queue })} />}
+    {name !== undefined ? <NoticeLine live="alert" form="row" icon={<TriangleAlert className="text-ui-muted" />}
+      title={<span className="flex gap-1 whitespace-nowrap"><Tooltip content={name} variant="wrap" whenCut>
+        <span tabIndex={0} className="ds-focus truncate">{name}</span>
+      </Tooltip> {planRefusal?.sentence}</span>}
+      action={<Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
+      : planRefusal && <FailureNotice form="row" sentence={planRefusal.sentence} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;
 }

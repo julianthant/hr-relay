@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { ENTRY_PATTERN_NOUNS, inputRunValueNoun, parseInputRunText, splitEntries, toRawSubmission, type InputParserSpec, type InputRunSurface, type TypedInputDraft, type TypedInputSurface } from "../../../models/workflow/ingress.js";
+import { ENTRY_PATTERNS, ENTRY_PATTERN_NOUNS, inputRunValueNoun, parseInputRunText, splitEntries, toRawSubmission,
+  type InputParserSpec, type InputRunSurface, type TypedInputDraft, type TypedInputSurface } from "../../../models/workflow/ingress.js";
 import { JsonValueSchema, type JsonValue } from "../../../rules/validation/canonical-json.js";
 import { maskedTupleRow, parseNameTupleEntry, tupleEntries } from "./run-start-name-tuple.js";
 import { invalidDates, recordMode, requireMode, restoreTypedInput, typedControlAvailable, typedDates, typedInputDefaults, typedInputText, typedRecord, type TypedMode } from "./run-start-typed-draft.js";
@@ -13,37 +14,42 @@ export interface RunInputPreview {
   readonly dateProblems?: Readonly<Record<string, string>>;
 }
 
-function parseEntries(parser: InputParserSpec, text: string) {
-  const entries = parseInputRunText(parser, text);
-  for (const { fields, sourceText } of entries) {
-    if (sourceText.includes(",") && fields.some(({ field }) => field === "name") && !/^[^\d,]+,[^\d,]+$/u.test(sourceText)) {
-      throw new Error("Separate people with a new line or semicolon");
-    }
-  }
-  return entries;
+function searchRows(parser: InputParserSpec, text: string) {
+  const { split, rules } = parser;
+  if (split.kind !== "delimited" || !rules.some(rule => rule.emit === "name")) return undefined;
+  const rows = split.delimiters.reduce((parts, delimiter) => parts.flatMap(row => row.split(delimiter)), [text]);
+  return rows.map(row => row.trim().replace(/,\s+/gu, ", ")).filter(Boolean);
 }
 
-function parseTypedEntries(surface: TypedInputSurface, text: string, draft: TypedInputDraft): readonly JsonValue[] {
-  const mode = requireMode(surface, draft);
+function searchParts(row: string, index: number) {
+  const parts = row.split(/[,\t]/u).map(part => part.trim());
+  if (parts.every(value => ENTRY_PATTERNS.eid.test(value) || ENTRY_PATTERNS.email.test(value))) return parts;
+  if (/^\p{L}[\p{L}\p{M} .'’‐-]*(?:, *\p{L}[\p{L}\p{M} .'’‐-]*(?:, *(?:Jr\.?|Sr\.?|II|III|IV))?)?$/iu.test(row)) return [row];
+  throw new Error(`Check row ${index + 1} and separate people with a new line`);
+}
+
+function parseEntries(parser: InputParserSpec, text: string) {
+  const rows = searchRows(parser, text);
+  if (!rows || parser.split.kind !== "delimited") return parseInputRunText(parser, text);
+  return parseInputRunText(parser, rows.flatMap(searchParts).join(parser.split.delimiters[0]));
+}
+
+function typedPeople({ surface, mode, text, draft, sourceInput }: {
+  surface: TypedInputSurface; mode: TypedMode; text: string; draft: TypedInputDraft; sourceInput: JsonValue | undefined;
+}): readonly JsonValue[] {
+  if (sourceInput !== undefined) restoreTypedInput(surface, sourceInput);
   const options = { ...Object.fromEntries(mode.defaults.map(({ field }) => [field, draft[field]])), ...typedDates(surface, mode.value, draft) };
-  const named = surface.submitsMode === false ? {} : { [surface.modeField]: mode.value };
+  if (sourceInput !== undefined) {
+    const source = typedRecord(sourceInput);
+    if (recordMode(surface, source) === mode.value && text === typedInputText(surface, source)) return [JsonValueSchema.parse({ ...source, ...options })];
+  }
   for (const control of surface.controls) {
     if (options[control.field] === true && !typedControlAvailable(surface, draft, control.field)) throw new Error(`${control.label} requires its declared mode and options`);
   }
+  const named = surface.submitsMode === false ? {} : { [surface.modeField]: mode.value };
   const parser = mode.parser;
   if (parser.kind === "entries") return parseEntries(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
   return tupleEntries(text, parser.delimiter).map(entry => parseNameTupleEntry(parser, entry, named, options));
-}
-
-function typedPeople({ declaration, mode, text, values, sourceInput }: {
-  declaration: TypedInputSurface; mode: TypedMode; text: string; values: TypedInputDraft; sourceInput: JsonValue | undefined;
-}): readonly JsonValue[] {
-  if (sourceInput !== undefined) restoreTypedInput(declaration, sourceInput);
-  const source = sourceInput === undefined ? undefined : typedRecord(sourceInput);
-  if (source !== undefined && recordMode(declaration, source) === mode.value && text === typedInputText(declaration, source)) {
-    return [JsonValueSchema.parse({ ...source, ...Object.fromEntries(mode.defaults.map(({ field }) => [field, values[field]])), ...typedDates(declaration, mode.value, values) })];
-  }
-  return parseTypedEntries(declaration, text, values);
 }
 
 function uniquePeople(mode: TypedMode, people: readonly JsonValue[]): JsonValue[] {
@@ -59,7 +65,7 @@ function uniquePeople(mode: TypedMode, people: readonly JsonValue[]): JsonValue[
 function previewTyped(declaration: TypedInputSurface, text: string, draft: TypedInputDraft, sourceInput: JsonValue | undefined): RunInputPreview {
   const mode = requireMode(declaration, draft);
   const values = { ...typedInputDefaults(declaration, mode.value), ...draft };
-  const submissions = uniquePeople(mode, typedPeople({ declaration, mode, text, values, sourceInput }));
+  const submissions = uniquePeople(mode, typedPeople({ surface: declaration, mode, text, draft: values, sourceInput }));
   return { entries: submissions.map((person, index) => ({ index, sourceText: typedInputText(declaration, person) })), submissions, problem: null };
 }
 
@@ -87,7 +93,7 @@ function refusedInput(surface: InputRunSurface, text: string, draft: TypedInputD
   const entryParser = typed === undefined ? surface.parser : parser?.kind === "entries" ? parser.spec : undefined;
   const texts = parser?.kind === "name-tuple"
     ? tupleEntries(text, parser.delimiter).map(entry => maskedTupleRow(parser, entry))
-    : splitEntries(entryParser ?? surface.parser, text);
+    : searchRows(entryParser ?? surface.parser, text) ?? splitEntries(entryParser ?? surface.parser, text);
   return { entryParser, rows: texts.map((sourceText, index) => ({ index, sourceText })) };
 }
 

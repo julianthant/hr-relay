@@ -59,7 +59,7 @@ it("shows the Dry run switch without a helper sentence", async () => {
   assert.equal(dialog.stage(), "Start");
   const row = [...document.querySelectorAll(".ds-run-row")].find(node => node.textContent?.includes("Dry run"));
   assert.ok(row, "the typed dry-run row is missing");
-  assert.equal(row.textContent, "Dry runDry run");
+  assert.equal(row.textContent, "Dry runNo submissionDry run");
   assert.equal((row.textContent ?? "").includes("or saving"), false);
 });
 

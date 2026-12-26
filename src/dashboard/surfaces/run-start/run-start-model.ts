@@ -76,15 +76,17 @@ function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sour
   return source ?? (refused.length > 1 || entry.entry > 1 ? `Entry ${String(entry.entry)}` : "this item");
 }
 
-function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean): { sentence: string; goesToQueue: boolean } {
+export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live run";
+
+function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   if (entry.code === "active-run-exists") {
-    if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice`, goesToQueue: false };
-    return { sentence: `${name} already has a run in progress`, goesToQueue: true };
+    if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice` };
+    return { sentence: "already has a run in progress", name };
   }
-  if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text, goesToQueue: false };
-  if (entry.code === "input-invalid") return { sentence: `Cannot use ${name}`, goesToQueue: false };
-  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? "Use Start run to start without a dry run" : "Turn off Dry run for this workflow", goesToQueue: false };
-  return { sentence: entry.message.replace(/\.$/u, ""), goesToQueue: false };
+  if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text };
+  if (entry.code === "input-invalid") return { sentence: `Cannot use ${name}` };
+  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : "Dry run is unavailable for this workflow" };
+  return { sentence: entry.message.replace(/\.$/u, "") };
 }
 
 export function submittedPreviewEntries(preview: RunInputPreview): RunInputPreview["entries"] {
@@ -98,7 +100,7 @@ export function previewSubjectCount(preview: RunInputPreview): number {
   return preview.refusedIndexes === undefined ? preview.entries.length : preview.submissions.length;
 }
 
-export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: RunInputPreview["entries"], rerun = false, checkFailed = false): { sentence: string; goesToQueue: boolean } | null {
+export function planRefusalNotice(refused: StartPlanWire["refused"], sources?: RunInputPreview["entries"], rerun = false, checkFailed = false) {
   const entry = checkFailed ? refused.find(({ code }) => code !== "preflight-failed") : refused[0];
   if (entry === undefined) return null;
   return refusedSentence(entry, refusedName(refused, entry, sources), rerun);

@@ -307,7 +307,10 @@ it.each([false, true])("identifies an unavailable settings read and requires exp
   assert.equal(rerunPreflight.mock.calls.length, 0);
 
   recovered = true;
-  await dialog.press("Retry");
+  const retry = alert?.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+  assert.ok(retry);
+  await act(async () => retry.click());
+  await settleAll();
   assert.equal(rerunPreflight.mock.calls.length, 1);
   assert.equal(checks.querySelector('[role="status"]')?.textContent, "Checking");
   assert.ok(document.activeElement?.closest(".launch-dialog"));

@@ -38,13 +38,13 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     const dialog = await open("person-lookup");
     await pickMatch();
     await dialog.type("Lee, Jordan, x, x");
-    assert.match(dialog.text(), /Match needs DOB or SSN; both cannot be x\./u);
+    assert.match(dialog.text(), /Match needs DOB or SSN; both cannot be x/u);
     assert.match(dialog.text(), /Parsed input/u);
     assert.match(dialog.text(), /Lee, Jordan, x, x/u);
     assert.doesNotMatch(dialog.text(), RAW);
     const box = dialog.typedInput();
     assert.equal(box.getAttribute("aria-invalid"), "true");
-    assert.equal(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent, "Match needs DOB or SSN; both cannot be x.");
+    assert.equal(document.getElementById(box.getAttribute("aria-describedby") ?? "")?.textContent, "Match needs DOB or SSN; both cannot be x");
     const search = document.querySelector<HTMLInputElement>('input[type="radio"][value="search"]');
     assert.ok(search);
     await act(async () => search.click());
@@ -59,7 +59,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     const dialog = await open("person-lookup");
     await pickMatch();
     await dialog.type("Lee");
-    assert.match(dialog.text(), /Use Last, First, DOB, SSN; separate people with semicolons\./u);
+    assert.match(dialog.text(), /Use Last, First, DOB, SSN; separate people with semicolons/u);
   });
 
   it("associates the Kuali document format with the Separations editor until correction", async () => {
@@ -69,7 +69,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     assert.doesNotMatch(dialog.text(), RAW);
     const box = dialog.typedInput();
     const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
-    assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request).");
+    assert.equal(notice?.textContent, "Enter a Kuali document number (three to eight digits, the number printed at the top of the separation request)");
     assert.equal(box.getAttribute("aria-invalid"), "true");
     assert.equal(dialog.disabled("Next"), true);
     await dialog.type("4502");
@@ -90,7 +90,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
       await dialog.type(invalid);
       assert.equal(box.getAttribute("aria-invalid"), "true");
       const notice = document.getElementById(box.getAttribute("aria-describedby") ?? "");
-      assert.equal(notice?.textContent, "Enter an employee ID (eight digits beginning 10).");
+      assert.equal(notice?.textContent, "Enter an employee ID (eight digits beginning 10)");
       assert.equal(dialog.disabled("Next"), true);
       assert.doesNotMatch(dialog.text(), RAW);
     }
@@ -101,10 +101,33 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     await dialog.type("10000001, Bad!!, 12");
     assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
     assert.equal(dialog.disabled("Next"), true);
-    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Separate people with a new line or semicolon");
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Check row 1 and separate people with a new line");
     await dialog.type("10000001\nRivera, Ana");
     assert.equal(dialog.disabled("Next"), false);
     assert.match(dialog.text(), /Parsed input2 runs/u);
+  });
+
+  it("splits clear Search identifiers and keeps compound names intact", async () => {
+    const dialog = await open("person-lookup");
+    const mail = ["one", "two"].map(name => `${name}@example.test`);
+    for (const separator of ["\t", ",", ";", "\n"]) {
+      for (const pair of [["10000001", "10000002"], mail, ["10000001", mail[0]]]) {
+        await dialog.type(pair.join(separator));
+        assert.match(dialog.text(), /Parsed input2 runs/u);
+        assert.equal(dialog.disabled("Next"), false);
+      }
+    }
+    for (const person of ["O’Neil-Santos, José, Jr.", "De la Cruz Jr., María", "D'Angelo, Anne Marie", "Van der Meer"]) {
+      await dialog.type(person);
+      assert.match(dialog.text(), /Parsed input1 run/u);
+      assert.equal(dialog.disabled("Next"), false);
+    }
+    for (const row of ["10000002\tRivera", "10000002, 12", mail[0] + ", Rivera", "Lee, Ana, Jones"]) {
+      await dialog.type("10000001\n" + row);
+      const id = dialog.typedInput().getAttribute("aria-describedby");
+      assert.equal(document.getElementById(id ?? "")?.textContent, "Check row 2 and separate people with a new line");
+      assert.equal(dialog.disabled("Next"), true);
+    }
   });
 
   it("shows the semicolon separator by example in Person Lookup", async () => {

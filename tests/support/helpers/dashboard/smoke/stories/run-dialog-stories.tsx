@@ -93,7 +93,6 @@ const CHECKS = {
     readPreflight: async () => ({ state: "unavailable", code: "PREFLIGHT_SAMPLE_READ_ONLY", reason: "Synthetic sample reason." }) }), "Start"),
   unavailable: stage("Checks that could not be read", () => runDialogClient({ readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }) }), "Start"),
 } satisfies Record<RunChecksState["state"], Story>;
-
 const CHECK_COMBINATION = {
   "fixable-failure": stage("A failed check with a Fix button", reading(PASS, FIXABLE), "Start"),
   "unfixable-failure": stage("A failed check with no Fix button", reading(UNFIXABLE, PASS), "Start"),
@@ -102,7 +101,6 @@ const CHECK_COMBINATION = {
   "duo-key-missing": stage("A missing Duo key blocks Start", reading({ check: PreflightCheckIdSchema.parse("browser.duo-key"), status: "fail",
     summary: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text }), "Start", { ready: '[data-run-check-fix="browser.duo-key"]' }),
 } satisfies Record<string, Story>;
-
 const RERUN_LOAD = {
   loading: stage("A rerun reading its source", () => runDialogClient({ rerunValues: never }), "Steps", { rerun: true, slowFetch: { region: '[aria-label="Loading the earlier run"]' } }),
   failed: stage("A rerun whose source could not be read", () => runDialogClient({ rerunValues: async () => { throw new Error("The source run could not be read."); } }), "Steps", { rerun: true }),
@@ -153,7 +151,7 @@ const ANSWER = {
     executeCommand: async () => { throw new DashboardClientError({ kind: "network", message: "offline", retryable: true }); }, startCommandResult: never,
   }), "Start", { then: async page => {
     await start(page);
-    await dialog(page).getByText("Check the Queue before starting again because Relay has not answered yet").waitFor();
+    await dialog(page).getByText("The run may have started, check the Queue first").waitFor();
   } }),
 } satisfies Record<string, Story>;
 
@@ -169,7 +167,10 @@ const pdfFile = (name: string, contents = "%PDF-1.4 story") => ({ name, mimeType
 const attach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await dialog(page).locator('input[type="file"]').setInputFiles(files.map(({ name, mimeType, contents }) => ({ name, mimeType, buffer: Buffer.from(contents) }))); };
 const pdfStage = (title: string, served: Partial<DashboardClient>, at: RunStartStage, then?: (page: Page) => Promise<void>): Story =>
   stage(title, () => runDialogClient({ uploadOcrSource: runDialogUpload, ...served }), at, { catalog: RUN_DIALOG_PDF_CATALOG, ...(then === undefined ? {} : { then }) });
-const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => { await attach(...files)(page); await dialog(page).getByText(/PDFs? selected|Choose valid|refused|could not/u).first().waitFor(); };
+const afterAttach = (...files: ReturnType<typeof pdfFile>[]) => async (page: Page) => {
+  await attach(...files)(page);
+  await dialog(page).getByText(/PDFs? selected|Choose valid|refused|[Cc]ould not/u).first().waitFor();
+};
 const PDF = {
   none: pdfStage("A PDF workflow, no PDFs chosen", {}, "Input", page => dialog(page).getByRole("button", { name: "Add PDFs" }).waitFor()),
   reading: pdfStage("PDFs being read", { uploadOcrSource: never }, "Input", attach(pdfFile("first.pdf"))),

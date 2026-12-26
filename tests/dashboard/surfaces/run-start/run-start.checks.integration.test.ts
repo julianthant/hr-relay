@@ -40,6 +40,7 @@ async function reachChecks(dialog: Awaited<ReturnType<typeof h.openDialog>>, inp
 }
 const checkRows = () => [...document.body.querySelectorAll('[aria-label="Check results"] .ds-run-row')].map(row => (row.textContent ?? "").trim());
 const passedMarks = () => document.body.querySelectorAll('[aria-label="Check results"] [aria-label="Passed"]').length;
+const checksRetry = () => document.querySelector<HTMLButtonElement>('section[aria-label="Checks"] [role="alert"] button[aria-label="Retry"]');
 const fixButton = (name: string) => h.buttons().find(button => h.buttonName(button) === name);
 
 describe("the Run dialog's Checks section", () => {
@@ -130,7 +131,7 @@ describe("the Run dialog's Checks section", () => {
     await reachChecks(down);
     assert.equal(down.disabled("Start run"), true);
     assert.equal(document.querySelector('[role="alert"]')?.textContent, "The runtime is restarting");
-    assert.ok(fixButton("Retry"));
+    assert.ok(checksRetry());
   });
 
   it("gives a fixable failed check a button named for it, and an unfixable one only a message", async () => {
@@ -391,7 +392,7 @@ describe("asking for a re-check", () => {
     const dialog = await reachChecksWith(served.client);
     const alerts = [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "");
     assert.deepEqual(alerts, ["Relay could not finish checking this run"]);
-    assert.ok(fixButton("Retry"));
+    assert.ok(checksRetry());
     assert.doesNotMatch(dialog.text(), /Checks are unavailable/u);
     assert.equal(dialog.disabled("Start run"), true);
   });
@@ -463,7 +464,7 @@ describe("a refused re-check through the real client", () => {
     await new Promise(resolve => setTimeout(resolve, 50));
     const alerts = [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "");
     assert.deepEqual(alerts, ["Relay allows six readiness checks per minute"]);
-    assert.ok(fixButton("Retry"));
+    assert.ok(checksRetry());
     assert.equal(dialog.disabled("Start run"), true);
     assert.equal(reports.length, before, "the turned-away re-check sends no report");
   });
@@ -473,7 +474,9 @@ describe("a refused re-check through the real client", () => {
     const { dialog, before } = await openSettled(client, reports);
     await toChecks(dialog);
     await vi.waitFor(() => assert.equal(reports.length, before + 1));
-    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Could not run checks");
+    assert.match(JSON.stringify(reports[before]), /"status":500\b/u);
+    assert.equal(document.querySelector('section[aria-label="Checks"] [role="alert"]')?.textContent, "Could not run checks");
+    assert.ok(checksRetry());
   });
 
   it("explains a mismatched rerun response and keeps Start disabled", async () => {
@@ -499,7 +502,7 @@ describe("a refused re-check through the real client", () => {
     await toChecks(dialog);
     const alerts = [...document.querySelectorAll('[role="alert"]')].map(node => node.textContent ?? "");
     assert.deepEqual(alerts, ["Relay received an invalid readiness response"]);
-    assert.ok(fixButton("Retry"));
+    assert.ok(checksRetry());
     assert.equal(dialog.disabled("Start run"), true);
   });
 });

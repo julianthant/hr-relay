@@ -1,6 +1,7 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
-import { Button, FailureNotice, Spinner } from "../../ds/ui.js";
+import { Button, Spinner } from "../../ds/ui.js";
+import { RetryNotice } from "./run-launch-layout.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { failedCheckSentence, type RunCheckRow, type RunChecksState } from "./run-checks-model.js";
@@ -79,8 +80,7 @@ function CheckResults({ rows, onFix, onRecheck }: ChecksActions & { rows: readon
 
 function UnreadChecks({ message, onRecheck }: { message: string; onRecheck: ChecksActions["onRecheck"] }) {
   const sentence = onRecheck === null ? message : message.replace(/ (?:Check|Try) again\.$/u, "");
-  return <FailureNotice form="row" sentence={sentence.replace(/\.$/u, "")}
-    {...(onRecheck === null ? {} : { action: { label: "Retry", onClick: () => onRecheck() } })} />;
+  return <RetryNotice sentence={sentence.replace(/\.$/u, "")} onRetry={onRecheck === null ? undefined : () => onRecheck()} />;
 }
 
 export function RunChecksStage({ checks, onFix, onRecheck }: ChecksActions & { checks: RunChecksState }) {

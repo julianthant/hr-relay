@@ -8,7 +8,7 @@ import { dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { FailureNotice } from "../../ds/primitives/failure-notice.js";
 import { RunList, RunListRow, RunSection } from "../../ds/primitives/run-list.js";
 import { RunChoice, RunSwitchRow } from "./run-launch-layout.js";
-import { typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
+import { typedDateControls, typedInputMode, typedInputDefaults } from "./run-start-typed-draft.js";
 import { inputRunFieldLabel, type RunInputPreview } from "./run-start-input-preview.js";
 
 type TypedDeclaration = NonNullable<InputRunSurface["typedInput"]>;
@@ -78,10 +78,6 @@ function ParsedInput({ preview, editable, locked, onRemove }: {
   </RunList>;
 }
 
-function dateControlsOf(declaration: TypedDeclaration | undefined, mode: TypedMode): TypedDateControl[] {
-  return declaration?.controls.filter((control): control is TypedDateControl => control.placement === "input" && control.modes.includes(mode?.value ?? "") && "kind" in control) ?? [];
-}
-
 function inputLabelOf(surface: InputRunSurface, mode: TypedMode): string {
   return mode?.inputLabel ?? inputRunFieldLabel(surface.parser);
 }
@@ -104,7 +100,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
   const declaration = surface.typedInput;
   const values = declaration === undefined ? draft : { ...typedInputDefaults(declaration), ...draft };
   const mode = declaration === undefined ? undefined : typedInputMode(declaration, values);
-  const dates = dateControlsOf(declaration, mode);
+  const dates = declaration && mode ? typedDateControls(declaration, mode.value).filter(control => control.placement === "input") : [];
   const editableParser = editableParserOf(surface, mode);
   const separator = entrySeparator(editableParser, declaration);
   const entryText = (entries: RunInputPreview["entries"]) => entries.map(entry => entry.sourceText).join(separator);
@@ -130,7 +126,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
           aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
           placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
-        {inputError !== null && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError} /></div>}
+        <div className="-mt-1 h-[42px]">{inputError !== null && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError.replace(/\.$/u, "")} /></div>}</div>
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice form="row" sentence={preview.problem} />}</>}
     {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}
