@@ -911,8 +911,8 @@ old rows until the answer and starts empty when Records opens from Settings or S
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
-export keeps them. An unreadable run failure names the workflow when available and offers Open Logs
-without showing the run ID. Retry keeps the empty message hidden until the read returns. Opening Records again reads it again.
+export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open Logs.
+Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
@@ -1099,6 +1099,8 @@ selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
+The date controls show one validation message. Search runs keeps typed text in page memory across
+Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before

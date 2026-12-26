@@ -189,7 +189,7 @@ export function useGridScroll(windowed: boolean, columnWidth: number, { rowCount
   return { wrap, heads, toColumn,
     rows: windowed ? previewWindow(rowCount, top, 640, PREVIEW_ROW_HEIGHT) : { start: 0, end: rowCount, before: 0, after: 0 },
     columns: previewWindow(columnCount, windowed ? left : 0, windowed ? viewportWidth : columnCount * columnWidth, columnWidth),
-    onScroll: ({ currentTarget }: UIEvent<HTMLElement>) => {
+    onScroll: ({ currentTarget }: Pick<UIEvent<HTMLElement>, "currentTarget">) => {
       setTop(windowStep(currentTarget.scrollTop, PREVIEW_ROW_HEIGHT));
       setLeft(windowStep(currentTarget.scrollLeft, columnWidth));
     },

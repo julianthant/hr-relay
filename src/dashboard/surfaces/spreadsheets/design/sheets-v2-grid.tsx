@@ -1,5 +1,5 @@
 import { EmptyState, Tooltip } from "../../../ds/ui.js";
-import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
+import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { ChevronDown, Search } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
@@ -16,6 +16,7 @@ import { keepPanelFocus, MENU, PANEL_ROW, TOOLBAR_TRACKS } from './sheets-v2-men
 import {
   Grey, ReadOnlyColumns, SheetToolbar, V2Button, WorksheetPicker, type CopyControl, type MappingNotice, type SheetSearch, type WorksheetControl,
 } from './sheets-v2-ui.js';
+import { moveCell, selectedRange } from './sheets-v2-keyboard-model.js';
 type Patch = Record<string, string | null>;
 const esc = (text: string) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 const MAX_SCROLL_WIDTH_PX = 16_000_000;
@@ -97,25 +98,24 @@ function GridTable({ grid }: { grid: GridView }) {
     </tbody>
   </table>;
 }
-function moveCell(event: KeyboardEvent<HTMLDivElement>, pick: CellPick, range: ReturnType<typeof useCellSelection>["range"], view: Pick<GridView, "rows" | "columns">) {
-  const { key, currentTarget } = event;
-  if (!key.startsWith('Arrow') || event.metaKey || event.ctrlKey || event.altKey) return;
-  event.preventDefault();
-  const r = range ? range.r1 + Number(key === 'ArrowDown') - Number(key === 'ArrowUp') : view.rows.start;
-  const c = range ? range.c1 + Number(key === 'ArrowRight') - Number(key === 'ArrowLeft') : view.columns.start;
-  const cell = currentTarget.querySelector<HTMLElement>(`[data-cell="${r}:${c}"]`);
-  if (!cell) return;
-  pick.down(r, c, event.shiftKey, false);
-  cell.focus();
-  cell.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+function gridBindings(bound: readonly (readonly [string, string])[] | undefined, workflowMapping: Mapping) {
+  const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
+  const used = new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null));
+  return { mapping, used };
 }
+
+function gridDescription(notice?: MappingNotice) {
+  return notice?.readOnly ? notice.reason : undefined;
+}
+
 export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnFields, onMap, worksheets, copy, notice, headerReview, draft }: {
   fields: readonly Field[]; dataset: Dataset; mapping: Mapping; onMap?: (patch: Patch) => void;
   worksheets?: WorksheetControl; copy?: CopyControl; notice?: MappingNotice; headerReview?: HeaderReview; draft?: { readonly saving?: object }; columnFields?: readonly (string | null)[];
 }) {
   const bound = useMemo(() => (columnFields ?? (draft ? dataset.layout?.sheet.columnBindings?.map(binding => binding.fieldId) : undefined))
     ?.flatMap((id, column) => id === null ? [] : [[id, dataset.headers[column]] as const]), [columnFields, dataset, draft]);
-  const mapping = bound ? { ...workflowMapping, ...Object.fromEntries(bound) } : workflowMapping;
+  const bindings = gridBindings(bound, workflowMapping);
+  const { mapping } = bindings;
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const matches = useMemo(() => q ? matchingRows(dataset.headers, dataset.rows, q) : undefined, [dataset.headers, dataset.rows, q]);
@@ -128,7 +128,8 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   const { wrap, onScroll, toTop, toColumn, ...view } = useGridScroll(windowed, columnWidth, { rowCount, columnCount });
   const rowIndex = (index: number) => matches ? matches[index] : index;
   const { toast } = useToasts();
-  const { box, pick, clear, range } = useCellSelection({ dataset, matches });
+  const selection = useCellSelection({ dataset, matches });
+  const { box, pick, clear } = selection;
   const updateQuery = (value: string) => {
     clear();
     setQuery(value);
@@ -150,7 +151,7 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
   }}>
     <ColumnsLayout search={{ query, onQuery: updateQuery, onCopy: onMap && box ? () => void copyCells() : undefined }} invalid={headerReview?.invalid} worksheets={worksheets}
       panel={{ fields, dataset, field, copy, notice, saving: draft?.saving !== undefined, competing: headerReview?.competing,
-        bindings: { mapping, used: new Set(bound ? bound.map(([, header]) => header) : Object.values(mapping).filter((header): header is string => header !== null)) },
+        bindings,
         onMap: onMap && ((key, header) => {
           clear();
           toColumn(dataset.headers.indexOf(header ?? ''));
@@ -160,9 +161,11 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
           setField(key);
           toColumn(dataset.headers.indexOf(mapping[key] ?? ''));
         } }}>
-      <div ref={wrap} tabIndex={0} role="region" aria-label="Worksheet cells" aria-description={notice?.readOnly ? notice.reason : undefined}
-        onScroll={windowed ? onScroll : undefined} onKeyDown={event => moveCell(event, pick, range, view)}
+      <div ref={wrap} tabIndex={0} role="region" aria-label="Worksheet cells" aria-description={gridDescription(notice)}
+        onScroll={windowed ? onScroll : undefined} onBlur={event => { event.currentTarget.tabIndex = 0; }}
+        onKeyDown={event => moveCell(event, selection, { rowCount, columnCount, columnWidth }, onScroll)}
         className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${dsFocus}`}>
+        <span className="sr-only" aria-live="polite">{selectedRange(box, rowIndex)}</span>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
     </ColumnsLayout></section>;

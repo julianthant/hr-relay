@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { closeDraft, copyMapping, dropImport, editMapping, changesUnavailable, importWorkbook, pendingImportName, useShownTags } from './sheets-v2-writes.js';
-import { toastSentence, useToasts } from '../../../ds/primitives/toast-model.js';
+import { useToasts } from '../../../ds/primitives/toast-model.js';
 import type { useSpreadsheetWiringAdapter } from '../../../state/spreadsheet-wiring-adapter.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { fieldsOf, sheetOf, useImportDraft, type Field } from './sheets-v2-model.js';
@@ -18,7 +18,7 @@ export function additionalMappedFields(fields: readonly Field[], mappedKeys: rea
 
 type Wiring = ReturnType<typeof useSpreadsheetWiringAdapter>;
 export type Adapter = Wiring['adapter'];
-type ToastExtra = Readonly<{ name?: string; key?: string }>;
+type ToastExtra = Readonly<{ key?: string }>;
 export type SheetToasts = ReturnType<typeof useSheetToasts>;
 export function useSheetToasts() {
   const { toast } = useToasts();
@@ -65,7 +65,7 @@ function useBackNavigation(adapter: Adapter, openId: string | null, setOpenId: S
     discardOnBack: { open: askingId !== undefined, close: () => setAskingId(undefined), confirm: () => leave(true) } };
 }
 
-const notAdded = ({ failed }: SheetToasts, reason: string) => failed(toastSentence(reason, "Could not add the spreadsheet"));
+const IMPORTED = 'Spreadsheet imported';
 
 async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name }: { url: string; name: string }, current: () => boolean): Promise<string | undefined> {
   const result = await adapter.importSharePoint({ source: 'sharepoint', url, name }).catch(() => ({
@@ -74,18 +74,18 @@ async function addSharePoint(adapter: Adapter, toasts: SheetToasts, { url, name 
   }));
   if (result.state === 'uncertain') return `${name} may already be added; check the list first`;
   if (result.state !== 'confirmed') return result.message.replace(/\.$/u, '');
-  if (current()) toasts.added(`Added ${name}`, { name });
+  if (current()) toasts.added(IMPORTED);
   return undefined;
 }
 
 async function addImport(adapter: Adapter, toasts: SheetToasts, { importId, document, tags }: { importId: string; document: EditableWorkbook; tags: readonly string[] }) {
   const outcome = await importWorkbook(adapter, importId, document, tags);
   if (outcome.state === 'added') {
-    toasts.added(`Added ${outcome.name}`, { name: outcome.name });
+    toasts.added(IMPORTED);
     return { saved: true };
   }
   if (outcome.state === 'pending') return { saved: false, pendingNote: `Not confirmed yet, choose Add to library to check ${pendingImportName(adapter)}` };
-  notAdded(toasts, outcome.reason);
+  toasts.failed('Could not import the spreadsheet');
   return { saved: false };
 }
 

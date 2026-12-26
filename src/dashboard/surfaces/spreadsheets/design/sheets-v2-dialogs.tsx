@@ -11,14 +11,18 @@ export function WorkbookLink({ value, onChange }: { value: string; onChange: (va
     placeholder="Direct .xlsx or .csv link" value={value} onChange={event => onChange(event.target.value)} /></Field>;
 }
 
-export function SpreadsheetDialog({ title, onClose, footer, children }: {
-  title: string; onClose: () => void; footer: ReactNode; children?: ReactNode;
+export function SpreadsheetDialog({ title, onClose, footer, children, refusal }: {
+  title: string; onClose: () => void; footer: ReactNode; children: ReactNode; refusal?: string;
 }) {
   return <Dialog open onOpenChange={open => { if (!open) onClose(); }}><DialogContent className="sv2-dialog" size="sm" title={title}>
-    {children && <DialogBody>{children}</DialogBody>}
+    <DialogBody>
+      <div className="mb-2 h-[42px] overflow-auto">{refusal && <FailureNotice form="row" sentence={shortRefusal(refusal)} />}</div>
+      {children}
+    </DialogBody>
     <DialogFooter>{footer}</DialogFooter>
   </DialogContent></Dialog>;
 }
+const shortRefusal = (text: string) => /^A spreadsheet (?:named .*|with this name) already exists/u.test(text) ? 'That name is already in use' : text;
 const Cancel = ({ onClose }: { onClose: () => void }) => <V2Button onClick={onClose}>Cancel</V2Button>;
 
 type Submit = Promise<string | undefined>;
@@ -59,7 +63,9 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
   };
   if (kind === 'delete') return <ConfirmDialog open onOpenChange={open => { if (!open) onClose(); }} title={`Delete ${sheet.name}?`} confirmLabel="Delete spreadsheet"
     destructive onConfirm={send(actions.remove)}
-    description={refusal ? <span role="alert" className="block rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2">{refusal}</span> : 'Runs keep their results'} />;
+    description={<><span className="mb-2 block h-[42px] overflow-auto">
+      {refusal && <span role="alert" className="block rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2">{refusal}</span>}
+    </span>Runs keep their results</>} />;
   const value = text.trim();
   const run = { rename: () => actions.rename(value), clone: () => actions.clone(value), link: () => actions.link(value) }[kind];
   const ready = kind === 'link' ? /^https:\/\//u.test(value) : value !== '';
@@ -70,8 +76,7 @@ export function SheetDialog({ kind, sheet, actions, onClose }: { kind: DialogKin
     setText(value);
     setRefusal('');
   };
-  return <SpreadsheetDialog title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} onClose={onClose} footer={footer}>
-    {refusal && <FailureNotice form="row" sentence={refusal} className="mb-2" />}
+  return <SpreadsheetDialog title={link && sheet.sharePoint ? 'Change SharePoint link' : COPY[kind].title} onClose={onClose} footer={footer} refusal={refusal}>
     {link ? <WorkbookLink value={text} onChange={change} /> : <Field label={COPY[kind].label}>
       <Input aria-label={COPY[kind].label} value={text} onChange={event => change(event.target.value)} />
     </Field>}

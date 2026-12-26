@@ -23,7 +23,6 @@ import {
   recordEvidence, recordTitle, isStale, RESULT_STATUS, RESULTS, recordTime, useRecordDates,
 } from "./daily-records-presentation.js";
 import "../spreadsheet-library.css";
-
 const FAILURE_HEIGHT = "min-h-[calc(100vh-14rem)]";
 type OpenRun = (runId: string, day?: string) => void;
 type RecordDates = ReturnType<typeof useRecordDates>;
@@ -56,9 +55,9 @@ function RecordsToolbar({ model, dates }: { model: DailyRecordsViewModel; dates:
 }
 
 function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot, query, metadata, change, download } = model;
+  const { snapshot, query, change, download } = model;
   if (!query.workflow) return <DropdownMenuGroup><DropdownMenuLabel>Export which workflow?</DropdownMenuLabel>
-    {metadata?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
+    {snapshot.value?.workflows.map(({ workflowId, label }) => <DropdownMenuItem key={workflowId} closeOnClick={false} onSelect={() => change({ workflow: workflowId })}>{label}</DropdownMenuItem>)}
   </DropdownMenuGroup>;
   return exportGroups(query, snapshot.value).map(({ scope, label }) => {
     const disabled = !canExportRecords(snapshot, scope);
@@ -70,13 +69,14 @@ function ExportChoices({ model }: { model: DailyRecordsViewModel }) {
 }
 
 function RecordExport({ model }: { model: DailyRecordsViewModel }) {
-  const { snapshot: { exporting, failure, value }, readOnly } = model;
-  const nothingKept = !failure && value?.coverage.firstDay === null;
+  const { snapshot: { exporting, failure, loading, value }, readOnly, query } = model;
+  const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
+  const unavailable = !query.workflow && (loading || !!failure || !value?.workflows.length);
   const trigger = <DropdownMenuTrigger asChild>
-    <Button className="ds-menu-trigger" disabled={exporting || readOnly !== undefined || nothingKept}
+    <Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
   </DropdownMenuTrigger>;
-  return <DropdownMenu>
+  return <DropdownMenu key={String(unavailable)}>
     {nothingKept
       ? <Tooltip content={NOTHING_KEPT}><span role="group" aria-label={NOTHING_KEPT} className="inline-flex">{trigger}</span></Tooltip>
       : <Tooltip content={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly} variant="wrap"><span className="inline-flex">{trigger}</span></Tooltip>}
@@ -201,8 +201,8 @@ type RecordsProblem = NonNullable<DailyRecordsViewModel["snapshot"]["failure"]>;
 type FailureProps = { metadata: DailyRecordsViewModel["metadata"]; exporting?: boolean; retry: () => void; onOpenRun?: OpenRun };
 
 function UnreadableRecordsFailure({ failure, metadata, exporting, onOpenRun }: FailureProps & { failure: Extract<RecordsProblem, { kind: "unreadable" }> }) {
-  const label = useUnreadableRun(failure, metadata);
-  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read a run${label ? ` in ${label}` : ""}`}
+  const { run, label } = useUnreadableRun(failure, metadata);
+  return <FailureNotice empty={!exporting} className={exporting ? undefined : FAILURE_HEIGHT} sentence={`Could not read run ${run}${label ? ` in ${label}` : ""}`}
     action={onOpenRun && { label: "Open Logs", onClick: () => onOpenRun(failure.runId) }} />;
 }
 

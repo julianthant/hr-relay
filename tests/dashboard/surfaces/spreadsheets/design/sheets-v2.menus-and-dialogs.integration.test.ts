@@ -131,7 +131,7 @@ it('keeps the Clone dialog open and says why when the name is refused', async ()
   await render();
   await openMenu('Keys.xlsx'); await click(byText('[role="menuitem"]', 'Clone'));
   await click(byText('button', 'Clone'));
-  assert.equal(document.querySelector('[role="dialog"] [role="alert"][data-notice]')?.textContent, 'A spreadsheet named Keys 2 already exists');
+  assert.equal(document.querySelector('[role="dialog"] [role="alert"][data-notice]')?.textContent, 'That name is already in use');
 });
 
 it('offers From this computer and SharePoint link from the Import menu, with no import dialog', async () => {
@@ -200,10 +200,10 @@ async function preservesNewSharePointImport(outcome: 'confirmed' | 'refused' | '
   assert.equal(input('Workbook link')?.value, secondLink);
   assert.equal(input('Name')?.value, 'Second workbook');
   assert.equal(add()?.disabled, true);
-  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Could not add the spreadsheet|Earlier import/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Spreadsheet imported|Added First workbook|Could not import the spreadsheet|Could not add the spreadsheet|Earlier import/u);
   await act(async () => { second.resolve({ state: 'confirmed' }); });
   assert.equal(input('Workbook link') === null, true);
-  assert.match(document.body.textContent ?? '', /Added Second workbook/u);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported');
 }
 
 it.each(['confirmed', 'refused'] as const)('keeps a newer SharePoint import independent when a dismissed import settles as %s', preservesNewSharePointImport);

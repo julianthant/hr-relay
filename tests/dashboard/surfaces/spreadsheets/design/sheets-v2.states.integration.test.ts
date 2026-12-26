@@ -331,7 +331,7 @@ it('saves the prepared workbook and tags with one Add to library write and repla
   assert.deepEqual(writes[1], writes[0]);
   assert.deepEqual((await client.workbookCatalog()).map(entry => [entry.libraryId, entry.state.tags]), [[saved.libraryId, ['Quarterly']]]);
   await vi.waitFor(() => assert.match(host.querySelector('li[aria-label="August"]')?.textContent ?? '', /Quarterly/u));
-  await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Added August/u));
+  await vi.waitFor(() => assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported'));
 });
 
 it('opens a picked file as a draft page whose grid waits for the read, with Add to library off until then', async () => {
@@ -526,7 +526,7 @@ it('locks Discard while Add saves, and adds the next file as itself after an unc
   await act(async () => { release({ state: 'confirmed' }); });
   assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
   assert.notEqual(wiring.adapter.importLocal.mock.calls[0][0], wiring.adapter.importLocal.mock.calls[1][0]);
-  assert.match(document.body.textContent ?? '', /Added B/u);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported');
   assert.doesNotMatch(document.body.textContent ?? '', /Added A/u);
 });
 
@@ -544,7 +544,7 @@ it('retains an unconfirmed import when reopened and adds the next file after Dis
   await pick('B.csv');
   await click(button('Add to library'));
   assert.deepEqual(wiring.adapter.importLocal.mock.calls.map(([, document]) => (document as EditableWorkbook).name), ['A', 'B']);
-  assert.match(document.body.textContent ?? '', /Added B/u);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Spreadsheet imported');
 });
 
 it('shows a failure notice with one Retry button when the list cannot be read', async () => {
@@ -556,12 +556,15 @@ it('shows a failure notice with one Retry button when the list cannot be read', 
   assert.equal(wiring.adapter.refreshCatalog.mock.calls.length, 1);
 });
 
-it('titles a failed sync as a sync', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code: 'WORKBOOK_STORAGE_FAILED', message: 'No' }));
+it.each([undefined, 'WORKBOOK_STORAGE_FAILED', 'WORKBOOK_SYNC_IMPORT_FAILED', 'WORKBOOK_METADATA_UNSUPPORTED', 'WORKBOOK_VERSION_CONFLICT',
+  'WORKBOOK_SYNC_LAYOUT_CHANGED', 'WORKBOOK_SYNC_CONTEXT_CHANGED', 'WORKBOOK_SYNC_LINK_REQUIRED', 'WORKBOOK_SYNC_NOT_APPLIED',
+  'SHAREPOINT_SIGN_IN_FAILED', 'SHAREPOINT_LINK_UNSUPPORTED', 'SHAREPOINT_DOWNLOAD_FAILED', 'SHAREPOINT_DOWNLOAD_TOO_LARGE'
+])('names only the failed sync action for %s', async code => {
+  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'refused', code, message: 'No' }));
   await render();
   await click(host.querySelector('button[aria-label="Actions for Roster.xlsx"]'));
   await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.trim() === 'Sync now'));
-  assert.match(document.body.textContent ?? '', /Could not sync Roster\.xlsx/);
+  assert.equal(document.querySelector('[data-slot="toast-title"]')?.textContent, 'Could not sync the spreadsheet');
   assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/);
 });
 

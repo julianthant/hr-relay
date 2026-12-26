@@ -3,6 +3,7 @@ import { DailyRecordsQuerySchema, type DailyRecord, type DailyRecordsWire } from
 import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/queue-fields.js";
 import { sameDailyRecordsSelection } from "../../../client/index.js";
 import { useDashboardClient, useDashboardCommandBinding, useDashboardReadOnlyReason } from "../../../state/client-context-model.js";
+import { runDisplayId } from "../../shared/status/run-display-model.js";
 import { createRecordsRead, type Snapshot } from "./daily-records-read.js";
 import { useRecordsQuery } from "./daily-records-selection.js";
 import { useRecordsToday } from "./daily-records-today.js";
@@ -49,7 +50,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   };
   const retained = metadata && metadata.month === query.month && (searching || metadata.selectionDigest === query.selectionDigest)
     && sameDailyRecordsSelection(metadata.selection, query);
-  const shown = valid && retained && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
+  const shown = valid && retained && snapshot.loading && !snapshot.retrying && !snapshot.value ? { ...snapshot, value: metadata } : snapshot;
   const presentation: Snapshot = shown.loading && shown.value?.rows.length === 0 ? { loading: true } : shown;
   const retry = () => {
     if (query.selectionDigest !== undefined) change({});
@@ -82,10 +83,10 @@ export function useSidewaysScroll() {
   return { scrolls, frame };
 }
 
-export function useUnreadableRun({ workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
+export function useUnreadableRun({ runId, workflow: id }: Extract<NonNullable<Snapshot["failure"]>, { kind: "unreadable" }>, metadata: DailyRecordsWire | undefined) {
   const workflow = useDashboardCommandBinding()?.authority.epoch.bootstrap.workflows.find(candidate => candidate.id === id);
   const served = metadata?.workflows.find(candidate => candidate.workflowId === id)?.label;
-  return workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served);
+  return { run: runDisplayId(runId, workflow?.code ?? ""), label: workflow?.label ?? (served === UNAVAILABLE_WORKFLOW_LABEL ? undefined : served) };
 }
 
 export function recordIdentityLabel({ person, identityRestricted, unavailableReason }: DailyRecord): string {

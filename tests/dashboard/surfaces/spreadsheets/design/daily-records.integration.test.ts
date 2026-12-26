@@ -248,13 +248,13 @@ const recordsCases: Record<RecordsCase, RegExp> = {
   loading: /Loading records…/u,
   empty: /No records yet/u,
   "no-match": /No records match these filters/u,
-  unreadable: /Could not read a run in Person Lookup/u,
-  "unreadable-run": /Could not read a run/u,
+  unreadable: new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
+  "unreadable-run": new RegExp(`Could not read run ${shortRun}`, "u"),
   paged: /101–101 of 101/u,
   "stale-page": /Records changed/u,
   "stale-export": /Records changed/u,
   "export-error": /Could not download records/u,
-  "unreadable-export": /Could not read a run in Person Lookup/u,
+  "unreadable-export": new RegExp(`Could not read run ${shortRun} in Person Lookup`, "u"),
 };
 
 function recordsCaseRead(state: RecordsCase, query: DailyRecordsQuery): Promise<DailyRecordsWire> {
@@ -317,7 +317,6 @@ it.each(Object.entries(recordsCases) as [RecordsCase, RegExp][])("presents the %
     if (state.startsWith("unreadable")) {
       const reads = dailyRecords.mock.calls.length;
       assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(RECORD_RUN, 'u'));
-      assert.doesNotMatch(host.querySelector('[role="alert"]')?.textContent ?? '', new RegExp(shortRun, 'u'));
       await act(async () => button('Open Logs')?.click());
       assert.deepEqual(onOpenRun.mock.calls, [[RECORD_RUN]]);
       assert.ok(button('Retry') === undefined);
@@ -469,11 +468,11 @@ it("shows the normal failure when the follow-up read fails", () =>
     assert.match(alertText(host) ?? "", /^Could not load records/u);
   }));
 
-it("stops saying that there are no records when reading Today again fails", async () => {
+it.each(["empty", "records"] as const)("hides the %s snapshot and export choices on Today retry", async prior => {
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
   const { client } = sheetsStoryServer();
-  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, "empty"));
+  const dailyRecords = vi.fn(async (query: DailyRecordsQuery) => dailyRecordsFixture(query, prior));
   const button = (label: string) => [...host.querySelectorAll("button")].filter(element => element.textContent?.trim() === label);
   const exportReason = () => host.querySelector('[role="group"][aria-label="No records yet"]');
   setupRecordsDom();
@@ -482,8 +481,8 @@ it("stops saying that there are no records when reading Today again fails", asyn
       children: createElement(ServedClockContext.Provider, { value: createServedClock("2026-12-21T20:00:00Z") },
         createElement(TooltipProvider, null, createElement(DailyRecords))),
     })));
-    await vi.waitFor(() => assert.match(host.textContent ?? "", /No records yet/u));
-    assert.ok(exportReason());
+    await vi.waitFor(() => assert.match(host.textContent ?? "", prior === "empty" ? /No records yet/u : /101 records/u));
+    assert.equal(Boolean(exportReason()), prior === "empty");
     dailyRecords.mockRejectedValueOnce(new Error("read failed"));
     await chooseRecordDates(host, "Today");
     await vi.waitFor(() => assert.match(alertText(host) ?? "", /^Could not load records/u));
@@ -498,7 +497,11 @@ it("stops saying that there are no records when reading Today again fails", asyn
     await act(async () => button("Retry")[0]?.click());
     assert.ok(host.querySelector('[aria-label="Loading records"]'));
     assert.doesNotMatch(host.textContent ?? "", /No records yet/u);
-    assert.equal(exportReason(), null);
+    assert.ok(exportReason() === null);
+    assert.ok(host.querySelector('[aria-label="Daily record worksheet"]') === null);
+    assert.ok(button("Export")[0]?.disabled);
+    await act(async () => button("Export")[0]?.click());
+    assert.ok(document.querySelector('[aria-label="Export records"]') === null);
     await act(async () => retry.resolve());
     await vi.waitFor(() => assert.match(host.textContent ?? "", /101 records/u));
     assert.ok(alertText(host) === undefined);

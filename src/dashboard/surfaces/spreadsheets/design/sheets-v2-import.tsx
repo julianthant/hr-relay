@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type MouseEvent, type RefObject } from 'reac
 import { spreadsheetRowsWithoutEid } from '../spreadsheet-column-import-model.js';
 import { ChevronDown, Link2, Plus, TriangleAlert, Upload } from 'lucide-react';
 import { ConfirmDialog, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuTrigger,
-  FailureNotice, Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
+  Field as FormField, Input, PageHeading, Tooltip } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
@@ -105,9 +105,8 @@ export function SharePointImport({ onClose, onAdd }: {
   };
   const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
-  return <SpreadsheetDialog title="Add a SharePoint link" onClose={close} footer={footer}>
+  return <SpreadsheetDialog title="Add a SharePoint link" onClose={close} footer={footer} refusal={problem}>
     <div ref={active} className="grid gap-3">
-      {problem !== undefined && <FailureNotice form="row" sentence={problem} />}
       <WorkbookLink value={link} onChange={setLink} />
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div>

@@ -334,3 +334,14 @@ it('says that a chosen file is over 20 MB without reading it', async () => {
   assert.equal(arrayBuffer.mock.calls.length, 0);
   assert.equal(draftName() === null, true);
 });
+
+it('reports an import refusal without the workbook name', async () => {
+  const { client } = sheetsStoryServer();
+  await renderLibrary({ ...client, workbookImport: async () => { throw refusedImport('WORKBOOK_NAME_EXISTS'); } }, 'installed');
+  await vi.waitFor(() => assert.ok(host.querySelector('li[aria-label="Onboarding list.xlsx"]')));
+  await pickFile();
+  await vi.waitFor(() => assert.ok(gridUnderTitle()));
+  await click(button('Add to library', host));
+  await vi.waitFor(() => assert.deepEqual(toasts(), ['Could not import the spreadsheet']));
+  assert.equal(draftName()?.value, 'New hires');
+});
