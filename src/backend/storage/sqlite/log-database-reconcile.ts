@@ -4,12 +4,14 @@ import { deriveStableUuid } from "../../../rules/identity/stable-uuid.js";
 import type { DatabaseSync } from "node:sqlite";
 import { z } from "zod";
 import { RUN_EVIDENCE_SQL, timelineEventFromRow } from "./timeline-repository.js";
+import type { LogMutation } from "../events/log-mutations.js";
+import { readIntPragma } from "./authority-connection.js";
 import type { Sidecar } from "./profile-local-databases.js";
 
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 export const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
 const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
-const LiveRunSchema = z.strictObject({ id: z.string() });
+const OwnerIdSchema = z.string();
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
@@ -107,54 +109,91 @@ export function purgeLogRuns(sidecar: Sidecar, runIds: readonly string[]): void 
   }
 }
 
-const refreshLiveRuns = (state: DatabaseSync, db: DatabaseSync) => {
-  db.exec("CREATE TEMP TABLE IF NOT EXISTS live_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.live_runs");
-  const insert = db.prepare("INSERT INTO temp.live_runs(id) VALUES(?)");
-  for (const raw of state.prepare("SELECT id FROM main.runs WHERE state<>'terminal'").iterate()) insert.run(LiveRunSchema.parse(raw).id);
-};
-export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, timelineLog.db);
-  const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
-  timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
-    WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
-    BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
+class PruneOwnerChanged extends Error {}
+
+export function writeLogBatch(mutations: readonly LogMutation[], commit: () => void) {
+  try { commit(); }
+  catch (error) {
+    if (!(error instanceof PruneOwnerChanged) || mutations.some(mutation => mutation.kind !== "prune")) throw error;
+    return "deferred";
+  }
+  return "committed";
+}
+
+function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => void) {
+  const owners = new Map<string, boolean>();
+  const lookup = () => ({
+    version: readIntPragma(state, "data_version"),
+    terminal: state.prepare(`SELECT runs.id FROM json_each(?) ids CROSS JOIN main.runs
+      WHERE runs.id=ids.value AND runs.state='terminal' AND json_extract(runs.lifecycle_json,'$.lifecycle.state')='terminal'`),
+  });
+  let check: ReturnType<typeof lookup> | undefined;
+  db.function("terminal_owner", { directOnly: true }, value => {
+    if (value === null) return 1;
+    const id = OwnerIdSchema.parse(value);
+    if (!owners.has(id)) {
+      check ??= lookup();
+      owners.set(id, check.terminal.get(JSON.stringify([id])) !== undefined);
+    }
+    return owners.get(id) ? 1 : 0;
+  });
   try {
-    timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
-      SELECT cursor, CASE WHEN kind = 'span.ended'
-        THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
-        ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
-        END AS peer_expires
-      FROM (
-        SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
-          retention_class = 'ordinary' AND retention_date < ?1 AS expires
-        FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
+    remove();
+    if (check === undefined || check.version === readIntPragma(state, "data_version")) return;
+    const deleted = [...owners].filter(([, terminal]) => terminal).map(([id]) => id);
+    const confirmed = check.terminal.all(JSON.stringify(deleted));
+    if (confirmed.length !== deleted.length) throw new PruneOwnerChanged("log-prune-owner-changed");
+  } finally {
+    owners.clear();
+    check = undefined;
+  }
+}
+
+export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
+  pruneTerminalRuns(state, timelineLog.db, () => {
+    const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
+    timelineLog.db.exec(`CREATE TEMP TRIGGER remember_expired_run_evidence AFTER DELETE ON main.timeline_events
+      WHEN (SELECT ${RUN_EVIDENCE_SQL} FROM (SELECT OLD.kind AS kind, OLD.payload_json AS payload_json))
+      BEGIN INSERT INTO expired_run_evidence VALUES(OLD.id,OLD.run_id); END`);
+    try {
+      timelineLog.db.prepare(`WITH span_peers AS MATERIALIZED (
+        SELECT cursor, CASE WHEN kind = 'span.ended'
+          THEN lag(kind = 'span.ended' OR expires, 1, 1) OVER span
+          ELSE lead(kind = 'span.ended' AND expires, 1, 0) OVER span
+          END AS peer_expires
+        FROM (
+          SELECT cursor, kind, run_id, worker_id, workflow, payload_json,
+            retention_class = 'ordinary' AND retention_date < ?1 AS expires
+          FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed')
+        )
+        WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
+          CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
+          json_extract(payload_json,'$.payload.event.pid'),
+          json_extract(payload_json,'$.payload.event.attempt'),
+          json_extract(payload_json,'$.payload.event.traceId'),
+          json_extract(payload_json,'$.payload.event.spanPath'),
+          json_extract(payload_json,'$.payload.event.workerId'),
+          json_extract(payload_json,'$.payload.event.claimGeneration')
+          ORDER BY cursor)
       )
-      WINDOW span AS (PARTITION BY run_id, worker_id, workflow,
-        CASE WHEN kind = 'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END,
-        json_extract(payload_json,'$.payload.event.pid'),
-        json_extract(payload_json,'$.payload.event.attempt'),
-        json_extract(payload_json,'$.payload.event.traceId'),
-        json_extract(payload_json,'$.payload.event.spanPath'),
-        json_extract(payload_json,'$.payload.event.workerId'),
-        json_extract(payload_json,'$.payload.event.claimGeneration')
-        ORDER BY cursor)
-    )
-    DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
-      AND kind <> 'gate.resolved'
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))
-      AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
-  } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
+      DELETE FROM timeline_events WHERE CASE WHEN retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
+        AND kind <> 'gate.resolved'
+        AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)
+        THEN terminal_owner(run_id) ELSE 0 END`).run(before, through);
+    } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
+  });
 };
 export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: string) => {
-  refreshLiveRuns(state, dashboardLog.db);
-  dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
-      SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
-      FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
-        AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
-      WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
-        json_extract(payload_json,'$.payload.event.correlationId'))
-    )
-    DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
-      AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-      AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM temp.live_runs))`).run(before);
+  pruneTerminalRuns(state, dashboardLog.db, () => {
+    dashboardLog.db.prepare(`WITH sse_expiry AS MATERIALIZED (
+        SELECT cursor, min(pinned = 0) OVER stream AND max(retention_date) OVER stream < ?1 AS expires
+        FROM debug_events WHERE json_extract(payload_json,'$.payload.event.category') = 'sse'
+          AND json_extract(payload_json,'$.payload.event.phase') IN ('started', 'settled')
+        WINDOW stream AS (PARTITION BY json_extract(payload_json,'$.scope'),
+          json_extract(payload_json,'$.payload.event.correlationId'))
+      )
+      DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
+        AND CASE WHEN COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
+        THEN terminal_owner(run_id) ELSE 0 END`).run(before);
+  });
 };

@@ -6,7 +6,8 @@ import { retainAuthoritySourceClosure } from "../source-closure.js";
 import { LogWriterReplySchema, type LogWriterRequest } from "./log-mutations.js";
 const EXIT_PROOF_MS = 5_000;
 const REPLY_DEADLINE_MS = 30_000;
-const ThreadReplySchema = LogWriterReplySchema.or(z.strictObject({ kind: z.literal("reconciling") }));
+const ThreadReplySchema = LogWriterReplySchema.or(z.strictObject({ kind: z.literal("reconciling") }))
+  .or(z.strictObject({ kind: z.literal("prune-deferred") }));
 
 export interface LogWriterOptions {
   statePath: string;
@@ -49,6 +50,7 @@ export type ActiveThreadReply = Extract<ReturnType<typeof ThreadReplySchema.pars
 export function observeWriterThread(worker: Worker, ports: {
   onFault(): void;
   onReconcile(): void;
+  onPruneDeferred(): void;
   onReady(send: SendLogRequest): void;
   onReply(reply: ActiveThreadReply): void;
   onExit(code: number, fault: unknown, ready: boolean): void;
@@ -83,7 +85,8 @@ export function observeWriterThread(worker: Worker, ports: {
         ports.onReady(send);
       } else {
         if (phase !== "ready") throw new Error("log-writer-reply-before-ready");
-        ports.onReply(reply);
+        if (reply.kind === "prune-deferred") ports.onPruneDeferred();
+        else ports.onReply(reply);
       }
     } catch (error) { interrupt(error); }
   });

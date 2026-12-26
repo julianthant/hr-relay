@@ -500,3 +500,31 @@ it.each(["delayed", "retried"])("folds the fourth occurrence after a %s third oc
     await f.close();
   }
 });
+
+it("records deferred log cleanup through the daily retention failure reporter", async () => {
+  const f = await trustWorld();
+  const captured = captureLogs(f.database);
+  const startupCleanups: StartupCleanup[] = [];
+  const reports: (() => void)[] = [];
+  try {
+    await startFixtureTimeline(f, f.world.projection, startupCleanups, { logs: {
+      ready: Promise.resolve(), committedRevision: () => 0, onTimelineCommitted: () => () => {},
+      onPruneDeferred(report) {
+        reports.push(report);
+        return () => { reports.length = 0; };
+      },
+    } });
+    expect(reports).toHaveLength(1);
+    for (const report of reports) report();
+    const failures = captured.debug().filter(record => record.payload.kind === "debug" && record.payload.event.area === "log-retention");
+    expect(failures).toHaveLength(1);
+    expect(failures[0]?.payload).toMatchObject({ kind: "debug", event: {
+      category: "boot", phase: "failed", area: "log-retention", reason: "purge-failed",
+    } });
+  } finally {
+    for (const cleanup of startupCleanups.reverse()) await cleanup();
+    captured.unbind();
+    await f.dispose();
+  }
+  expect(reports).toHaveLength(0);
+});
