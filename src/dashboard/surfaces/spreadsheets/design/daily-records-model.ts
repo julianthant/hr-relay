@@ -14,24 +14,35 @@ function useServedRecords(storeOwner: object, search: string | undefined, value:
   return { metadata: served.current?.metadata, shownSearch: served.current?.shownSearch };
 }
 
+function useRecordsSnapshot(store: ReturnType<typeof createRecordsRead>, { query, searchField, saveDefault }: ReturnType<typeof useRecordsQuery>) {
+  const committed = query.search ?? "";
+  const typing = searchField.text.trim() !== committed;
+  const subscribe = useCallback((listener: () => void) => {
+    saveDefault();
+    return typing ? () => undefined : store.subscribe(listener);
+  }, [saveDefault, store, typing]);
+  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const type = (text: string) => {
+    if (text.trim() !== committed) store.cancel();
+    searchField.type(text);
+  };
+  return { snapshot, typing, searchField: { text: searchField.text, type } };
+}
+
 export function useDailyRecords(section: RefObject<HTMLElement | null>) {
   const client = useDashboardClient();
   const authority = useDashboardCommandBinding()?.authority.epoch;
   const readOnly = useDashboardReadOnlyReason();
-  const { query, today: clockDay, opened, change, page: setPage, saveDefault, searchField } = useRecordsQuery(client);
-  const parsed = DailyRecordsQuerySchema.safeParse(query);
+  const selection = useRecordsQuery(client);
+  const { query, today: clockDay, opened, change, page: setPage } = selection;
   const owner = useMemo(() => ({ client, authority, readOnly }), [client, authority, readOnly]);
-  const valid = parsed.success;
+  const valid = DailyRecordsQuerySchema.safeParse(query).success;
   const onSettled = useRef<(result: Snapshot) => void>(undefined);
   const store = useMemo(() => createRecordsRead(owner, valid ? query : undefined, result => onSettled.current?.(result)),
     [owner, query, valid]);
-  const subscribe = useCallback((listener: () => void) => {
-    saveDefault();
-    return store.subscribe(listener);
-  }, [saveDefault, store]);
-  const snapshot = useSyncExternalStore(subscribe, store.snapshot, store.snapshot);
+  const { snapshot, typing, searchField } = useRecordsSnapshot(store, selection);
   const { metadata, shownSearch } = useServedRecords(owner, query.search, snapshot.value);
-  const searching = shownSearch !== query.search;
+  const searching = typing || shownSearch !== query.search;
   const { today, settled, showToday, forget } = useRecordsToday({
     clockDay, served: metadata, opened, query, select: day => change({ month: day.slice(0, 7), from: day, to: day }),
   });
@@ -42,7 +53,7 @@ export function useDailyRecords(section: RefObject<HTMLElement | null>) {
     settled(result);
   };
   const page = (offset: number) => {
-    if (!snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
+    if (!searching && !snapshot.loading && !snapshot.failure && snapshot.exportFailure?.kind !== "stale" && snapshot.value) {
       turned.current = offset;
       setPage(offset, snapshot.value.selectionDigest);
     }

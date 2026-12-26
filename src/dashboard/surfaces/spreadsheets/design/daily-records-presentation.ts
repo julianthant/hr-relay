@@ -50,7 +50,13 @@ export function useRecordDates(model: DailyRecordsViewModel) {
   return { ...dates, problem: dates.draft ? datesLine(dates.finished, model) : undefined };
 }
 
-export const NOTHING_KEPT = "No records yet";
+const NOTHING_KEPT = "No records yet";
+
+export function exportUnavailable({ query, searching, snapshot: { loading, failure, value } }: DailyRecordsViewModel) {
+  if (!loading && !failure && value?.coverage.firstDay === null) return NOTHING_KEPT;
+  if (searching || (!query.workflow && (loading || !value?.workflows.length))) return failure ? "No records to export" : "Wait for records to load";
+  return undefined;
+}
 
 export function emptyRecordsTitle({ coverage, selection }: Pick<DailyRecordsWire, "coverage" | "selection">, today: string, search?: string): string {
   if (coverage.firstDay === null) return NOTHING_KEPT;
@@ -71,8 +77,8 @@ export function identityExceptions({ unidentified, restricted, olderFormat, notV
 export function evidenceNames(rows: readonly DailyRecord[]): ReadonlyMap<string, string> {
   const seen = new Map<string, number>();
   return new Map(rows.map(row => {
-    const { identity, job } = recordTitle(row);
-    const name = [identity, ...(job === undefined ? [] : [job]), ...(row.attempt > 1 ? [`attempt ${row.attempt}`] : [])].join(", ");
+    const identity = recordIdentityLabel(row);
+    const name = row.attempt > 1 ? `${identity}, attempt ${row.attempt}` : identity;
     const count = (seen.get(name) ?? 0) + 1;
     seen.set(name, count);
     return [row.id, count === 1 ? name : `${name}, record ${count}`];
@@ -111,6 +117,5 @@ export function recordTitle(row: DailyRecord) {
   return {
     identity: recordIdentityLabel(row),
     tone: named ? "text-ui-primary" : "text-ui-muted",
-    job: recordJobLabel(row),
   };
 }

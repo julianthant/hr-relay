@@ -934,7 +934,8 @@ holds the custom Start and End fields at the left and the counts at the right, s
 the table. Refresh for changed records and Open Logs for an unreadable run take the place of the counts after an export; any other failed export is a toast and the counts stay. The columns have the same widths while loading and for any rows. The selection reports distinct identified people and
 five exclusive counts that add up to the record total. Rows explain restricted, unidentified and
 unverified identities, older evidence, and identified people whose labels are unavailable. Expand
-a row for its evidence, copy the run ID or open Logs at the served run partition.
+a row for its evidence, copy the run ID or open Logs at the served run partition. Closed rows and their
+button labels omit job numbers. Open evidence and exports include the job when available.
 
 The URL retains the page, workflow, month, dates and result for Back from Logs. Records
 saves its initial dates in its own history entry, and opening Records from Settings or Search starts
@@ -948,9 +949,12 @@ Typed and linked dates are never changed.
 Search text, paging and download authority stay in memory. Search pauses 250 ms before it reads, keeps the
 old rows until the answer and starts empty when Records opens from Settings or Search. A new or cleared
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
-Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
+Changing the trimmed search cancels pending reads and downloads immediately. Paging and Export stay
+disabled until the new results arrive. Export also stays disabled while custom dates differ from the
+loaded dates. Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
-export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open Logs.
+export keeps them. An unreadable run message includes the workflow when available and omits the run ID.
+Open Logs opens that exact run.
 Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
@@ -1109,6 +1113,7 @@ selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
+Run links show the name and date. Screen readers also announce the row number. Each link opens the exact run.
 The date controls show one validation message. Search runs keeps typed text in page memory across
 Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
