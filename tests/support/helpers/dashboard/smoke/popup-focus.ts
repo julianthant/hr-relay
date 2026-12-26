@@ -6,12 +6,7 @@ export function markPopup() {
     if (!panel?.matches('[role="menu"], [role="listbox"], [role="grid"], [role="dialog"]:has([role="grid"])')) return [];
     if (!panel.checkVisibility() || panel.closest('[data-closed], [aria-hidden="true"], [inert]')) return [];
     if (!trigger.matches('[aria-expanded="true"], [data-popup-open], [role^="menuitem"][aria-haspopup="menu"]')) return [];
-    const dialog = trigger.closest('[role="dialog"]');
-    if (dialog && trigger.matches('input[role="combobox"]') && panel.role === "listbox" && panel.closest('[role="dialog"]') === dialog) {
-      panel.setAttribute("data-state-rule-inline", "");
-      trigger.setAttribute("data-state-rule-field", "");
-      return [];
-    }
+    if (trigger.hasAttribute("data-state-rule-field") && panel.hasAttribute("data-state-rule-inline")) return [];
     return [{ trigger, panel }];
   });
   const leaf = links.find(({ panel }) => !links.some(link => panel.contains(link.trigger)));
@@ -33,7 +28,9 @@ export function markShell() {
   if ([...shell.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) return;
   if (shell.matches("[title], [draggable], [aria-haspopup], [aria-pressed], [aria-expanded]") || shell.isContentEditable) return;
   const submenu = trigger.matches('[role="menuitem"][aria-haspopup="menu"]') && shell.dataset.slot === "dropdown-menu-sub-content";
-  const delegatedClick = () => submenu && shell.role === "menu" && trigger instanceof HTMLElement && shell.onclick === trigger.onclick;
+  const delegatedClick = () => submenu && shell.matches('[role="menu"].queue-date-menu[aria-label="Pick a date"]')
+    && shell.parentElement?.matches('[data-queue-calendar="true"]') && child.querySelector('.ds-calendar [role="grid"]')
+    && trigger instanceof HTMLElement && shell.onclick === trigger.onclick;
   if (shell.onclick && !delegatedClick()) return;
   if ([shell.onpointerdown, shell.onpointerup, shell.onmousedown, shell.ondblclick, shell.onkeyup].some(Boolean)) return;
   if (getComputedStyle(child).pointerEvents === "none") return;

@@ -28,24 +28,27 @@ function DropdownMenuTrigger({ asChild, children, ...props }: MenuPrimitive.Trig
   return <MenuPrimitive.Trigger data-slot="dropdown-menu-trigger" render={asChild ? React.Children.only(children) as React.ReactElement : undefined} {...props}>{asChild ? undefined : children}</MenuPrimitive.Trigger>
 }
 
-function DropdownMenuContent({
-  align = "start",
-  alignOffset = 0,
-  side = "bottom",
-  sideOffset = 4,
-  collisionAvoidance,
-  collisionPadding,
-  className,
-  children,
+type ContentProps = MenuPrimitive.Popup.Props &
+  Pick<MenuPrimitive.Positioner.Props, "align" | "alignOffset" | "side" | "sideOffset" | "collisionAvoidance" | "collisionPadding">;
+
+function DropdownMenuContent(props: ContentProps) {
+  return menuContent(props, false)
+}
+
+function QueueCalendarContent({ children }: { children: React.ReactNode }) {
+  return menuContent({ children, "aria-label": "Pick a date", className: "w-auto min-w-[96px] queue-date-menu",
+    alignOffset: -3, side: "right", sideOffset: 0 }, true)
+}
+
+function menuContent({
+  align = "start", alignOffset = 0, side = "bottom", sideOffset = 4,
+  collisionAvoidance, collisionPadding, className, children,
   ...props
-}: MenuPrimitive.Popup.Props &
-  Pick<
-    MenuPrimitive.Positioner.Props,
-    "align" | "alignOffset" | "side" | "sideOffset" | "collisionAvoidance" | "collisionPadding"
-  >) {
+}: ContentProps, calendar: boolean) {
   return (
     <DropdownMenuPortal>
       <MenuPrimitive.Positioner
+        data-queue-calendar={calendar || undefined}
         className="isolate z-50 outline-none"
         align={align}
         alignOffset={alignOffset}
@@ -55,9 +58,10 @@ function DropdownMenuContent({
         collisionPadding={collisionPadding}
       >
         <MenuPrimitive.Popup
-          data-slot="dropdown-menu-content"
+          data-slot={calendar ? "dropdown-menu-sub-content" : "dropdown-menu-content"}
           className={cn("ds-menu-surface z-50 max-h-(--available-height) w-auto origin-(--transform-origin) overflow-x-hidden overflow-y-auto duration-100 data-[side=bottom]:slide-in-from-top-2 data-[side=top]:slide-in-from-bottom-2 data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95", className)}
           {...props}
+          data-queue-calendar={undefined}
         ><OverlayLayerPresence />{children}</MenuPrimitive.Popup>
       </MenuPrimitive.Positioner>
     </DropdownMenuPortal>
@@ -192,4 +196,5 @@ export {
   DropdownMenuSubTrigger,
   DropdownMenuSubContent,
   DropdownMenuShortcut,
+  QueueCalendarContent,
 }

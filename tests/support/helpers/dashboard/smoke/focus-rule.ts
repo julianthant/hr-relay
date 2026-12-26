@@ -245,8 +245,11 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
   const found: string[] = [];
   const tools = await page.evaluateHandle(focusTools);
   try {
-    let popup = await page.evaluate(markPopup);
-    while (popup !== null) {
+    let inline = await tools.evaluate(checkInlineList);
+    for (;;) {
+      if (typeof inline === "string") return found.concat(inline);
+      const popup = await page.evaluate(markPopup);
+      if (popup === null) break;
       await page.evaluate(markShell);
       const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
       await checkNames(page, controls, found);
@@ -256,9 +259,8 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
       checkRings(controls, rings, found);
       await tools.evaluate(clearControls);
       if (!closed) return found.concat(await tools.evaluate(missedControls));
-      popup = await page.evaluate(markPopup);
+      inline = await tools.evaluate(checkInlineList);
     }
-    const inline = await tools.evaluate(checkInlineList);
     if (inline) found.push(...await inlineFindings(page, () => tools.evaluate(checkInlineList), inline));
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
     const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);

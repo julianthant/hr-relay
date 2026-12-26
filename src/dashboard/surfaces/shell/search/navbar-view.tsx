@@ -18,6 +18,7 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
   const [open, setOpen] = useViewState("search", false);
   const [query, setQuery] = useViewState("searchQuery", "", "replace");
   const [notice, setNotice] = useState("");
+  const search = useRef<HTMLButtonElement>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const revealed = useContext(FirstScreenRevealedContext);
   useEffect(() => {
@@ -26,7 +27,7 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
       if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable=true], [role=dialog], [role=menu]")) return;
       if (!revealed || event.defaultPrevented || event.isComposing || shortcutActionForEvent(event, preferences) !== "search") return;
       event.preventDefault();
-      if (target instanceof HTMLElement && target !== document.body) trigger.current = target;
+      trigger.current = target instanceof HTMLElement && target !== document.body ? target : null;
       setQuery("");
       setOpen(true);
     };
@@ -35,7 +36,7 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
   }, [preferences, setOpen, setQuery, revealed]);
   return <div className="rail-search">
     <Tooltip side="bottom" content="Search" shortcut={preferences.bindings.search[0] && shortcutLabel(preferences.bindings.search[0])}>
-      <IconButton ref={node => { if (node && !trigger.current?.isConnected) trigger.current = node; }} variant="ghost" size="sm" label="Search" title="" aria-haspopup="dialog" aria-expanded={open}
+      <IconButton ref={search} variant="ghost" size="sm" label="Search" title="" aria-haspopup="dialog" aria-expanded={open}
         icon={<Search aria-hidden className="size-4" />} onClick={event => {
           trigger.current = event.currentTarget;
           setQuery("");
@@ -47,7 +48,9 @@ export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, on
       handlers={{ onAction, onWorkflow, onRun: result => onResult(result, () => { setOpen(false); setNotice(""); }, setNotice) }}
       onCloseAutoFocus={event => {
         event.preventDefault();
-        if (trigger.current !== null) visibleFocusTarget(trigger.current).focus();
+        const target = trigger.current?.isConnected ? trigger.current : search.current;
+        trigger.current = null;
+        if (target) visibleFocusTarget(target).focus();
       }} />
   </div>;
 }

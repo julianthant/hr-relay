@@ -45,12 +45,12 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-
+    toast({ tone: "danger", title: "Could not copy link" });
   }, [mounted, toast]);
   return null;
 }
-const errorStack = (theme: "dark" | "light"): Story => ({ title: `A changed run and two results, ${theme}`,
-  ready: 'text="Run changed, check it again"', play: page => page.waitForTimeout(600),
+const errorStack = (theme: "dark" | "light"): Story => ({ title: `A failed copy above two results and a changed run, ${theme}`,
+  ready: 'text="Run changed, check it again"', settled: 'text="Could not copy link"', play: page => page.waitForTimeout(600),
   render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open
     operations={{ [SESSION_WORKER_BY_STATE.running.id]: { ...SESSION_OPERATION_BY_STATE.refused, message: commandResultTitle(ENTRY) } }}
     onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });

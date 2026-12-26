@@ -6,7 +6,7 @@ import { dsFocus } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuItemCopy, DropdownMenuLabel,
-  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger, QueueCalendarContent,
 } from "../../ds/primitives/dropdown-menu.js";
 import { DropdownMenuCheckboxItem, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator } from "../../ds/primitives/dropdown-menu-selection.js";
 import type { GroupChoice, QueueGrouping } from "./queue-grouping-model.js";
@@ -38,12 +38,12 @@ function OptionsTrigger({ changed }: Readonly<{ changed: number }>) {
 function DateMenu({ day, today, onDay }: Readonly<{ day: string; today: string; onDay: (day: string) => void }>) {
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger><CalendarDays aria-hidden />Date<span className="queue-options-value">{day !== today && <span aria-hidden className="queue-options-dot" />}{dayLabel(day, today)}</span></DropdownMenuSubTrigger>
-    <DropdownMenuSubContent aria-label="Pick a date" className="queue-date-menu">
+    <QueueCalendarContent>
       <div onKeyDown={event => { if (event.key !== "Escape") event.stopPropagation(); }}>
         <Calendar autoFocus label="Dashboard date" value={calendarDay(day, today)} maxValue={parseDate(today)} onChange={date => onDay(date.toString())} />
         <div className="queue-date-footer"><BareButton type="button" className={cn("queue-date-today", dsFocus)} onClick={() => onDay(today)}>Today</BareButton></div>
       </div>
-    </DropdownMenuSubContent>
+    </QueueCalendarContent>
   </DropdownMenuSub>;
 }
 
