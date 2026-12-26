@@ -88,10 +88,7 @@ describe("workflow definition public equivalence characterization", () => {
         version: 1,
         code: "sp",
         label: "Separations",
-        summary: "The composition: ONE Kuali RRSS separation document becomes ONE terminated employee across three "
-          + "systems. It reads Kuali, UCPath and Kronos, reconciles the dates against what the timecard "
-          + "actually shows, establishes identity from supplied-EID read-back or the name-only gate, then checks for pending terminations, "
-          + "files the termination, verifies the receipt, and finalizes the Kuali document.",
+        summary: "Check identity, dates and pending terminations before filing in UCPath and updating Kuali.",
         icon: "ShieldCheck",
         category: "separation",
         surface: { shape: "single" },

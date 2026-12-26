@@ -129,11 +129,13 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 
 Separations reads the checklist, heading, employee and controls inside one Kuali Action dialog.
 Only a single Task 1 instruction permits staging. Relay checks the same dialog, document, employee
-and Save control before each edit and Save. Task 2 requires independent review even when it shows
+and Save control at edit and click dispatch and before forwarding the request. Task 2 requires independent review even when it shows
 a transaction number and prior Task 1 values.
 
-Relay holds pending terminations for review. A complete search with no rows proves absence even
-when identity was checked by hand. A readable different date needs no job drill-in. An unreadable
+The employee search clears other criteria and verifies the employee ID and Equals before Search
+and after each return from detail. A complete empty search proves absence. Filing also requires
+the selected record’s position from Job Summary, including after manual identity entry.
+The filing probe holds Pending and Pushed Back terminations on any date. A readable different date needs no job drill-in. An unreadable
 date or an unknown action on the requested date stops filing. A same-date termination needs one
 subject, the same transaction number, employee, record, position, effective date and both comments.
 An inaccessible job form cannot prove a match. An uncertain submission stays parked.
@@ -806,7 +808,7 @@ Risk 1 is a client that approves a person the review did not name. `src/dashboar
 
 ### UCPath termination and pending sweep
 
-`smart-hr-operation.ts` stages the wizard and restricts commit to the named irreversible controls. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
+`smart-hr-operation.ts` stages the wizard and allows only Save and Submit at commit. `UcpathTerminationProofSchema` requires the transaction identity and admissible approval status alongside the exact subject and effective date. A `T…` number or a pre-submit `NEW` value alone is not proof.
 
 The pending sweep is a separate transaction before filing. It admits only the observed complete eligible/protected set. Eligible rows are Pending or Pushed Back termination rows. The v2 key digests stable transaction ID, EID, action, status, date, and normalized name in both partitions.
 
@@ -815,7 +817,7 @@ Relay leaves every checkbox untouched and refuses Delete Selected. An empty elig
 proceed. Existing sweep receipts still require selected IDs to be absent and protected rows
 unchanged. An empty set has a different key from a later nonempty set.
 
-Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, and admissible status. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
+Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.
 
 ### Kuali saved-effect proof
 

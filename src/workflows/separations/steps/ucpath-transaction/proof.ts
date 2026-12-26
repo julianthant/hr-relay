@@ -206,9 +206,7 @@ export function terminationProofBase(
     version: 1,
     code: "st",
     label: "UCPath Termination",
-    summary: "Chunk 4 of the separations migration: the UCPath termination FILING, provable alone. Reads the "
-      + "identity picture, parks for approval, clears any pending termination already on the record, then "
-      + "files the termination through the Smart HR wizard.",
+    summary: "Check identity, approval and pending terminations before filing in UCPath.",
     icon: "ShieldCheck",
     category: "separation",
     inputSubject: "eid",
