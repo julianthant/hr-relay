@@ -1,5 +1,7 @@
 import type { OcrApprovedSnapshot, OcrReviewRevision } from "../../../models/ocr/review.js";
 import type { RunRecord } from "../../../models/run/record.js";
+import { onbaseImportKeyPrefix } from "../../../models/systems/onbase/import-document.js";
+import { OnbaseCommitImport } from "../../../models/systems/onbase/upload-import.js";
 import { OnbaseWorkflowCanonicalInputSchema } from "../../../models/workflows/onbase/input.js";
 import { approvedOnbasePage } from "../../../models/workflows/onbase-import/approved-page.js";
 import { ONBASE_IMPORT_WORKFLOW_ID, OnbaseImportInputSchema } from "../../../models/workflows/onbase-import/input.js";
@@ -8,6 +10,18 @@ import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js"
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 
 const importWorkflows = [ONBASE_IMPORT_WORKFLOW_ID, "onbase-import-members"];
+
+function assertRecordedClaims(repositories: AuthorityRepositories, sha256: string, selected: ReadonlyMap<number, string>) {
+  for (const intent of repositories.writeIntents.listBySystem("onbase", "recorded", OnbaseCommitImport.id)) {
+    if (intent.status === "retryable") continue;
+    const [, , digest, page] = intent.idempotencyKey.split("|");
+    if (digest !== sha256) continue;
+    const sourcePage = Number(page);
+    if (!Number.isSafeInteger(sourcePage) || sourcePage < 1) throw new OcrReviewRefusedError();
+    const ucpathId = selected.get(sourcePage);
+    if (ucpathId !== undefined && !intent.idempotencyKey.startsWith(onbaseImportKeyPrefix(ucpathId))) throw new OcrReviewRefusedError();
+  }
+}
 
 function holdsPage(repositories: AuthorityRepositories, child: RunRecord) {
   if (child.lifecycle.state !== "terminal" || child.lifecycle.outcome === "done") return true;
@@ -53,6 +67,7 @@ export function assertOnbaseApproval(repositories: AuthorityRepositories, host: 
     if (page === undefined) throw new OcrReviewRefusedError();
     selected.set(page.sourcePage, page.ucpathId);
   }
+  assertRecordedClaims(repositories, document.sha256, selected);
   for (const workflow of importWorkflows) {
     for (const prior of repositories.runs.listByItem({ workflow, itemId: deriveItemId(workflow, document.sha256) })) {
       if (prior.envelope.runId !== host.envelope.runId && !prior.envelope.dryRun) assertPriorClaims(repositories, prior, selected);

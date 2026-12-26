@@ -223,8 +223,10 @@ the first signer Save until ServiceNow can verify the ticket and saved attachmen
 
 OnBase Import uses the Emergency Contact review and its existing required fields. Each selected
 record needs a name, an asserted employee ID consistent with the reviewed ID, and one original
-page in the uploaded PDF. Two selected records cannot claim the same page. Relay checks the
-reading, document digest and released records before starting any filing child.
+page in the uploaded PDF. No other active record may claim that page. Before release, Relay
+checks pending approvals and retained OnBase imports for the same PDF digest and page.
+A confirmed or unresolved import for another employee blocks release, even after run deletion
+or when Emergency Contact filed the page. Previews and proven absence leave no filing claim.
 
 #### Approved Emergency Contact consumption
 
