@@ -10,7 +10,6 @@ const commands = [
   commandContext,
   "src/backend/runs/commands/command-kernel.ts",
   "src/backend/runs/commands/gate-command.ts",
-  "src/backend/runs/commands/intake-commands.ts",
   "src/backend/runs/commands/run-lifecycle-commands.ts",
   "src/backend/runs/commands/start-command.ts",
   "src/backend/runs/commands/worker-pool-commands.ts",

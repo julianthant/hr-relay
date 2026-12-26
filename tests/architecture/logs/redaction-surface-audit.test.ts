@@ -73,7 +73,6 @@ test.each([
     name: "notification target's corrected intake value",
     origin: "captured-hr-value",
     leaves: [
-      ["wire/intake-command-result", "request.payload.correctedValue"],
       ["wire/stream-envelope", "target.request.payload.correctedValue"],
     ],
   },

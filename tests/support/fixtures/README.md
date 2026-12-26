@@ -74,8 +74,6 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/dashboard/fixture-explorer.ts` | fixture explorer |
 | `fixtures/dashboard/fixture-gate.ts` | fixture gate |
 | `fixtures/dashboard/fixture-identity.ts` | fixture identity |
-| `fixtures/dashboard/fixture-intake-authority.ts` | fixture intake authority |
-| `fixtures/dashboard/fixture-intake.ts` | fixture intake |
 | `fixtures/dashboard/fixture-notifications.ts` | fixture notifications |
 | `fixtures/dashboard/fixture-operation-authority.ts` | fixture operation authority |
 | `fixtures/dashboard/fixture-profile.ts` | fixture profile |
@@ -97,8 +95,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/docs-existence.ts` | Synthetic npm scripts, docs indexes, and codebase-map paths for the docs existence check. |
 | `fixtures/explorer-seams.ts` | explorer seams |
 | `fixtures/image-geometry.ts` | image geometry |
-| `fixtures/intake-kernel-seams.ts` | intake kernel seams |
-| `fixtures/intake-roster-fixture.ts` | synthetic roster CSV bytes for intake upload suites |
+| `fixtures/intake-kernel-seams.ts` | unstored configuration identity for command tests |
 | `fixtures/intake-workflow-fixture.ts` | intake workflow fixture |
 | `fixtures/integration/separations-run-fixtures.ts` | canonical Separations run fixtures |
 | `fixtures/integration/settings-runtime-corruption-fixtures.ts` | settings runtime corruption fixtures |
@@ -193,7 +190,6 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dashboard/profiles/fixture-explorer-setup.ts` | fixture explorer profile setup |
 | `helpers/dashboard/profiles/fixture-gate-setup.ts` | fixture gate profile setup |
 | `helpers/dashboard/profiles/fixture-identity-setup.ts` | fixture identity profile setup |
-| `helpers/dashboard/profiles/fixture-intake-routes-setup.ts` | fixture intake routes profile setup |
 | `helpers/dashboard/profiles/fixture-notifications-setup.ts` | fixture notifications profile setup |
 | `helpers/dashboard/profiles/fixture-profile-setup.ts` | fixture profile profile setup |
 | `helpers/dashboard/profiles/fixture-queue-routes-setup.ts` | fixture queue routes profile setup |
@@ -222,7 +218,6 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/dashboard/served-fixtures/fixture-bff.ts` | fixture bff |
 | `helpers/dashboard/served-fixtures/fixture-detail-routes.ts` | fixture detail routes |
 | `helpers/dashboard/served-fixtures/fixture-explorer-routes.ts` | fixture explorer routes |
-| `helpers/dashboard/served-fixtures/fixture-intake-routes.ts` | fixture intake routes |
 | `helpers/dashboard/served-fixtures/fixture-queue-routes.ts` | fixture queue routes |
 | `helpers/dashboard/served-fixtures/fixture-settings-routes.ts` | fixture settings routes |
 | `helpers/dashboard/served-fixtures/fixture-shell-routes.ts` | fixture shell routes |
@@ -272,7 +267,6 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `processes/worker-stub-cli.ts` | worker stub cli |
 | `helpers/browser/session-factory-fixtures.ts` | fresh browser factory and worker session runtime |
 | `helpers/workflow/flow-task-fixtures.ts` | flow, graph and scenario task contracts |
-| `helpers/backend/intake-service-surface.ts` | deferred intake service, command kernel and queue projection over an isolated authority; registers the caller's cleanup hooks |
 | `helpers/intake/work-study-fixtures.ts` | WorkStudy projection and manifest input |
 | `helpers/dashboard/activity-report-fixtures.ts` | empty and populated Activity report input |
 

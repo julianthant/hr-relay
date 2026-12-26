@@ -108,9 +108,6 @@ export const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/models/intake/validate.ts:ValidatedRow",
   "src/models/intake/validate.ts:IntakeValidationResult",
 
-  "src/models/intake/enqueue.ts:IntakeEnqueueSessionView",
-  "src/models/intake/enqueue.ts:IntakeEnqueuePlan",
-  "src/models/intake/enqueue.ts:IntakeEnqueuePlanInput",
   "src/models/workflow/step-omission.ts:StepOmissionProduceContext",
   "src/models/workflow/step-omission.ts:StepManualDeclaration",
   "src/models/workflow/step-omission.ts:StepOmissionSpec",
@@ -183,7 +180,6 @@ export const EXPORTED_OPERATIONAL_INTERFACE_ALLOWLIST = new Set([
   "src/backend/transports/http/routes/chatgpt-account.ts:ChatGptAccountRouteDeps",
   "src/backend/transports/http/routes/commands-types.ts:CommandsRouteDeps",
   "src/backend/transports/http/routes/explorer-types.ts:ExplorerRouteDeps",
-  "src/backend/transports/http/routes/intake-types.ts:IntakeRouteDeps",
   "src/backend/transports/http/routes/ocr.ts:OcrRouteDeps",
   "src/backend/transports/http/routes/operator-mutation-ingress.ts:OperatorIngressBodyPolicy",
   "src/backend/transports/http/routes/queue-types.ts:QueueDayRequest",

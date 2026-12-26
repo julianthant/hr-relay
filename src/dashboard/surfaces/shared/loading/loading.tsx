@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Field, ResultRow, SectionLabel, Skeleton, Table, TableScroll, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
+import { Field, ResultRow, Skeleton, Table, TableScroll, TBody, TD, TH, THead, TR } from "../../../ds/ui.js";
 import { dsBorder, dsRadius, dsText } from "../../../ds/theme/tokens.js";
 import { useSkeletonWait } from "../../../ds/primitives/skeleton-wait-model.js";
 import { cn } from "../../../lib/class-names.js";
@@ -89,22 +89,4 @@ function MappingTableSkeleton() {
       <TD className="align-top"><SkeletonText className="w-40 text-body" /><SkeletonText className="mt-1 w-48 text-caption" /></TD>
     </TR>)}</TBody>
   </Table></TableScroll>;
-}
-
-export function IntakeSkeleton() {
-  return <LoadingRegion label="Loading intake session" className="flex min-h-0 flex-1 flex-col gap-[var(--ds-space-loose)]">
-    <section className="flex flex-col gap-[var(--ds-space-base)]"><SectionLabel>Source file</SectionLabel>
-      <div className="flex items-center gap-[var(--ds-space-base)]"><Skeleton className="size-5 shrink-0" /><div className="flex flex-1 flex-col"><SkeletonText className="w-1/3 text-control" /><SkeletonText className="w-2/3 text-caption" /></div><Skeleton className="h-6 w-20" /></div>
-      <Field label="Header row" description={<SkeletonText className="w-60" />} className="w-[var(--ds-w-side-panel)] max-w-full"><Skeleton className="h-9" /></Field>
-    </section>
-    <div className="flex min-h-11 items-center gap-6 border-b border-ui-stroke">{["Mapping", "Review", "Manifest", "Rerun diff"].map(label => <span key={label} className="text-control">{label}</span>)}</div>
-    <div aria-hidden><MappingTableSkeleton /></div>
-  </LoadingRegion>;
-}
-
-export function IntakeOutcomeSkeleton() {
-  return <LoadingRegion label="Loading intake actions" className="sticky bottom-0 flex flex-wrap items-center gap-[var(--ds-space-base)] border-t border-[color:var(--ds-border)] bg-[var(--ds-surface-1)] px-[var(--ds-space-loose)] py-[var(--ds-space-base)]">
-    <div className="flex min-w-0 flex-1 flex-col gap-[var(--ds-space-hair)]"><SkeletonText className={cn(dsText.body, "w-96 max-w-full")} /><SkeletonText className={cn(dsText.meta, "w-80 max-w-full")} /><SkeletonText className={cn(dsText.meta, "w-60 max-w-full")} /></div>
-    <Skeleton className="h-[var(--ds-h-md)] w-20" /><Skeleton className="h-[var(--ds-h-md)] w-24" /><Skeleton className="h-[var(--ds-h-md)] w-16" />
-  </LoadingRegion>;
 }

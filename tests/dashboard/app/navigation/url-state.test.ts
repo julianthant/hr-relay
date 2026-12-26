@@ -77,7 +77,6 @@ const BASE = { start: false } as const;
 
 const SEGMENT_OF = {
   settings: "none",
-  intake: "none",
   archive: "none",
   explore: "explorer",
   activity: "activity",
@@ -88,7 +87,6 @@ describe("the Top Bar switcher's pressed segment", () => {
   it("presses nothing for every takeover the switcher does not name", () => {
     for (const [route, takeover] of [
       [{ ...BASE, settings: "storage" }, "settings"],
-      [{ ...BASE, intake: "e1f2a3b4-0000-4000-8000-000000000001" }, "intake"],
     ] as const) {
       assert.equal(activeTakeover(route), takeover);
       assert.equal(shellViewOf(activeTakeover(route)), "none", `${takeover} must press no segment`);
@@ -154,7 +152,8 @@ describe("the explorer and catalog route keys", () => {
 
   it("resolves ONE takeover when a link carries several", () => {
     assert.equal(activeTakeover(parseRoute("?intake=abc&explore=x&settings=ui-catalog")), "settings");
-    assert.equal(activeTakeover(parseRoute("?intake=abc&explore=x")), "intake");
+    assert.equal(activeTakeover(parseRoute("?intake=abc&explore=x")), "explore");
+    assert.deepEqual(parseRoute("?intake=abc"), parseRoute(""));
     assert.equal(activeTakeover(parseRoute("?explore=x&catalog=y")), "explore");
     assert.equal(activeTakeover(parseRoute("?day=2026-08-09")), "none");
   });
@@ -258,7 +257,6 @@ describe("the settings route", () => {
     const layered: AppRouteState = {
       start: false,
       settings: "",
-      intake: "e1f2a3b4-0000-4000-8000-000000000001",
       archive: "",
       activity: "",
       explore: "person-lookup",
@@ -266,7 +264,7 @@ describe("the settings route", () => {
     };
     assert.equal(activeTakeover(layered), "settings");
     const { settings: _dropped, ...withoutSettings } = layered;
-    assert.equal(activeTakeover(withoutSettings), "intake");
+    assert.equal(activeTakeover(withoutSettings), "archive");
   });
 });
 
@@ -274,7 +272,6 @@ describe("history push on re-press (unit F4b finding 2)", () => {
   const base: AppRouteState = {
     start: false,
     settings: "",
-    intake: undefined,
     archive: undefined,
     activity: undefined,
     explore: undefined,

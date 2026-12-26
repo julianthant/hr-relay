@@ -119,13 +119,6 @@ const IntakeManifestTerminalFields = {
   validRows: z.array(ValidRowSchema),
 } as const;
 
-export const IntakeManifestTerminalProjectionSchema = z.strictObject(IntakeManifestTerminalFields)
-  .superRefine((manifest, context) => {
-    for (const rowIssue of intakeManifestRowIssues(manifest)) {
-      context.addIssue({ code: "custom", message: rowIssue.message, path: [...rowIssue.path] });
-    }
-  });
-
 export const IntakePlanManifestSchema = z.strictObject({
   version: z.literal(1),
   workflow: WorkflowIdSchema,

@@ -19,7 +19,7 @@ export type HeaderCandidate = z.infer<typeof HeaderCandidateSchema>;
 
 export const ServedHeaderCandidateSchema = HeaderCandidateSchema.omit({ signals: true });
 
-export const HeaderDiscoverySchema = z.strictObject({
+const HeaderDiscoverySchema = z.strictObject({
   headerRowIndex: z.number().int().nonnegative().nullable(),
   candidates: z.array(HeaderCandidateSchema),
   reason: z.enum(["preselected", "no-confident-candidate", "ambiguous-candidates", "no-rows"]),

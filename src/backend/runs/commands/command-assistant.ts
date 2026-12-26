@@ -12,9 +12,9 @@ export function availability(dependencies: CommandKernelDependencies) {
     if (family === "assistant-model-preference" || family === "application" || family === "run" && action === "recover-run") return false;
     if (family === "settings") return dependencies.settings !== undefined;
     if (family === "failure-resolution") return dependencies.failureResolution !== undefined;
-    if (family === "start" || family === "intake") return dependencies.workflowSources !== undefined
-      && Object.entries(dependencies.workflowSources).some(([id, source]) => (family === "start" ? servesWorkflowRuns(source) : source === "served") && dependencies.descriptors.resolve(id) !== undefined
-        && (family !== "intake" || dependencies.intakeProjections.resolve(id) !== undefined));
+    if (family === "intake") return false;
+    if (family === "start") return dependencies.workflowSources !== undefined
+      && Object.entries(dependencies.workflowSources).some(([id, source]) => servesWorkflowRuns(source) && dependencies.descriptors.resolve(id) !== undefined);
     return true;
   });
 }

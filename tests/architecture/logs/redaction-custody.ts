@@ -120,7 +120,7 @@ export function checkWorkbookBoundaries(): void {
   const surfaces = REDACTION_SURFACES.filter(surface => surface.module === module);
   assert.deepEqual(surfaces.map(surface => surface.id).sort(), [
     "durable/editable-workbook", "durable/saved-workbook", "durable/workbook-operation", "request/workbook-create",
-    "request/workbook-operation", "request/workbook-reference", "request/workbook-save", "wire/editable-workbook", "wire/intake-command-result", "wire/saved-workbook",
+    "request/workbook-operation", "request/workbook-reference", "request/workbook-save", "wire/editable-workbook", "wire/saved-workbook",
     "wire/workbook-import-result", "wire/workbook-list", "wire/workbook-metadata",
     "wire/workbook-operation-receipt", "wire/workbook-reference", "wire/workbook-type",
   ]);
@@ -182,7 +182,7 @@ function checkLibraryAndReasonOrigins(): void {
     const path = `${surface.startsWith("request/") ? "workbook." : ""}libraryId`;
     assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "captured-hr-value");
   }
-  for (const [surface, path] of [["wire/intake-session", "exclusions[].reason"], ["wire/intake-command-result", "request.payload.reason"], ["wire/intake-command-result", "request.reason"], ["wire/worker-command-result", "request.reason"], ["wire/start-command-result", "request.reason"]]) {
+  for (const [surface, path] of [["wire/worker-command-result", "request.reason"], ["wire/start-command-result", "request.reason"]]) {
     assert.equal(SURFACE_LEAF_ORIGINS.find(entry => entry.surface === surface && entry.path === path)?.origin, "operator-authored", `${surface}|${path}`);
   }
   for (const surface of ["durable/saved-workbook", "wire/saved-workbook"]) {
@@ -194,7 +194,7 @@ function checkLibraryAndReasonOrigins(): void {
 
 export function checkWorkbookCustody(): void {
   const module = "src/models/dashboard/workbooks.ts";
-  const surfaces = REDACTION_SURFACES.filter(surface => surface.module === module || surface.id === "wire/intake-session");
+  const surfaces = REDACTION_SURFACES.filter(surface => surface.module === module);
   checkWorkbookIdentifiers();
   checkLibraryAndReasonOrigins();
   const origins = SURFACE_LEAF_ORIGINS.filter(entry => surfaces.some(surface => surface.id === entry.surface));

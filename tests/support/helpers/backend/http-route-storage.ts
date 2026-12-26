@@ -11,7 +11,6 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { descriptorSetHash } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import type { IntakeService } from "../../../../src/backend/runs/commands/intake-service.js";
 import { type StartPlanService } from "../../../../src/backend/runs/commands/start-plan-service.js";
 import { createRunQueueProjection } from "../../../../src/backend/runs/projections/run-queue-projection.js";
 import type { ArtifactBytesQueryDeps } from "../../../../src/backend/runs/queries/artifact-bytes.js";
@@ -99,7 +98,7 @@ export type RouteOptions = {
   readonly profileFixture?: () => Promise<BoundProfileStorageFixture>;
   readonly protectedCommandAcceptedAt?: DashboardAppDeps["protectedCommandAcceptedAt"];
   readonly requestIdentity?: RequestIdentityCheckpoint;
-  readonly intake?: IntakeService;
+  readonly beforeSubmit?: () => Promise<void>;
   readonly ocr?: DashboardAppDeps["ocr"];
   readonly notifications?: (database: AuthorityDatabase) => NonNullable<DashboardAppDeps["notifications"]>;
   readonly startPlans?: (real: StartPlanService) => StartPlanService;

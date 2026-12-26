@@ -26,9 +26,6 @@
 
 [data-mac-window] .dashboard-queue-column { transition: margin-top var(--ds-dur-move) var(--ds-ease-out); }
 [data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) > main:not(:has(:first-child ~ * .dashboard-panel-columns)) .dashboard-queue-column { margin-top: calc(var(--window-row) - var(--ds-space-cozy)); }
-[data-mac-window] [aria-label="Spreadsheet intake"] > header { min-height: var(--window-row); padding-top: 12px; }
-[data-mac-window] .dashboard-workspace:has(> .window-sidebar[data-hidden]) [aria-label="Spreadsheet intake"] > header { padding-left: calc(max(10px, var(--window-lights)) + 156px); }
-.dashboard-workspace:has([aria-label="Spreadsheet intake"]) > .window-controls[data-sidebar-hidden] .window-history { margin-left: 0; }
 [data-mac-window] main :first-child:has(~ * :is(.dashboard-panel-columns, .settings-takeover)) { margin-top: var(--window-row); }
 
 [data-mac-window] .ds-layer-skip-focus:focus { left: max(8px, var(--window-lights)); }

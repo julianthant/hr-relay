@@ -12,7 +12,7 @@ import { isSchemaPathFailure, resolveSchemaPath, type SchemaPathFailure } from "
 import { CanonicalFieldIdSchema, isFactoryDefinedCanonicalField } from "../fields/registry.js";
 import type { CanonicalField } from "../fields/registry.js";
 
-export const IntakeTargetSchema = z.strictObject({
+const IntakeTargetSchema = z.strictObject({
   targetFieldId: IntakeTargetFieldIdSchema,
   canonicalFieldId: CanonicalFieldIdSchema,
   label: z.string().min(1),

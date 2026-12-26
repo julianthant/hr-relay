@@ -18,7 +18,6 @@
     "tests/backend/transports/http/routes/explorer.onboarding-work-study.integration.test.ts": 28,
     "tests/dashboard/app/dashboard-app-model.test.ts": 24,
     "tests/dashboard/client/index.start-plan-contract.test.ts": 40,
-    "tests/dashboard/surfaces/intake/intake.test.ts": 24,
     "tests/models/dashboard/artifacts.test.ts": 41,
     "tests/models/dashboard/run-detail.test.ts": 45,
     "tests/models/run/note-scope.integration.test.ts": 32,

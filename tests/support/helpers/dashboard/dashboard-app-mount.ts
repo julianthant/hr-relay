@@ -89,7 +89,6 @@ export function appClient(): DashboardClient {
     },
     calendar: (input: Parameters<DashboardClient["calendar"]>[0]) => Promise.resolve(CALENDAR(input)),
 
-    intakeSession: () => new Promise<never>(() => undefined),
     editableSettings: () => Promise.resolve(FIXTURE_EDITABLE_SETTINGS),
 
     executeCommand: () => new Promise<never>(() => undefined),

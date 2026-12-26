@@ -2,11 +2,10 @@
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
 stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, Explorer, and intake.
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, and Explorer.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
-The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
-served intake workspace use the typed client. Retained backend
+The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, and storage use the typed client. Retained backend
 capabilities do not imply that the corresponding product producer is mounted.
 
 ## Surface map
@@ -29,7 +28,6 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
@@ -124,7 +122,7 @@ or more apart from the browser's wall time, it reads the server instant again. A
 old instant and is tried again when the window next becomes visible or gets the focus.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
-`day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
+`day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
 Search typing replaces history; selection, pages, and stages push history. A push names the
@@ -454,8 +452,7 @@ confirmed missing setup keep Start blocked and offer Check again. They do not of
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
-PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
-real `intake` session route.
+PDF documents or parent-only delegation.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
@@ -723,7 +720,7 @@ An ambiguous or missing match supplies a follow-up question. The search reads on
 operator topics, public readiness error messages and served workflow facts. Every view has a local
 origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
 identifier, and only those six identifiers travel with a send, including queued requests. Records,
-Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+The Run dialog and "another view" are local names, and a send from them carries no screen
 identifier. From a drawn modal Run dialog, the Open assistant shortcut
 sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
 restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
@@ -1025,7 +1022,7 @@ Dismissal ends that dialog's feedback and preserves the fields and submission st
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep
 their original values. Duplicate fields per sheet refuse. Canonical value issues show the original worksheet
-row and column without blocking library import; workflow Intake still refuses invalid execution rows.
+row and column without blocking library import.
 Confirmation physically removes preamble and excluded sheets/columns instead of merely hiding them.
 Source headers, source column coordinates, header-row provenance, suggestion/manual basis, and stable
 row identities survive. Imported rows retain their original worksheet row through sorting,
@@ -1069,35 +1066,6 @@ lost or unreadable reply, an empty queue at that version cannot rule out admissi
 When Relay reopens the saved workbook, later mapping edits use the accepted version.
 A full dashboard reload ends custody of the in-memory draft. Queued workbook operations can
 outlast the dashboard session.
-
-## Intake workspace
-
-The served intake workspace opens only with a real `intakeSessionId`. The Run launcher uploads the
-file first; there is no empty-session sentinel page. The takeover header identifies the target workflow.
-`intake-client.ts` wraps the typed session queries and command operations.
-
-The workspace distinguishes proposed source-column suggestions from explicit confirmed bindings.
-It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
-corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
-revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions; the review names each rejected field by its operator label.
-The outcome band states run blockers once.
-
-Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
-`validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
-The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. **Check what happened** reads the retained
-command's receipt without resubmitting it. A receipt at the served revision still requires the
-requested effect in readback. A qualifying earlier receipt can settle against a newer session
-while preserving later edits. Incompatible evidence keeps editing and submission locked.
-The dashboard retains the highest verified session revision and any higher recorded conflict version
-under the same command authority, including across closes and reopens. A fresh read at or above both
-versions is required to unlock editing after reopening or reloading. At the same revision, durable
-session facts must agree. A matching read refreshes fetched details such as row samples and suggestions.
-A failed read keeps the last verified session available for reference and keeps command dispatch locked.
-See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
-A missing session reports its service error.
-Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics
 
@@ -1176,7 +1144,7 @@ The dashboard has no row context menus or mobile capture.
 A legacy Archive URL shows Archive page removed and a guarded Return to dashboard. Existing stored
 run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
-Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
+Diagnostic screenshots and OCR source PDFs remain distinct supported surfaces.
 
 `kit.html` is the design-system specimen. The production build leaves it out, so the dashboard does
 not load components that only the specimen uses. In a staging or development checkout, `npm run web`

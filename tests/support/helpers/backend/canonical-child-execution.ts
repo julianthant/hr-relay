@@ -24,7 +24,7 @@ import type { RunRecord } from "../../../../src/models/run/record.js";
 import type { ProtectedInputBinding } from "../../../../src/models/write-safety/protected-input.js";
 import { ActorIdSchema, FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../src/rules/identity/ids.js";
 import type { AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
-import { NO_INTAKE_PROJECTIONS, UNSTORED_CONFIG_IDENTITY, UNWIRED_INTAKE_PARSER } from "../../fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY } from "../../fixtures/intake-kernel-seams.js";
 import { singleAppliedRunId } from "../../fixtures/operator-command-fixtures.js";
 import { createWriteResolutionExecutor } from "../../../../src/backend/runtime/writes/write-recovery.js";
 import { testAdmittedWorker, testWorkerLifetime, testRunContinuation } from "../../fixtures/run-lifecycle-fixtures.js";
@@ -57,8 +57,8 @@ function childServices(deps: RunExecutorDependencies, database: AuthorityDatabas
       const descriptor = resolve(run.envelope.workflow); assert.ok(descriptor);
       return createReceiptService({ database, runReader: lifecycle, descriptors: [descriptor] }).ensureReceipt(runId);
     },
-    descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY, intakeParser: UNWIRED_INTAKE_PARSER,
-    intakeProjections: NO_INTAKE_PROJECTIONS, writeResolution: createWriteResolutionExecutor({
+    descriptors: { resolve }, configIdentity: UNSTORED_CONFIG_IDENTITY,
+    writeResolution: createWriteResolutionExecutor({
       continuation: testRunContinuation(database, clock), descriptors: { resolve }, ids: deps.ids,
     }),
     workerRuntime: options?.workerRuntime?.(lifecycle) ?? { pool: unusedWorkerPool(unused) } });

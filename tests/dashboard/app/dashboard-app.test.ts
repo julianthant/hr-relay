@@ -211,14 +211,14 @@ describe("the two remaining takeovers use the shared focus boundary (UF-FU-1)", 
 describe("closing a route-backed takeover restores its toolbar door", () => {
   afterEach(dispose);
 
-  it("returns intake focus to Start a run after the route unmounts", async () => {
+  it("opens Queue directly for a retired intake address", async () => {
     await mountDashboard("?intake=e1f2a3b4-0000-4000-8000-000000000001");
-    await press(buttonNamed("Close"));
+    assert.ok(document.querySelector('[aria-label="Spreadsheet intake"]') === null);
 
     const door = document.getElementById(RUN_START_DOOR_ID);
     assert.ok(door instanceof HTMLButtonElement, "the toolbar Start run door is missing");
     assert.equal(door.getAttribute("aria-label"), "Start run");
-    assert.equal(document.activeElement === door, true);
+    assert.ok(document.querySelector('[role="alert"]') === null);
     assert.equal(
       [...document.querySelectorAll("button")].find(
         (button) => button.textContent?.trim() === "Import spreadsheet",

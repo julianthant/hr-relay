@@ -11,7 +11,7 @@ import { isCellCoercionError, type CellLocation } from "../fields/cell-coercion.
 import type { DetectedColumn } from "./mapping.js";
 import type { IntakeProjection } from "./projection.js";
 
-export const SuggestionSchema = z.strictObject({
+const SuggestionSchema = z.strictObject({
   targetFieldId: IntakeTargetFieldIdSchema,
   sourceColumnId: SourceColumnIdSchema,
   score: z.number().min(0).max(1),

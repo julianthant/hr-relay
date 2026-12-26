@@ -19,7 +19,7 @@ import { WorkspaceQueueColumn } from "./workspace-queue-column.js";
 function WorkspaceNotices({ workspace: { route, takeover, boot, application, dayView, workflow } }: { workspace: Workspace }) {
   const day = dayView.state.day;
   return <>
-    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.intake, route.explore])} storage={boot.storage} />
+    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={boot.storage} />
     {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)
