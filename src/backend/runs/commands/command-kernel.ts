@@ -25,7 +25,7 @@ import { executePresentation } from "./run-rename-command.js";
 import { executeSettings, executeSettingsCommand, type SettingsApplicationExecutor, type SettingsCommitted } from "./settings-command.js";
 import { executeStartRun, startPreparation, refusePreflight, type RunConfigIdentity } from "./start-command.js";
 import { executeWorkerPoolCommand, type WorkerPoolRuntimeAdoption, workerPoolSerializationKey } from "./worker-pool-commands.js";
-import { executeWriteResolution, type WriteResolutionExecutor } from "./write-resolution-command.js";
+import { executeWriteResolution, validateRecheckNumber, type WriteResolutionExecutor } from "./write-resolution-command.js";
 import type { z } from "zod";
 import { createSerialization, type Serialize } from "./command-serialization.js";
 import { assistantManifest, availability, executePreference } from "./command-assistant.js";
@@ -187,6 +187,7 @@ const admitCommand = (dependencies: CommandKernelDependencies, request: CommandR
       || repositories.assistantAuthorization.actionByCommand(request.commandId) !== undefined)) {
       reject(request, "invalid-state", "assistant-preference-operator-only");
     }
+    if (request.family === "run" && request.type === "recheck-write") validateRecheckNumber(repositories, request);
     repositories.commands.assertIdentity(request, parentCommandId);
     repositories.commands.insert(request, parentCommandId);
     if (repositories.commandAudits.findByCommand(request.commandId) === undefined) return undefined;
