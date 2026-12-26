@@ -1,3 +1,4 @@
+import { SCT_DISPLAYED_NAME } from "../../../../models/ui/ucpath-salary-cost-transfer.js";
 import { UCPATH_PAYPATH_DISPLAYED_NAME } from "../../../../models/ui/ucpath-paypath.js";
 import { UCPATH_OATH_DISPLAYED_EID } from "../../../../models/ui/ucpath-oath-signature.js";
 import { UCPATH_OATH_RECIPES } from "./oath-ui-registry.js";
@@ -72,21 +73,27 @@ async function readDetailName(assertCurrent: () => void, page: Page, id: Observa
   return name;
 }
 
+async function readOathDisplayedEid(assertCurrent: () => void, page: Page): Promise<Eid> {
+  assertCurrent();
+  const display = page.frameLocator(UCPATH_OATH_RECIPES.frame).locator(UCPATH_OATH_RECIPES.displayedEid);
+  if (await display.count() !== 1 || !await display.isVisible()) {
+    throw new Error("UCPath Oath Signature requires one displayed employee ID");
+  }
+  const eid = EidSchema.parse((await display.innerText()).trim());
+  assertCurrent();
+  return eid;
+}
+
 export function subjectReader(assertCurrent: () => void, page: Page, subjects: {
+  sct: Pick<UcpathStoreDriver, "readSalaryCostTransferSubject">;
   hire: Pick<UcpathStoreDriver, "readHireSubject">;
   paypath: Pick<UcpathStoreDriver, "readPayPathSubject">;
   sweep: { readonly emplId?: Eid };
 }): UcpathStoreDriver["read"] {
   const { hire, paypath } = subjects;
   return async (id) => {
-    if (id === UCPATH_OATH_DISPLAYED_EID) {
-      assertCurrent();
-      const display = page.frameLocator(UCPATH_OATH_RECIPES.frame).locator(UCPATH_OATH_RECIPES.displayedEid);
-      if (await display.count() !== 1 || !await display.isVisible()) throw new Error("UCPath Oath Signature requires one displayed employee ID");
-      const eid = EidSchema.parse((await display.innerText()).trim());
-      assertCurrent();
-      return eid;
-    }
+    if (id === SCT_DISPLAYED_NAME) return subjects.sct.readSalaryCostTransferSubject();
+    if (id === UCPATH_OATH_DISPLAYED_EID) return readOathDisplayedEid(assertCurrent, page);
     if (id === UCPATH_HIRE_SUBJECT) return hire.readHireSubject();
     if (id === UCPATH_PAYPATH_DISPLAYED_NAME) return paypath.readPayPathSubject();
     if (id === UCPATH_CONTACT_DISPLAYED_NAME) {

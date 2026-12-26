@@ -1,4 +1,5 @@
 import { refuseCompensationOperations } from "./compensation-fake.js";
+import { unavailableSctOperations } from "./salary-cost-transfer-operation.js";
 import { refuseHireOperations } from "./hire-fake.js";
 import { refuseOathOperations } from "./oath-fake.js";
 import { refusePayPathOperations } from "./paypath-fake.js";
@@ -95,6 +96,7 @@ function fixtureBase(half: string, fixture: { readonly findings?: UcpathTransact
     ...refusePayPathOperations(),
     ...refuseOathOperations(),
     ...refuseCompensationOperations(),
+    ...unavailableSctOperations,
     ...refuseUnimplementedPersonOrgHalf(half),
     system: "ucpath",
     readExactTransaction: () => refuse(half, "readExactTransaction"),

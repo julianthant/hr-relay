@@ -1,0 +1,160 @@
+<!doctype html>
+<button>Add</button>
+<input type="radio" aria-label="Earns End Date">
+<input aria-label="From Date:"><input aria-label="Thru Date:">
+<input aria-label="Empl ID"><input aria-label="Empl Record" id="record">
+<button onclick="parent.document.querySelector('#ptModFrame_0').hidden = false">Look up Empl Record</button>
+<button onclick="showPayroll()">Search</button>
+<section hidden>
+  <img alt="Show all columns">
+  <a href="#" onclick="clearRows()">Deselect All</a>
+  <table>
+    <thead><tr><td colspan="3">
+      <img id="OPRID$hdown$img$0" alt="Show next row (inactive button)" width="16" height="16">
+      <img id="OPRID$hup$img$0" alt="Show previous row (inactive button)" width="16" height="16">
+    </td></tr>
+    <tr id="payroll-labels" hidden>
+      <th scope="col" id="UC_SCT_PRCS_DTL_POSITION_NBR$lbl">Position Number</th>
+      <th scope="col" id="UC_SCT_PRCS_DTL_PAY_END_DT$lbl">Pay End Date</th>
+      <th scope="col" id="UC_SCT_PRCS_DTL_SELECTED$lbl">Selected</th>
+    </tr></thead>
+    <tbody></tbody>
+  </table>
+</section>
+<button onclick="document.body.dataset.saved = 'true'">Save</button>
+<script>
+const members = [
+  ["member-earned", "00012345"], ["member-protected", "87654321"],
+  ["member-retro", "00012345"], ["member-disabled", "00012345"]
+];
+for (const [index, [key, position]] of members.entries()) {
+  document.querySelector("tbody").insertAdjacentHTML("beforeend",
+    '<tr id="ftrOPRID$' + index + '"><td id="UC_SCT_PRCS_DTL_POSITION_NBR$' + index + '">' + position + '</td>' +
+    '<td id="UC_SCT_PRCS_DTL_PAY_END_DT$' + index + '">09/26/2026</td>' +
+    '<td><input type="checkbox" data-synthetic-payroll-member="' + key + '" id="UC_SCT_PRCS_DTL_SELECTED$' + index + '" ' +
+    (index === 1 ? 'checked' : index === 3 ? 'disabled' : '') + '></td></tr>');
+}
+function checkbox(slot) {
+  return document.getElementById("UC_SCT_PRCS_DTL_SELECTED$" + slot);
+}
+function crossCellIds(field) {
+  const first = document.getElementById("UC_SCT_PRCS_DTL_" + field + "$0");
+  const second = document.getElementById("UC_SCT_PRCS_DTL_" + field + "$1");
+  [first.id, second.id] = [second.id, first.id];
+}
+function replaceMember(slot) {
+  const previous = checkbox(slot).closest("tr");
+  const replacement = previous.cloneNode(true);
+  replacement.querySelector("input").dataset.syntheticPayrollMember = "member-replacement";
+  previous.replaceWith(replacement);
+}
+function rotateRows() {
+  const body = document.querySelector("tbody");
+  body.append(body.rows[0]);
+  for (const [slot, row] of [...body.rows].entries()) {
+    for (const node of [row, ...row.querySelectorAll("[id]")]) {
+      node.id = node.id.replace(/\d+$/, slot);
+    }
+  }
+}
+function clearRows() {
+  document.body.dataset.cleared = "true";
+  document.querySelectorAll('[type=checkbox]').forEach(node => node.checked = false);
+  if (parent.document.body.dataset.pagination === "after-clear-previous") {
+    document.getElementById("OPRID$hup$img$0").alt = "Show previous row";
+  }
+  if (parent.document.body.dataset.changed) document.getElementById("UC_SCT_PRCS_DTL_POSITION_NBR$0").textContent = "76543210";
+  switch (parent.document.body.dataset.membership) {
+    case "reorder": rotateRows(); break;
+    case "replace-after-clear": replaceMember(0); break;
+    case "replace-protected": replaceMember(1); break;
+    case "drop-after-clear": checkbox(2).closest("tr").remove(); break;
+  }
+}
+function showFinalPage(previous) {
+  const earlierRow = checkbox(0).closest("tr");
+  earlierRow.remove();
+  const link = document.createElement("a");
+  link.href = "#previous";
+  previous.replaceWith(link);
+  link.append(previous);
+  previous.alt = "Show previous row";
+  link.addEventListener("click", event => {
+    event.preventDefault();
+    document.querySelector("tbody").replaceChildren(earlierRow);
+    document.body.dataset.paged = "true";
+  });
+}
+function showPayroll() {
+  const next = document.getElementById("OPRID$hdown$img$0");
+  const previous = document.getElementById("OPRID$hup$img$0");
+  switch (parent.document.body.dataset.pagination) {
+    case "missing": next.remove(); break;
+    case "hidden": next.hidden = true; break;
+    case "unscoped": document.querySelector("section").append(next); break;
+    case "final-page": showFinalPage(previous); break;
+    case "previous-missing": previous.remove(); break;
+    case "previous-hidden": previous.hidden = true; break;
+    case "previous-unscoped": {
+      const otherGrid = document.querySelector("table").cloneNode();
+      document.querySelector("section").append(otherGrid);
+      otherGrid.insertRow().insertCell().append(previous);
+      break;
+    }
+    case "previous-duplicate": {
+      const duplicate = previous.cloneNode();
+      duplicate.hidden = true;
+      previous.after(duplicate);
+      break;
+    }
+    case "previous-malformed": previous.alt = "Previous"; break;
+    case "pager-mismatch": previous.id = "OPRID$hup$img$1"; break;
+    case "next-malformed": next.id = "OPRID$hdown$img$unknown$0"; break;
+    case "next-actionable": next.setAttribute("role", "button"); break;
+  }
+  switch (parent.document.body.dataset.membership) {
+    case "reorder": document.getElementById("payroll-labels").hidden = false; break;
+    case "hidden-eligible-row": checkbox(2).closest("tr").hidden = true; break;
+    case "missing-key": delete checkbox(2).dataset.syntheticPayrollMember; break;
+    case "duplicate-key": checkbox(2).dataset.syntheticPayrollMember = "member-earned"; break;
+    case "suffix-key": checkbox(2).dataset.syntheticPayrollMember = "2"; break;
+    case "ambiguous-slot": checkbox(2).id = checkbox(0).id; break;
+    case "crossed-position": crossCellIds("POSITION_NBR"); break;
+    case "crossed-date": crossCellIds("PAY_END_DT"); break;
+    case "no-default": checkbox(1).checked = false; break;
+  }
+  document.querySelector("section").hidden = false;
+}
+document.addEventListener("change", event => {
+  const key = event.target.dataset.syntheticPayrollMember;
+  if (!key) return;
+  document.body.dataset.clicked = [document.body.dataset.clicked, key].filter(Boolean).join(",");
+  if (key === "member-earned") {
+    if (parent.document.body.dataset.pagination === "after-click-previous") {
+      document.getElementById("OPRID$hup$img$0").alt = "Show previous row";
+    }
+    switch (parent.document.body.dataset.membership) {
+      case "reorder": rotateRows(); break;
+      case "replace-after-click": replaceMember(2); break;
+      case "select-other": checkbox(2).checked = true; break;
+      case "select-protected": checkbox(3).checked = true; break;
+    }
+  }
+  if (key !== "member-retro") return;
+  const table = document.querySelector("table");
+  const refreshed = table.cloneNode(true);
+  const next = refreshed.querySelector("img");
+  switch (parent.document.body.dataset.pagination) {
+    case "late-active": next.alt = "Show next row"; break;
+    case "late-missing": next.remove(); break;
+    case "late-duplicate": {
+      const duplicate = next.cloneNode();
+      duplicate.id = "OPRID$hdown$img$1";
+      duplicate.hidden = true;
+      next.after(duplicate);
+      break;
+    }
+  }
+  table.replaceWith(refreshed);
+});
+</script>

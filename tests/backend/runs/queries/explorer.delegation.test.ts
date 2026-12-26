@@ -194,7 +194,7 @@ describe("the workflow explorer projection", () => {
           )
           .map(({ id }) => `${String(workflow.id)}:${String(id)}`),
       ),
-      ["onboarding:i9-lookup-child", "onboarding:i9-route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
+      ["onboarding:i9-lookup-child", "onboarding:i9-route", "salary-cost-transfer:route", "i9-check-start:read-documents", "i9-check-start:check-people", "emergency-contact:read-document", "emergency-contact:members",
         "oath-signature:signer-route", "oath-upload:read-document", "oath-upload:members", "onbase-import:read-document", "onbase-import:members",
         "comp-update:eligibility-route", "comp-update:work-history-route",
         "kronos-pay-rule:election-route", "emergency-contact-member:onbase-filing",

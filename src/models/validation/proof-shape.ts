@@ -1,7 +1,8 @@
-import type { z } from "zod";
+import { z } from "zod";
 import { describeNumber, describeString, refuse, UndescribableProof } from "./proof-constraints.js";
 
 type ProofShapeLeaf =
+  | { readonly kind: "structured"; readonly path: string }
   | { readonly kind: "fixed"; readonly path: string; readonly value: string | number | boolean }
   | {
     readonly kind: "text";
@@ -65,6 +66,38 @@ function describeLeaf(path: string, schema: z.core.$ZodType): ProofShapeField {
   }
 }
 
+const structuredFields = new WeakSet<z.core.$ZodType>();
+
+export function structuredProofField<T extends z.ZodObject | z.ZodArray>(schema: T): T;
+export function structuredProofField(schema: unknown) {
+  if (!(schema instanceof z.ZodObject || schema instanceof z.ZodArray)) {
+    throw new TypeError("A structured proof field requires an object or array");
+  }
+  const marked = schema.clone();
+  structuredFields.add(marked);
+  return marked;
+}
+
+function checkStructured(path: string, schema: z.core.$ZodType, ancestors: Set<z.core.$ZodType>): void {
+  if (ancestors.has(schema)) refuse(path, "contains a recursive schema");
+  ancestors.add(schema);
+  if (schema instanceof z.ZodArray) {
+    checkStructured(path, schema.element, ancestors);
+  } else if (schema instanceof z.ZodObject) {
+    if (!(schema.def.catchall instanceof z.ZodNever)) refuse(path, "requires a strict object");
+    const children = Object.entries<unknown>(schema.shape);
+    if (children.length === 0) refuse(path, "contains an empty object");
+    for (const [key, child] of children) {
+      if (!(child instanceof z.ZodType)) refuse(path, "contains an unsupported schema");
+      checkStructured(`${path}.${key}`, child, ancestors);
+    }
+  } else {
+    if (schema instanceof z.ZodNullable) refuse(path, "contains a nullable observation");
+    describeLeaf(path, schema);
+  }
+  ancestors.delete(schema);
+}
+
 function describeObject(path: string, schema: z.core.$ZodType, depth: number): ProofShapeField[] {
   const definition = definitionOf(schema);
   const type = String(definition.type);
@@ -80,6 +113,12 @@ function describeObject(path: string, schema: z.core.$ZodType, depth: number): P
   const fields: ProofShapeField[] = [];
   for (const [key, member] of Object.entries(shape as Record<string, z.core.$ZodType>)) {
     const childPath = path === "" ? key : `${path}.${key}`;
+    if (structuredFields.has(member)) {
+      if (!(catchall instanceof z.ZodNever)) refuse(path, "requires a strict proof object");
+      checkStructured(childPath, member, new Set());
+      fields.push({ kind: "structured", path: childPath });
+      continue;
+    }
     if (String(definitionOf(member).type) === "object") {
       if (depth === 0) {
         refuse(childPath, "nests deeper than this describer walks; a proof form addresses one dotted level");

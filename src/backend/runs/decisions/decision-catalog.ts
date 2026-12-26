@@ -37,7 +37,8 @@ const parkedWrite: readonly DeclaredOption[] = [
 ];
 export const withdrawnFileAgainLabel = (system: string): string => `Withdrawn in ${system}, file again`;
 
-export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import"; check: string; again: string; savedStaysParked?: true; byHand?: string;
+export type ParkedWriteRecord = Readonly<{ record: string; system: string; act: "Submit" | "Save" | "Import" | "Run" | "Validate and Save";
+  check: string; again: string; savedStaysParked?: true; byHand?: string;
   context?: string;
   id?: Readonly<{ segment: number; prefix?: string; where: (id: string) => string }> }>;
 export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> = Object.freeze({
@@ -47,6 +48,18 @@ export const PARKED_WRITE_RECORDS: Readonly<Record<string, ParkedWriteRecord>> =
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
   "ucpath/submit-paypath-work-study": { record: "work-study transaction", system: "UCPath", act: "Submit", savedStaysParked: true, check: "Smart HR Transactions", again: "file it again",
     id: { segment: 1, where: id => `Smart HR Transactions for ${id}` } },
+  "ucpath/save-sct-draft": { record: "salary cost transfer draft", system: "UCPath", act: "Save",
+    context: "Check the draft in Review Salary Cost Transfer",
+    check: "Review Salary Cost Transfer for the draft", again: "save it again" },
+  "ucpath/create-sct-redistribution": { record: "salary cost transfer redistribution", system: "UCPath", act: "Run",
+    context: "Check the redistribution groups in UCPath",
+    check: "the redistribution groups in Review Salary Cost Transfer", again: "run it again" },
+  "ucpath/save-sct-validation": { record: "salary cost transfer validation", system: "UCPath", act: "Validate and Save",
+    context: "Check the saved validation in UCPath",
+    check: "the saved validation in Review Salary Cost Transfer", again: "validate and save it again" },
+  "ucpath/submit-sct": { record: "salary cost transfer", system: "UCPath", act: "Submit",
+    context: "Check the submission status in UCPath",
+    check: "the submission status in Review Salary Cost Transfer", again: "submit it again" },
   "ucpath/create-hire": { record: "hire", system: "UCPath", act: "Submit", check: "Smart HR Transactions", again: "file it again",
     byHand: "Check both people in UCPath. If they differ, file the intended hire there." },
   "ucpath/save-emergency-contact": { record: "emergency contact", system: "UCPath", act: "Save", check: "the employee's emergency contacts", again: "save it again" },

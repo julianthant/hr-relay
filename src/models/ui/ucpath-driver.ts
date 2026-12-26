@@ -1,6 +1,8 @@
 import type { z } from "zod";
 import type { EidSchema } from "../../rules/identity/ids.js";
 import type { CompensationTarget, CompensationSourceSchema, CompensationStagedSchema, CompensationProbeReadSchema } from "./ucpath-compensation.js";
+import type { SctProof, SctTarget, SctStaged, SctPayrollSnapshot, SctVerdict } from "./ucpath-salary-cost-transfer.js";
+import type { SalaryCostTransferRequest } from "../workflows/salary-cost-transfer/input.js";
 import type { UcpathHireDriver } from "./ucpath-hire.js";
 import type { UcpathOathDriver } from "./ucpath-oath-signature.js";
 import type { UcpathPayPathDriver, UcpathPayPathObservations } from "./ucpath-paypath.js";
@@ -26,7 +28,9 @@ type UcpathNavigationDriver = SystemDriver<
   UcpathPersonOrgScreens | UcpathSmartHrScreens,
   UcpathPersonOrgStates | UcpathSmartHrStates,
   UcpathPersonOrgFields,
-  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & { "ucpath.hire.displayed-name": string; "ucpath.oath.displayed-eid": string }
+  UcpathPersonOrgObservations & UcpathSmartHrObservations & UcpathContactObservations & UcpathPayPathObservations & {
+    "ucpath.salary-cost-transfer.displayed-name": string;
+    "ucpath.hire.displayed-name": string; "ucpath.oath.displayed-eid": string }
 >;
 
 interface UcpathCompensationDriver {
@@ -45,5 +49,12 @@ export type UcpathStoreDriver =
   & UcpathEmergencyContactDriver
   & UcpathHireDriver
   & UcpathOathDriver
+  & {
+    readSalaryCostTransferPayroll(input: z.output<typeof SalaryCostTransferRequest>): Promise<z.output<typeof SctPayrollSnapshot>>;
+    stageSalaryCostTransfer(input: z.output<typeof SctTarget>): Promise<z.output<typeof SctStaged>>;
+    probeSalaryCostTransfer(input: z.output<typeof SctTarget>): Promise<z.output<typeof SctVerdict>>;
+    commitSalaryCostTransfer(input: z.output<typeof SctTarget>, capability: MutationCapability): Promise<z.output<typeof SctProof>>;
+    readSalaryCostTransferSubject(): Promise<string>;
+  }
   & UcpathPayPathDriver
   & UcpathCompensationDriver;

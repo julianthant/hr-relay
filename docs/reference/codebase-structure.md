@@ -172,12 +172,12 @@ src/
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
 │          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          comp-update,storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          comp-update,salary-cost-transfer,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,kronos-pay-rule,ocr,ocr-page,onbase,onbase-import,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
-│              comp-update,work-study}/
+│              comp-update,salary-cost-transfer,work-study}/
 └── cli.ts
 ```
 
@@ -470,6 +470,12 @@ and New Kronos drivers own the corresponding `compensation-*.ts` browser reads.
 The UCPath and New Kronos tasks are `read-work-study-assignment.ts` and `read-work-study-clock-in.ts`.
 `src/backend/systems/ucpath/driver/work-study-history.ts` matches Hire rows by employment record.
 `src/backend/runs/queries/run-detail/work-study-date-review.ts` binds the dry-run decision to the assignment and both dates.
+
+`src/workflows/salary-cost-transfer/` checks Job Summary and payroll. The rules in
+`src/rules/salary-cost-transfer/` bind the exact member set to the phase schemas in
+`src/models/ui/ucpath-salary-cost-transfer.ts`. Explorer links the four
+[protected actions](write-safety.md#current-write-keys) to `save-sct-phase.ts` in
+`src/models/systems/ucpath/` and `src/backend/systems/ucpath/tasks/`.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

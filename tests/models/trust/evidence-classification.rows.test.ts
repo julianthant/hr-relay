@@ -1,13 +1,15 @@
+import { redactValue } from "../../../src/rules/redaction/redaction.js";
+import { SaveSctDraft, CreateSctRedistribution, SaveSctValidation, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { it } from "vitest";
 import {
-  EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf,
+  EVIDENCE_FIELD_CLASSIFICATIONS, classifyEvidenceLeaf, evidenceLeaves, redactEvidenceLeaf,
   evidenceScopeKey,
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "fa07048a1dd89bc0064589ae20271c6e63566b702e35abbd490b681954418bab";
+const EXPECTED_DIGEST = "76bb5ce96abc66e2f6e9b2f8995ba020250abda486de5fca39f970c6c10332f2";
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +18,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4667);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 5198);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -207,4 +209,20 @@ it("protects the original New Kronos pay rule history fingerprints", () => {
   const digest = ["direct-identifier", "digest"];
   assert.deepEqual(classification("task-output:new-kronos/read-pay-rule-history", "historyDigest"), digest);
   assert.deepEqual(classification("task-output:new-kronos/stage-pay-rule", "staged.historyDigest"), digest);
+});
+it.each([SaveSctDraft, CreateSctRedistribution, SaveSctValidation, SubmitSct])("classifies precisely the retained output and proof of $id", task => {
+  for (const kind of ["task-output", "write-proof"] as const) {
+    const scope = { kind, taskId: task.id };
+    const leaves = evidenceLeaves(kind === "task-output" ? task.example : task.example.receipt);
+    const declared = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => evidenceScopeKey(row.scope) === evidenceScopeKey(scope));
+    assert.deepEqual(declared.map(row => row.path).sort(), leaves.map(leaf => leaf.path).sort());
+    const fields = leaves.map(leaf => {
+      const { classification, transform } = classifyEvidenceLeaf(scope, leaf.path);
+      assert.deepEqual(redactEvidenceLeaf(scope, leaf), { key: leaf.path, state: "allowed", classification, transform: "allow", value: leaf.value });
+      const field = redactValue(classification, transform, leaf.value);
+      if (Array.isArray(leaf.value)) assert.partialDeepStrictEqual(field, { classification: "sensitive-hr", transform: "count", value: leaf.value.length });
+      return field;
+    });
+    assert.doesNotMatch(JSON.stringify(fields), /Lee, Jordan|SCT900001|10000001|00012345|09\/26\/2026|Apply Work-study/u);
+  }
 });

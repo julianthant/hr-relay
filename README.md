@@ -36,6 +36,7 @@ clicking and typing the way I would, while the dashboard shows every step as it 
 | Onboarding | Pulls a new hire's record, finds them in UCPath and starts their I-9 | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath | In review |
 | Compensation Update | Checks one employment record for a PayPath raise in development | Dry run only |
+| Salary Cost Transfer | Checks payroll by employee, effective date and position | Hidden, dry runs only |
 | Work-Study | Plans and files one employee's work-study pay transaction | In review |
 | Oath Signature | Verifies the employee and signed oath, then records the signature date in UCPath | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | Dry run only |

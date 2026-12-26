@@ -7,6 +7,7 @@ import { workStudyUsDate } from "../../../../rules/work-study/plan.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import { ProjectionDegradedError } from "../../commands/refusals.js";
 import type { StoredQueueFact } from "../../../storage/sqlite/run-state-facts.js";
+import { isSalaryCostTransferReceipt } from "../../queries/run-detail/receipt-projection.js";
 import { UNAVAILABLE_NOTIFICATION_SUMMARY } from "../../queries/stored-notification.js";
 import { allowsSubjectIdentity, verifiedResultDisplayValue } from "../run-subject-title.js";
 import { runCanaryValueTest } from "../served-run-projection.js";
@@ -23,9 +24,12 @@ export function receiptWarningVerdict(
 ): WarningVerdict {
   if (!TERMINAL_QUEUE_STATUSES.has(status)) return { kind: "not-terminal", status };
   if (receipt === undefined) return { kind: "unread" };
-  const first = receipt.value.warnings[0];
+  const { warnings } = receipt.value;
+  const first = warnings[0];
   if (first === undefined) return { kind: "none" };
-  return { kind: "present", count: receipt.value.warnings.length, first: retired ? UNAVAILABLE_NOTIFICATION_SUMMARY : first.summary };
+  if (retired) return { kind: "present", count: warnings.length, first: UNAVAILABLE_NOTIFICATION_SUMMARY };
+  const summary = isSalaryCostTransferReceipt(receipt.value) ? "Open the run for warning details." : first.summary;
+  return { kind: "present", count: warnings.length, first: summary };
 }
 
 export function warningSummary(verdict: WarningVerdict):

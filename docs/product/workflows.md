@@ -15,6 +15,7 @@ What a workflow is, which ones exist and how bigger workflows hand work to small
 | Emergency Contact | Reads scanned emergency-contact forms, waits for my review, then updates each person's record and files the form | UCPath, OnBase | In review |
 | Onboarding | Pulls a new hire's onboarding record, finds them in UCPath and starts their I-9 | CRM, UCPath, I-9 Complete | In review |
 | I-9 Check | Checks a scanned I-9 packet against UCPath and looks up who signed Section 2 | UCPath, I-9 Complete | In review |
+| Salary Cost Transfer | Checks payroll by employee, effective date and position | UCPath | Hidden, dry runs only |
 | Work-Study | Checks active employment, an In punch this Pacific month and duplicate transactions before filing in PayPath | UCPath, New Kronos | In review |
 | Oath Signature | Checks the signed oath in CRM and records one exact date for the employee in UCPath | CRM, UCPath | In review |
 | Oath Upload | Reads a scanned oath PDF, waits for my review, then previews the Oath Signature change for each approved signer | CRM, UCPath, ServiceNow | Dry run only |
@@ -42,6 +43,13 @@ automating.
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json) decides
 which workflows the dashboard offers. One more, Check in UCPath, is reachable only through the
 Assistant.
+
+### Salary Cost Transfer
+
+The development fixture accepts an employee ID, date (MM/DD/YYYY) and eight-digit position
+on each line. A dry run compares Job Summary with the eligible payroll rows through today.
+The UCPath reader stops before selecting rows until it can verify stable payroll identifiers.
+Relay keeps the workflow off operator lists and [blocks live starts](../reference/write-safety.md#current-write-keys).
 
 ## A workflow is a declaration
 

@@ -1,6 +1,6 @@
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { listedWorkflow } from "../../../src/backend/app/composition/dashboard/shell-reads.js";
-import { assertInquiryStart } from "../../../src/backend/runs/start/preflight-scope.js";
+import { assertWorkflowStart } from "../../../src/backend/runs/start/preflight-scope.js";
 import { compensationTasks } from "../../../src/backend/systems/ucpath/compensation-tasks.js";
 import { ucpathDriver } from "../../../src/backend/systems/ucpath/driver-declaration.js";
 import { compensationProofExample } from "../../../src/models/systems/ucpath/match-compensation.js";
@@ -42,6 +42,6 @@ it("refuses live Compensation Update before planning while admitting dry runs", 
   assert.equal(listedWorkflow(descriptor, "development"), true);
   assert.equal(listedWorkflow(descriptor, "staging"), false);
   assert.equal(listedWorkflow(descriptor, "production"), false);
-  assert.throws(() => assertInquiryStart(descriptor, false, undefined), /Compensation Update requires a dry run/u);
-  assert.doesNotThrow(() => assertInquiryStart(descriptor, true, undefined));
+  assert.throws(() => assertWorkflowStart(descriptor, false, undefined), /Compensation Update requires a dry run/u);
+  assert.doesNotThrow(() => assertWorkflowStart(descriptor, true, undefined));
 });

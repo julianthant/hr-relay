@@ -13,6 +13,7 @@ import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { SCT_INPUT_EXAMPLE } from "../../src/models/workflows/salary-cost-transfer/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
@@ -152,6 +153,7 @@ const seedInputs = new Map<string, unknown>([
   ["person-lookup", { name: "Example, Person" }],
   ["separations", { documentNumber: "4510", timekeeperName: "Synthetic Timekeeper", timekeeperInitials: "ST" }],
   ["onboarding", ONBOARDING_INPUT_EXAMPLE],
+  ["salary-cost-transfer", SCT_INPUT_EXAMPLE],
   ["work-study", canonicalInputSamples(WorkStudyCanonicalInput)[0]],
   ["comp-update", canonicalInputSamples(CompensationCanonicalInput)[0]],
   ["kronos-pay-rule", canonicalInputSamples(PayRuleCanonicalInput)[0]],

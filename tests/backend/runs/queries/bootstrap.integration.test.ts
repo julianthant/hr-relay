@@ -112,6 +112,7 @@ describe("bootstrap start-surface block", () => {
         "i9-check-start": { documents: [], "roster-reference": [], retention: [], publication: [] },
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
+        "salary-cost-transfer": { transfer: ["ucpath"] },
         "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
         "onbase-import": { "read-document": [], members: [] },

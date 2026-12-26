@@ -353,6 +353,9 @@ When plain-parser source input is withheld as protected, Rerun offers only decla
 
 Omitted-step assertions are unfinished facts, not observed completion. The response contains source coordinates, steps, values, and transaction warning facts. It creates no plan, repeat consent, run, checkpoint, or settings change.
 
+Salary Cost Transfer applies its declared field transforms to Context Data and Logs.
+Payroll collections expose counts. Pay dates and transfer comments stay in local evidence.
+
 ## 7. Intake boundary protections
 
 1. `mapping.ts` distinguishes duplicate headers by occurrence.

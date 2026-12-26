@@ -1,5 +1,5 @@
 import { sanitizeDebugText } from "../../../rules/redaction/redaction.js";
-import { browserLoginFailure } from "../../systems/browser-shared/login-contract.js";
+import { signInRefusalFrom } from "./task-failure.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 
 import { TaskError } from "../../../workflow-kit/errors.js";
@@ -25,7 +25,6 @@ import {
   CURRENT_DIAGNOSTIC_SAFETY_VERSION,
   FailureRecordSchema,
   settledWriteState,
-  signInPage,
   type FailureRecord,
 } from "../../../models/trust/failure.js";
 
@@ -183,17 +182,6 @@ export function buildEntryValidationFailureRecord(input: EntryValidationFailureI
 }
 
 const DEBUG_TEXT_BUDGET = 96 * 1024;
-
-function signInRefusalFrom(error: Error) {
-  const login = browserLoginFailure(error);
-  if (login === undefined) return undefined;
-  return {
-    system: login.system,
-    step: login.step,
-    ...(login.check === undefined ? {} : { check: login.check }),
-    ...signInPage(login.observedUrl),
-  };
-}
 
 function takeDebugText(text: string, remaining: { bytes: number }): string {
   const encoded = Buffer.from(text);
