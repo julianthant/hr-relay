@@ -84,11 +84,14 @@ const cardHead = (decision: LogDecision, served: RunDecisionWire, option: Decisi
 const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
   choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 
-const frame = (decision: LogDecision, answeredKind: string | undefined, children: ReactNode) => <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={answeredKind}>
-  {decision.state !== "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-  {children}
-  {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-</div>;
+function frame({ state, screenshots }: LogDecision, answeredKind: string | undefined, children: ReactNode) {
+  const captures = screenshots && <LogScreenshots screenshots={screenshots} />;
+  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={state} data-answered={answeredKind}>
+    {state !== "failed" && captures}
+    {children}
+    {state === "failed" && captures}
+  </div>;
+}
 
 export function CommandNote({ command: { state, feedback }, className }: { command: LogDecisionCommand; className?: string }) {
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
@@ -99,14 +102,14 @@ export function CommandNote({ command: { state, feedback }, className }: { comma
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
 
 function revealOnOpen(node: HTMLDivElement | null) {
-  const root = node?.closest('[role="region"]');
-  if (!node || !root) return;
-  const frame = requestAnimationFrame(() => {
+  if (!node) return;
+  queueMicrotask(() => {
+    const root = node.closest('[role="region"]');
+    if (!root || !node.isConnected) return;
     const box = node.getBoundingClientRect();
     const view = root.getBoundingClientRect();
     if (box.top < view.top || box.bottom > view.bottom) reveal(node);
   });
-  return () => cancelAnimationFrame(frame);
 }
 
 function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {

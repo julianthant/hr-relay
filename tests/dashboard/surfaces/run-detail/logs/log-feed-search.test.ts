@@ -75,5 +75,5 @@ it("searches both sections of a parked stage without dimming the question", asyn
   assert.equal(tools?.position, 2);
   await enter(true);
   assert.equal(tools?.position, 1);
-  assert.equal(document.activeElement, field);
+  assert.ok(document.activeElement === field);
 });
