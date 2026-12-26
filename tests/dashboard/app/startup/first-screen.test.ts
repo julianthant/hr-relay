@@ -43,7 +43,7 @@ it("expires an inherited notification read without changing the frozen client or
   const client = Object.freeze({ notificationSnapshot: pending, assistantHistoryWrite: pending });
   const first = startupDeadlineClient(client as unknown as DashboardClient);
   const read = first.client.notificationSnapshot();
-  assert.ok(first.client.assistantHistoryWrite);
+  assert.ok(typeof first.client.assistantHistoryWrite === "function");
   const write = first.client.assistantHistoryWrite({ operation: "create", conversationId: "00000000-0000-4000-8000-0000000000c2", title: "New chat" });
   first.end();
   const next = startupDeadlineClient(client as unknown as DashboardClient, first);

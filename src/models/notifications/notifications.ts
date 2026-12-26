@@ -131,8 +131,7 @@ export const NotificationObservationStatusSchema = z.strictObject({
   pending: z.number().int().nonnegative(),
 });
 
-const NotificationCollectionOperationSchema = z.enum(["read", "unread", "snooze", "unsnooze"]);
-export type NotificationCollectionOperation = z.infer<typeof NotificationCollectionOperationSchema>;
+export type NotificationCollectionOperation = "read" | "unread" | "snooze" | "unsnooze";
 export const NotificationCollectionTargetSchema = z.strictObject({
   actorId: ActorIdSchema,
   members: z.array(z.strictObject({ notificationId: NotificationIdSchema, expectedVersion: PositiveIntSchema })),
