@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { act } from "react";
 import { afterEach, describe, it } from "vitest";
+import { readRunPreviewResult, RunResultRecordSchema } from "../../../../../src/models/run/result.js";
 import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { COMPOSITION_DOCUMENT, COMPOSITION_EID } from "../../../../support/helpers/separations-composition-data.js";
@@ -69,6 +70,15 @@ describe("a separation whose Employee ID the operator typed", () => {
     assert.deepEqual(others, []);
     assert.equal(stored?.gateId, "identity-approval");
     assert.partialDeepStrictEqual(stored.answer, { decision: "approved", eid: COMPOSITION_EID, chosenFrom: "checked" });
+    const preview = readRunPreviewResult(RunResultRecordSchema.parse(relay.stored.result(relay.runId)));
+    assert.ok(preview && preview.externalCommit === "none");
+    assert.deepEqual(preview.steps.find(step => step.nodeId === "dates"), { nodeId: "dates", state: "not-run", reason: "operator-asserted" });
+    const sweep = preview.steps.find(step => step.nodeId === "clear-pending");
+    assert.ok(sweep?.state === "transaction-preview");
+    assert.deepEqual(sweep.preview.outcome, { state: "already-present", proofSource: "live-probe" });
+    assert.partialDeepStrictEqual(sweep.preview.probe, { state: "present", proof: { value: {
+      emplId: COMPOSITION_EID, selectedTransactionIds: "none", protectedTransactionIds: "none", scannedRowCount: 0,
+    } } });
     assert.deepEqual(relay.ucpath.clicks(), []);
     assert.deepEqual(relay.ucpath.transactions(), []);
     assert.equal(relay.stored.writeIntents(), 0);
