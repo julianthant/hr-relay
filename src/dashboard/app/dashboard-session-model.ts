@@ -9,6 +9,7 @@ import type { AccountPage } from "../surfaces/settings/account/account-settings.
 import { sameSessionAccount } from "../surfaces/settings/account/account-session.js";
 import { createServedChatGptAccountPort } from "../surfaces/settings/general/chatgpt-account-model.js";
 import { createServedPreflightOcrPort } from "../surfaces/settings/preflight/preflight-ocr-model.js";
+import { macAuthorizationWindow, MacWindowContext } from "../surfaces/shell/mac-window-model.js";
 import type { OnboardingStep } from "../surfaces/shell/onboarding-model.js";
 import { useDuoReenrol } from "../surfaces/shell/onboarding-reenrol-model.js";
 import { usePublicProfileSession } from "../surfaces/shell/onboarding-session-model.js";
@@ -31,6 +32,7 @@ export type DashboardSession = ReturnType<typeof useDashboardSession>;
 type DashboardScreenName = "invalid-link" | "duo-reenrol" | "duo-setup" | "startup" | "profile-onboarding" | "boot-failure" | "workspace";
 
 function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefined) {
+  const mac = useContext(MacWindowContext);
   const profileId = active?.profileId, epoch = active?.epoch;
   const target = useMemo(() => profileId === undefined || epoch === undefined ? undefined : { profileId, epoch }, [profileId, epoch]);
   const scope = useMemo<ProfileScope>(() => ({ client, profileId, epoch }), [client, profileId, epoch]);
@@ -39,7 +41,8 @@ function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefi
     if (target === undefined) return;
     let deadline = startupDeadlineClient(client);
     const startDeadline = () => (deadline = deadline.pending() ? deadline : startupDeadlineClient(client, deadline));
-    const port = createServedChatGptAccountPort(new Proxy({}, { get: (_, key): unknown => Reflect.get(deadline.client, key) }) as ChatGptAccountQueries);
+    const queries = new Proxy({}, { get: (_, key): unknown => Reflect.get(deadline.client, key) }) as ChatGptAccountQueries;
+    const port = createServedChatGptAccountPort(queries, mac ? { open: macAuthorizationWindow } : {});
     const ocr = createServedPreflightOcrPort(client, port);
     setStored({ scope, port, ocr, startDeadline, duoKeys: {
       read: signal => deadline.client.readProfileDuoKeys(target, signal),
@@ -48,7 +51,7 @@ function useAccountOwner(client: DashboardClient, active: ActiveProfile | undefi
     const close = (event: PageTransitionEvent) => { if (!event.persisted) { ocr.dispose(); port.dispose(); } };
     window.addEventListener("pagehide", close);
     return () => { window.removeEventListener("pagehide", close); ocr.dispose(); port.dispose(); };
-  }, [scope, client, target]);
+  }, [scope, client, target, mac]);
   return { target, owner: stored?.scope === scope ? stored : undefined };
 }
 
