@@ -4,11 +4,18 @@ import { join } from "node:path";
 import * as identity from "../../../../src/backend/storage/file-identity.js";
 import { afterEach, it, vi } from "vitest";
 import { createContentAddressedArtifactWriter, pendingDiagnosticArtifacts, reclaimDiagnosticStages } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
-import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
+import { profileBrowserClosure } from "../../../../src/backend/runtime/browser/profile-browser-closure.js";
+import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runtime-isolation.js";
+import { upgradeStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
+import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
+import { boundProfileCredentials, withOfflineMaintenance, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 const interleave = vi.hoisted(() => ({
   root: "",
-  failSync: false,
+  sync: undefined as ((fd: number) => void) | undefined,
+  first: "",
   afterList: undefined as (() => void) | undefined,
   beforePathStatus: undefined as ((path: string) => void) | undefined,
 }));
@@ -17,12 +24,15 @@ vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   return { ...actual,
     fsyncSync: (fd: number) => {
-      if (interleave.failSync) throw new Error("directory sync failed");
+      interleave.sync?.(fd);
       actual.fsyncSync(fd);
     },
     readdirSync: (...args: Parameters<typeof actual.readdirSync>) => {
       const names: unknown = Reflect.apply(actual.readdirSync, actual, args);
       if (String(args[0]) === interleave.root) { const hook = interleave.afterList; interleave.afterList = undefined; hook?.(); }
+      if (String(args[0]) === interleave.root && interleave.first && Array.isArray(names)) {
+        names.sort((a, b) => Number(b === interleave.first) - Number(a === interleave.first));
+      }
       return names;
     },
     lstatSync: (...args: Parameters<typeof actual.lstatSync>) => {
@@ -31,7 +41,13 @@ vi.mock("node:fs", async () => {
     } };
 });
 
-afterEach(() => { interleave.root = ""; interleave.afterList = undefined; interleave.beforePathStatus = undefined; });
+afterEach(() => {
+  interleave.root = "";
+  interleave.first = "";
+  interleave.sync = undefined;
+  interleave.afterList = undefined;
+  interleave.beforePathStatus = undefined;
+});
 
 it("preserves the last referenced screenshot until its publication is restored and then reclaims eligible stages", async () => {
   const profile = await createBoundProfileFixture();
@@ -49,24 +65,78 @@ it("preserves the last referenced screenshot until its publication is restored a
     assert.ok(name);
     const remaining = join(admission.artifactRoot, name);
     const reclaim = () => reclaimDiagnosticStages(admission, candidate => candidate.sha256 === ref.sha256);
-    assert.throws(reclaim, /diagnostic-stage-referenced-publication-missing/u);
+    const orphan = await writer.stageDiagnostic(Buffer.from("unused screenshot"), metadata, "ordinary");
+    orphan.release();
+    assert.equal(reclaim(), 1);
+    assert.deepEqual(pendingDiagnosticArtifacts(admission), [ref]);
     assert.deepEqual(readFileSync(remaining), stored);
     linkSync(remaining, published);
-    interleave.failSync = true;
+    const directory = identity.fileStatus(admission.artifactRoot);
+    const file = identity.fileStatus(published);
+    let synced = false;
+    interleave.sync = fd => {
+      const status = identity.descriptorStatus(fd);
+      if (status.dev === file.dev && status.ino === file.ino) synced = true;
+      if (status.dev === directory.dev && status.ino === directory.ino) {
+        assert.equal(synced, true);
+        throw new Error("directory sync failed");
+      }
+    };
     try {
       assert.throws(reclaim, /directory sync failed/u);
       assert.deepEqual(readFileSync(remaining), stored);
     } finally {
-      interleave.failSync = false;
+      interleave.sync = undefined;
     }
-    const orphan = await writer.stageDiagnostic(Buffer.from("unused screenshot"), metadata, "ordinary");
-    orphan.release();
-    assert.equal(reclaim(), 2);
+    assert.equal(reclaim(), 1);
     assert.deepEqual(pendingDiagnosticArtifacts(admission), []);
     assert.deepEqual(readFileSync(published), stored);
   } finally {
     await profile.close();
   }
+});
+
+it.each([
+  ["ordinary", "original"], ["ordinary", "replacement"], ["pinned", "original"], ["pinned", "replacement"],
+] as const)("protects the %s authority stage with the %s listed first until its exact publication returns", async (retention, first) => {
+  const profile = await createBoundProfileFixture();
+  const { admission } = profile;
+  const clock = manualClock(new Date("2026-01-01T12:00:00.000Z"));
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const bytes = Buffer.from("synthetic contact page 1");
+    const original = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, retention);
+    const ref = original.publish();
+    original.release();
+    const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "stage-reclaim" }, { clock, credentials: boundProfileCredentials(admission) });
+    try {
+      database.authority.ocrExtractions.insert(donePage({ ...sourceFixture(1).inputs[0], image: ref }).output);
+    } finally { database.close(); }
+    const root = admission.artifactRoot;
+    const path = join(root, `${ref.sha256}.artifact`);
+    const stored = readFileSync(path);
+    const name = readdirSync(root).find(entry => entry.endsWith(".diagnostic.tmp"));
+    assert.ok(name);
+    unlinkSync(path);
+    const replacement = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, "ordinary");
+    assert.notEqual(replacement.publish().id, ref.id);
+    replacement.release();
+    const other = readdirSync(root).find(entry => entry !== name && entry.endsWith(".diagnostic.tmp"));
+    assert.ok(other);
+    interleave.root = root;
+    interleave.first = first === "original" ? name : other;
+    const orphan = await writer.stageDiagnostic(Buffer.from("abandoned"), { mediaType: "image/png" }, "ordinary");
+    orphan.release();
+    const reclaim = () => withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission,
+      { stateRoot: admission.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, { clock, restore: operation }));
+    assert.deepEqual((await reclaim()).diagnostics, { reclaimedStages: 1, retainedStages: 2, capacityWarning: true });
+    assert.deepEqual(readFileSync(join(root, name)), stored);
+    assert.deepEqual(new Set(pendingDiagnosticArtifacts(admission)), new Set([ref, replacement.ref]));
+    unlinkSync(path);
+    writeFileSync(path, stored);
+    assert.deepEqual((await reclaim()).diagnostics, { reclaimedStages: 2, retainedStages: 0, capacityWarning: false });
+    assert.deepEqual(readFileSync(path), stored);
+  } finally { await profile.close(); }
 });
 
 it("rechecks a referenced publication that disappears during the inventory", async () => {
