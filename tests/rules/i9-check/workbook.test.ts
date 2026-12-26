@@ -18,6 +18,28 @@ it("keeps one retention row per person using the latest retained observation and
   expect(JSON.stringify(table)).not.toContain("ssn");
 });
 
+it("hides unconfirmed actions when another batch rebuilds the tracker and preserves the journal", () => {
+  const missed = { ...row, recordId: "missed", foundInUcpath: "Not found in UCPath", ucpathEmplId: "", action: "Shred" };
+  const historical = { rows: [
+    missed,
+    { ...row, recordId: "ambiguous", foundInUcpath: "Ambiguous in UCPath" },
+    { ...row, recordId: "missing-id", ucpathEmplId: "" },
+    row,
+  ] };
+  const table = i9CheckTrackerTable([
+    { payload: historical, projectedAt: "2026-11-01T00:00:00.000Z" },
+    { payload: { rows: [{ ...row, recordId: "new-person", ucpathEmplId: "10000002", action: "Shred" }] }, projectedAt: "2026-11-03T00:00:00.000Z" },
+  ]);
+  expect(table.rows.map(({ id, values }) => [id, values[5], values[6]])).toEqual([
+    ["missed", "Not found in UCPath", ""],
+    ["ambiguous", "Ambiguous in UCPath", ""],
+    ["missing-id", "Yes", ""],
+    [row.recordId, "Yes", "Keep"],
+    ["new-person", "Yes", "Shred"],
+  ]);
+  expect(historical.rows.map(entry => entry.action)).toEqual(["Shred", "Keep", "Keep", "Keep"]);
+});
+
 const latest = { payload: { rows: [{ ...row, notes: "Latest" }] }, projectedAt: "2026-11-02T00:00:00.000Z" };
 const older = { payload: { rows: [row] }, projectedAt: "2026-11-01T00:00:00.000Z" };
 const conflicting = { payload: { rows: [{ ...row, notes: "Contradiction" }] }, projectedAt: older.projectedAt };
