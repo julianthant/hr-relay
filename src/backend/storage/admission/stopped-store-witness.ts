@@ -191,13 +191,12 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   const pin = read(paths, "pin", Pin);
   const observed = withReadonlyAuthoritySnapshot(path, db => {
     const epoch = operationId ?? pin?.current?.epoch ?? randomUUID();
-    const version = pin?.pending?.version ?? pin?.current?.version ?? 2;
-    const image = imageOf(store, db, epoch, { version });
-    if (pin?.current?.version === 1 && !pin.pending && mode !== "restore") {
-      if (!matches(pin.current, image)) throw new StoreWitnessRefused("generation");
+    if (pin?.current?.version === 1 && mode !== "restore" && (!pin.pending || pin.pending.version === 2)) {
+      if (pin.pending && (pin.upgrade || pin.replaced || pin.pending.epoch !== epoch)) throw new StoreWitnessRefused("transition");
+      if (!matches(pin.current, imageOf(store, db, epoch, { version: 1 }))) throw new StoreWitnessRefused("generation");
       return imageOf(store, db, epoch);
     }
-    return image;
+    return imageOf(store, db, epoch, { version: pin?.pending?.version ?? pin?.current?.version });
   });
   if (pin?.pending) {
     reconcile(store, paths, observed, pin);
@@ -240,8 +239,9 @@ export function inspectStartupStore(machine: RuntimeAdmission, profileId: string
   machine.machine.assertOfflineMaintenance(machine.machine.maintenanceOperation());
   const store = storeOwner(machine, profileId);
   if (inspection.schemaVersion === CURRENT_AUTHORITY_SCHEMA_VERSION) return inspectStoppedStore(store, "enroll");
-  const prior = upgradePrior(store, files(store), { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint });
-  if (prior?.version === 1) inspectStoppedStore(store, "enroll");
+  const paths = files(store), pin = read(paths, "pin", Pin);
+  if (pin?.current?.version === 1 && !pin.upgrade && (!pin.pending || pin.pending.version === 2)) return inspectStoppedStore(store, "enroll");
+  upgradePrior(store, paths, { schemaVersion: inspection.schemaVersion, generation: inspection.authorityGeneration, fingerprint: inspection.authorityContentFingerprint });
 }
 type Writer = Readonly<{ admission: RuntimeAdmission; database: Source; path: string }>;
 type Commit = Writer & Readonly<{ upgrade?: UpgradeSource; capture?: ReturnType<typeof prepareFenceCommit> | undefined; high?: number | undefined }>;
