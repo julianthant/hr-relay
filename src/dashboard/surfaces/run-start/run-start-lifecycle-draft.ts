@@ -133,8 +133,7 @@ function inputFacts(workflow: RunStartWorkflow | undefined, draft: LaunchDraft) 
   const pdfSurface = draft.interruptedRerun || workflow?.uploadRun?.pdfInput === undefined ? undefined : workflow.uploadRun;
   const typedDeclaration = inputRun.state === "present" ? inputRun.surface.typedInput : undefined;
   const supportsDryRun = (inputRun.state === "present" && inputRun.surface.supportsDryRun === true) || workflow?.uploadRun?.supportsDryRun === true;
-  const dryRunDescription = pdfSurface?.supportsDryRun === true ? "Fill and check every step without submitting or saving." : "Fill and check every step without submitting.";
-  return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun, dryRunDescription };
+  return { inputRun, pdfSurface, typedDeclaration, declaredInput: typedDeclaration !== undefined, supportsDryRun };
 }
 
 function useStageReconcile(isRerun: boolean, customizeSteps: boolean, setCurrentStage: Dispatch<SetStateAction<RunStartStage>>) {

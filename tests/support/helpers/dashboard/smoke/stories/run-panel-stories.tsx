@@ -7,7 +7,7 @@ import type { RunDecisionType } from "../../../../../../src/models/dashboard/run
 import { QueueMemberTargetSchema, type QueueStatusSchema } from "../../../../../../src/models/dashboard/projection.js";
 import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
 import { ErrorCodeSchema, IsoInstantSchema, StableRecordIdSchema } from "../../../../../../src/rules/identity/ids.js";
-import { Button, Notice } from "../../../../../../src/dashboard/ds/ui.js";
+import { useState } from "react";
 import { LogActionButton, LogHeaderButton } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-action-button.js";
 import { RunStateChips, StartedByLine } from "../../../../../../src/dashboard/surfaces/run-detail/run-state-chips.js";
 import { LogFeedPadding, LogSkeleton } from "../../../../../../src/dashboard/surfaces/shared/loading/loading.js";
@@ -18,7 +18,7 @@ import type { AnsweredKind, LogDecision } from "../../../../../../src/dashboard/
 import type { LogDecisionCommand, LogEntry, LogScreenshot, LogStep } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import { claimedLogView } from "../../../../../../src/dashboard/surfaces/run-detail/logs/duo-wait-model.js";
 import { pauseTimeline, runStatusTimeline } from "../../../../../../src/dashboard/surfaces/run-detail/logs/log-timeline-model.js";
-import { RecordReview, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
+import { RecordReview, ReviewNotice, RunReview } from "../../../../../../src/dashboard/surfaces/run-detail/review/review.js";
 import type { RecordReviewProps } from "../../../../../../src/dashboard/surfaces/run-detail/review/review-record-model.js";
 import { createDashboardClient } from "../../../../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
@@ -35,7 +35,6 @@ import { DECISION_READY, noop, panel, READY } from "./run-panel-host.js";
 import { FOUND } from "./run-found-stories.js";
 import { MEMBER } from "./run-member-stories.js";
 import { StoryFrame } from "./story-frame.js";
-
 type QueueStatus = z.infer<typeof QueueStatusSchema>;
 type WriteState = z.infer<typeof WriteStateSchema>;
 type NoteTone = NonNullable<Extract<LogEntry, { kind: "note" }>["tone"]> | "plain";
@@ -46,17 +45,14 @@ type CaptureProblem = "load-error" | "dimension-mismatch" | "unavailable";
 type LogsResource = "loading" | "refreshing" | "refresh-failed" | "refresh-failed-empty" | "answer-unclear" | "captures-missing" | "answers-withheld" | "not-starting" | "load-failed" | "unavailable" | "empty" | "needs-duo" | "claimed";
 type ReviewCase = keyof typeof REVIEW_CARDS;
 type DryRunState = DryRunPreviewStage["state"];
-
 const reading = logTimelineSample("reading");
 const readingSteps = separationLogs.slice(0, 6);
-
 const exampleStory = (title: string, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(title, { steps, timeline, initialStepId: steps.at(-1)?.id }, DECISION_READY);
 };
 const decisionStory = (title: string, value: LogDecision, timeline = logTimelineSample("waiting")): Story =>
   panel(title, { steps: decisionSteps("run-decision-entry", value), timeline, initialStepId: "run-decision" }, DECISION_READY);
-
 const header = (status: QueueStatus, n: number): Story => panel(`Header of a ${status} run`, { steps: readingSteps, timeline: reading,
   status: <RunStateChips row={queueStoryRow(status, 30 + n, status === "cancelled" ? { cancelledBy: "operator" } : {})} /> });
 const HEADER = {
@@ -64,7 +60,6 @@ const HEADER = {
   "awaiting-approval": header("awaiting-approval", 4), done: header("done", 5), failed: header("failed", 6), cancelled: header("cancelled", 7), partial: header("partial", 8),
   interrupted: header("interrupted", 9),
 } satisfies Record<QueueStatus, Story>;
-
 const headerRun = (title: string, play: (page: Page) => Promise<void>, ready: string): Story => ({
   ...panel(title, { steps: readingSteps, timeline: reading, status: <RunStateChips row={queueStoryRow("done", 40)} />, rerun: { label: "Rerun", run: noop } }), play, ready });
 const search = (text?: string) => async (page: Page): Promise<void> => {
@@ -91,12 +86,10 @@ const LOG_HEADER = {
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
   "menu-open": headerRun("The ⋯ menu open", async page => { await page.getByRole("button", { name: "More actions" }).press("Enter"); }, "[role='menu']"),
 } satisfies Record<string, Story>;
-
 const PAUSE = {
   "pause-pending": panel("A run asked to pause at the next step", { steps: readingSteps, timeline: pauseTimeline(reading, "pause-pending") }),
   paused: panel("A paused run", { steps: readingSteps, timeline: pauseTimeline(reading, "paused") }),
 } satisfies Record<PauseState, Story>;
-
 const DECISION: Record<RunDecisionType, Story> = {
   "identity-mismatch": exampleStory("One matching person, awaiting approval", "review-identity"),
   "pick-row": decisionStory("Pick a workbook row", RUN_DECISIONS["pick-row"]),
@@ -118,13 +111,11 @@ const DECISION: Record<RunDecisionType, Story> = {
   refused: decisionStory("A command the server refused", RUN_DECISIONS.refused),
   cancelling: decisionStory("A run being cancelled", RUN_DECISIONS.cancelling),
 };
-
 const PICK = {
   "long-values": decisionStory("Several people with long names to pick from", LONG_PICK),
   "one-candidate": decisionStory("One person to pick", ONE_PICK),
   "hire-review": decisionStory("Unconfirmed matches to pick from before a hire", HIRE_REVIEW),
 } satisfies Record<string, Story>;
-
 const COMPARE = {
   "long-values": decisionStory("A match with long and empty values", COMPARISONS["long-values"]),
   "one-row": decisionStory("A match with one value to compare", COMPARISONS["one-row"]),
@@ -133,7 +124,6 @@ const COMPARE = {
   "spreadsheet-several-fields": decisionStory("Several values that differ from the spreadsheet", COMPARISONS["spreadsheet-several-fields"]),
   "spreadsheet-two-worksheets": decisionStory("Values that differ in two worksheet rows", COMPARISONS["spreadsheet-two-worksheets"]),
 } satisfies Record<keyof typeof COMPARISONS, Story>;
-
 const CARD: Record<LogDecision["state"], Story> = {
   parked: exampleStory("A write waiting on the operator", "parked"),
   failed: exampleStory("A failed step", "failure-no-write"),
@@ -144,7 +134,6 @@ const CARD: Record<LogDecision["state"], Story> = {
   recorded: exampleStory("A recorded capture", "screenshot-fields"),
   resolved: exampleStory("A resolved card", "write-absent"),
 };
-
 const answered = (optionId: string, label: string): LogDecision => ({ ...exampleDecision("review-identity"),
   answered: { optionId, label, at: IsoInstantSchema.parse("2026-08-03T16:41:05.000Z"), actor: { kind: "person", name: "Alex Rivera" } } });
 const ANSWERED = {
@@ -153,7 +142,6 @@ const ANSWERED = {
   rejected: decisionStory("A rejected match", answered("reject", "Reject match")),
   cancelled: decisionStory("A cancelled run", answered("cancel-run", "Cancel run")),
 } satisfies Record<AnsweredKind, Story>;
-
 const commandStory = (title: string, command: LogDecisionCommand): Story => panel(title, { timeline: logTimelineSample("waiting"), initialStepId: "run-decision",
   steps: decisionSteps("run-decision-entry", RUN_DECISIONS["identity-mismatch"]).map(step => ({ ...step, entries: step.entries.map(entry =>
     entry.kind === "decision" ? { ...entry, command } : entry) })) }, DECISION_READY);
@@ -162,7 +150,6 @@ const COMMAND = {
   refused: commandStory("A refused answer", { state: "refused", feedback: "This answer was refused. The run no longer waits for it." }),
   settled: commandStory("A check that found a state it could not tie to the attempt", { state: "settled", feedback: ERROR_CATALOG.PARKED_CHECK_OCCURRENCE_UNPROVED.text }),
 } satisfies Record<LogDecisionCommand["state"], Story>;
-
 const writeStory = (state: WriteState, id: string): Story => {
   const { steps, timeline } = exampleScenario(id);
   return panel(`A failure while the write is ${state}`, { steps, timeline }, DECISION_READY);
@@ -172,7 +159,6 @@ const WRITE = {
   attempting: writeStory("attempting", "failure-attempting"), committed: writeStory("committed", "failure-committed"),
   verified: writeStory("verified", "failure-verified"), unknown: writeStory("unknown", "failure-unknown"),
 } satisfies Record<WriteState, Story>;
-
 const failureCard = (code: string): LogDecision => {
   const display = projectFailureDisplay({ code: ErrorCodeSchema.parse(code) });
   return { title: display.title, state: "failed", message: display.observation, footer: "Alex Morgan · DEMO-1042", served: RUN_DECISIONS["member-failed"].served };
@@ -184,30 +170,25 @@ const FAILURE = {
   DOCUMENT_READ_TIMEOUT: decisionStory("Document read interrupted", failureCard("DOCUMENT_READ_TIMEOUT"), logTimelineSample("failed")),
   other: decisionStory("A step stopped unexpectedly", failureCard("UNEXPECTED_PAGE_STATE"), logTimelineSample("failed")),
 } satisfies Record<FailureCase, Story>;
-
 const shot = (kind: CaptureKind) => captureOf(kind === "plain" ? undefined : kind, `${kind} capture`, kind === "form" ? 700 : 300);
 const captureStory = (kind: CaptureKind): Story => panel(`A ${kind} capture`, { steps: [captureStep(shot(kind))], timeline: reading }, "figure.log-capture");
 const CAPTURE = {
   fields: captureStory("fields"), form: captureStory("form"), browser: captureStory("browser"), person: captureStory("person"), plain: captureStory("plain"),
 } satisfies Record<CaptureKind, Story>;
-
 const CAPTURE_PROBLEM = {
   "load-error": panel("A screenshot that fails to load", { steps: [captureStep(captureOf("browser", "Broken capture", 300, "data:image/png;base64,AAAA"))], timeline: reading }, "[role='alert']"),
   "dimension-mismatch": panel("A screenshot whose size differs from the record", { steps: [captureStep(captureOf("browser", "Wrong size", 300, captureImage(850, 420, "Wrong size")))], timeline: reading }, "[role='alert']"),
   unavailable: exampleStory("A capture the run could not take", "screenshot-unavailable"),
 } satisfies Record<CaptureProblem, Story>;
-
 const entryStep = (entry: LogEntry): LogStep => ({ id: "entry", time: "09:31:00", title: "Find the Kuali action", system: "Kuali", entries: [entry] });
 const noteStory = (tone: NoteTone): Story => panel(`A ${tone} note`, { steps: [entryStep({ id: "note", kind: "note", time: "09:31:03", message: "Matching action found.", ...(tone === "plain" ? {} : { tone }) })], timeline: reading });
 const NOTE = { info: noteStory("info"), danger: noteStory("danger"), positive: noteStory("positive"), plain: noteStory("plain") } satisfies Record<NoteTone, Story>;
-
 const ENTRY = {
   fields: panel("Fields the run read and filled", { steps: separationLogs.slice(0, 1), timeline: reading }),
   click: panel("A click the run made", { steps: [entryStep({ id: "click", kind: "click", time: "09:31:03", label: "Go" })], timeline: reading }),
   note: NOTE.info,
   decision: DECISION["failed-retryable"],
 } satisfies Record<LogEntry["kind"], Story>;
-
 const duoWaitView = claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00", duoSystem: "UCPath" });
 const LOGS = {
   loading: { ...panel("Logs still loading", { steps: [], timeline: [], content: <LogFeedPadding><LogSkeleton /></LogFeedPadding> }), slowFetch: { region: READY } },
@@ -228,7 +209,6 @@ const LOGS = {
   "needs-duo": panel("A run waiting for the Duo sign-in", { steps: duoWaitView.steps, timeline: duoWaitView.timeline, timeNote: id => id === duoWaitView.waitStepId ? <span className="mt-0.5 block text-ui-warning">Duo · 2m 10s</span> : undefined }),
   claimed: panel("A claimed run before its first step logs", claimedLogView({ steps: [], timeline: logTimelineSample("empty") }, { time: "09:31:00" })),
 } satisfies Record<LogsResource, Story>;
-
 const preview = (state: DryRunState): Story => {
   const stages: DryRunPreviewStage[] = [
     { id: "read", label: "Read the request", state: "exercised", detail: "Request read" },
@@ -238,17 +218,23 @@ const preview = (state: DryRunState): Story => {
   return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], trailingContent }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
-
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
-  { approvalError, notice, settled = false }: { approvalError?: string; notice?: string; settled?: boolean } = {}): Story => ({
-  title, ready: "section[aria-label='OCR records']",
-  render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
-    {notice && <><Notice tone="warning" title={notice} /><Button variant="secondary" className="self-start" onClick={noop}>Discard local changes</Button></>}
-    <RecordReview runId="run-1" subject="Alex Morgan" cards={cards.map(card => ({ ...card, selectionHeld: notice !== undefined }))} readOnly={settled} discarded={false} actionsDisabled={notice !== undefined}
-      approval={{ selectedCount: cards.filter(card => card.approvalError === undefined).length, error: approvalError }}
-      actions={settled ? { onEditField: noop, onCommit: noop, onChange: noop } : { onApprove: noop, onDiscard: noop, onEditField: noop, onCommit: noop, onChange: noop }} />
-  </ReviewDialog></StoryFrame>,
-});
+  { approvalError, notice, check, stale, settled = false }: { approvalError?: string; notice?: string; check?: boolean; stale?: boolean; settled?: boolean } = {}): Story => {
+  function ReviewExample() {
+    const [feedback, setFeedback] = useState(notice);
+    const recover = () => setFeedback(undefined);
+    const held = Boolean(feedback && !check);
+    const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
+    return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
+      <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
+      <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: held }))} readOnly={settled}
+        discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
+        approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
+        actions={{ onEditField: noop, onCommit: noop, onChange: noop, ...(!settled && { onApprove: noop, onDiscard: noop }) }} />
+    </ReviewDialog></StoryFrame>;
+  }
+  return { title, ready: "section[aria-label='OCR records']", render: () => <ReviewExample /> };
+};
 const REVIEW = {
   "employee-address": reviewStory("A contact using the employee address", REVIEW_CARDS["employee-address"]),
   "separate-address": reviewStory("A contact with a separate address", REVIEW_CARDS["separate-address"]),
@@ -262,8 +248,13 @@ const REVIEW = {
   approved: reviewStory("Records already approved", REVIEW_CARDS.approved, { settled: true }),
   empty: reviewStory("A review with no records", REVIEW_CARDS.empty),
 } satisfies Record<ReviewCase, Story>;
-
 const REVIEW_NOTICE = {
+  fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
+    play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
+  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true, stale: true }),
+  "check-result": reviewStory("Review waiting for confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true }),
+  loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
+    render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><LogSkeleton /></ReviewDialog></StoryFrame> },
   unavailable: {
     title: "Review records that could not be read", ready: '[role="alert"]',
     render: () => <StoryFrame><DashboardClientProvider client={createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: () => Promise.reject(new Error("offline")) })}>
@@ -272,7 +263,7 @@ const REVIEW_NOTICE = {
     expects: [{ pattern: /offline|Failed to fetch|relay\.story\.test/u, reason: "the story's client fails every read on purpose" }],
   },
   "record-unavailable": {
-    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review."',
+    title: "A review that no longer holds the opened record", ready: 'text="Record unavailable in this review"',
     render: () => {
       const selection = { row: queueStoryRow("running", 50, { workflowId: "ocr", parent: null, panelKind: "review", availableSections: ["logs", "review"] }), workflowLabel: "OCR" };
       const detail = RunDetailWireSchema.parse({ runId: selection.row.runId, rowRevision: selection.row.rowRevision, panelKind: "review",
@@ -286,8 +277,8 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"unavailable" | "record-unavailable", Story>;
 const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
+} satisfies Record<"fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),

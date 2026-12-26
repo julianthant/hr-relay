@@ -67,7 +67,9 @@ export const WorkflowReviewDecisionSchema = z.strictObject({
 export const ReviewPickContentSchema = z.strictObject({
   title: ReviewTextSchema,
   columns: z.array(ReviewTextSchema).min(1),
-  rows: z.array(z.strictObject({ cells: z.array(ReviewTextSchema).min(1), warningCell: z.int().positive().optional() })).min(1),
+  rows: z.array(z.strictObject({ cells: z.array(ReviewTextSchema).min(1), warningCell: z.int().positive().optional() })
+    .refine(row => row.warningCell === undefined || row.warningCell < row.cells.length,
+      { path: ["warningCell"], message: "Warning cell must be in the row" })).min(1),
   other: z.strictObject({ label: ReviewTextSchema, placeholder: ReviewTextSchema }).optional(),
   question: z.strictObject({ title: ReviewTextSchema, context: ReviewTextSchema }),
 });
