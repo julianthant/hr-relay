@@ -4,7 +4,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { syncBuiltinESMExports } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { join, relative } from "node:path";
-import { describe, it, vi } from "vitest";
+import { beforeAll, describe, it, vi } from "vitest";
 import { initializeDashboard } from "../../../../src/backend/app/bootstrap/secure-env-bootstrap.js";
 import * as windowsPaths from "../../../../src/backend/storage/windows-private-path.js";
 import { readPendingShutdownBackup } from "../../../../src/backend/storage/maintenance/shutdown-backup-launch.js";
@@ -279,12 +279,26 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
     assert.equal(recovered.prepare(query).get()?.value, expected);
     assert.deepEqual(databaseFiles(f.stateRoot), before);
   });
+  let priorBackup: Map<string, Buffer>;
+  beforeAll(async () => {
+    await using f = await openProfile();
+    f.admission.release();
+    f.machine.release();
+    assert.deepEqual(await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock), new Set([profiles.profileId]));
+    const directory = join(f.stateRoot, "backups", "authority");
+    const names = readdirSync(directory);
+    const file = names.find(name => name.endsWith(".shutdown.sqlite"));
+    assert.ok(file);
+    assert.deepEqual(names.sort(), [file, file + ".manifest.json", file + ".timeline.db", file + ".dashboard.db"].sort());
+    priorBackup = new Map(names.map(name => [name, readFileSync(join(directory, name))]));
+  });
   it.each(["commit", "new WAL", "WAL at manifest move"])("discards the Windows attempt after a late %s", async scenario => {
     await using f = await openProfile();
     f.admission.release();
     f.machine.release();
-    await backupRegisteredPeopleAtCleanShutdown(f.workspace, f.lifetime, clock);
     const directory = join(f.stateRoot, "backups", "authority");
+    createPrivateDirectory(directory, { recursive: true, mode: 0o700 });
+    for (const [name, bytes] of priorBackup) writePrivateStage(join(directory, name), bytes);
     const previous = workspaceSnapshot(directory);
     assert.equal(Object.keys(previous).filter(name => name.endsWith(".manifest.json")).length, 1);
     assert.equal(existsSync(join(f.stateRoot, "dashboard.db-wal")), false);
