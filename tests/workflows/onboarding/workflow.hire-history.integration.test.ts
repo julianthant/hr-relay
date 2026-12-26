@@ -56,4 +56,11 @@ it("gives manual instructions when an attempting hire has a terminal or missing 
   assert.match(earlierSaveContext(ended, { writeState: "not-attempted" }), /Check UCPath\. If nothing was saved, hire the person there\./u);
   runId = RunIdSchema.parse(randomUUID());
   assert.deepEqual(earlier(), { ...ended, run: undefined });
+  reader.read = () => {
+    throw new Error("unreadable owner");
+  };
+  assert.deepEqual(earlier(), { ...ended, run: undefined });
+  runId = run.envelope.runId;
+  reader.read = () => ({ state: "present", disposition: "live", run: { ...run, lifecycle: { state: "queued" } } });
+  assert.equal(earlier()?.state, "attempting");
 });

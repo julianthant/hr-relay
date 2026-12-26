@@ -38,7 +38,13 @@ export function earlierSaveOf(canonical: SaveReader | undefined, failure: Pick<F
   return canonical.database.withAuthorityReadSnapshot(() => {
     const save = canonical.database.authority.writeIntents.get(earlierWriteIntentId);
     if (save === undefined) return { sentence, state: "settled" };
-    const earlier = earlierRunOf(canonical, save);
+    let earlier: RunRecord | undefined;
+    try {
+      earlier = earlierRunOf(canonical, save);
+    } catch (error) {
+      if (save.status !== "attempting") throw error;
+      return { sentence, state: "ended", next: manualFinish(save.taskId), run: undefined };
+    }
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
     if (failure.code === "EARLIER_SAVE_NOT_REVIEWED") return { sentence, state: "ended", next: reviewEarlierSave(save.taskId), run };
