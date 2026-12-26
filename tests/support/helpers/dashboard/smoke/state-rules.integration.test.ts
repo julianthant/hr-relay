@@ -354,7 +354,7 @@ it.each(["enter", "leave", "neither"] as const)("checks the submenu keys when %s
   else assert.match(found.join(" "), fault === "enter" ? /ArrowRight/u : /ArrowLeft/u);
 });
 
-it.each(["passive", "action", "tab stop"] as const)("checks a %s presentation wrapper around a listbox", async kind => {
+it.each(["passive", "action", "tab stop", "listener", "named"] as const)("checks a %s presentation wrapper around a listbox", async kind => {
   await page.setContent('<style>[role=option][data-current], button:focus {outline: 3px solid blue}</style>'
     + '<button role="combobox" aria-label="Pick" aria-controls="options" aria-expanded="true" aria-activedescendant="one">Pick</button>'
     + '<div role="presentation" tabindex="-1" data-base-ui-focusable><div id="options" role="listbox">'
@@ -362,6 +362,13 @@ it.each(["passive", "action", "tab stop"] as const)("checks a %s presentation wr
   await page.evaluate(mode => {
     const trigger = document.querySelector("button")!;
     const wrapper = document.querySelector("div")!;
+    if (mode === "listener") {
+      wrapper.style.padding = "12px";
+      wrapper.addEventListener("click", event => {
+        if (event.target === wrapper) trigger.removeAttribute("aria-activedescendant");
+      });
+    }
+    if (mode === "named") wrapper.ariaLabel = "Wrapper";
     if (mode === "action") wrapper.onclick = () => trigger.click();
     if (mode === "tab stop") wrapper.tabIndex = 0;
     trigger.onkeydown = event => {
@@ -380,13 +387,13 @@ it.each(["passive", "action", "tab stop"] as const)("checks a %s presentation wr
   }, kind);
   const found = await focus();
   if (kind === "passive") assert.deepEqual(found, []);
-  else assert.match(found.join(" "), /cannot be reached/u);
+  else assert.match(found.join(" "), kind === "named" ? /"Wrapper" cannot be reached/u : /"One\s+Two" cannot be reached/u);
 });
 
-it("walks the dates and the header buttons before returning to the date trigger", async () => {
+async function openCalendar() {
   await page.setContent(ring + '<button aria-controls="calendar" aria-haspopup="menu" aria-expanded="true">Dates</button>'
-    + '<div id="calendar" role="menu" tabindex="-1"><button>Previous month</button><div role="grid">'
-    + '<button role="button" tabindex="-1">Monday</button><button role="button">Tuesday</button></div></div>');
+    + '<div id="calendar" role="menu" tabindex="-1" data-base-ui-focusable><div><button>Previous month</button><div role="grid">'
+    + '<button role="button" tabindex="-1">Monday</button><button role="button">Tuesday</button></div></div></div>');
   await page.evaluate(() => {
     const [trigger, , first, second] = document.querySelectorAll("button");
     const panel = document.getElementById("calendar")!;
@@ -401,5 +408,98 @@ it("walks the dates and the header buttons before returning to the date trigger"
     };
     second.focus();
   });
+}
+
+it("walks the dates and the header buttons before returning to the date trigger", async () => {
+  await openCalendar();
   assert.deepEqual(await focus(), []);
+});
+
+it("reports a tabbable calendar shell with a separate padding action", async () => {
+  await openCalendar();
+  await page.locator("#calendar").evaluate((panel: HTMLElement) => {
+    panel.tabIndex = 0;
+    panel.style.padding = "10px";
+    panel.addEventListener("click", event => {
+      if (event.target === panel) panel.hidden = true;
+    });
+  });
+  assert.match((await focus()).join(" "), /"Previous month\s*Monday\s*Tuesday" has no name/u);
+});
+
+it.each(["other menu", "beside list"])("reports an unwalked action in the %s on dismissal", async kind => {
+  await openMenu();
+  await page.evaluate(mode => {
+    const menu = document.getElementById("choices")!;
+    const outer = document.createElement("div");
+    outer.setAttribute("role", "menu");
+    if (mode === "other menu") {
+      outer.id = "other";
+      document.body.insertAdjacentHTML("beforeend", '<button aria-expanded="true" aria-controls="other">Other</button>');
+      document.body.append(outer);
+    } else {
+      menu.before(outer);
+      outer.append(menu);
+      menu.querySelector("button")!.focus();
+    }
+    outer.insertAdjacentHTML("beforeend", '<button class="missed" tabindex="-1"></button>');
+    menu.addEventListener("keydown", event => {
+      if (event.key === "Escape") outer.hidden = true;
+    });
+  }, kind);
+  assert.match((await focus()).join(" "), /missed.*not checked/u);
+});
+
+it("rejects a keyboard mode that recolors all menu items together", async () => {
+  await openMenu();
+  await page.addStyleTag({ content: "button[role] {outline:none !important; background:blue} .keys button {background:green}" });
+  await page.locator("#choices").evaluate(menu => menu.addEventListener("keydown", () => menu.classList.add("keys")));
+  assert.match((await focus()).join(" "), /"Middle" shows no focus ring/u);
+});
+
+it("rejects a single item that changes appearance only when hidden", async () => {
+  await openMenu();
+  await page.addStyleTag({ content: "#choices button {outline:none} #choices[hidden] button {background:green}" });
+  await page.locator("#choices").evaluate(menu => {
+    menu.querySelectorAll("button:not(:first-child)").forEach(item => item.remove());
+  });
+  assert.match((await focus()).join(" "), /"First" shows no focus ring/u);
+});
+
+it("does not grant virtual focus to siblings of a menu item", async () => {
+  await openMenu();
+  await page.locator("#choices").evaluate((menu: HTMLElement) => {
+    const items = [...menu.querySelectorAll("button")];
+    items.forEach((item, index) => { item.id = String(index); });
+    let current = 0;
+    menu.onkeydown = event => {
+      if (event.key === "Escape") {
+        menu.hidden = true;
+        document.querySelector("button")!.focus();
+        return;
+      }
+      items[current].style.outline = "none";
+      if (event.key === "ArrowDown") current = (current + 1) % items.length;
+      if (event.key === "ArrowUp") current = (current + 2) % items.length;
+      if (event.key === "Home") current = 0;
+      if (event.key === "End") current = 2;
+      items[0].setAttribute("aria-activedescendant", String(current));
+      items[current].style.outline = "3px solid blue";
+    };
+  });
+  assert.match((await focus()).join(" "), /"Middle" cannot be reached/u);
+});
+
+it("requires keyboard reentry to the initially focused list item", async () => {
+  await openMenu("skip");
+  await page.getByRole("menuitem", { name: "Middle" }).focus();
+  assert.match((await focus()).join(" "), /"Middle" cannot be reached/u);
+});
+
+it("checks the page after Escape closes a menu without restoring focus", async () => {
+  await openMenu("return");
+  await page.locator("body").evaluate(body => body.insertAdjacentHTML("beforeend", '<button tabindex="-1">Behind</button>'));
+  const errors = (await focus()).join(" ");
+  assert.match(errors, /Escape did not return focus/u);
+  assert.match(errors, /"Behind" cannot be reached/u);
 });
