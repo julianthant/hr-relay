@@ -3,7 +3,7 @@ import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
 import { QueueMark } from "./queue-mark.js";
 import { dsBorder, dsRadius, dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import { BareButton } from "../../ds/ui.js";
+import { BareButton, Tooltip } from "../../ds/ui.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
 import { NO_MEMBERS, type QueueActionsOf } from "./queue-members-model.js";
 import { queueLineKey, queueRowPropsEqual, warnedCount, type QueueLine } from "./queue-lines-model.js";
@@ -73,18 +73,21 @@ function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: Q
 function queueLineView(line: QueueLine, ctx: QueueLineContext) {
   if (line.kind === "fold") return foldLine(line.hidden, ctx.onToggleDone);
   if (line.kind === "band") return bandLine(line);
-  if (line.kind === "start") return <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
+  if (line.kind !== "start") return rowLine(line.surface, ctx);
+  const title = line.start.people.join(", ") || "Start failed";
+  return <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
     <div role="group" className={cn("queue-row flex min-w-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base)}>
       <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
         <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
           <QueueMark status="failed" paused={false} />
-          <span className={cn(dsText.title, "min-w-0 break-words font-medium")}>{line.start.people.join(", ") || "Start failed"}</span>
+          <Tooltip content={title} whenCut variant="wrap">
+            <span data-demo-row-title tabIndex={0} className={cn(dsText.title, dsFocus, "min-w-0 truncate font-medium")}>{title}</span>
+          </Tooltip>
         </div>
         <span className={dsText.meta}>{ctx.workflowLabelOf(line.start.workflowId)} · No run was created</span>
       </div>
     </div>
   </div>;
-  return rowLine(line.surface, ctx);
 }
 
 function queueItemKeyOf(_: number, line: QueueLine, ctx: QueueLineContext): string {

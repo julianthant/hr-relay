@@ -7,11 +7,10 @@ export type QueueBandKey = "attention" | "active" | "queued" | "failed" | "finis
 export type QueueSortRow = Pick<QueueSurfaceWire, "status" | "startedAt" | "endedAt"> & Partial<Pick<QueueSurfaceWire, "pauseControl">>
   & Readonly<{ band?: QueueBandKey }>;
 
-export const QUEUE_SORTS: readonly { key: QueueSortKey; label: string; note: string }[] = [
-  { key: "attention", label: "Attention first", note: "Needs-you runs stay on top." },
-  { key: "newest", label: "Newest first", note: "Most recently started first." },
-  { key: "oldest", label: "Oldest first", note: "Earliest started first." },
-  { key: "longest", label: "Longest running", note: "Longest duration first." },
+export const QUEUE_SORTS: readonly { key: QueueOrder; label: string }[] = [
+  { key: "newest", label: "Newest first" },
+  { key: "oldest", label: "Oldest first" },
+  { key: "longest", label: "Longest running" },
 ];
 
 export const BAND_LABEL: Record<QueueBandKey, string> = {
@@ -33,7 +32,7 @@ export function bandOf(status: ProposedStatus): QueueBandKey {
   return "finished";
 }
 
-export type MemberNeed = Readonly<{ count: number; status: "parked" | "waiting" | "failed" | "interrupted" | "running" | "queued"; person?: QueueSurfaceWire }>;
+export type MemberNeed = Readonly<{ pending?: boolean; count: number; status: "parked" | "waiting" | "failed" | "interrupted" | "running" | "queued"; person?: QueueSurfaceWire }>;
 
 export function rowStatus(row: QueueSortRow, need?: MemberNeed): ProposedStatus {
   const status = dsStatusOf(row.status);
@@ -73,11 +72,8 @@ const PLAIN_BAND_ORDER: readonly QueueBandKey[] = ["active", "queued", "attentio
 export function statusGroups<Row extends QueueSortRow>(
   rows: readonly Row[], { sort, order, nowIso }: Readonly<{ sort: QueueSortKey; order: QueueOrder; nowIso: string }>, placeOf: (row: Row) => QueueBandKey,
 ): readonly DisplayGroup<Row>[] {
-  return sort === "attention" ? placedGroups(BAND_ORDER, rows, { order, nowIso }, placeOf) : placedGroups(PLAIN_BAND_ORDER, rows, { order: sort, nowIso }, placeOf);
-}
-
-function placedGroups<Row extends QueueSortRow>(
-  bands: readonly QueueBandKey[], rows: readonly Row[], { order, nowIso }: Readonly<{ order: QueueOrder; nowIso: string }>, placeOf: (row: Row) => QueueBandKey,
-): readonly DisplayGroup<Row>[] {
-  return bands.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(rows.filter(row => placeOf(row) === key), order, nowIso) }));
+  const groups = Map.groupBy(rows, placeOf);
+  const bands = sort === "attention" ? BAND_ORDER : PLAIN_BAND_ORDER;
+  const by = sort === "attention" ? order : sort;
+  return bands.map(key => ({ key, label: BAND_LABEL[key], rows: sortQueueBand(groups.get(key) ?? [], by, nowIso) }));
 }

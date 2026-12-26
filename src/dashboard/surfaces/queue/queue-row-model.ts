@@ -68,7 +68,8 @@ function rehearsalChip(surface: QueueSurfaceWire, batch: QueueBatch | undefined)
 
 export type RowView = ReturnType<typeof rowPresentation>;
 
-function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batch: QueueBatch | undefined) {
+function markPresentation(surface: QueueSurfaceWire, shown: ProposedStatus, batch: QueueBatch | undefined, pending = false) {
+  if (pending) return { status: shown, paused: false, label: "Unclear save" };
   const needsDuo = isNeedsDuo(surface);
   return {
     status: needsDuo ? "waiting" as const : shown,
@@ -86,7 +87,9 @@ export function markTiming({ status, paused }: ReturnType<typeof markPresentatio
   return status === "running" && !paused ? ` for ${duration}` : `, open for ${duration}`;
 }
 
-function stepsPresentation({ pipeline }: QueueSurfaceWire) {
+function stepsPresentation(surface: QueueSurfaceWire, status: ProposedStatus, batch?: QueueBatch, need?: MemberNeed) {
+  if (batch || status !== "running") return undefined;
+  const { pipeline } = need?.person ?? surface;
   if (pipeline.length === 0) return undefined;
   const done = pipeline.filter(step => step.state === "done").length;
   return {
@@ -169,11 +172,7 @@ export function rollupLine({ total, terminal, failed, interrupted = 0, cancelled
 }
 
 export function rowPresentation(surface: QueueSurfaceWire, {
-  batch,
-  bandStatus,
-  need,
-  outcome = surface.outcome,
-  facts = rowFacts(surface),
+  batch, bandStatus, need, outcome = surface.outcome, facts = rowFacts(surface),
 }: {
   batch?: QueueBatch;
   bandStatus?: QueueStatus;
@@ -181,14 +180,18 @@ export function rowPresentation(surface: QueueSurfaceWire, {
   outcome?: QueueBusinessOutcome;
   facts?: readonly RowFact[];
 } = {}) {
-  const status = batch === undefined ? rowStatus(bandStatus === undefined ? surface : { ...surface, status: bandStatus }, need) : dsStatusOf(batch.status);
-  const texts = batch === undefined ? statusLine(surface, status, { need, outcome: facts.some(fact => fact.value === outcome?.label) ? undefined : outcome }) : [];
+  const pending = (batch ?? surface).needsSaveAnswer || need?.pending;
+  const base = bandStatus === undefined ? surface : { ...surface, status: bandStatus };
+  const status = pending ? "parked" : rowStatus(batch ?? base, need);
+  const shown = facts.some(fact => fact.value === outcome?.label) ? undefined : outcome;
+  const texts = pending ? stated("Save unclear") : batch === undefined ? statusLine(surface, status, { need, outcome: shown }) : [];
   return {
-    badge: markPresentation(surface, status, batch),
+    pending,
+    badge: markPresentation(surface, status, batch, pending),
     facts,
-    steps: batch === undefined && status === "running" ? stepsPresentation(need?.person ?? surface) : undefined,
+    steps: stepsPresentation(surface, status, batch, need),
     status,
-    memberStatus: need === undefined ? undefined : status,
+    memberStatus: !pending && need === undefined ? undefined : status,
     tag: rowTag(surface, batch),
     line: texts.map(text => text.card).filter(card => card !== "").join(" · "),
     full: texts.map(text => text.full).join(" · "),

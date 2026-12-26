@@ -16,7 +16,7 @@ export const NO_ACTIONS: QueueActionsOf = () => [];
 export const NO_MEMBERS: readonly QueueSurfaceWire[] = [];
 
 export type QueueMemberLine = Readonly<{ kind: "run"; key: string; item: QueueItemGroup }>
-  | Readonly<{ kind: "record"; key: string; member: QueueRecordMember }>;
+  | Readonly<{ kind: "record"; key: string; member: QueueRecordMember; needsSaveAnswer?: boolean }>;
 
 type MemberOwner = OperationSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
@@ -39,13 +39,7 @@ export function canViewAllMembers(memberCount: number): boolean {
 }
 
 export function orderMembers(members: readonly QueueSurfaceWire[]): QueueSurfaceWire[] {
-  return [...members]
-    .map((surface, index) => ({ surface, index }))
-    .sort((a, b) => {
-      const tier = MEMBER_TIER[dsStatusOf(a.surface.status)] - MEMBER_TIER[dsStatusOf(b.surface.status)];
-      return tier !== 0 ? tier : a.index - b.index;
-    })
-    .map(({ surface }) => surface);
+  return members.toSorted((a, b) => MEMBER_TIER[dsStatusOf(a.status)] - MEMBER_TIER[dsStatusOf(b.status)]);
 }
 
 export function queueMemberSelection(member: QueueRecordMember): QueueMemberSelection {
@@ -118,7 +112,8 @@ export function queueMemberStatus(member: QueueRecordMember): MemberStatus {
 }
 
 export function memberLineStatus(line: QueueMemberLine): QueueSurfaceWire["status"] {
-  return line.kind === "run" ? line.item.representative.status : queueMemberStatus(line.member).status;
+  if (line.kind === "run") return line.item.representative.status;
+  return line.needsSaveAnswer ? "blocked" : queueMemberStatus(line.member).status;
 }
 
 function byTier(a: QueueMemberLine, b: QueueMemberLine): number {
@@ -130,7 +125,10 @@ export function queueMemberLines(surface: MemberOwner, members: readonly QueueSu
   const open = members.filter(member => !surface.recordMembers?.runIds.includes(member.runId));
   const runs: QueueMemberLine[] = groupQueueAttempts(open.filter(member => member.surfaceKind !== "operation")).map(item => ({ kind: "run", key: item.key, item }));
   const nested = open.flatMap(member => member.surfaceKind === "operation" ? queueMemberLines(member, membersOf?.get(member.runId) ?? [], membersOf) : []);
-  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({ kind: "record", key: queueMemberKey(queueMemberSelection(member)), member }));
+  const pending = surface.recordMembers && new Set(members.filter(run => run.needsSaveAnswer).map(run => run.runId));
+  const records: QueueMemberLine[] = (surface.recordMembers?.members ?? []).map(member => ({
+    kind: "record", key: queueMemberKey(queueMemberSelection(member)), member, needsSaveAnswer: pending?.has(member.target.runId),
+  }));
   return [...new Map([...runs, ...nested, ...records].map(line => [line.key, line])).values()].sort(byTier);
 }
 
@@ -159,7 +157,7 @@ function recordPause({ member }: Extract<QueueMemberLine, { kind: "record" }>, s
 
 function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, workflowLabel: string, run: QueueSurfaceWire | undefined) {
   const { title } = line.member;
-  const shown = queueMemberStatus(line.member);
+  const shown: MemberStatus = line.needsSaveAnswer ? { status: "blocked", label: "Unclear save" } : queueMemberStatus(line.member);
   const pause = recordPause(line, shown, run), paused = pause === "Paused", label = pause ?? shown.label;
   return { key: line.key, title, preview: line.member.kind === "record" && line.member.previewState !== undefined,
     status: shown.status, ...(paused ? memberStatusPresentation("queued", true) : recordStatusPresentation(shown)),
@@ -170,12 +168,13 @@ function recordPresentation(line: Extract<QueueMemberLine, { kind: "record" }>, 
 function runPresentation(line: Extract<QueueMemberLine, { kind: "run" }>, selectedRunId: string | undefined, workflowLabel: string) {
   const item = line.item;
   const surface = item.attempts.find(attempt => attempt.runId === selectedRunId) ?? item.representative;
-  const pause = queuePauseLabel(surface), status = dsStatusOf(surface.status), title = queueRowTitle(surface);
+  const pause = queuePauseLabel(surface), status = surface.needsSaveAnswer ? "parked" : dsStatusOf(surface.status), title = queueRowTitle(surface);
+  const label = surface.needsSaveAnswer ? "Unclear save" : pause ?? surface.outcome?.label;
   return { key: String(surface.runId), title, preview: false, status: surface.status, paused: pause === "Paused",
     ...memberStatusPresentation(status, pause === "Paused"),
-    statusLabel: pause ?? surface.outcome?.label ?? statusText(status), statusAccessibleLabel: pause ?? surface.outcome?.label ?? statusAccessibleName(status),
+    statusLabel: label ?? statusText(status), statusAccessibleLabel: label ?? statusAccessibleName(status),
     warning: queueWarningTitle(surface), detail: surface.subtitle.state === "present" ? surface.subtitle.value : undefined,
-    accessibleName: accessibleName(title, workflowLabel, pause ?? surface.outcome?.label ?? statusAccessibleName(status)),
+    accessibleName: accessibleName(title, workflowLabel, label ?? statusAccessibleName(status)),
     native: { surface, item } };
 }
 
@@ -186,7 +185,7 @@ export function queueMemberPresentation(line: QueueMemberLine, selectedRunId?: s
 export function queueMemberRollup(surface: MemberOwner, members: readonly QueueSurfaceWire[], membersOf?: MembersOf):
   OperationSurfaceWire["memberRollup"] & { cancelled?: number; interrupted?: number; partial?: boolean; skipped?: number; unavailable?: number } {
   const lines = queueMemberLines(surface, members, membersOf);
-  const statuses = lines.map(memberLineStatus);
+  const statuses = lines.map(line => line.kind === "record" && line.needsSaveAnswer ? line.member.target.status : memberLineStatus(line));
   if (!("kind" in surface) && surface.recordMembers === undefined && statuses.length !== surface.memberRollup.total) return surface.memberRollup;
   const count = (state: "skipped" | "unavailable") => lines.filter(line =>
     line.kind === "record" && line.member.kind === "record" && line.member.previewState === state).length;

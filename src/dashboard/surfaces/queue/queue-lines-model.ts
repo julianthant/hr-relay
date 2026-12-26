@@ -24,7 +24,10 @@ export function queueBands(
   rows: readonly DisplayRow[], membersOf: MembersOf,
   { sort, order = "newest", group = "status", nowIso }: { sort: QueueSortKey; order?: QueueOrder; group?: QueueGrouping; nowIso: string },
 ): readonly QueueBandGroup[] {
-  const placeOf = (row: DisplayRow) => rowBand(row, "kind" in row ? undefined : memberNeed(row, membersOf.get(String(row.runId)) ?? NO_MEMBERS, membersOf));
+  const placeOf = (row: DisplayRow) => {
+    if (row.needsSaveAnswer) return "attention";
+    return "kind" in row ? row.band : rowBand(row, memberNeed(row, membersOf.get(row.runId) ?? NO_MEMBERS, membersOf));
+  };
   if (group === "status") return statusGroups(rows, { sort, order, nowIso }, placeOf);
   const placing = { order: sort === "attention" ? order : sort, nowIso, needsYou: (row: DisplayRow) => sort === "attention" && placeOf(row) === "attention" };
   return valueGroups(rows, group, membersOf, placing);

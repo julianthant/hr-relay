@@ -4,10 +4,12 @@ import { NEEDS_DUO_LABEL, STARTING_LABEL, isNeedsDuo, isStarting, type QueueSurf
 export const UNOPENABLE_RUN_TAG = "Cannot open";
 
 export function queueStatusMark(row: QueueSurfaceWire) {
+  if (row.needsSaveAnswer) return { status: "parked" as const, paused: false };
   return { status: isNeedsDuo(row) ? "waiting" as const : queueDisplayOf(row.status), paused: row.pauseControl?.state === "paused" };
 }
 
 export function queueStatusWord(row: QueueSurfaceWire): string {
+  if (row.needsSaveAnswer) return "Unclear save";
   if (isNeedsDuo(row)) return NEEDS_DUO_LABEL;
   if (isStarting(row)) return STARTING_LABEL;
   if (row.pauseControl?.state === "paused") return "Paused";
