@@ -150,7 +150,10 @@ function install(db: FenceWriter, tables: readonly Table[]): Capture {
     if (capture.remaining < 0) return null;
     const keys = changes.get(table) ?? new Set<Key>();
     if (!keys.has(key)) capture.remaining -= 128 + (typeof key === "string" ? key.length * 2 : 8);
-    if (capture.remaining < 0) { changes.clear(); return null; }
+    if (capture.remaining < 0) {
+      changes.clear();
+      return null;
+    }
     keys.add(key);
     changes.set(table, keys);
     return null;
@@ -167,7 +170,10 @@ function install(db: FenceWriter, tables: readonly Table[]): Capture {
   }
   const capture = {
     changes, remaining: -1, schema: cookie(db, "main"), temp: cookie(db, "temp"),
-    release() { changes.clear(); capture.remaining = -1; },
+    release() {
+      changes.clear();
+      capture.remaining = -1;
+    },
   };
   captures.set(db, capture);
   return capture;
@@ -185,6 +191,16 @@ function advance(source: FenceSource, prior: Tree, changes: Changes) {
     }
   }
   return tree(prior.tables, root);
+}
+
+export function releaseFenceRows(db: FenceWriter) {
+  const capture = captures.get(db);
+  if (!capture) return;
+  capture.release();
+  const proof = outermostOperationProof();
+  if (!proof) return;
+  const index = proof.release.indexOf(capture.release);
+  if (index >= 0) proof.release.splice(index, 1);
 }
 
 export function trackFenceRows(db: FenceWriter, prior: Tree) {

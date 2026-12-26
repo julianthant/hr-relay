@@ -9,6 +9,7 @@ import { changeLogHighWater, readAuthorityChanges } from "../authority-change-ad
 import { readIntPragma, sqliteChanges } from "../authority-connection.js";
 import { AuthorityWriterBusyError } from "../authority-errors.js";
 import type { SlowOperationHook } from "../authority-repositories.js";
+import { releaseFenceRows } from "../restore-fence-digest.js";
 import { withNativeRecordReadScope } from "../run-record-row.js";
 import { createRunSearchIndex } from "../run-search-index.js";
 
@@ -178,6 +179,7 @@ function finishWrite<Result>(connection: TransactionConnection, slow: SlowOperat
     state.commitCallbacks.splice(0);
     throw error;
   } finally {
+    if (input.mode === "authority") releaseFenceRows(database);
     clearOperationProofSlots();
     state.depth = 0;
     state.mode = undefined;

@@ -219,8 +219,8 @@ export function inspectStoppedStore(store: Store, mode: "enroll" | "stop" | "res
   settle(paths, observed, previous);
 }
 function upgradePrior(store: Store, paths: Files, source: UpgradeSource, pin = read(paths, "pin", Pin)) {
-  if (!pin) { assertUnenrolled(paths); return null; }
-  if (!pin.pending) return current(store, paths);
+  if (!pin) assertUnenrolled(paths);
+  if (!pin?.pending) return pin ? current(store, paths) : null;
   assertOwner(store, pin.pending);
   if (!pin.upgrade || !same(pin.upgrade, source)) throw new StoreWitnessRefused("upgrade-source");
   if (pin.current) {
@@ -265,12 +265,11 @@ function witnessVolumes(input: Commit, paths: Files) {
   return { wal: db !== control || machine !== control ? wal : undefined, machineSync };
 }
 export function commitWithStoreWitness(input: Commit, commit: () => void) {
-  const { admission, database, upgrade } = input;
+  const { admission, database, upgrade, capture } = input;
   if (!enrolledWriter(input)) return commit();
   const store = storeOwner(admission, admission.profileBinding.profileId), paths = files(store);
   withPrivateFileLock(store.control, paths.lock, held => {
     const prior = upgrade ? upgradePrior(store, paths, upgrade) : current(store, paths);
-    const { capture } = input;
     if (prior?.version === 1) throw new StoreWitnessRefused("schema");
     if (capture && (prior?.fences !== capture.digest || (capture.publication && capture.publication !== prior.publication))) {
       throw new StoreWitnessRefused("replay");
