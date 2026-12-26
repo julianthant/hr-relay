@@ -127,13 +127,14 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
   row: AnalyticsWorkflow; isOpen: boolean; onToggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
   const runs = finished(row);
+  const outcomeBars = OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
+    style={{ flexGrow: row[outcome.key], flexBasis: 0, background: outcome.color }} />);
   return <>
     <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
       <TableOpener label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} open={isOpen} onToggle={() => onToggle(row.id)} />
       <TD className="font-medium">{row.label}</TD><TD align="right">{runs}</TD>
       <TD><span aria-hidden className="flex h-[18px] items-center gap-0.5">
-        {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
-          style={{ flexGrow: row[outcome.key], flexBasis: 0, background: outcome.color }} />)}
+        {outcomeBars}
       </span></TD>
       <TD align="right">{share(row.done, runs)}</TD><TD align="right" tone={row.failed ? undefined : "quiet"} className={row.failed ? "text-ui-danger" : undefined}>{row.failed}</TD><TD align="right">{analyticsClock(rowTypicalSeconds(row))}</TD>
     </TR>
