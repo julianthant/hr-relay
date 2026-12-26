@@ -3,11 +3,12 @@ import readXlsxFile from "read-excel-file/node";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as presentation from "../../../../../src/dashboard/surfaces/spreadsheets/design/daily-records-presentation.js";
-import { chooseRecordDates } from "../../../../support/helpers/dashboard/records-dates.js";
+import { chooseRecordDates, typeRecordDate } from "../../../../support/helpers/dashboard/records-dates.js";
 import { RECORDS_ON_FILE, withSearchableRecords } from "../../../../support/helpers/dashboard/records-search-world.js";
 
 const text = (host: HTMLElement) => host.textContent ?? "";
 const names = (host: HTMLElement) => [...host.querySelectorAll("tbody th")].map(cell => cell.textContent);
+const exportButton = (host: HTMLElement) => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Export");
 const TYPED = "maria JOSE";
 const FOUND = "O'Example, José María";
 const FOUND_DAYS = {
@@ -100,6 +101,7 @@ it("locks paging and export on the first edit and ignores a read released before
     const release = hold();
     const reads = exchanges.length;
     await type("maria");
+    expect(exportButton(host)?.disabled).toBe(true);
     expect(host.querySelector('nav button:last-child')?.getAttribute("aria-disabled")).toBe("true");
     await pressButton(host, "Next");
     expect(exchanges).toHaveLength(reads);
@@ -116,7 +118,6 @@ it("discards a held download on edit and enables Export only after the typed sea
     await vi.waitFor(() => expect(text(host)).toContain(all));
     await chooseFiling(host);
     await vi.waitFor(() => expect(names(host)).toHaveLength(52));
-    const button = () => [...host.querySelectorAll("button")].find(item => item.textContent?.trim() === "Export");
     const release = hold();
     await chooseExport(host, 1);
     expect(exchanges.at(-1)?.url).toMatch(/daily\/export$/u);
@@ -125,14 +126,30 @@ it("discards a held download on edit and enables Export only after the typed sea
     await release();
     expect(exchanges).toHaveLength(requests);
     expect(downloads).toHaveLength(0);
-    expect(button()?.disabled).toBe(true);
+    expect(exportButton(host)?.disabled).toBe(true);
     const answer = hold();
     await vi.waitFor(() => expect(exchanges).toHaveLength(requests + 1));
-    expect(button()?.disabled).toBe(true);
+    expect(exportButton(host)?.disabled).toBe(true);
     await answer();
     await vi.waitFor(() => expect(names(host)).toEqual([FOUND]));
-    expect(button()?.disabled).toBe(false);
+    expect(exportButton(host)?.disabled).toBe(false);
     expect(downloads).toHaveLength(0);
+  }));
+
+it("keeps Export off when the custom dates differ from the loaded days", () =>
+  withSearchableRecords(async ({ host, exchanges }) => {
+    await vi.waitFor(() => expect(text(host)).toContain(all));
+    await chooseFiling(host);
+    await vi.waitFor(() => expect(names(host)).toHaveLength(52));
+    const reads = exchanges.length;
+    await chooseRecordDates(host, "Custom date");
+    expect(exportButton(host)?.disabled).toBe(false);
+    await typeRecordDate(host, 4, ["0", "4"]);
+    expect(text(host)).toContain("End is after today");
+    expect(exportButton(host)?.disabled).toBe(true);
+    await pressButton(host, "Export");
+    expect(document.querySelector('[aria-label="Export records"]')).toBeNull();
+    expect(exchanges).toHaveLength(reads);
   }));
 
 it("says No records found, clears with Escape and brings the search back from memory only", () =>

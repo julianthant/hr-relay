@@ -9,7 +9,7 @@ const test = gallery.extend<{ mount: (story: string) => Promise<void> }>({
       await page.evaluate(id => {
         const mount: unknown = Reflect.get(window, "mount");
         if (typeof mount !== "function") throw new Error("The gallery has no mount function");
-        mount({ story: id });
+        Reflect.apply(mount, window, [{ story: id }]);
       }, story);
     });
   },
