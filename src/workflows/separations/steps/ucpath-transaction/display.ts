@@ -49,6 +49,8 @@ export const UCPATH_TRANSACTION_DISPLAY = {
   description: "File the termination in UCPath and verify its receipt.",
   system: "ucpath",
   operatorFields: [
+    { label: "Employment record", visibility: "logs", sources: [{ nodeId: "filing-job", kind: "output", fieldPath: "jobRows.emplRecord" }] },
+    { label: "Position number", visibility: "logs", sources: [{ nodeId: "filing-job", kind: "output", fieldPath: "jobRows.positionNumber.value" }] },
     { label: "Transaction number", example: "T000000001", sources: [{ nodeId: "receipt", kind: "output", fieldPath: "transactionNumber" }] },
     { label: "Approval status", example: "Submitted", sources: [{ nodeId: "receipt", kind: "output", fieldPath: "approvalStatus" }] },
     { label: "Effective date", example: "4/27/2031", sources: [{ nodeId: "receipt", kind: "output", fieldPath: "effectiveDate" }] },

@@ -5,7 +5,8 @@ import { afterEach, describe, it } from "vitest";
 import { createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
 import { personLookupDescriptor, separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
 import { EXECUTOR_EID } from "../../../../support/helpers/executor-sessions.js";
-import { COMPOSITION_DOCUMENT } from "../../../../support/helpers/separations-composition-data.js";
+import { dialogControls } from "../../../../support/helpers/dashboard/run-start-dialog-controls.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_UCPATH_NAME } from "../../../../support/helpers/separations-composition-data.js";
 import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
 
 const world = createRunJourneyWorld();
@@ -25,6 +26,46 @@ async function dryRunSeparation(relay: Awaited<ReturnType<typeof world.open>>) {
 }
 
 describe("the logs of a separations dry run", () => {
+  it("shows the filing position after manual identity from Start with zero writes", async () => {
+    const relay = await world.open();
+    relay.ucpath.startWithNoTransactions();
+    await relay.show();
+    await relay.press(() => document, /^Start run: Separations$/u);
+    await relay.waitFor(() => document.querySelector('[role="dialog"] textarea'), "the Kuali ID field");
+    const dialog = dialogControls(async () => assert.fail("the dashboard owns the dialog"));
+    await dialog.type(COMPOSITION_DOCUMENT);
+    await dialog.press("Next");
+    await dialog.press("Dry run");
+    await dialog.press("Customize steps");
+    await dialog.press("Next");
+    await dialog.press("Verify employee identity");
+    await dialog.press("Read timecard");
+    const manual = (step: string) => () => [...document.querySelectorAll("fieldset")]
+      .find(group => group.querySelector("legend")?.textContent === `Manual values for ${step}`) ?? null;
+    const identity = manual("Verify employee identity");
+    const approval = manual("Approve identity");
+    await relay.type(identity, "Employee ID", COMPOSITION_EID);
+    await relay.type(identity, "Empl record", "0");
+    await relay.type(identity, "Department", "000412 - Housing/Dining/Hospitality");
+    await relay.type(identity, "Title code", "004921");
+    await relay.type(identity, "Title", "STDT 2");
+    await dialog.fill("Last day worked", KRONOS_DONE_BY_HAND.facts.lastDayWorked);
+    await dialog.fill("Separation date", KRONOS_DONE_BY_HAND.facts.separationDate);
+    await relay.type(approval, "Employee ID", COMPOSITION_EID);
+    await relay.type(approval, "Name in UCPath", COMPOSITION_UCPATH_NAME);
+    await relay.press(() => document.querySelector('[role="dialog"]'), /^Start dry run$/u);
+    const run = await relay.waitFor(() => relay.stored.runs().at(0), "the submitted dry run");
+    await relay.ends(run.runId, "done");
+    await relay.show(run.runId);
+    const preview = await relay.waitFor(() => previews().at(0), "the completed preview");
+    const fields = [...feed()?.querySelectorAll("[data-log-field]") ?? []];
+    assert.ok(fields.some(field => /Position number.*2345/u.test(field.textContent ?? "")), feed()?.textContent ?? "");
+    assert.equal(preview.textContent?.match(/Not clicked/gu)?.length, 2);
+    assert.deepEqual(relay.ucpath.clicks(), []);
+    assert.deepEqual(relay.ucpath.transactions(), []);
+    assert.equal(relay.stored.writeIntents(), 0);
+  }, 180_000);
+
   it("end with what the run filled in and never submitted", async () => {
     const relay = await world.open();
     relay.ucpath.startWithNoTransactions();
