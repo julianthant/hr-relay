@@ -72,6 +72,7 @@ const SHARED_CHANGE_SQL = `WITH changed_runs(id) AS (
             LEFT JOIN commands command ON command.id = substr(key.value, length('command:') + 1)
             WHERE key.value LIKE 'command:%' AND (
               command.target_id IN (SELECT id FROM observed_runs)
+              OR (command.family = 'start' AND json_extract(command.outcome_json,'$.result.code') = 'RUN_START_FAILED')
               OR (command.family = 'application' AND json_extract(command.request_json, '$.type') = 'pause-all-and-quit')
               OR (command.family = 'run-lifecycle' AND json_extract(command.request_json, '$.operation') = 'application-admission')
             ))

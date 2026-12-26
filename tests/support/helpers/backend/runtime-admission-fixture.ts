@@ -136,5 +136,13 @@ async function createHarness({ profiles, cleanup, configureRunners, duo }: {
   const ingress = { workflowId: personLookupDescriptor.id, submissions: [{ emplId: "10873698" }], dryRun: false };
   const command = (plan: ReturnType<typeof plans.plan>) => ({ commandId: "99999999-9999-4999-8999-999999999999", requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard", family: "start", type: "start-run",
     target: { workflowId: plan.workflowId, startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
-  return { ...controls, service, serviceWithKernel, get authorityDepth() { return authorityDepth; }, get capacityCalls() { return capacityCalls; }, get projections() { return projections; }, admission: profile.admission, clock, database, stateRoot, repoRoot, identity, plans, kernel, lifecycle, kernelWithDependencies: (overrides: Partial<CommandKernelDependencies>) => createCommandKernel({ ...kernelDependencies, ...overrides }), kernelWith: (workerRuntime: CommandKernelDependencies["workerRuntime"]) => createCommandKernel({ ...kernelDependencies, workerRuntime }), ingress, command, get publications() { return publications; } };
+  return {
+    ...controls, profile, service, serviceWithKernel, admission: profile.admission, clock, database, stateRoot, repoRoot, identity, plans, kernel, lifecycle, ingress, command,
+    get authorityDepth() { return authorityDepth; },
+    get capacityCalls() { return capacityCalls; },
+    get projections() { return projections; },
+    get publications() { return publications; },
+    kernelWithDependencies: (overrides: Partial<CommandKernelDependencies>) => createCommandKernel({ ...kernelDependencies, ...overrides }),
+    kernelWith: (workerRuntime: CommandKernelDependencies["workerRuntime"]) => createCommandKernel({ ...kernelDependencies, workerRuntime }),
+  };
 }

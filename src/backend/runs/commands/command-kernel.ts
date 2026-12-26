@@ -3,7 +3,7 @@ import type { AssistantActionManifestSchema } from "../../../models/profiles/ass
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import type { SchemaBoundCanonicalValue } from "../../../models/validation/schema-bound-value.js";
 import { type AssistantModelPreferenceCommandRequestSchema, type commandAssistantAvailability, CommandAdmissionRequestSchema, CommandIdentityConflictError, type CommandRequest, type CommandResult, CommandResultSchema, StartCommandRequestSchema } from "../../../rules/commands/commands.js";
-import type { IdFactory } from "../../../rules/identity/identifiers.js";
+import { deriveStableUuid, type IdFactory } from "../../../rules/identity/identifiers.js";
 import type { PreflightAdmission } from "../../../rules/preflight/preflight-admission.js";
 import type { Clock } from "../../../rules/time/clock.js";
 import type { IntakeParser } from "../../../workflow-kit/intake-parser.js";
@@ -14,7 +14,7 @@ import { reviseOcrReview } from "../lifecycle/ocr-review-authority.js";
 import { runTarget, type TargetReference } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RunRecordService } from "../lifecycle/run-record-service.js";
 import type { NotificationInbox } from "../notifications/inbox.js";
-import { applied, applyAdministrative, rollbackSettings, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
+import { applied, applyAdministrative, rollbackSettings, failedStart, bulkChildFailure, commandRefusal, commandTime, type CommandApplication } from "./command-application.js";
 import { CommandRefusal, conflict, reject } from "./command-refusal.js";
 import { isAdmittedUnsettled, replay } from "./command-replay.js";
 import { executeResolveGate } from "./gate-command.js";
@@ -210,9 +210,8 @@ const failCommand = (dependencies: CommandKernelDependencies, error: unknown, re
     throw error;
   }
   try {
-    settleUnsettled(dependencies, request, refusal ?? (parentCommandId === undefined ? undefined
-      : bulkChildFailure(request)),
-    parentCommandId);
+    const outcome = refusal ?? (request.family === "start" ? failedStart(request.commandId) : undefined);
+    settleUnsettled(dependencies, request, outcome ?? (parentCommandId === undefined ? undefined : bulkChildFailure(request)), parentCommandId);
   } catch (settlementError) {
     throw new AggregateError([error, settlementError], `command ${request.commandId} failed and its outcome could not be recorded`, { cause: settlementError });
   }
@@ -292,6 +291,16 @@ const settleUnsettled = (dependencies: CommandKernelDependencies, request: Comma
     }
   });
 };
+
+export function refuseInterruptedStarts(repositories: AuthorityRepositories, clock: Clock) {
+  for (const request of repositories.commands.listStarts("admitted")) {
+    if (!isAdmittedUnsettled(repositories, request)) continue;
+    repositories.commandAudits.insert({
+      auditId: deriveStableUuid("interrupted-start", request.commandId), request, result: failedStart(request.commandId),
+      completedAt: clock.now().toISOString(), versionChanges: [], affectedDependencyIds: [],
+    });
+  }
+}
 
 function startCommands(dependencies: CommandKernelDependencies, withCommandSerialization: Serialize): Pick<CommandKernel, "executeStart"> {
   return {

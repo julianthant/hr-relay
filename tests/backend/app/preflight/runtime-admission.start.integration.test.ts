@@ -1,3 +1,6 @@
+import { createOperatorQueueProjection } from "../../../../src/backend/app/composition/dashboard/operator-projection.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { startAfterCrash } from "../../../support/helpers/backend/startup-crash.js";
 import { randomUUID } from "node:crypto";
 import { default as assert } from "node:assert/strict";
 import { afterAll, it } from "vitest";
@@ -223,7 +226,33 @@ for (const change of ["profile", "assistant-grant-expiry"] as const) it(`Start r
       assert.equal(error.cause, expired);
     } else assert.equal(error, expired);
     assert.equal(h.database.authority.commands.get(command.commandId)?.commandId, command.commandId);
-    assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId), undefined, "unknown authority failure stays admitted and unsettled");
+    const unregistered = { ...command, commandId: randomUUID() };
+    await assert.rejects(kernel.executeStart(unregistered), expired);
+    assert.equal(h.database.authority.commands.get(unregistered.commandId), undefined);
+    const audit = () => h.database.authority.commandAudits.findByCommand(command.commandId);
+    if (change === "profile") assert.equal(audit(), undefined);
+    else assert.equal(audit()?.result.state, "rejected");
+    current = true;
+    startAfterCrash(h);
+    const recorded = audit();
+    assert.ok(recorded?.result.state === "rejected");
+    assert.equal(recorded.result.code, "RUN_START_FAILED");
+    startAfterCrash(h);
+    assert.deepEqual(audit(), recorded);
+    assert.deepEqual(h.kernel.execute(command), recorded.result);
+    assert.deepEqual(await h.kernel.executeStart(command), recorded.result);
+    const queue = createOperatorQueueProjection({
+      database: h.database, reader: h.lifecycle, stateRoot: h.stateRoot, clock: h.clock, appVersion: "0.1.0",
+      descriptors: { resolve: () => personLookupDescriptor }, descriptorSetHash: personLookupDescriptor.contractFingerprint,
+      ledger: createTransactionHistory(h.database.authority),
+    });
+    queue.rebuildFromAuthority();
+    const day = queue.buildDashboardDayWire(h.clock.todayLocal());
+    assert.deepEqual(day.queueSurfaces, []);
+    assert.deepEqual(day.failedStarts, [{ commandId: command.commandId, workflowId: plan.workflowId, status: "failed",
+      people: plan.planned.map(person => person.title) }]);
+    assert.deepEqual(day.statusCounts, [{ status: "failed", count: 1 }]);
+    assert.equal(queue.buildDashboardDayWire("2026-09-18").failedStarts, undefined);
     assert.equal(h.database.authority.startPlans.get(plan.startPlanId)?.consumedBy, undefined);
     assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, 0);
     assert.equal(h.database.authority.runSessions.listByWorkflow(plan.workflowId).length, 0);
@@ -238,7 +267,10 @@ try {
   const plan = h.plans.plan(h.ingress); const command = h.command(plan);
   assert.equal(h.kernel.execute(command).state, "applied");
   assert.equal(h.publications, 1); assert.equal(h.database.authority.runs.listByWorkflow(plan.workflowId).length, 1);
-  h.faults.add("endpoint.ucpath.prod"); await h.preflight.admission.prepare(h.preflight.currentScope(plan.workflowId), signal());
+  startAfterCrash(h);
+  assert.equal(h.database.authority.commandAudits.findByCommand(command.commandId)?.result.state, "applied");
+  h.faults.add("endpoint.ucpath.prod");
+  await h.preflight.admission.prepare(h.preflight.currentScope(plan.workflowId), signal());
   const count = h.probes.length;
   assert.equal(h.kernel.execute(command).state, "already-applied");
   assert.equal(h.probes.length, count); assert.equal(h.publications, 1);

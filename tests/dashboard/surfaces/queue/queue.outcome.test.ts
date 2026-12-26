@@ -105,3 +105,17 @@ it('omits the member table and member count on a plain run card', () => {
   assert(body);
   assert.equal(body.querySelectorAll('[data-queue-member-count]').length, 0);
 });
+
+it("shows a failed start without offering a run to open", () => {
+  const host = document.createElement("div");
+  host.innerHTML = renderToStaticMarkup(createElement(QueuePanel, {
+    surfaces: [], state: { nowIso: "2026-08-03T20:00:00.000Z", openWells: new Set<string>() },
+    handlers: { onSelect: assert.fail }, workflowLabelOf: () => "Person Lookup", panel: { panelLabel: "Person Lookup" },
+    listing: { failedStarts: [{ commandId: "test-start", people: ["Sky Example", "Lake Example"] }] },
+  }));
+  assert.ok(host.querySelector('[data-queue-band="failed"]'));
+  assert.ok(host.querySelector('[data-queue-mark="failed"]'));
+  assert.match(host.textContent, /Sky Example, Lake Example/u);
+  assert.doesNotMatch(host.textContent, /No runs on this day/u);
+  assert.equal(host.querySelector("[data-queue-open]"), null);
+});

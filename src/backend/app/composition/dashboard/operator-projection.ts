@@ -1,3 +1,4 @@
+import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
 import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
@@ -53,6 +54,13 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
   const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   return {
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
+    failedStarts: day => database.authority.commands.listStarts("refused").flatMap(request => {
+      if (searchPartitionDay(new Date(request.requestedAt)) !== day) return [];
+      const { workflowId, startPlanId } = request.target;
+      const plan = database.authority.startPlans.get(startPlanId);
+      const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.map(person => person.title) : [];
+      return [{ commandId: request.commandId, workflowId, status: "failed" as const, people }];
+    }),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: database.authority, reader: input.reader },
       run, children, id => descriptors.resolve(id))),

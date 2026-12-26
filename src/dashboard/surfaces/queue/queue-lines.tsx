@@ -1,6 +1,7 @@
 import { Fragment, memo, type Ref } from "react";
 import { Virtuoso, type VirtuosoHandle } from "react-virtuoso";
-import { dsFocus, dsText } from "../../ds/theme/tokens.js";
+import { QueueMark } from "./queue-mark.js";
+import { dsBorder, dsRadius, dsFocus, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { BareButton } from "../../ds/ui.js";
 import type { QueueBusinessOutcome } from "../shared/status/status-model.js";
@@ -25,7 +26,7 @@ const QUEUE_WINDOW_FROM = 100;
 
 const MemoQueueRow = memo(QueueRow, queueRowPropsEqual);
 
-function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"]) {
+function bandLine({ band, count }: Extract<QueueLine, { kind: "band" }>) {
   const warned = band.key === "finished" ? warnedCount(band.rows) : 0;
   return <h3 data-queue-band={band.key}
     className={cn(
@@ -35,7 +36,7 @@ function bandLine(band: Extract<QueueLine, { kind: "band" }>["band"]) {
     )}
   >
     {band.label}
-    <span>{band.rows.length}</span>
+    <span>{count}</span>
     {warned > 0 && <span>· {warned} with warnings</span>}
   </h3>;
 }
@@ -71,7 +72,18 @@ function rowLine(surface: Extract<QueueLine, { kind: "row" }>["surface"], ctx: Q
 
 function queueLineView(line: QueueLine, ctx: QueueLineContext) {
   if (line.kind === "fold") return foldLine(line.hidden, ctx.onToggleDone);
-  if (line.kind === "band") return bandLine(line.band);
+  if (line.kind === "band") return bandLine(line);
+  if (line.kind === "start") return <div className="px-[var(--ds-space-cozy)] pb-[var(--ds-space-base)]">
+    <div role="group" className={cn("queue-row flex min-w-0 flex-col overflow-hidden border", dsRadius.lg, dsBorder.base)}>
+      <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
+        <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
+          <QueueMark status="failed" paused={false} />
+          <span className={cn(dsText.title, "truncate font-medium")}>{line.start.people.join(", ") || "Start failed"}</span>
+        </div>
+        <span className={dsText.meta}>No run was created</span>
+      </div>
+    </div>
+  </div>;
   return rowLine(line.surface, ctx);
 }
 

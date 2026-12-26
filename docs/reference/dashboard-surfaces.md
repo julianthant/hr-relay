@@ -138,6 +138,11 @@ source, and sheet targets show explicit unavailable states.
 
 ## Queue
 
+If Relay registers a Start and an unexpected failure prevents it from creating a run, the Queue
+shows the planned people under Failed for that workflow and day. The card has no Logs or run
+actions. Startup records the same failure for an interrupted Start. Resending its command ID
+returns the recorded refusal. A request that never registered leaves no card.
+
 Queue rows, worker cards, run summaries, search source rows and notification display use confirmed run state.
 The run-state facts store keeps the admission title and actor, claims and step executions. Queue day
 rebuilds and notification evidence checks read this store alongside lifecycle, checkpoints and gate results.

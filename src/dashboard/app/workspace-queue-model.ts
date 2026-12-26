@@ -62,6 +62,11 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     selectedQueueKey: queueMember === undefined ? route.run : queueMemberKey(queueMember), onSelectQueueKey,
   });
   const scope = JSON.stringify([dayView.day, rows.activeWorkflowId, filter, queueView.group, keyMoves]);
-  const listing = useMemo(() => ({ sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope }), [sort, order, group, sortNowIso, filter, scope]);
+  const starts = dayView.shown?.failedStarts;
+  const listing = useMemo(() => {
+    const failedStarts = starts?.filter(row => row.workflowId === rows.activeWorkflowId &&
+      (!filter.length || filter.some(value => value === "all" || value === "needsYou" || value === row.status)));
+    return { sort, order, group, sortNowIso, filter: queueFilterScope(filter), scope, ...(failedStarts ? { failedStarts } : {}) };
+  }, [sort, order, group, sortNowIso, filter, scope, starts, rows.activeWorkflowId]);
   return { surfaces, outcomes, viewState, queueHandlers, actionsOf, listing, group, groups };
 }

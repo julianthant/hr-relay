@@ -393,6 +393,7 @@
   {"code":"RUN_RESUME_AWAITS_RETRIED_MEMBERS","text":"Retried members are still running. Resume when they finish.","parameterKeys":[]},
   {"code":"RUN_SIGN_IN_HOLD_CANCELLED","text":"A member's sign-in failed and no worker was left, so this run never started.","parameterKeys":[]},
   {"code":"RUN_STALE_QUEUE_CANCELLED","text":"This run was queued on an earlier day and never started.","parameterKeys":[]},
+  {"code":"RUN_START_FAILED","text":"Relay could not start this work. No run was created.","parameterKeys":[]},
   {"code":"RUN_START_ITEM_RAN_AGAIN","text":"This item ran again after you reviewed the plan. Review a fresh plan before starting.","parameterKeys":[]},
   {"code":"RUN_START_PLAN_EXPIRED","text":"This plan expired. Review a fresh plan before starting.","parameterKeys":[]},
   {"code":"RUN_START_READINESS_BLOCKED","text":"Readiness checks failed. Review Settings before starting.","parameterKeys":[]},

@@ -110,6 +110,10 @@ export function applyAdministrative(dependencies: CommandKernelDependencies, rep
   }
 }
 
+export function failedStart(commandId: string) {
+  return CommandResultSchema.parse({ state: "rejected", commandId, code: "RUN_START_FAILED", message: ERROR_CATALOG.RUN_START_FAILED.text });
+}
+
 export function bulkChildFailure(request: CommandRequest) {
   return CommandResultSchema.parse({ state: "rejected", commandId: request.commandId, code: "bulk-child-errored", message: ERROR_CATALOG.BULK_CHILD_ERRORED.text });
 }

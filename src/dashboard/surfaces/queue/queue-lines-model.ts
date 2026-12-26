@@ -1,6 +1,6 @@
 import { useState, useSyncExternalStore } from "react";
 import { dsStatusOf } from "../shared/status/status-model.js";
-import { rowBand, statusGroups, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
+import { BAND_LABEL, rowBand, statusGroups, type QueueHeadingKey, type QueueOrder, type QueueSortKey } from "./queue-bands-model.js";
 import { valueGroups, type QueueGrouping } from "./queue-grouping-model.js";
 import type { QueueBatch } from "./queue-batches-model.js";
 import { queueItemKey } from "./queue-items-model.js";
@@ -13,7 +13,8 @@ type DisplayRow = QueueSurfaceWire | QueueBatch;
 type MembersOf = ReadonlyMap<string, readonly QueueSurfaceWire[]>;
 type QueueBandGroup = { key: QueueHeadingKey; label: string; rows: readonly DisplayRow[]; moved?: ReadonlySet<DisplayRow> };
 
-export type QueueLine = { kind: "band"; band: QueueBandGroup } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
+export type StartFailure = { commandId: string; people: readonly string[] };
+export type QueueLine = { kind: "band"; band: QueueBandGroup; count: number } | { kind: "start"; start: StartFailure } | { kind: "row"; surface: DisplayRow } | { kind: "fold"; hidden: number };
 
 type QueuePlaces = Readonly<{ group: QueueGrouping | undefined; bands: readonly QueueBandGroup[]; rows: ReadonlyMap<string, Readonly<{ band: QueueHeadingKey; index: number }>> }>;
 
@@ -29,16 +30,22 @@ export function queueBands(
   return valueGroups(rows, group, membersOf, placing);
 }
 
-export function queueLines(bands: readonly QueueBandGroup[], done: Readonly<{ open: boolean; folds: boolean }>, isSelected: (row: DisplayRow) => boolean): QueueLine[] {
+export function queueLines(
+  bands: readonly QueueBandGroup[], done: Readonly<{ open: boolean; folds: boolean }>, isSelected: (row: DisplayRow) => boolean, failures: readonly StartFailure[] = [],
+): QueueLine[] {
+  if (failures.length && !bands.some(band => band.key === "failed")) bands = [...bands, { key: "failed", label: BAND_LABEL.failed, rows: [] }];
   const hasOpenWork = bands.some(band => band.key !== "finished" && band.key !== "cancelled" && band.rows.length > 0);
   return bands.flatMap((band): QueueLine[] => {
-    if (band.rows.length === 0) return [];
+    const starts = band.key === "failed" ? failures : [];
+    const count = band.rows.length + starts.length;
+    if (count === 0) return [];
     const foldable = done.folds && band.key === "finished" && hasOpenWork && band.rows.length > DONE_SHOWN + 1;
     const folded = foldable && !done.open && !band.rows.slice(DONE_SHOWN).some(isSelected);
     const shown = folded ? band.rows.filter((row, index) => index < DONE_SHOWN || band.moved?.has(row) === true) : band.rows;
     const hidden = band.rows.length - shown.length;
     return [
-      ...(band.key === null ? [] : [{ kind: "band" as const, band }]),
+      ...(band.key === null ? [] : [{ kind: "band" as const, band, count }]),
+      ...starts.map(start => ({ kind: "start" as const, start })),
       ...shown.map(surface => ({ kind: "row" as const, surface })),
       ...(hidden > 0 || (foldable && done.open) ? [{ kind: "fold" as const, hidden }] : []),
     ];
@@ -109,6 +116,7 @@ export function rowHolds(surface: DisplayRow, runId: string, itemByRunId: Readon
 export function queueLineKey(line: QueueLine, itemByRunId: ReadonlyMap<string, QueueItemGroup>): string {
   if (line.kind === "band") return `band:${line.band.key}`;
   if (line.kind === "fold") return "fold";
+  if (line.kind === "start") return line.start.commandId;
   if ("kind" in line.surface) return line.surface.key;
   return itemByRunId.get(String(line.surface.runId))?.key ?? String(line.surface.runId);
 }
