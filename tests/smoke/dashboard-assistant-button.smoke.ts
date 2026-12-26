@@ -101,7 +101,9 @@ test("the assistant button rests above the Sessions console and stays inside a s
 
 test("the assistant button keeps its place on Spreadsheets, clear of the last row, and stays off the rest of Settings", async ({ dashboard, page, seeded }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
-  for (let index = 1; index <= SHEETS; index++) await seedWorkbook(page, seeded.baseUrl, { name: `Synthetic roster ${String(index)}`, csv: "Employee ID,Name\nS0,Sample 0" });
+  const csv = "Employee ID,Name\nS0,Sample 0";
+  await seedWorkbook(page, seeded.baseUrl, { name: "Formula roster", csv, hasFormulas: true });
+  for (let index = 1; index < SHEETS; index++) await seedWorkbook(page, seeded.baseUrl, { name: `Synthetic roster ${String(index)}`, csv });
   await dashboard.open();
   const corner = await boxOf(page, LAUNCHER);
   await dashboard.openDataPage("Spreadsheets");
@@ -126,7 +128,18 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
   await page.locator(".settings-content").evaluate(content => { content.scrollTop = content.scrollHeight; });
   const last = await boxOf(page, ".sv2-row >> nth=-1");
   expect(last.y + last.height).toBeLessThanOrEqual(panel.y);
-  await page.locator(".sv2-row").last().click();
+  const formulaLast = await finalRow.getAttribute("aria-label") === "Formula roster";
+  await finalRow.click();
+  await checkSheet(page, panel, formulaLast);
+  await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").first().click();
+  await page.getByRole("listitem", { name: formulaLast ? "Synthetic roster 1" : "Formula roster" }).press("Enter");
+  await checkSheet(page, panel, !formulaLast);
+  await page.getByRole("button", { name: "Close assistant" }).click();
+  await dashboard.openDataPage("General");
+  await expect(page.locator(LAUNCHER)).toHaveCount(0);
+});
+
+async function checkSheet(page: Page, panel: Awaited<ReturnType<typeof boxOf>>, formulas: boolean) {
   const grid = page.getByRole("region", { name: "Worksheet cells" });
   await expect(grid).toBeVisible();
   expect(await boxOf(page, "#hub-shell-assistant")).toEqual(panel);
@@ -134,6 +147,10 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
   const column = await boxOf(page, ".sv2-grid thead th >> nth=-1");
   expect(column.x + column.width).toBeLessThanOrEqual(panel.x);
   expect(column.x + column.width).toBeGreaterThan((await boxOf(page, ".sv2-card:has(.sv2-grid)")).x);
+  if (!formulas) {
+    await expect(page.getByRole("complementary", { name: "Columns" })).toBeVisible();
+    return;
+  }
   await page.getByRole("button", { name: /^Columns/u }).click();
   const menu = page.getByRole("dialog", { name: "Columns" });
   await expect(menu).toBeVisible();
@@ -142,7 +159,4 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
     return element.contains(document.elementFromPoint(bounds.right - 20, bounds.bottom - 20));
   })).toBe(true);
   await page.keyboard.press("Escape");
-  await page.getByRole("button", { name: "Close assistant" }).click();
-  await dashboard.openDataPage("General");
-  await expect(page.locator(LAUNCHER)).toHaveCount(0);
-});
+}

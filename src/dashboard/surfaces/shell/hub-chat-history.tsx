@@ -102,7 +102,7 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
       event.preventDefault();
       restoreEditFocus(returnFocus.current);
     }}>
-    <form className="flex min-h-0 flex-col" onSubmit={event => {
+    <form className="contents" onSubmit={event => {
       event.preventDefault();
       submit();
     }}>

@@ -71,7 +71,7 @@ export function QueueCard({ items, disabled, onEdit, onSteer, onRemove, steering
   return <ul className="hub-queue" data-assistant-queued="" aria-label="Queued messages">{items.map(item => {
     const row = { message: `${id}-${item.messageId}`, disabled };
     return <li key={item.messageId}>
-      <Tooltip content={<span className="line-clamp-12">{item.message}</span>} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
+      <Tooltip content={item.message} whenCut variant="wrap"><span id={row.message}>{item.message}</span></Tooltip>
       <QueueAction {...row} label="Edit" icon={Pencil} onClick={() => onEdit(item)} />
       {onSteer && <QueueAction {...row} label="Steer" disabled={disabled || steering === item.messageId} icon={CornerDownRight} onClick={() => onSteer(item)} />}
       <QueueAction {...row} label="Remove" icon={Trash2} onClick={() => onRemove(item)} />
