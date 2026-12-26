@@ -3,10 +3,10 @@ import { it } from "vitest";
 import { deletionNoticeText } from "../../../src/dashboard/app/deletion-notice-model.js";
 
 it.each([
-  ["storage-full", "unconfirmed", { sentence: "Account not deleted: disk full.", detail: "Sign in to the Assistant again. ChatGPT settings may list Relay." }],
-  ["file-unavailable", "confirmed", { sentence: "Account not deleted: file unavailable.", detail: "Sign in to the Assistant again." }],
-  ["work-unfinished", "local", { sentence: "Account not deleted: work unfinished.", detail: "Sign in to the Assistant again." }],
-  ["check-failed", "not-needed", { sentence: "Account not deleted: check failed." }],
+  ["storage-full", "unconfirmed", { sentence: "Could not delete account · disk full", detail: "· Sign back in to Assistant · ChatGPT may still list Relay" }],
+  ["file-unavailable", "confirmed", { sentence: "Could not delete account · file unavailable", detail: "· Sign back in to Assistant" }],
+  ["work-unfinished", "local", { sentence: "Could not delete account · work unfinished", detail: "· Sign back in to Assistant" }],
+  ["check-failed", "not-needed", { sentence: "Could not delete account · check failed" }],
 ] as const)("explains a withdrawn deletion for %s with a %s disconnect", (reason, assistant, expected) => {
   assert.deepEqual(deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason, assistant }), expected);
 });

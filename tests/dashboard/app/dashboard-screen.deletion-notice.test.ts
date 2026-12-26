@@ -15,7 +15,7 @@ Reflect.set(globalThis, "ResizeObserver", class { observe() {} unobserve() {} di
 afterEach(() => { window.history.replaceState(null, "", "/"); });
 
 const noticeId = "00000000-0000-4000-8000-000000000003";
-const sentence = "Account not deleted: disk full.", detail = "Sign in to the Assistant again. ChatGPT settings may list Relay.";
+const sentence = "Could not delete account · disk full", detail = "· Sign back in to Assistant · ChatGPT may still list Relay";
 
 async function mount(dismiss: () => Response) {
   const { app } = createFixtureBff(), dismissals: unknown[] = [];
@@ -64,8 +64,8 @@ it("shows why the deletion did not finish until the operator dismisses it", asyn
 it("keeps the notice and says so when dismissing it fails", async () => {
   const { host, dismissals } = await mount(() => Response.json({ state: "error", code: "RUNTIME_CUSTODY_UNCERTAIN" }, { status: 500 }));
   await dismissNotice(host);
-  await vi.waitFor(() => assert.ok(alertWith(host, "Relay could not dismiss the notice.")));
-  assert.ok(alertWith(host, "Relay could not dismiss the notice.")?.textContent?.includes("Try again."));
+  await vi.waitFor(() => assert.ok(alertWith(host, "Could not dismiss the notice")));
+  assert.ok(alertWith(host, "Could not dismiss the notice")?.querySelector('button[aria-label="Retry"]'));
   assert.ok(alertWith(host, sentence));
   assert.deepEqual(dismissals, [{ noticeId }]);
 });

@@ -54,8 +54,8 @@ function DeletionNotice({ session: { active, client, publicProfile } }: { sessio
     client.dismissAccountDeletionNotice(deletionNotice.noticeId).then(() => publicProfile.settleProfile(current), () => setFailed(true));
   };
   return <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
-    <FailureNotice {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
-    {failed && <FailureNotice sentence="Relay could not dismiss the notice." detail="Try again." />}
+    <FailureNotice form="row" {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
+    {failed && <FailureNotice form="row" sentence="Could not dismiss the notice" action={{ label: "Retry", onClick: dismiss }} />}
   </div>;
 }
 
