@@ -51,7 +51,10 @@ function mutations(raw: DatabaseSync, table: AuthorityTableName): Mutation[] {
   const columns = z.array(ColumnSchema).parse(raw.prepare(`PRAGMA table_info(${table})`).all());
   const key = inventoryRowOrder(table);
   const rows = raw.prepare(`SELECT ${key} AS rowid_, * FROM ${table} ORDER BY ${key}`).all()
-    .map(row => { const { rowid_: rowid, ...values } = RowSchema.parse(row); return { rowid: key === "rowid" ? z.number().int().parse(rowid) : z.string().parse(rowid), values }; });
+    .map(row => {
+      const { rowid_: rowid, ...values } = RowSchema.parse(row);
+      return { rowid: key === "rowid" ? z.number().int().parse(rowid) : z.string().parse(rowid), values };
+    });
   const result: Mutation[] = [];
   for (const [index, { rowid, values }] of rows.entries()) {
     const update = (label: string, column: string, value: unknown): Mutation => ({ label: `${table}[${String(index)}].${column} := ${label}`,

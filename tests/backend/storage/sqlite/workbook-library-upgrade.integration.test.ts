@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempDisposableSync } from "node:fs";
+import { chmodSync, mkdtempDisposableSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -7,7 +7,9 @@ import { it, vi } from "vitest";
 import { z } from "zod";
 import { applyAuthorityMigrationsAfter } from "../../../../src/backend/storage/sqlite/authority-upgrades.js";
 import { changeLogHighWater, readAuthorityChanges, validateAuthorityChanges } from "../../../../src/backend/storage/sqlite/authority-change-admission.js";
+import { checkStagedHistory, writeHistoryArchive } from "../../../../src/backend/storage/sqlite/isolated-history-store.js";
 import { inspectNativeAuthority } from "../../../../src/backend/storage/sqlite/authority-inspection.js";
+import { IsoInstantSchema } from "../../../../src/rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
 import { NOW, UUID_2, UUID_3 } from "../../../support/fixtures/phase1c-contract-fixtures.js";
@@ -260,9 +262,18 @@ it.each(["delete", "move", "move version"] as const)("refuses a retained workboo
     payload_json=json_set(payload_json,'$.versionId','third') WHERE json_extract(payload_json,'$.versionId')='first'`);
   const changes = readAuthorityChanges(database, cursor);
   assert.ok(changes.length);
+  if (fault === "move version") {
+    assert.deepEqual(changes[0].rowKey, ['["Roster","third"]']);
+    assert.ok(changes[0].keys.includes('version:["Roster","first"]'));
+    assert.ok(changes[0].keys.includes('version:["Roster","third"]'));
+    assert.doesNotThrow(() => validateWorkbookLibrary(database));
+    assert.throws(() => validateAuthorityChanges(database, changes, []), (error: unknown) =>
+      error instanceof z.ZodError && error.issues[0]?.code === "invalid_type" && error.issues[0].path.length === 0);
+    return;
+  }
   if (fault === "move") assert.ok(changes[0].keys.includes(`payload:${digest}`));
   assert.throws(() => validateAuthorityChanges(database, changes, []), z.ZodError);
-  if (fault !== "move version") assert.throws(() => validateWorkbookLibrary(database), z.ZodError);
+  assert.throws(() => validateWorkbookLibrary(database), z.ZodError);
 });
 
 it("checks both versions sharing a changed digest with an indexed lookup and skips unrelated versions", () => {
@@ -391,3 +402,43 @@ it.each(["CREATE TEMP TABLE workbook_version_capture", "DROP TABLE workbook_run_
     assert.deepEqual(storedRecords(reopened), before.records);
   },
 );
+
+it.each(["intact", "missing payload"])("upgrades a schema-64 history archive only with intact workbook evidence (%s)", fault => {
+  using directory = mkdtempDisposableSync(join(tmpdir(), "workbook-archive-"));
+  const sourcePath = join(directory.path, "source.sqlite");
+  const path = join(directory.path, "history.sqlite");
+  const binding = { installationId: UUID_2, profileId: UUID_3 };
+  using source = new DatabaseSync(sourcePath);
+  const { digest, json } = schema64(source);
+  writeHistoryArchive(source, path, binding, { at: IsoInstantSchema.parse(NOW) });
+  chmodSync(path, 0o600);
+  {
+    using archive = new DatabaseSync(path);
+    archive.prepare("ATTACH DATABASE ? AS prior").run(sourcePath);
+    archive.exec(`UPDATE history_header SET schema_version=64;
+      CREATE TABLE workbook_library AS SELECT * FROM prior.workbook_library;
+      CREATE TABLE workbook_creations AS SELECT * FROM prior.workbook_creations;
+      CREATE TABLE workbook_payloads AS SELECT * FROM prior.workbook_payloads;
+      CREATE TABLE workbook_run_versions AS SELECT * FROM prior.workbook_run_versions;
+      CREATE TABLE authority_changes AS SELECT * FROM prior.authority_changes`);
+    if (fault === "missing payload") archive.exec("DELETE FROM workbook_payloads");
+  }
+  const upgrade = () => checkStagedHistory(sourcePath, path, binding);
+  if (fault === "missing payload") {
+    assert.throws(upgrade, z.ZodError);
+    using original = new DatabaseSync(path);
+    assert.equal(original.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 64);
+    assert.equal(original.prepare("SELECT count(rowid) AS rows FROM workbook_run_versions").get()?.rows, 2);
+    return;
+  }
+  upgrade();
+  using archive = new DatabaseSync(path);
+  assert.equal(archive.prepare("SELECT schema_version FROM history_header").get()?.schema_version, 65);
+  assert.equal(archive.prepare("SELECT payload_json FROM workbook_payloads WHERE digest=?").get(digest)?.payload_json, json);
+  const versions = "SELECT id,payload_json FROM workbook_run_versions ORDER BY id";
+  assert.deepEqual(archive.prepare(versions).all(), source.prepare(versions).all());
+  assert.throws(() => archive.exec("SELECT rowid FROM workbook_payloads"), /no such column: rowid/u);
+  assert.throws(() => archive.exec("SELECT rowid FROM workbook_run_versions"), /no such column: rowid/u);
+  assert.throws(() => archive.exec("DELETE FROM workbook_payloads"), /workbook-payload-referenced/u);
+  assert.throws(() => archive.exec("DELETE FROM workbook_run_versions"), /workbook-evidence-immutable/u);
+});
