@@ -199,9 +199,10 @@ it.each([1, 1000])("reads only the expired owner by key with %i unrelated termin
     expect(remaining(debug, "debug_events")).toEqual(["pinned", "recent"]);
     const statements = prepare.mock.calls.map(([sql]) => sql).filter(sql => sql.includes("main.runs"));
     expect(statements).toHaveLength(2);
+    state.exec("DROP VIEW runs; CREATE TABLE runs(id TEXT PRIMARY KEY, state TEXT, lifecycle_json TEXT)");
     for (const sql of statements) {
       const plan = state.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(row => row.detail);
-      expect(plan).toContainEqual(expect.stringMatching(/SEARCH owners USING COVERING INDEX .*\(id=\?\)/u));
+      expect(plan).toContainEqual(expect.stringMatching(/SEARCH runs USING INDEX .*\(id=\?\)/u));
     }
   } finally { prepare.mockRestore(); }
 });

@@ -99,12 +99,12 @@ it.each(["timeline_events", "debug_events"])("defers two conflicting %s sweeps, 
     try {
       logs.apply(capture.mutations.splice(0));
       const prepare = DatabaseSync.prototype.prepare;
-      let deleting = false;
+      let lookup = false;
       let conflicts = 0;
       using _boundary = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
-        if (sql.includes(`DELETE FROM ${table} WHERE`)) deleting = true;
-        if (deleting && sql === "PRAGMA data_version" && conflicts < 2) {
-          deleting = false;
+        if (sql.includes("main.runs") && sql.includes("lifecycle_json") && sql.includes("json_each")) lookup = true;
+        if (lookup && sql === "PRAGMA data_version" && conflicts < 2) {
+          lookup = false;
           const owner = owners[conflicts++];
           assert.ok(owner);
           assert.equal(db.authority.runs.requeue({ runId: owner.envelope.runId, expectedVersion: owner.version, cause: "recovery", now }).state, "applied");
@@ -124,6 +124,7 @@ it.each(["timeline_events", "debug_events"])("defers two conflicting %s sweeps, 
         assert.equal(conflicts, count);
         assert.deepEqual(read(), original);
       }
+      assert.equal(capture.mutations.length, 0);
       emit(f.run);
       assert.deepEqual(logs.apply(capture.mutations).results, ["inserted"]);
       const appended = read();
