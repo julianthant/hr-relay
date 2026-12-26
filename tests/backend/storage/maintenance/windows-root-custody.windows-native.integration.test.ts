@@ -261,7 +261,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     const { run, admission, lifetime, workspace } = await setup(resources);
     const work = new Error("stream call failed");
     const injection = failFinalQuery(fault, work);
-    resources.defer(injection.restore);
+    resources.defer(() => injection.restore());
     const callback = new Error("callback failed");
     let operation: OfflineMaintenanceOperation | undefined;
     let retained: unknown;
@@ -275,6 +275,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const errors: readonly unknown[] = error.errors;
       assert.equal(errors[0], callback);
       const final = errors[1];
+      assert.equal(error.cause, final);
       assert.ok(final instanceof Error && "error" in final && "suppressed" in final);
       assert.ok(final.error instanceof AuthoritySourceClosureUnprovedError);
       assert.ok(final.error.cause instanceof Error);

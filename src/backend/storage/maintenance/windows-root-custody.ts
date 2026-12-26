@@ -189,7 +189,7 @@ function checkedStep(step: (check: () => void) => undefined, check: () => void):
     try {
       check();
     } catch (final) {
-      throw new AggregateError([error, final], "windows-root-unproved", { cause: error });
+      throw new AggregateError([error, final], "windows-root-unproved", { cause: final });
     }
     throw error;
   }
@@ -217,8 +217,8 @@ export function withWindowsRootCustody(admission: RuntimeAdmission, root: string
     check();
     checkedStep(step, check);
   } catch (error) {
-    if (hasUnprovedSourceClosure(error)) {
-      retained = true;
+    retained = hasUnprovedSourceClosure(error);
+    if (retained) {
       retainUnprovedSourceOwners(error, { admission, restore: operation });
       admission.retainSourceClosure(error);
     }
