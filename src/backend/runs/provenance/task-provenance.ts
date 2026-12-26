@@ -1,3 +1,4 @@
+import type { StepOmissions } from "../../../models/workflow/step-omission.js";
 import { jsonLeafPaths, readTaskEvidence } from "./task-upstream.js";
 import type { EvidenceSchemaReader } from "../../../models/storage/evidence-schema-admission.js";
 import type { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
@@ -46,6 +47,7 @@ export type TaskProvenanceCollectorInput = Readonly<{
   readonly upstreamEvidence: z.input<typeof TaskUpstreamCheckpointEvidenceSchema>;
   readonly clock: Clock;
   readonly canonicalInput?: JsonValue;
+  readonly stepOmissions?: StepOmissions;
   readonly references?: readonly string[];
   readonly continuation?: AuthenticatedRunContinuation;
   readonly observationSpanPath?: string;
