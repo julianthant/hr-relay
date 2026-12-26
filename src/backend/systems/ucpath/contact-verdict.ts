@@ -30,9 +30,9 @@ export function emergencyContactVerdict(input: UcpathContactWriteTarget, contact
       queryDigest: sha256Hex(emergencyContactIdempotencyKey(input)), evidenceRef: `observation:${redactedEvidenceId("ucpath-contact-set", [input.emplId, contactSetFingerprint(contacts), contacts.observedAt])}`,
     } });
   }
-  const reason = contacts.observation === "persisted" && contacts.emplId === input.emplId
+  const difference = contacts.observation === "persisted" && contacts.emplId === input.emplId
     && normalizedName(contacts.displayedName) === normalizedName(input.expectedName)
-    ? contactDifference(input.plan.effect, contacts)
-    : "The complete contact set does not match the approved plan or exact desired effect.";
+    ? contactDifference(input.plan, contacts) : undefined;
+  const reason = difference ?? "The complete contact set does not match the approved plan or exact desired effect.";
   return UcpathContactVerdictSchema.parse({ state: "unknown", reason, observedAt: contacts.observedAt });
 }

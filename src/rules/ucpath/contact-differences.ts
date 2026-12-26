@@ -1,5 +1,5 @@
-import type { UcpathContactEffect, UcpathContactSet } from "../../models/systems/ucpath/emergency-contacts.js";
-import { contactEffects, normalizedName } from "./emergency-contact.js";
+import type { UcpathContactEffect, UcpathContactPlan, UcpathContactSet } from "../../models/systems/ucpath/emergency-contacts.js";
+import { contactEffects, normalizedName, sameContactMultiset } from "./emergency-contact.js";
 
 const addressFields = [
   ["address1", "address line 1"], ["address2", "address line 2"], ["city", "city"],
@@ -33,11 +33,25 @@ function fieldMessage(labels: readonly Field[]) {
   return `UCPath shows this contact with a different ${list}${next}`;
 }
 
-export function contactDifference(expected: UcpathContactEffect, contacts: UcpathContactSet) {
-  const name = normalizedName(expected.name);
-  const matches = contactEffects(contacts).filter(effect => normalizedName(effect.name) === name);
+export function contactNameKey(name: string) {
+  return normalizedName(name).normalize("NFC");
+}
+
+export function contactDifference(plan: UcpathContactPlan, contacts: UcpathContactSet) {
+  const name = contactNameKey(plan.effect.name);
+  const observed = contactEffects(contacts);
+  const matches = observed.filter(effect => contactNameKey(effect.name) === name);
   if (matches.length > 1) return duplicate;
-  return matches[0] === undefined ? missing : fieldMessage(differentFields(expected, matches[0]));
+  const [match] = matches;
+  if (match === undefined) return missing;
+  const labels = differentFields(plan.effect, match);
+  if (labels.length > 0) return fieldMessage(labels);
+  const expected = plan.before.rows.flatMap(row => {
+    if (row.kind !== "contact") return [];
+    if (plan.state === "already-present") return row.rowIndex === plan.rowIndex ? [] : [row.effect];
+    return row.rowIndex === plan.demotion?.rowIndex ? [{ ...row.effect, primary: false }] : [row.effect];
+  });
+  return sameContactMultiset(expected, observed.filter(effect => effect !== match)) ? undefined : others;
 }
 
 export function contactDifferenceMessage(taskId: string, message: string) {
