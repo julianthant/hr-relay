@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, type Browser } from "playwright";
+import { withBrowserActionNotes } from "../../../../../src/backend/systems/browser-shared/action-notes.js";
 import { afterAll, afterEach, beforeAll, describe, it } from "vitest";
 import { createNewKronosTimecardDriver } from "../../../../../src/backend/systems/new-kronos/driver/interpreter.js";
 import { PayRuleTargetSchema, PEOPLE_DISPLAYED_EID } from "../../../../../src/models/ui/new-kronos-pay-rule.js";
@@ -82,6 +83,21 @@ describe("People editor through the New Kronos driver", () => {
     await f.page.evaluate(() => history.replaceState(null, "", "/managePeople"));
     await assert.rejects(f.driver.readPayRules(target), /authenticated Kronos application/u);
     assert.equal(f.visits(), 0);
+    assert.equal(await f.saves(), 0);
+  });
+
+  it("keeps the employee out of search actions and selection errors", async () => {
+    const f = await fixture({ selected: 0 });
+    const read = withBrowserActionNotes(systemClock, () => f.driver.readPayRules(target), actions => {
+      assert.ok(actions.some(action => action.kind === "typed"));
+      assert.doesNotMatch(JSON.stringify(actions), /Example, Alex|10000001/u);
+    });
+    await assert.rejects(read, error => {
+      assert.ok(error instanceof Error);
+      assert.match(error.message, /Selected \[0\]/u);
+      assert.doesNotMatch(error.message, /Example, Alex|10000001/u);
+      return true;
+    });
     assert.equal(await f.saves(), 0);
   });
 
