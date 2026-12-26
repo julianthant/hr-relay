@@ -26,18 +26,20 @@ export const GATE_PARK_WATCH_MS = 1_000;
 
 type TimelineInput = { database: AuthorityDatabase; clock: Clock; loggingRepository: Parameters<typeof createNoteTimelineWriter>[0]["repository"];
   projection: ReturnType<typeof createOperatorProjection>; startupCleanups: StartupCleanup[]; admission: RuntimeAdmission;
-  readLanes?: DashboardReadLanes; logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted">;
+  readLanes?: DashboardReadLanes;
+  logs?: Pick<LogWriter, "ready" | "committedRevision" | "onTimelineCommitted"> & Partial<Pick<LogWriter, "onPruneDeferred">>;
   lifecycle: DiagnosticRetentionSweepDependencies["lifecycle"]; debugEvents: DebugEventEmitter };
 
-function scheduleRetention({ database, clock, startupCleanups, admission, lifecycle, debugEvents }: TimelineInput) {
+function scheduleRetention({ database, clock, startupCleanups, admission, lifecycle, debugEvents, logs }: TimelineInput) {
   const cutoff = (days: number) => localDatePart(new Date(clock.nowMs() - days * 24 * 60 * 60 * 1000));
   const pruneLogs = () => { database.authority.timelineEvents.pruneLogs({
     timelineBefore: cutoff(EVENT_STREAM_RETENTION_DAYS), debugBefore: cutoff(DEBUG_EVENT_RETENTION_DAYS) }); };
-  pruneLogs();
-
   const reportRetentionFailure = (area: string) => debugEvents.emit({
     category: "boot", phase: "failed", correlationId: randomUUID(), area, reason: "purge-failed",
   });
+  const unsubscribe = logs?.onPruneDeferred?.(() => { reportRetentionFailure("log-retention"); });
+  if (unsubscribe !== undefined) startupCleanups.push(unsubscribe);
+  pruneLogs();
   const retention = createDiagnosticRetentionSweep({ authority: database.authority, clock, lifecycle });
   const sweepDiagnostics = () => {
     try {

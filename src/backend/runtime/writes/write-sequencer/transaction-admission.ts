@@ -14,7 +14,7 @@ import { TaskError } from "../../../../workflow-kit/errors.js";
 import { readRunCheckpoint } from "../../../storage/sqlite/run-continuation.js";
 import { currentBuildId } from "../../build-id.js";
 import { RunCancellationRequestedError } from "../../execution/run-execution-outcome.js";
-import { refuseOpenSubjectWrite, refuseStoredAbsence } from "./open-subject-write.js";
+import { refuseCompetingSave, refuseStoredAbsence } from "./open-subject-write.js";
 import { requestedParkedWriteRecheck, readEarlierSave, unresolvedSaveRefusal, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { decideDurableIntent } from "../../policies/durable-intent.js";
 import type { recoverOwnIntent } from "./inline-write-recovery.js";
@@ -369,7 +369,7 @@ export async function admitTransaction(deps: AdmissionDeps, ports: AdmissionPort
       savedAnswer, ...(absenceOperator === undefined ? {} : { absenceOperator }) }));
   }
   requireNoDriftedUnresolvedAttempt(deps, input, keyDigest);
-  if (replay === undefined && recheck === undefined) refuseOpenSubjectWrite(deps.authority.authority, { commitContract, commitInput, system, key, owner: envelope });
+  if (replay === undefined && recheck === undefined) refuseCompetingSave(deps.authority.authority, { commitContract, commitInput, system, key, owner: envelope });
   assertOccurrenceConsent(deps, input, identity);
   if (replay !== undefined) {
     return completed(await ports.settledWriteReuse.replaySettledCheckpoint({

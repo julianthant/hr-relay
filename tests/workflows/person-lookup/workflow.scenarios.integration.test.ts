@@ -37,6 +37,11 @@ import { sequentialIdFactory } from "../../support/fixtures/phase1f-run-fixtures
 import type { z } from "zod";
 import { WorkerIdSchema, WorkflowIdSchema, FingerprintSchema } from "../../../src/rules/identity/ids.js";
 
+import { createOcrReviewWorld } from "../../support/helpers/backend/ocr-review-world.js";
+import { ocrIdentityHolds } from "../../../src/models/ocr/review.js";
+
+const ocr = createOcrReviewWorld();
+afterEach(ocr.cleanup);
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 const candidate = UcpathCandidateSchema.parse({ emplId: "10000001", name: "Example, Person", department: "Housing Dining Hospitality", jobTitle: "Assistant", employeeStatus: "active", hdh: true,
@@ -54,7 +59,7 @@ interface Case {
   id: string; input?: unknown; candidates?: readonly z.output<typeof UcpathCandidateSchema>[];
   records?: readonly z.output<typeof CrmDiscoveredRecordSchema>[]; recovered?: boolean;
   matches?: z.output<typeof SearchPersonMatchOutputSchema>; state: string; code?: string; crm?: string;
-  dates?: boolean; ucpathFailure?: boolean; crmFailure?: boolean; reopenFailure?: boolean; onCrmSearch?: () => void;
+  dates?: boolean; ucpathFailure?: boolean; crmFailure?: boolean; reopenFailure?: "throw" | "wrong"; onCrmSearch?: () => void;
 }
 const matchInput = { mode: "match", lastName: "Example", firstName: "Person", dob: "01/15/2000", ssn: "123456789" };
 const hit = { emplId: candidate.emplId, name: candidate.name };
@@ -95,14 +100,14 @@ function personDetail(person: z.output<typeof UcpathCandidateSchema>): PersonOrg
     }] };
 }
 
-async function makeCase(testCase: Case) {
-  const input = PersonLookupInput.parse(testCase.input ?? { emplId: candidate.emplId });
+function lookupSessions(testCase: Case, onSearch?: (kind: string) => void) {
   const records = testCase.records ?? [record];
-  const sessions = sessionFactoryHarness({
+  return sessionFactoryHarness({
     ucpath: () => ({ ...createDeterministicUcpathPersonOrgDriver(searchResult(testCase.candidates ?? [candidate])),
       async searchPersonOrg(request: z.output<typeof import("../../../src/models/systems/ucpath/search-person-org.js").SearchPersonOrgInputSchema>) {
         return searchPersonOrgWithPagePort(() => undefined, {
           async search(query) {
+            onSearch?.(query.kind);
             recordBrowserAction("opened", "ucpath.person-org.summary");
             recordBrowserAction("typed", "ucpath.person-org.criteria", query.kind === "by-eid" ? query.eid : `${query.lastName}, ${query.givenName}`);
             recordBrowserAction("clicked", "ucpath.person-org.search-button");
@@ -145,9 +150,9 @@ async function makeCase(testCase: Case) {
       dates: ReadOnboardingDatesOutputSchema.parse({ emplId: candidate.emplId, state: "read", employmentDate: "2026-07-01", oathDate: "2026-06-25", reason: "" }) }),
       async verifyOnboardingRecord(request: z.output<typeof CrmDiscoveredRecordSchema>) {
         recordBrowserAction("opened", "crm.onboarding.record");
-        if (testCase.reopenFailure) throw new Error("reopen unavailable");
+        if (testCase.reopenFailure === "throw") throw new Error("reopen unavailable");
         recordBrowserAction("read", "crm.onboarding.record", JSON.stringify(request));
-        return request;
+        return testCase.reopenFailure === "wrong" ? { ...request, recordId: "ONB-2" } : request;
       },
       async searchOnboardingRecords(request: z.output<typeof import("../../../src/models/systems/crm/search-onboarding-records.js").CrmSearchOnboardingRecords.input>) {
         if (testCase.id === "M5") assert.deepEqual(request, { eid: candidate.emplId, name: candidate.name });
@@ -160,7 +165,11 @@ async function makeCase(testCase: Case) {
       },
     }),
   });
-  const harness = await world.executorHarness({ sessions });
+}
+
+async function makeCase(testCase: Case) {
+  const input = PersonLookupInput.parse(testCase.input ?? { emplId: candidate.emplId });
+  const harness = await world.executorHarness({ sessions: lookupSessions(testCase) });
   const { database, clock } = harness.authority;
   const plan = planStart({ authority: database, clock, ids: sequentialIdFactory("f"), planTtlMs: 600000 }, {
     descriptor: personLookupDescriptor, submissions: [input], dryRun: false, priority: "bulk", shape: "single", plannedBy: "local-operator",
@@ -319,6 +328,78 @@ describe("approved Person Lookup scenarios", () => {
     }
     assertActions();
 
+  });
+  it.each([true, false])("stops a failed selected CRM reopen before recovery with dates requested %s", async includeCrmDates => {
+    const { harness, queued } = await makeCase({ id: "failed-reopen", state: "failed", candidates: [], recovered: true,
+      reopenFailure: "throw", input: { name: candidate.name, includeCrmDates } });
+    const { database, clock } = harness.authority;
+    const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+    const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
+    const result = await executeClaimedRun({ ...harness.deps, taskNotes }, { ...claimed, signal: world.SIGNAL });
+    assert.equal(result.state, "failed");
+    assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+    assert.equal(database.authority.runResults.get(queued.envelope.runId), undefined);
+    const actions = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
+    assert.equal(actions.filter(id => id === "ucpath.person-org.search-button").length, 1);
+    assert.equal(actions.at(-1), "crm.onboarding.record");
+    assert.equal(harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
+  });
+  it("keeps the delegated OCR review unresolved when CRM discovery fails after a UCPath miss", async () => {
+    const searches: string[] = [];
+    const sessions = lookupSessions({ id: "discovery", state: "undetermined", candidates: [], crmFailure: true }, kind => { searches.push(kind); });
+    const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions, operatorEvidence: true });
+    const signal = new AbortController().signal;
+    const child = await f.canonical.step(f.run, signal);
+    assert.equal(child.run.envelope.workflow, "person-lookup");
+    const authority = f.database.authority;
+    const result = PersonLookupResultSchema.parse(authority.runResults.get(child.run.envelope.runId)?.result.value);
+    assert.equal(result.activeStatus.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+    assert.equal(result.activeStatus.state, "undetermined");
+    assert.equal(result.activeStatus.details.eid, null);
+    assert.equal(result.activeStatus.datesEid, null);
+    const diagnostic = readFixtureTimeline(f.database).find(({ payload }) => payload.kind === "note"
+      && payload.note.message === "Identity cross-check" && payload.note.spanPath.includes("/crm-identity#"));
+    assert.ok(diagnostic?.payload.kind === "note");
+    assert.deepEqual(diagnostic.payload.note.fields?.map(({ key, value }) => [key, value]), [
+      ["code", "PERSON_LOOKUP_CRM_CHECK_FAILED"], ["candidates", "0"],
+    ]);
+    await f.canonical.execute(f.run, signal);
+    const review = authority.ocrReviews.latest(f.run.envelope.runId);
+    assert.ok(review);
+    assert.equal(review.records[0]?.assertedEid, null);
+    assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
+    assert.deepEqual(searches, ["by-name"]);
+  });
+  it.each(["throw", "wrong"] as const)("keeps the delegated OCR identity unresolved after a %s CRM reopen", async reopenFailure => {
+    const searches: string[] = [];
+    const sessions = lookupSessions({ id: "delegated", state: "failed", candidates: [], recovered: true, reopenFailure }, kind => { searches.push(kind); });
+    const f = await ocr.fixture({ record: true, release: true, lookupNames: [candidate.name], pauseAtLookup: true, sessions });
+    const signal = new AbortController().signal;
+    const child = await f.canonical.step(f.run, signal);
+    assert.equal(child.run.envelope.workflow, "person-lookup");
+    assert.ok(child.outcome.state === "failed");
+    const authority = f.database.authority;
+    assert.equal(authority.failures.get(child.outcome.failureId)?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
+    assert.equal(authority.runResults.get(child.run.envelope.runId), undefined);
+    await f.canonical.execute(f.run, signal);
+    const review = authority.ocrReviews.latest(f.run.envelope.runId);
+    assert.ok(review);
+    assert.equal(review.records[0]?.assertedEid, null);
+    assert.equal(ocrIdentityHolds(review)[0]?.reason, "lookup-failed");
+    assert.deepEqual(searches, ["by-name"]);
+    assert.equal(f.harness.emitter.events().some(event => event.t === "span.started" && event.spanPath.includes("/crm-dates#")), false);
+  });
+  it("recovers a shared employee ID only after rereading both forms", async () => {
+    let searches = 0;
+    const { harness, queued } = await makeCase({ id: "shared-eid", state: "active", candidates: [], recovered: true,
+      input: { name: candidate.name }, records: [record, { ...record, recordId: "ONB-2" }], onCrmSearch: () => { searches += 1; } });
+    const { database, clock } = harness.authority;
+    const claimed = world.enqueueAndClaim(database, queued, clock.now().toISOString());
+    assert.equal((await executeClaimedRun(harness.deps, { ...claimed, signal: world.SIGNAL })).state, "done");
+    assert.equal(searches, 2);
+    const output = PersonLookupResultSchema.parse(database.authority.runResults.get(queued.envelope.runId)?.result.value);
+    assert.equal(output.activeStatus.ucpathSelection, "resolved");
+    assert.equal(output.activeStatus.details.eid, candidate.emplId);
   });
   it("preserves CRM person identity with conflicting forms and requested dates", async () => {
     const { harness, queued } = await makeCase({ id: "multi-form", state: "crm-only", candidates: [], input: { name: candidate.name, includeCrmDates: true },

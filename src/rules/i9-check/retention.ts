@@ -1,3 +1,4 @@
+import { deriveStableUuid } from "../identity/stable-uuid.js";
 import type { z } from "zod";
 import type { I9CheckInputValue } from "../../models/workflows/i9-check/input.js";
 import type { I9CheckRow, I9Identity } from "../../models/workflows/i9-check/check.js";
@@ -68,9 +69,23 @@ function rosterEvidence(input: I9CheckInputValue, identity: I9Identity) {
     : { ppsEid: row.ppsEid, separationDate: row.separationDate };
 }
 
-export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>): z.output<typeof ReadRetentionRow.output> {
+export function approvedI9Employee(recordId: string, eid: string) {
+  return deriveStableUuid("i9-check-person", eid) === recordId;
+}
+
+export const I9_ID_MISMATCH = Object.freeze({
+  foundInUcpath: "Ambiguous in UCPath", notes: "Needs review", label: "Employee ID does not match",
+} as const);
+
+export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>, parentEdgeId?: string): z.output<typeof ReadRetentionRow.output> {
   const { input } = args;
   const identity = lookupIdentity(args);
+  if (parentEdgeId === "i9-people" && identity.status === "found" && !approvedI9Employee(input.recordId, identity.eid)) {
+    return { identity: { status: "not-found", candidateCount: 1 }, row: {
+      recordId: input.recordId, employeeName: input.person.name, ppsEid: "", ucpathEmplId: "", hireDate: "", separationDate: "",
+      foundInUcpath: I9_ID_MISMATCH.foundInUcpath, action: "", reviewerName: input.reviewerName, notes: I9_ID_MISMATCH.notes,
+    } };
+  }
   const roster = rosterEvidence(input, identity);
   const row: I9CheckRow = {
     recordId: input.recordId, employeeName: input.person.name, ppsEid: roster.ppsEid,
@@ -81,13 +96,16 @@ export function i9RetentionRow(args: z.output<typeof ReadRetentionRow.input>): z
   if (identity.status === "ambiguous") {
     row.notes = identity.reason === "missing-hire-date" ? "I-9 hire date missing; review manually."
       : "Multiple UCPath candidates match; review manually.";
-  } else if (identity.status === "not-found") row.action = "Shred";
+  } else if (identity.status === "not-found") return { identity, row };
   else if (roster.separationDate === null) row.notes = "No roster separation date; review manually.";
   else {
     const separation = new Date(`${roster.separationDate}T00:00:00.000Z`);
     const end = Date.UTC(separation.getUTCFullYear() + 5, separation.getUTCMonth(), separation.getUTCDate());
     if (Date.parse(input.asOf) > end) row.action = "Shred";
-    else { row.action = "Keep"; row.notes = `Shred on ${new Date(end + 86400000).toISOString().slice(0, 10)}`; }
+    else {
+      row.action = "Keep";
+      row.notes = `Shred on ${new Date(end + 86400000).toISOString().slice(0, 10)}`;
+    }
   }
   return { identity, row };
 }

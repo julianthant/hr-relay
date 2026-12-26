@@ -1,5 +1,5 @@
 import { DashboardClientError } from "../../../../src/dashboard/client/errors.js";
-import { DAILY_RECORDS_FUTURE, DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
+import { DailyRecordsWireSchema, type DailyRecordsQuery } from "../../../../src/models/dashboard/daily-records.js";
 import { WorkflowIdSchema } from "../../../../src/rules/identity/ids.js";
 
 export const RECORD_WORKFLOW = WorkflowIdSchema.parse("person-lookup");
@@ -9,9 +9,10 @@ export const RECORD_TOTALS = { records: 101, distinctPeople: 2, identified: 97, 
 const EMPTY_TOTALS = { records: 0, distinctPeople: 0, identified: 0, unidentified: 0, restricted: 0, olderFormat: 0, notVerified: 0 };
 const COVERED = { firstDay: "2026-12-01", lastDay: "2026-12-21" };
 
-export const RECORDS_FUTURE = new DashboardClientError({
-  kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: DAILY_RECORDS_FUTURE,
+export const futureRecords = (day: string) => new DashboardClientError({
+  kind: "http", code: "SECTION_UNAVAILABLE", status: 409, message: `Daily records are available through ${day}`,
 });
+export const RECORDS_FUTURE = futureRecords("2026-12-21");
 export const RECORDS_STALE = new DashboardClientError({
   kind: "http", code: "DASHBOARD_SNAPSHOT_OVERTAKEN", status: 503, message: "The dashboard selection changed.", retryable: true,
 });

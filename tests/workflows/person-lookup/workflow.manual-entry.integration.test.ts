@@ -95,6 +95,16 @@ describe("Person Lookup Read CRM dates typed by hand", () => {
 describe("Person Lookup Read employment status typed by hand", () => {
   const STATUS = { state: "inactive", hrStatus: "Terminated", startDate: "06/15/2026", endDate: "04/25/2031", terminationReason: "Appointment ended", ucpath: "Found" };
 
+  it.each(["throw", "wrong"] as const)("refuses a selected CRM reopen with typed status when the response is %s", async failure => {
+    const f = await world.fixture(failure);
+    const { run } = await f.run({ name: REFERENCE_PERSON.name, includeCrmDates: true }, [], except("active-status"), [{ step: "active-status", facts: STATUS }]);
+    const { authority } = f.database;
+    assert.deepEqual(authority.failures.listByRun(run.envelope.runId).map(entry => entry.code), ["PERSON_LOOKUP_CRM_CHECK_FAILED"]);
+    assert.equal(authority.runResults.get(run.envelope.runId), undefined);
+    assert.deepEqual(f.searches, ["by-name"]);
+    assert.deepEqual(authority.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId, "crm-dates", run.envelope.attempt), []);
+  });
+
   it("uses the typed status and details in the result and in the CRM dates read, and records each as typed by hand", async () => {
     const f = await world.fixture();
     const typed = await typedRun(f, ["active-status"], [{ step: "active-status", facts: STATUS }]);

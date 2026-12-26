@@ -271,12 +271,17 @@ function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
   return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
 }
 
+function partialRetention(row: PreparedRow) {
+  return row.delegationWait?.nodeId === "check-people" && row.status === "blocked"
+    && row.terminalMembers.some(member => member.envelope.workflow === "i9-check" && member.lifecycle.state === "terminal" && member.lifecycle.outcome === "done");
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
-  const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
+  const line = row.damaged ? DAMAGED_ENDING : partialRetention(row) ? "Partial" : cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,

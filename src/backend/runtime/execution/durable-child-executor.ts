@@ -16,7 +16,7 @@ import { DelegationManifestSchema, type DelegationManifest } from "../../../rule
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import type { ChildRunBatchContext, ChildRunContext, ChildRunExecutor } from "./run-execution-contract.js";
 import { descriptorRuntimeNodes, workflowProjections, workflowTerminalResultExecution, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
-import { planCanonicalDelegation } from "../../runs/lifecycle/delegation-planning.js";
+import { planCanonicalDelegation, planRetainedDelegation } from "../../runs/lifecycle/delegation-planning.js";
 import { resolveInstances } from "../../runs/start/plan.js";
 
 export interface DelegationAdmission {
@@ -269,7 +269,9 @@ export function createDurableChildRunExecutor(dependencies: Readonly<{
     verifyRetainedChild(context, evidence) {
       const [planned] = planChildren(dependencies, { ...context, owner: context.node, leaves: [context] });
       if (planned === undefined) throw new Error("delegation-plan-unavailable");
-      verifyPlan(evidence.manifest, planned.plan);
+      verifyPlan(evidence.manifest, planRetainedDelegation(context, planned.target, planned.plan, {
+        manifest: evidence.manifest, schemaReader: authority.runLifecycle?.evidenceSchemaHash,
+      }));
       for (const child of evidence.children) assertChildBinding(context.run, child.run, context, planned.target);
     },
     async executeChildRuns(batch) {

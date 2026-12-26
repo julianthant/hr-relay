@@ -1,8 +1,16 @@
+import { projectQueueFacts } from "../../../src/backend/runs/projections/run-queue-projection/projection-row-evidence.js";
+import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
+import { bindWorkflowDelegationTargets, descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
+import { i9CheckWorkflow } from "../../../src/workflows/i9-check/workflow.js";
+import { i9CheckStartWorkflow } from "../../../src/workflows/i9-check-start/workflow.js";
+import { i9CheckModule, i9CheckStartModule, i9LookupModule, ocrModule, ocrPageModule, personLookupModule, registeredDescriptors } from "../../support/helpers/registered-workflows.js";
+import { readOcrQueueMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import readXlsxFile from "read-excel-file/node";
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import * as retention from "../../../src/rules/i9-check/retention.js";
 import { createI9CheckStartWorld } from "../../support/helpers/backend/i9-check-start-world.js";
 import { I9CheckStartResultSchema } from "../../../src/models/workflows/i9-check/batch.js";
 import { I9CheckRowSchema } from "../../../src/models/workflows/i9-check/check.js";
@@ -299,6 +307,206 @@ function readFixtureTimeline(f: Awaited<ReturnType<ReturnType<typeof createI9Che
   const { reader, close } = bindFixtureLogFiles(f.database, f.harness.authority.profile);
   return { timeline: { ...f.database.authority.timelineEvents, ...reader }, [Symbol.dispose]: close };
 }
+
+function savedCheckView(f: Parameters<typeof readFixtureTimeline>[0], logs: ReturnType<typeof readFixtureTimeline>) {
+  const { database, clock } = f;
+  const reader = f.canonical.freshExecutor().lifecycle;
+  const stateRoot = f.harness.authority.stateRoot;
+  const projection = createOperatorProjection({ database, timeline: logs.timeline, stateRoot, clock, reader, appVersion: "0.1.0",
+    descriptorSetHash: FingerprintSchema.parse("a".repeat(64)), ledger: createTransactionHistory(database.authority), descriptors: registeredDescriptors });
+  const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors: registeredDescriptors } });
+  return { projection, deps };
+}
+
+describe("I-9 saved checks", () => {
+  const world = createI9CheckStartWorld();
+  afterEach(world.cleanup);
+
+  it.each(["waiting", "done", "retry", "current retry", "saved miss", "invalid new miss",
+    "invalid resumed miss", "invalid current miss"])("opens the original %s group under the current definition", async state => {
+    const original = compileWorkflow({ ...i9CheckStartWorkflow, steps: i9CheckStartWorkflow.steps.map(([group, entries]) =>
+      [group, entries.map(entry => entry.kind === "delegate" && entry.id === "check-people"
+        ? { ...entry, join: "all-settled", policy: { onChildFailed: "allow-partial", cascadeCancel: "cascade", afterChildRetry: "resume-parent", visibility: "inline" } } : entry)]) });
+    bindWorkflowDelegationTargets([original.descriptor, ...[ocrModule, ocrPageModule, i9CheckModule, i9LookupModule, personLookupModule].map(module => module.descriptor)]);
+    const invalid = state === "invalid new miss";
+    const retry = state === "retry" || state === "current retry";
+    const freshMiss = state === "invalid resumed miss" || state === "invalid current miss";
+    const currentPolicy = invalid || state === "current retry" || state === "invalid current miss";
+    let descriptor = currentPolicy ? i9CheckStartModule.descriptor : original.descriptor;
+    const storedMiss = invalid || state === "saved miss";
+    let person = i9CheckModule.descriptor;
+    if (storedMiss) {
+      person = compileWorkflow({ ...i9CheckWorkflow, result: { ...i9CheckWorkflow.result, derive(scope: unknown) {
+        const output = i9CheckWorkflow.result.derive(scope);
+        return output.identity.status === "not-found" ? { ...output, row: { ...output.row, action: "Shred" as const } } : output;
+      } } }).descriptor;
+      bindWorkflowDelegationTargets([person]);
+    }
+    const f = await world.fixture({ singlePdf: true, descriptor: () => descriptor, personDescriptor: () => person,
+      failOnce: retry, missAt: freshMiss ? 2 : storedMiss ? 1 : undefined });
+    using logs = readFixtureTimeline(f);
+    const signal = new AbortController().signal;
+    const runId = f.run.envelope.runId;
+    await f.canonical.execute(f.run, signal);
+    f.approveNext();
+    const group = () => f.database.authority.dependencies.groups(runId).find(entry => entry.manifest.edgeId === "i9-people");
+    while (group() === undefined) {
+      const { outcome } = await f.canonical.step(f.run, signal);
+      assert.ok(outcome.state === "done" || outcome.state === "yielded-delegation");
+    }
+    const saved = group()?.manifest;
+    expect(saved).toMatchObject(currentPolicy ? { join: "all", policy: { onChildFailed: "block-parent" } }
+      : { join: "all-settled", policy: { onChildFailed: "allow-partial" } });
+    if (state === "done" || invalid) await f.canonical.execute(f.run, signal);
+    if (state === "saved miss" || retry || freshMiss) await f.canonical.step(f.run, signal);
+    if (retry) await f.canonical.step(f.run, signal);
+    descriptor = i9CheckStartModule.descriptor;
+    person = i9CheckModule.descriptor;
+    expect(descriptorRuntimeNodes(descriptor).find(node => node.id === "check-people")).toMatchObject({
+      join: "all", policy: { onChildFailed: "block-parent" },
+    });
+    expect(f.database.authority.runs.get(runId)?.lifecycle.state).toBe(state === "done" || invalid ? "terminal" : "queued");
+    const { database, clock } = f;
+    const { projection, deps } = savedCheckView(f, logs);
+    const open = () => {
+      projection.ingestFromTimeline();
+      const current = database.authority.runs.get(runId);
+      assert.ok(current);
+      const detail = buildRunDetail(deps, runId);
+      const section = buildRunLogsWhole(deps, runId, projection.runFold(runId), current);
+      expect(projectRunLogs({ detail, logs: section.payload, sections: [], unavailableEvidence: [] }, { artifactUrl: () => "unused" }).steps.length).toBeGreaterThan(0);
+    };
+    open();
+    if (invalid) {
+      expect(database.authority.runs.get(runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+      const ended = projection.queueSurface(runId);
+      assert.ok(ended);
+      expect(ended.actions.some(action => action.kind === "command" && action.command === "retry")).toBe(false);
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      return;
+    }
+    const retained = group()?.group.children.find(member => member.dependency.state === "satisfied")?.child;
+    const before = retained && database.authority.runResults.get(retained.envelope.runId);
+    if (freshMiss) {
+      assert.ok(retained && before);
+      const queued = group()?.group.children.find(member => member.child?.lifecycle.state === "queued")?.child;
+      assert.ok(queued);
+      expect(f.searches).toHaveLength(1);
+      const derive = retention.i9RetentionRow;
+      using row = vi.spyOn(retention, "i9RetentionRow").mockImplementationOnce((input, edge) => {
+        const output = derive(input, edge);
+        if (output.identity.status === "not-found") output.row.action = "Shred";
+        return output;
+      });
+      const second = await f.canonical.freshExecutor().step(f.run, signal);
+      expect(row).toHaveReturnedWith({ identity: expect.objectContaining({ status: "not-found" }), row: expect.objectContaining({ action: "Shred" }) });
+      expect(second.run.envelope.runId).toBe(queued.envelope.runId);
+      expect(f.searches).toHaveLength(2);
+      assert.ok(second.outcome.state === "failed");
+      expect(database.authority.failures.get(second.outcome.failureId)?.code).toBe("I9_CHECK_DATA_INVALID");
+      const checkpoints = database.authority.runCheckpoints.listByItem(i9CheckModule.descriptor.id, queued.envelope.itemId);
+      expect(checkpoints.some(entry => entry.runId === queued.envelope.runId && entry.nodeId === "retention-row")).toBe(false);
+      expect(database.authority.runResults.get(queued.envelope.runId)).toBeUndefined();
+      expect(database.authority.runResults.get(retained.envelope.runId)).toEqual(before);
+      expect(group()?.manifest).toEqual(saved);
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      return;
+    }
+    if (retry) {
+      const failed = group()?.group.children.find(member => member.dependency.state === "failed")?.child;
+      assert.ok(failed && before);
+      expect(projection.queueSurface(runId)).toMatchObject({ status: "blocked", cardLine: "Partial" });
+      const action = projection.queueSurface(failed.envelope.runId)?.actions.find(entry => entry.key === "retry-member");
+      assert.ok(action?.kind === "command" && action.command === "retry");
+      expect(f.publishCalls).toHaveLength(0);
+      expect(f.projections).toHaveLength(0);
+      const command = { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator", source: "dashboard",
+        family: "run", type: "retry", target: { runId: failed.envelope.runId, expectedVersion: action.expectedVersion } } as const;
+      const current = f.canonical.freshExecutor();
+      assert.equal(current.kernel.execute(command).state, "applied");
+      await current.execute(f.run, signal);
+      assert.equal(current.kernel.execute(command).state, "already-applied");
+      expect(f.searches.sort()).toEqual(["Avery", "Blair", "Blair"]);
+    } else if (state !== "done") await f.canonical.freshExecutor().execute(f.run, signal);
+    if (state === "saved miss") {
+      expect(before?.result.value).toMatchObject({ identity: { status: "not-found" }, row: { action: "Shred" } });
+      const result = I9CheckStartResultSchema.parse(database.authority.runResults.get(runId)?.result.value);
+      const expected = f.searches[0] === "Avery" ? ["", "Keep"] : ["Keep", ""];
+      expect(result.tracker.rows.map(row => row.action)).toEqual(expected);
+      expect(f.library.read(result.workbook.libraryId).workbook.sheets[0].rows.slice(1).map(row => row.cells[6].value)).toEqual(expected);
+    }
+    if (retained) expect(database.authority.runResults.get(retained.envelope.runId)).toEqual(before);
+    open();
+    expect(group()?.manifest).toEqual(saved);
+    expect(database.authority.runs.get(runId)?.lifecycle).toMatchObject({ state: "terminal", outcome: "done" });
+    expect(f.publishCalls).toHaveLength(1);
+    expect(f.projections).toHaveLength(1);
+  });
+
+  it.each([true, false])("shows an employee ID mismatch in child Logs and the workbook with missing roster %s", async missingRoster => {
+    const f = await world.fixture({ singlePdf: true, wrongEmployee: true, missingRoster });
+    using logs = readFixtureTimeline(f);
+    const signal = new AbortController().signal;
+    await f.canonical.execute(f.run, signal);
+    const document = f.approveNext();
+    await f.canonical.execute(f.run, signal);
+    const authority = f.database.authority;
+    const child = authority.runs.listChildren(f.run.envelope.runId).find(run => run.envelope.workflow === "i9-check"
+      && I9CheckCanonicalInput.parse(run.input.parsed.value).person.firstName === "Avery");
+    assert.ok(child);
+    const result = authority.runResults.get(child.envelope.runId);
+    expect(result?.result.value).toMatchObject({ row: { ucpathEmplId: "", notes: "Needs review", action: "", hireDate: "", separationDate: "", ppsEid: "" } });
+    const { projection, deps } = savedCheckView(f, logs);
+    projection.ingestFromTimeline();
+    const id = child.envelope.runId;
+    expect(buildRunDetail(deps, id).header.status).toBe("done");
+    const section = buildRunLogsWhole(deps, id, projection.runFold(id), child);
+    const text = section.payload.rows?.flatMap(row => row.kind === "observed"
+      ? row.displayFields?.map(field => "value" in field ? field.value : "unread") ?? [] : []);
+    expect(text).toContain("Employee ID does not match");
+    expect(text).toContain("Needs review");
+    expect(text).not.toContain("Not found");
+    expect(projection.queueSurface(id)?.facts.state).toBe("absent");
+    const output = I9CheckStartResultSchema.parse(authority.runResults.get(f.run.envelope.runId)?.result.value);
+    const cells = f.library.read(output.workbook.libraryId).workbook.sheets[0].rows[1].cells.map(cell => cell.value);
+    expect(cells.slice(1, 7)).toEqual(["", "", "", "", "Employee ID does not match", ""]);
+    expect(cells[8]).toBe("Needs review");
+    const facts = projectQueueFacts({ run: child, descriptor: i9CheckModule.descriptor, stored: [{ key: "employee-id", value: "10000002" }],
+      lookup: id => authority.runs.get(id) });
+    expect(facts.state).toBe("absent");
+    const rows = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
+    expect(rows?.members.map(row => row.statusLabel)).toEqual(["Needs review", "Needs review", "Done", "Done"]);
+  });
+
+  it("keeps signer failures separate from approved employee results on both PDFs", async () => {
+    const f = await world.fixture({ failSigner: true });
+    const signal = new AbortController().signal;
+    const authority = f.database.authority;
+    const documents = [];
+    for (let index = 0; index < 2; index++) {
+      const failed = await f.canonical.execute(f.run, signal);
+      expect(failed.outcomes.at(-1)?.state).toBe("failed");
+      await f.canonical.execute(f.run, signal);
+      documents.push(f.approveNext());
+    }
+    await f.canonical.execute(f.run, signal);
+    for (const document of documents) {
+      const members = readOcrQueueMembers(authority, f.canonical.lifecycle, document, registeredDescriptors.resolve);
+      assert.ok(members);
+      const ordinal = f.input.documents.findIndex(entry => entry.document.sha256 === authority.ocrReviews.latest(document)?.seed.review.accounting.manifest.document.sha256) + 1;
+      expect(members.members.map(row => row.title.split(" · ").slice(-3))).toEqual([
+        [`PDF ${ordinal}`, "Page 1", "Section 1"], [`PDF ${ordinal}`, "Page 2", "Section 2"],
+      ]);
+      expect(members.members.map(row => [row.statusLabel, row.target.runId])).toEqual([["Done", document], ["Done", document]]);
+      const signer = authority.runs.listChildren(document).find(child => child.envelope.workflow === "i9-lookup");
+      assert.ok(signer);
+      expect(signer.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+      expect(members.runIds).not.toContain(signer.envelope.runId);
+    }
+  });
+});
 
 describe("I-9 Check Start omissions", () => {
   const world = createI9CheckStartWorld();

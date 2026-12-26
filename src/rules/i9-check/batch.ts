@@ -132,6 +132,8 @@ export function i9CheckBatchRows({ batchKey, prepared, outcomes }: z.output<type
     const child = prepared.children[index], outcome = outcomes[index];
     if (outcome.state !== "done" || outcome.itemId !== deriveItemId("i9-check", i9CheckMatchKey(child))
       || outcome.output.row.recordId !== person.recordId
+      || outcome.output.row.ucpathEmplId !== (outcome.output.identity.status === "found" ? person.eid : "")
+      || outcome.output.identity.status !== "found" && outcome.output.row.action !== ""
       || outcome.output.identity.status === "found" && outcome.output.identity.eid !== person.eid) throw new Error("i9-check-child-result-mismatch");
     return { eid: person.eid, sources: person.sources, result: outcome.output };
   });

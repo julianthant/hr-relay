@@ -1,3 +1,4 @@
+import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { readRunCheckpoint, continuationEvidenceDigest } from "../../storage/sqlite/run-continuation.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
@@ -22,7 +23,7 @@ type Scope = AdmissionContext & { parent: RunRecord; descriptor: AnyWorkflowDesc
 function childApproval({ repositories, parent, schemaReader }: Scope, source: Source<"child-run">, { nodeId, value }: Dependency) {
   const evidence = repositories.dependencies.evidence(parent.envelope.runId, nodeId);
   if (evidence.edgeId !== source.edgeId || evidence.manifest.cardinality !== source.cardinality
-    || evidence.manifest.join !== source.join || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(source.policy)
+    || !admittedJoinMatches(source, evidence.manifest)
     || (schemaReader?.({ kind: "delegation-input", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.inputSchemaHash, deriveSchemaHash(source.target.input, "input")) ?? evidence.manifest.inputSchemaHash) !== deriveSchemaHash(source.target.input, "input")
     || (schemaReader?.({ kind: "delegation-result", id: evidence.manifest.manifestId }, evidence.manifest, evidence.manifest.resultSchemaHash, deriveSchemaHash(source.target.result, "output")) ?? evidence.manifest.resultSchemaHash) !== deriveSchemaHash(source.target.result, "output")
     || canonicalJsonStringify(delegationEvidenceOutput(evidence, source.target.result, schemaReader)) !== canonicalJsonStringify(value)) throw new Error("delegation-scope-outcome-mismatch");

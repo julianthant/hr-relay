@@ -1,3 +1,5 @@
+import lazyCycles from "./lazy-import-cycles.json" with { type: "json" };
+import { REPO_ROOT } from "../../support/helpers/guard-files.js";
 import { createHash } from "node:crypto";
 import { REVIEWED_CATCH_DEFAULTS, type ReviewedCatchDefault } from "./reviewed-catch-defaults.js";
 import { readFileSync } from "node:fs";
@@ -269,6 +271,7 @@ function auditFrontendText(file: string, text: string): string[] {
 
 export function auditRebuildRatchetArm(
   name: RebuildRatchetName, repoRoot: string, layeringRatchet: readonly LayeringImport[] = LAYERING_RATCHET,
+  cycles: unknown = resolve(repoRoot) === REPO_ROOT ? lazyCycles : { storage: {}, dashboard: {}, other: {} },
 ): RebuildRatchetAudit {
   const resolved = resolveFiles(name, repoRoot);
   if (resolved.state === "planned-absent") return resolved;
@@ -280,7 +283,9 @@ export function auditRebuildRatchetArm(
     case "wait-for-timeout-allowlist": violations = auditCalls(resolved.files, new Set(["waitForTimeout"]), "waitForTimeout is forbidden"); break;
     case "inline-selectors-workflows": violations = auditInlineSelectors(resolved.files); break;
     case "evaluate-named-fn": violations = auditEvaluate(resolved.files); break;
-    case "import-cycles": violations = auditCycles(resolved.files); break;
+    case "import-cycles":
+      violations = auditCycles(resolved.files, tempRoot, cycles);
+      break;
     case "control-layering": violations = auditLayering(resolved.files, tempRoot, layeringRatchet); break;
     case "code-conventions": violations = auditConventions(resolved.files, repoRoot); break;
     case "frontend-tailwind-compliance": violations = auditFrontend(resolved.files); break;

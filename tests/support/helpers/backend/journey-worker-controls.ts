@@ -15,6 +15,21 @@ async function pushApproved(controls: string, signal: AbortSignal) {
   }
 }
 
+export function contactControls(folder: string) {
+  const mark = (name: string) => writeFileSync(join(folder, name), "");
+  return {
+    loseResponse: () => mark("lose-contact"),
+    race: () => mark("race-contact"),
+    staged: () => readdirSync(folder).filter(name => name.startsWith("staged-contact-")),
+    submissions: () => readdirSync(folder).filter(name => name.startsWith("submitted-contact-")),
+    release() {
+      mark("release-contact");
+      mark("second-staged");
+      mark("saving-contact");
+    },
+  };
+}
+
 export function journeyWorkerControls(controls: string) {
   return {
     holdSearch() { rmSync(searchReleased(controls)); },

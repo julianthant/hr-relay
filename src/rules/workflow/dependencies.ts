@@ -93,6 +93,19 @@ export type DelegationReadiness = Readonly<{ state: "ready" }>
   | Readonly<{ state: "waiting"; childRunId: string }>
   | Readonly<{ state: "blocked"; childRunId: string; reason: "child-failed" | "manual-parent-resume" | "child-cancellation-unavailable" }>;
 
+type JoinTerms = Pick<DelegationManifest, "join" | "policy">;
+
+export function savedI9Group(manifest: DelegationManifest) {
+  return manifest.edgeId === "i9-people" && manifest.join === "all-settled" && manifest.policy.onChildFailed === "allow-partial";
+}
+
+export function admittedJoinMatches(node: JoinTerms & { id: string; edgeId: string; target: { id: string } }, manifest: JoinTerms) {
+  if (node.join === manifest.join) return canonicalJsonStringify(node.policy) === canonicalJsonStringify(manifest.policy);
+  return node.id === "check-people" && node.edgeId === "i9-people" && node.target.id === "i9-check"
+    && node.join === "all" && node.policy.onChildFailed === "block-parent" && manifest.join === "all-settled"
+    && canonicalJsonStringify({ ...node.policy, onChildFailed: "allow-partial" }) === canonicalJsonStringify(manifest.policy);
+}
+
 export function delegationJoinDisposition(plan: Pick<DelegationManifest, "join" | "policy">, states: readonly string[]): "satisfied" | "blocked" | "failed" {
   if (plan.join === "none" || states.every(state => state === "done") || plan.join === "all-settled" || plan.policy.onChildFailed === "allow-partial") return "satisfied";
   return plan.policy.onChildFailed === "block-parent" ? "blocked" : "failed";
@@ -116,8 +129,9 @@ export function delegationReadiness(manifest: DelegationManifest, children: read
   assertMembership(manifest, children);
   if (intent === "cancel" ? manifest.policy.cascadeCancel === "independent" : manifest.join === "none") return { state: "ready" };
   const failed = children.find(child => child.dependency.state !== "active" && child.dependency.state !== "satisfied");
-  const blocked = failed !== undefined && delegationJoinDisposition(manifest, children.map(child => child.dependency.state === "satisfied" ? "done" : child.dependency.state)) === "blocked";
-  if (intent === "join" && blocked) return { state: "blocked", childRunId: failed.dependency.childRunId, reason: "child-failed" };
+  if (intent === "join" && failed !== undefined && (savedI9Group(manifest) || delegationJoinDisposition(manifest, [failed.dependency.state]) === "blocked")) {
+    return { state: "blocked", childRunId: failed.dependency.childRunId, reason: "child-failed" };
+  }
   const active = children.find(child => child.dependency.state === "active");
   if (active !== undefined) return { state: "waiting", childRunId: active.dependency.childRunId };
   if (intent === "cancel") return { state: "ready" };

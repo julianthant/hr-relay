@@ -1,3 +1,4 @@
+import { admittedJoinMatches } from "../../../rules/workflow/dependencies.js";
 import { AuthenticatedRunContinuation } from "../../storage/sqlite/run-continuation-delegation.js";
 import { originalCheckpoint, RunContinuationRefusedError, readContinuationGate, validateRunContinuation } from "../../storage/sqlite/run-continuation.js";
 import { recheckInputs } from "./recheck-evidence.js";
@@ -137,8 +138,7 @@ function delegationReader(context: RunExecutionContext) {
     const evidence = deps.authority.withAuthorityTransaction?.(repositories =>
       AuthenticatedRunContinuation.authenticate(repositories, envelope).dependency(String(node.id), String(node.edgeId)));
     if (evidence === undefined || evidence.parentRunId !== runId || evidence.nodeId !== node.id || evidence.edgeId !== node.edgeId
-      || node.await !== "terminal" || evidence.manifest.cardinality !== node.cardinality || evidence.manifest.join !== node.join
-      || canonicalJsonStringify(evidence.manifest.policy) !== canonicalJsonStringify(node.policy)
+      || node.await !== "terminal" || evidence.manifest.cardinality !== node.cardinality || !admittedJoinMatches(node, evidence.manifest)
       || delegationSchemaChanged(context, node, evidence.manifest)
       || evidence.children.some(child => child.run.envelope.workflow !== node.target.id || child.run.envelope.dryRun !== envelope.dryRun)) {
       throw new RunContinuationRefusedError("run-gate-resume-child-authority-unavailable");

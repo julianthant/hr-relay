@@ -214,7 +214,7 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   await act(async () => h.externalChange({ "contact.name": "Later Native Edit" }));
   assert.equal(h.page().ocr?.revision.revision, 3);
   await act(async () => button(host, "Check result").click()); await saveEdits();
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Check result"), false);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
@@ -222,10 +222,11 @@ it("recovers a superseded uncertain save through historical proof and explicit d
   assert.equal(h.commands.length, 1);
   await act(async () => root?.unmount()); root = undefined; host.remove(); host = await mountEditor(h);
   await saveEdits();
-  assert.ok(button(host, "Discard local changes"));
+  assert.ok(button(host, "Discard changes"));
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Retained Original Edit");
   assert.deepEqual(h.executor.retainedAttempts()[0].request, original);
-  await act(async () => button(host, "Discard local changes").click()); await saveEdits();
+  await act(async () => button(host, "Discard changes").click());
+  await saveEdits();
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Later Native Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, false);
   assert.equal(h.commands.length, 1);
@@ -246,7 +247,7 @@ it.each(["missing", "mismatched-result"] as const)("keeps a superseded save unce
   h.recordedLookup(mode);
   await act(async () => button(host, "Check result").click()); await saveEdits();
   assert.ok(button(host, "Check result"));
-  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Discard local changes"), false);
+  assert.equal([...host.querySelectorAll("button")].some(button => button.textContent === "Discard changes"), false);
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.value, "Unproven Edit");
   assert.equal(host.querySelector<HTMLInputElement>('input[name="contact.name"]')?.disabled, true);
   assert.equal(h.commands.length, 1);
