@@ -173,3 +173,14 @@ it.each([
     assert.deepEqual(classification(scope, prefix + path), diagnostic);
   }
 });
+
+it("drops every PayPath alert text that can identify an employee", () => {
+  for (const id of ["read-paypath-position", "stage-paypath-work-study", "submit-paypath-work-study"]) assert.deepEqual(classification(`task-output:ucpath/${id}`, "alertText"), ["direct-identifier", "drop"]);
+});
+
+it("keeps compensation rates and exact employee-record receipts private", () => {
+  for (const scope of ["workflow-result:comp-update", "task-output:workflow:comp-update/read-outcome"]) {
+    for (const path of ["target.oldRate", "target.newRate", "target.emplRecord", "target.positionNumber", "receipt.transactionId"]) assert.deepEqual(classification(scope, path), ["sensitive-hr", "drop"]);
+    assert.deepEqual(classification(scope, "receipt.expectedName"), identifier);
+  }
+});

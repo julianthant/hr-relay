@@ -44,7 +44,8 @@ it.each(["observedStart", "observedEnd"])("rejects a mismatched %s before record
   const result = impl.run({
     input: contract.input.parse({ emplId: subject.expectedEid, rangeStart: range.requestedStart, rangeEnd: range.requestedEnd }),
     ctx: {
-      driver: { system: "new-kronos", searchEmployee: async () => assert.fail("unexpected search"), readSeparationTimecard: async () => read },
+      driver: { system: "new-kronos", searchEmployee: async () => assert.fail("unexpected search"), readSeparationTimecard: async () => read,
+        readCompensationWorkHistory: async () => assert.fail("unexpected compensation visit") },
       signal: new AbortController().signal,
       log: { info() {}, warn() {}, debug() {} },
       fail: (code): never => { throw new Error(code); },

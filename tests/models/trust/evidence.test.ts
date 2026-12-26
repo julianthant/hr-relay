@@ -249,6 +249,7 @@ describe("the write-proof redaction table (declared, never guessed)", () => {
       "ucpath/create-termination",
       "ucpath/delete-pending-terminations",
       "ucpath/save-oath-signature",
+      "ucpath/submit-compensation",
       "ucpath/submit-paypath-work-study",
     ]);
   });
