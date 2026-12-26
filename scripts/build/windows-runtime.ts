@@ -120,7 +120,7 @@ export async function prepareWindowsRuntime(destination: string, additionalEntri
     windowsPrelude: async metadata => {
       const manifest = stageWindowsPackages(runtime, [window, metadata]);
       checkNativeModules(runtime);
-      mkdirSync(join(runtime, "node_modules", "playwright-core", ".local-browsers"));
+      (await import("./windows-browser.js")).stageWindowsBrowser(runtime);
       return await windowsStubs(manifest);
     },
   });

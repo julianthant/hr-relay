@@ -59,7 +59,7 @@ describe.skipIf(process.platform !== "win32")("Windows extension custody", () =>
       const parent = join(fixture.root, "parent");
       symlinkSync(fixture.root, parent, "junction");
       assert.throws(() => select(join(parent, "source")), OrdinaryPathValidationError);
-      assert.throws(() => stageFastDuoExtension(source, alias, "workflow"));
+      assert.throws(() => stageFastDuoExtension(source, alias, "workflow"), { name: "FastDuoExtensionError" });
     } finally {
       fixture.close();
     }
