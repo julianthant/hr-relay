@@ -72,9 +72,12 @@ function useHistoryResource(client: AssistantQueries, enabled: boolean, authorit
   useLayoutEffect(() => {
     if (!scope.enabled) return;
     const abort = new AbortController();
-    loadHistory(scope.client, abort.signal, { reason: scope.readOnlyReason, changes: () => served.current?.assistantChanges() }).then(
-      ({ store, preference }) => { if (!abort.signal.aborted) setResource({ scope, state: 'ready', attempt, store, preference }); },
-      () => { if (!abort.signal.aborted) setResource({ scope, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
+    queueMicrotask(() => {
+      if (abort.signal.aborted) return;
+      void loadHistory(scope.client, abort.signal, { reason: scope.readOnlyReason, changes: () => served.current?.assistantChanges() }).then(
+        ({ store, preference }) => { if (!abort.signal.aborted) setResource({ scope, state: 'ready', attempt, store, preference }); },
+        () => { if (!abort.signal.aborted) setResource({ scope, state: 'failed', error: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }); });
+    });
     return () => abort.abort();
   }, [scope, attempt]);
   const readAgain = useCallback(() => setAttempt(count => count + 1), []);
