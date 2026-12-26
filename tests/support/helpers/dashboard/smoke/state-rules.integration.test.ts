@@ -508,3 +508,92 @@ it("checks the page after Escape closes a menu without restoring focus", async (
   assert.match(errors, /Escape did not return focus/u);
   assert.match(errors, /"Behind" cannot be reached/u);
 });
+
+it("rejects shared key colors despite different permanent borders", async () => {
+  await openMenu();
+  await page.addStyleTag({ content: "#choices button {outline:none;background:blue} #choices.keys button {background:green}" });
+  await page.locator("#choices").evaluate(menu => {
+    menu.querySelectorAll("button").forEach((button, i) => { button.style.borderColor = ["red", "black", "white"][i]; });
+    menu.addEventListener("keydown", () => menu.classList.toggle("keys"));
+  });
+  assert.match((await focus()).join(" "), /"Middle" shows no focus ring/u);
+});
+
+it.each([true, false])("checks a single menu item with outline enabled %s", async outlined => {
+  await openMenu(outlined ? "" : "ring");
+  await page.locator("#choices button:not(:first-child)").evaluateAll(items => items.forEach(item => item.remove()));
+  assert.deepEqual(await focus(), outlined ? [] : ['"First" shows no focus ring']);
+});
+
+it.each(["8px", "9px", "8px 8px 8px 9px", "thick border"])("checks calendar shell insets with %s", async mode => {
+  await openCalendar();
+  await page.locator("#calendar").evaluate((panel: HTMLElement, value) => {
+    panel.style.padding = value === "thick border" ? "8px" : value;
+    panel.style.border = value === "thick border" ? "2px solid" : value === "9px" ? "none" : "1px solid";
+  }, mode);
+  const found = await focus();
+  if (mode === "8px") assert.deepEqual(found, []);
+  else assert.match(found.join(" "), /Previous month.*cannot be reached/su);
+});
+
+it("keeps surviving options in the page inventory", async () => {
+  await openMenu();
+  await page.locator("body").evaluate(body => body.insertAdjacentHTML("beforeend", '<div role="option" style="height:20px"></div>'));
+  assert.match((await focus()).join(" "), /has no name/u);
+});
+
+it.each(["", "behind"])("accepts an equivalent replacement button with id '%s'", async id => {
+  await openMenu();
+  await page.evaluate(value => {
+    const button = document.createElement("button");
+    button.id = value;
+    button.textContent = "Behind";
+    document.body.append(button);
+    document.getElementById("choices")!.addEventListener("keydown", event => {
+      if (event.key === "Escape") button.replaceWith(button.cloneNode(true));
+    });
+  }, id);
+  assert.deepEqual(await focus(), []);
+});
+
+it("checks a transparent input through its visible label after dismissal", async () => {
+  await openMenu();
+  await page.locator("body").evaluate(body => body.insertAdjacentHTML("beforeend", '<label>Behind<input type="checkbox" style="opacity:0"></label>'));
+  assert.deepEqual(await focus(), ['"Behind" shows no focus ring']);
+});
+
+it("keeps a tabbable menu in the keyboard inventory", async () => {
+  await openMenu();
+  await page.locator("#choices").evaluate((menu: HTMLElement) => { menu.tabIndex = 0; });
+  assert.match((await focus()).join(" "), /First.*Middle.*Last.*cannot be reached/su);
+});
+
+it("blurs only once before taking the page inventory", async () => {
+  await page.setContent(ring + '<button>A</button><button>B</button><button tabindex="-1">Behind</button>');
+  await page.evaluate(() => {
+    const [a, b, behind] = document.querySelectorAll("button");
+    a.onblur = () => b.focus();
+    b.onblur = () => { behind.hidden = true; };
+    a.focus();
+  });
+  assert.match((await focus()).join(" "), /Behind.*cannot be reached/u);
+});
+
+it.each(["option", "button"])("checks the input combobox virtual target with role %s", async role => {
+  await page.setContent(ring + '<input aria-label="Pick" role="combobox" aria-expanded="true" aria-controls="list" aria-activedescendant="middle">'
+    + '<div role="listbox" id="list"><div role="option" id="first">First</div><div role="' + role + '" id="middle">Middle</div><div role="option" id="last">Last</div></div>');
+  await page.evaluate(() => {
+    const field = document.querySelector("input")!;
+    field.focus();
+    field.onkeydown = event => {
+      if (event.key === "Home") return;
+      if (event.key === "Escape") {
+        document.getElementById("list")!.hidden = true;
+        field.ariaExpanded = "false";
+        field.removeAttribute("aria-activedescendant");
+      } else field.setAttribute("aria-activedescendant", event.key === "ArrowUp" ? "first" : "last");
+    };
+  });
+  const result = (await focus()).join(" ");
+  assert.match(result, role === "option" ? /Middle.*cannot be reached/u : /lost focus/u);
+});

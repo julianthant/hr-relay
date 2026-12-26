@@ -1,4 +1,4 @@
-import { markPopup, popupStop, walkPopup } from "./popup-focus.js";
+import { markPopup, markShell, popupStop, walkPopup } from "./popup-focus.js";
 import type { StateRuleContext } from "./state-rules.js";
 import { expect, type Page } from "@playwright/test";
 
@@ -31,41 +31,47 @@ function focusTools() {
     if (!(element instanceof HTMLInputElement) || box.width > 1 && box.height > 1 && !overlay) return [element];
     return [...element.labels ?? []].flatMap(label => [label, ...label.querySelectorAll("*")]).filter(part => part !== element);
   };
-  const look = (element: Element): string => JSON.stringify(stoodInFor(element).map(part => {
+  const look = (element: Element) => stoodInFor(element).flatMap(part => {
     const style = getComputedStyle(part);
     const outline = style.outlineStyle === "none" || Number.parseFloat(style.outlineWidth) === 0 ? "none" : `${style.outlineWidth} ${style.outlineColor}`;
     return [outline, style.boxShadow, style.borderColor, style.backgroundColor];
-  }));
-  const pending = new Map<HTMLElement, string>();
-  const beforeEntry = new WeakMap<Element, string>();
-  const observeEntry = (event: FocusEvent) => {
-    const item = event.relatedTarget;
-    if (!(item instanceof Element) || !item.hasAttribute("data-state-rule-control")) return;
-    if (item.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !item.closest("[data-closed], [inert], [aria-hidden=true]")) beforeEntry.set(item, look(item));
+  });
+  const pending = new Map<HTMLElement, { label: string; place: string }>();
+  const placeOf = (element: HTMLElement) => {
+    const path = [];
+    let node = element;
+    while (node.parentElement) {
+      path.push([...node.parentElement.children].indexOf(node));
+      node = node.parentElement;
+    }
+    const labelledBy = element.getAttribute("aria-labelledby")?.split(/\s+/u).map(id => document.getElementById(id)?.textContent).join(" ");
+    const name = (labelledBy ?? element.ariaLabel ?? element.innerText).trim().replace(/\s+/gu, " ");
+    return JSON.stringify([path, element.localName, element.role, name]);
+  };
+  const admit = (element: HTMLElement) => {
+    if (pending.delete(element) || pending.size === 0) return;
+    const place = placeOf(element);
+    for (const [old, saved] of pending) {
+      if (old.isConnected || !(old.id && old.id === element.id || saved.place === place)) continue;
+      pending.delete(old);
+      break;
+    }
   };
   const delegatesFocus = (element: HTMLElement) => {
-    if (element.matches("[data-state-rule-popup][data-state-rule-shell]")) return true;
+    if (element.hasAttribute("data-state-rule-shell")) return true;
     if (element.matches('[data-state-rule-popup][role="menu"]:has([role="grid"])')) return false;
     if (element.getAttribute("role") === "tablist" && element.querySelector('[role="tab"][aria-selected="true"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
-    if (element.getAttribute("role") === "menu" && element.querySelector('[role^="menuitem"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
-    if (element.getAttribute("tabindex") === "-1") {
-      const settingsPath = element.getAttribute("data-settings-path");
-      if (settingsPath !== null && element.matches('div[role="group"]')
-        && element.closest("[data-settings-target]")?.getAttribute("data-settings-target") === settingsPath) return true;
-      if (!element.matches('a[href], button, input, select, textarea, [role]:not([role="dialog"], [role="alertdialog"])')) return true;
-    }
-    return false;
+    if (element.role === "menu" && element.tabIndex < 0 && element.querySelector('[role^="menuitem"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
+    if (element.getAttribute("tabindex") !== "-1") return false;
+    const settingsPath = element.getAttribute("data-settings-path");
+    if (settingsPath !== null && element.matches('div[role="group"]')
+      && element.closest("[data-settings-target]")?.getAttribute("data-settings-target") === settingsPath) return true;
+    return !element.matches('a[href], button, input, select, textarea, [role]:not([role="dialog"], [role="alertdialog"])');
   };
-  const candidates = (selector: string) => {
-    const popup = document.querySelector("[data-state-rule-popup]");
-    if (!popup && document.activeElement instanceof HTMLElement) document.activeElement.blur();
-    const all = popup ? `${selector}, [role^="menuitem"], [role="option"]` : selector;
-    return [...document.querySelectorAll<HTMLElement>(`body :is(${all})`)];
-  };
-  return { stoodInFor, look, delegatesFocus, candidates, pending, beforeEntry, observeEntry };
+  return { stoodInFor, look, delegatesFocus, pending, placeOf, admit };
 }
 
-function tagControls({ stoodInFor, look, delegatesFocus, candidates, pending }: ReturnType<typeof focusTools>, selector: string) {
+function tagControls({ stoodInFor, look, delegatesFocus, pending, placeOf, admit }: ReturnType<typeof focusTools>, selector: string) {
   const controls: FocusProbeControl[] = [];
   const still = document.createElement("style");
   still.setAttribute("data-state-rule-still", "");
@@ -78,27 +84,29 @@ function tagControls({ stoodInFor, look, delegatesFocus, candidates, pending }: 
     const text = (element.getAttribute("aria-label") ?? stoodIn).trim().slice(0, 40);
     return text === "" ? `<${element.tagName.toLowerCase()} class="${element.className.slice(0, 60)}">` : `"${text}"`;
   };
-  for (const element of candidates(selector)) {
+  const all = popup || pending.size ? `${selector}, [role^="menuitem"], [role="option"]` : selector;
+  for (const element of document.querySelectorAll<HTMLElement>(`body :is(${all})`)) {
     const visibleParts = () => {
       const box = element.getBoundingClientRect();
       if (box.width === 0 || box.height === 0 || getComputedStyle(element).visibility === "hidden") return [];
-      const shown = stoodInFor(element).filter(part => { const partBox = part.getBoundingClientRect(); return partBox.width > 1 && partBox.height > 1; });
-      if (shown.length === 0) return [];
+      const shown = stoodInFor(element).filter(part => {
+        const partBox = part.getBoundingClientRect();
+        return partBox.width > 1 && partBox.height > 1;
+      });
       if (element.matches(':disabled, [aria-disabled="true"]') || element.closest('[inert], [aria-hidden="true"]') !== null) return [];
       return shown;
     };
     const shown = visibleParts();
-    if (shown.length === 0) continue;
-    if (popup?.contains(element)) pending.delete(element);
-    if (delegatesFocus(element)) continue;
+    if (shown.length === 0 || delegatesFocus(element)) continue;
     const index = String(controls.length);
     const label = describe(element, shown);
     if (popup && !popup.contains(element)) {
-      pending.set(element, label);
+      pending.set(element, { label, place: placeOf(element) });
       continue;
     }
+    admit(element);
     element.setAttribute("data-state-rule-control", index);
-    element.setAttribute("data-state-rule-look", look(element));
+    element.setAttribute("data-state-rule-look", JSON.stringify(look(element)));
     const radio = element instanceof HTMLInputElement && element.type === "radio";
     controls.push({ index, label,
       composite: !radio && element.closest(composite) !== null, radios: radio ? `${element.form?.id ?? ""}/${element.name}` : null });
@@ -117,7 +125,7 @@ function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: strin
     return value === null ? [] : [` ${name}=${JSON.stringify(value)}`];
   });
   return { index, nowhere: active === document.body, guard: active.hasAttribute("data-radix-focus-guard"),
-    ring: index !== null && look(active) !== active.getAttribute("data-state-rule-look"),
+    ring: index !== null && JSON.stringify(look(active)) !== active.getAttribute("data-state-rule-look"),
     element: `<${active.localName}${attributes.join("")}>`,
     tabStops: active instanceof HTMLInputElement ? segmented[active.type] ?? 1 : 1 };
 }
@@ -200,18 +208,10 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
 }
 
 function missedControls({ pending }: ReturnType<typeof focusTools>) {
-  const missed: string[] = [];
-  for (const [element, label] of pending) {
-    if (element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && element.offsetWidth && element.offsetHeight
-      && !element.closest('[inert], [aria-hidden="true"], [data-closed]')) continue;
-    missed.push(`${label} disappeared and was not checked in a popup`);
-    pending.delete(element);
-  }
-  return missed;
+  return [...pending.values()].map(({ label }) => `${label} was not checked in a popup or on the page`);
 }
 
-function clearControls({ observeEntry }: ReturnType<typeof focusTools>) {
-  document.removeEventListener("blur", observeEntry, true);
+function clearControls() {
   document.querySelector("[data-state-rule-still]")?.remove();
   for (const name of ["data-state-rule-shell", "data-state-rule-popup", "data-state-rule-trigger"]) {
     for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
@@ -245,21 +245,20 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
   try {
     let popup = await page.evaluate(markPopup);
     while (popup !== null) {
+      await page.evaluate(markShell);
       const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
       await checkNames(page, controls, found);
       const rings = new Map<string, boolean>();
-      if (controls.length === 1) await tools.evaluate(({ observeEntry }) => document.addEventListener("blur", observeEntry, true));
-      const read = () => tools.evaluate(popupStop);
+      const read = (single = false) => tools.evaluate(popupStop, single);
       const closed = await walkPopup({ page, read, rings, count: controls.length }, popup, found);
       checkRings(controls, rings, found);
-      found.push(...await tools.evaluate(missedControls));
       await tools.evaluate(clearControls);
-      if (!closed) return found;
+      if (!closed) return found.concat(await tools.evaluate(missedControls));
       popup = await page.evaluate(markPopup);
     }
     await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
-    found.push(...await tools.evaluate(missedControls));
     const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+    found.push(...await tools.evaluate(missedControls));
     await checkNames(page, controls, found);
     const read: ReadFocus = index => tools.evaluate(readFocus, index);
     const rings = await walkTabs(context, controls, read);

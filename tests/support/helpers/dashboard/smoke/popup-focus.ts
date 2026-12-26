@@ -13,28 +13,47 @@ export function markPopup() {
   const { trigger, panel } = leaf;
   const wrapper = panel.parentElement;
   const scope = wrapper?.matches('[role="presentation"][tabindex]') ? wrapper : panel;
-  const passive = (shell: HTMLElement) => {
-    if (!shell.matches('div[data-base-ui-focusable][tabindex="-1"]') || shell.children.length !== 1) return false;
-    if (shell.matches("[aria-label], [aria-labelledby], [title], [draggable], [aria-haspopup], [aria-pressed], [aria-expanded]") || shell.isContentEditable) return false;
-    if ([shell.onclick, shell.onpointerdown, shell.onmousedown, shell.ondblclick, shell.onkeyup].some(Boolean)) return false;
-    const style = getComputedStyle(shell);
-    if (style.padding !== "0px" || style.borderWidth !== "0px" || getComputedStyle(shell.children[0]).pointerEvents === "none") return false;
-    const box = shell.getBoundingClientRect();
-    const inner = shell.children[0].getBoundingClientRect();
-    return box.x === inner.x && box.y === inner.y && box.width === inner.width && box.height === inner.height;
-  };
-  const presentation = scope !== panel && panel.matches('[role="listbox"], [role="menu"]') && !scope.onkeydown;
-  const calendar = scope === panel && panel.matches('[role="menu"]:has([role="grid"] [role="button"])');
-  if ((presentation || calendar) && passive(scope)) scope.setAttribute("data-state-rule-shell", "");
   scope.setAttribute("data-state-rule-popup", "");
   trigger.setAttribute("data-state-rule-trigger", "");
   const grid = panel.matches('[role="grid"]') || panel.querySelector('[role="grid"]') !== null;
   return { grid, nested: trigger.matches('[role^="menuitem"]'), id: panel.id };
 }
 
+export function markShell() {
+  const shell = document.querySelector<HTMLElement>("[data-state-rule-popup]")!;
+  const trigger = document.querySelector("[data-state-rule-trigger]")!;
+  const child = shell.firstElementChild;
+  if (!child || shell.children.length !== 1 || !shell.matches('div[data-base-ui-focusable][tabindex="-1"]')) return;
+  if ([...shell.childNodes].some(node => node.nodeType === Node.TEXT_NODE && node.textContent?.trim())) return;
+  if (shell.matches("[title], [draggable], [aria-haspopup], [aria-pressed], [aria-expanded]") || shell.isContentEditable) return;
+  if ([shell.onclick, shell.onpointerdown, shell.onpointerup, shell.onmousedown, shell.ondblclick, shell.onkeyup].some(Boolean)) return;
+  if (getComputedStyle(child).pointerEvents === "none") return;
+  const allowed = () => {
+    const named = shell.matches("[aria-label], [aria-labelledby]");
+    if (shell.role === "presentation") {
+      return !named && !shell.onkeydown && child.matches('[role="listbox"], [role="menu"]');
+    }
+    const grids = child.querySelectorAll('[role="grid"]');
+    if (shell.role !== "menu" || grids.length !== 1 || !grids[0].querySelector('[role="button"]')) return false;
+    return !named || trigger.matches('[role="menuitem"][aria-haspopup="menu"]')
+      && shell.dataset.slot === "dropdown-menu-sub-content" && grids[0].matches('[aria-label], [aria-labelledby]');
+  };
+  if (!allowed()) return;
+  const style = getComputedStyle(shell);
+  const box = shell.getBoundingClientRect();
+  const inner = child.getBoundingClientRect();
+  const fits = (side: string, gap: number) => {
+    const padding = Number.parseFloat(style.getPropertyValue(`padding-${side}`));
+    const border = Number.parseFloat(style.getPropertyValue(`border-${side}-width`));
+    return padding >= 0 && padding <= 8 && border >= 0 && border <= 1 && gap === padding + border;
+  };
+  if (fits("top", inner.top - box.top) && fits("left", inner.left - box.left)
+    && fits("bottom", box.bottom - inner.bottom) && fits("right", box.right - inner.right)) shell.setAttribute("data-state-rule-shell", "");
+}
+
 type Popup = NonNullable<ReturnType<typeof markPopup>>;
 
-export function popupStop({ look, beforeEntry }: { look: (element: Element) => string; beforeEntry: WeakMap<Element, string> }) {
+export function popupStop({ look }: { look: (element: Element) => string[] }, single: boolean) {
   const scope = document.querySelector("[data-state-rule-popup]");
   const active = document.activeElement;
   const focused = () => {
@@ -44,6 +63,7 @@ export function popupStop({ look, beforeEntry }: { look: (element: Element) => s
     const target = document.getElementById(id);
     if (!target || !scope?.contains(target)) return null;
     const controlled = document.getElementById(active.getAttribute("aria-controls") ?? "");
+    if (target.closest('[role="listbox"]') && target.role !== "option") return null;
     return active.contains(target) || controlled?.contains(target) ? target : null;
   };
   const target = focused();
@@ -51,17 +71,26 @@ export function popupStop({ look, beforeEntry }: { look: (element: Element) => s
   const visible = (element: Element) => element.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && !element.closest("[data-closed], [inert], [aria-hidden=true]");
   const controls = [...document.querySelectorAll("[data-state-rule-control]")].filter(visible);
   const index = target?.getAttribute("data-state-rule-control") ?? null;
+  const sampleRest = () => {
+    if (!single || index === null || !(target instanceof HTMLElement) || target !== active || !visible(target)) return;
+    target.blur();
+    if (target === document.activeElement || !visible(target)) return;
+    const resting = look(target);
+    target.focus({ preventScroll: true });
+    return resting;
+  };
+  const resting = sampleRest();
   const appearances = controls.map(element => ({ index: element.getAttribute("data-state-rule-control")!, look: look(element) }));
   return {
-    index, appearances, single: target && controls.length === 1 ? beforeEntry.get(target) : undefined,
+    index, appearances, resting,
     lost: !inside() || !target || !visible(target),
-    field: active?.matches("input, textarea") === true,
+    field: target === active && active?.matches("input, textarea") === true,
     grid: Boolean(target?.closest('[role="grid"]')),
   };
 }
 
 type Stop = ReturnType<typeof popupStop>;
-type Read = () => Promise<Stop>;
+type Read = (single?: boolean) => Promise<Stop>;
 
 interface Walk {
   page: Page;
@@ -72,8 +101,7 @@ interface Walk {
 
 interface KeyboardWalk extends Walk {
   initial: string | null;
-  resting: Map<string, string>;
-  focused: Map<string, string>;
+  resting: Map<string, string[]>;
 }
 
 function record(walk: KeyboardWalk, stop: Stop) {
@@ -81,17 +109,11 @@ function record(walk: KeyboardWalk, stop: Stop) {
   if (walk.initial !== stop.index) walk.initial = null;
   const current = stop.appearances.find(item => item.index === stop.index);
   const others = stop.appearances.filter(item => item !== current);
-  for (const item of others) {
-    walk.resting.set(item.index, item.look);
-    const previous = walk.focused.get(item.index);
-    if (previous !== undefined && previous !== item.look) walk.rings.set(item.index, true);
-  }
+  for (const item of others) walk.resting.set(item.index, item.look);
   if (!current || current.index === walk.initial) return;
-  if (!walk.rings.has(current.index)) walk.rings.set(current.index, false);
-  if (others.some(item => item.look === current.look)) return;
-  walk.focused.set(current.index, current.look);
-  const resting = stop.single ?? walk.resting.get(current.index);
-  if (resting !== undefined && resting !== current.look) walk.rings.set(current.index, true);
+  const resting = stop.resting ?? walk.resting.get(current.index);
+  const ring = resting && current.look.some((value, i) => value !== resting[i] && others.every(item => item.look[i] !== value));
+  walk.rings.set(current.index, ring || walk.rings.get(current.index) || false);
 }
 
 async function press(walk: KeyboardWalk, key: string) {
@@ -171,18 +193,21 @@ async function closePopup(page: Page, key: string) {
 async function checkSubmenu(walk: KeyboardWalk, popup: Popup, found: string[]) {
   const { page } = walk;
   await page.keyboard.press("ArrowRight");
-  const entered = await page.waitForFunction(id => {
+  const entered = await page.waitForFunction(({ id, single }) => {
     const trigger = document.querySelector("[data-state-rule-trigger]");
     const panel = document.getElementById(trigger?.getAttribute("aria-controls") ?? id);
     if (!panel?.contains(document.activeElement)) return false;
     panel.setAttribute("data-state-rule-popup", "");
+    if (single && document.activeElement?.matches('[role^="menuitem"], [role="option"]')) {
+      document.activeElement.setAttribute("data-state-rule-control", "0");
+    }
     return true;
-  }, popup.id, { timeout: 1_000 }).then(() => true, () => false);
+  }, { id: popup.id, single: walk.count === 1 }, { timeout: 1_000 }).then(() => true, () => false);
   if (!entered) {
     found.push("ArrowRight did not enter the submenu");
     return false;
   }
-  if (walk.count === 1) record(walk, await walk.read());
+  if (walk.count === 1) record(walk, await walk.read(true));
   const key = popup.grid ? "Escape" : "ArrowLeft";
   if (await closePopup(page, key)) return true;
   found.push(`${key} did not leave the submenu`);
@@ -192,12 +217,16 @@ async function checkSubmenu(walk: KeyboardWalk, popup: Popup, found: string[]) {
 export async function walkPopup(input: Walk, popup: Popup, found: string[]) {
   const start = await input.read();
   const initial = !popup.grid && !start.field && input.count > 1 ? start.index : null;
-  const walk: KeyboardWalk = { ...input, initial, resting: new Map(), focused: new Map() };
+  const walk: KeyboardWalk = { ...input, initial, resting: new Map() };
   if (!start.lost) {
+    for (const item of start.appearances) {
+      if (item.index !== start.index) walk.resting.set(item.index, item.look);
+    }
     if (popup.grid) await walkGrid(walk);
     else await walkList(walk, start);
   }
   if (start.lost || (await walk.read()).lost) found.push("the popup lost focus");
+  if (walk.count === 1 && !popup.nested) record(walk, await walk.read(true));
   const returned = await closePopup(walk.page, "Escape");
   if (!returned) {
     found.push("Escape did not return focus to the popup trigger");
