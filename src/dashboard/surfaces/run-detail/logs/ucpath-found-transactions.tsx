@@ -22,6 +22,7 @@ const foundRow = (candidate: FoundUcpathTransaction, checked: boolean, disabled:
 const foundDetails = (found: FoundPresentation, selected: string, readOnly: boolean, onSelect: (transactionNumber: string) => void) => <>
   {!found.authoritative && <FailureNotice form="row" sentence="Could not verify the list" />}
   {!found.complete && <span className="text-caption text-ui-muted">Partial list</span>}
+  {found.complete && found.authoritative && isUncertain(found) && <span className="text-caption text-ui-muted">Some matches need verification</span>}
   {found.rows.length === 0
     ? <p className="m-0 text-body text-ui-secondary">{isAbsent(found) ? "No matching transactions" : "No matches confirmed yet"}</p>
     : <TableScroll on="panel" region="Transactions found in UCPath" className="[--table-hold:104px]">
@@ -30,18 +31,13 @@ const foundDetails = (found: FoundPresentation, selected: string, readOnly: bool
       <TH className="ds-table-mark ds-table-held"><span className="sr-only">Select</span></TH><TH className="ds-table-held">Transaction</TH>
       <TH>Person</TH><TH>Action</TH><TH>Submitted</TH><TH>Match</TH></TR></THead>
     <TBody>{found.rows.map(candidate => foundRow(candidate, selected === candidate.transactionNumber,
-      !found.authoritative || candidate.match !== "exact" || !candidate.detailVerified || readOnly, () => onSelect(candidate.transactionNumber)))}</TBody>
+      !found.authoritative || !exactVerified(candidate) || readOnly, () => onSelect(candidate.transactionNumber)))}</TBody>
   </Table></TableScroll>}
 </>;
 
 function submittedRow(found: FoundPresentation | undefined, selected: string): FoundUcpathTransaction | undefined {
   const row = found?.rows.find(candidate => candidate.transactionNumber === selected);
-  return found?.authoritative === true && row?.match === "exact" && row.detailVerified ? row : undefined;
-}
-
-function lookupDecision(transaction: string): UcpathFoundDecision {
-  const transactionNumber = transaction.trim();
-  return transactionNumber ? { kind: "check-again", transactionNumber } : { kind: "check-again" };
+  return found?.authoritative === true && row && exactVerified(row) ? row : undefined;
 }
 
 export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision }: {
@@ -55,22 +51,22 @@ export function UcpathFoundTransactions({ attemptLabel, presentation, onDecision
   const row = submittedRow(found, selected);
   const busy = presentation.state === "checking" || presentation.state === "loading";
   const locked = busy || !onDecision;
-  const checkAgain = () => onDecision?.(lookupDecision(transaction));
+  const transactionNumber = transaction.trim();
+  const checkAgain = () => onDecision?.(transactionNumber ? { kind: "check-again", transactionNumber } : { kind: "check-again" });
   return <div className="flex min-w-0 flex-col gap-3" aria-label="UCPath found transactions">
     <DecisionCard title="Did UCPath receive the submission?" context={`${attemptLabel} · Relay won’t resubmit`}
       confirm={{ label: row ? `Submitted as ${row.transactionNumber}` : "Submitted", disabled: !row || locked,
         extra: <>
           <Button type="button" variant="secondary" disabled={!isAbsent(found) || locked} onClick={() => onDecision?.({ kind: "not-submitted" })}>Not submitted</Button>
-          <Button type="button" variant="secondary" disabled={locked} onClick={checkAgain}>Check again</Button>
+          <Button type="button" variant="secondary" disabled={locked} onClick={checkAgain}>{transactionNumber ? "Confirm saved write" : "Check again"}</Button>
         </> }}
       onConfirm={() => { if (row) onDecision?.({ kind: "submitted", transactionNumber: row.transactionNumber }); }}>
       {busy && <p role="status" className="m-0 text-body text-ui-secondary">{presentation.state === "loading" ? "Reading transactions" : "Checking again"}</p>}
       {presentation.state === "unavailable" && <FailureNotice form="row" sentence="Could not confirm submission" />}
       {found && foundDetails(found, selected, !onDecision, setSelected)}
-      {(!found || isUncertain(found) || !found.rows.some(exactVerified)) && <div className="flex items-end gap-2">
-        <Field label="Transaction number"><Input aria-label="Exact transaction number" value={transaction} disabled={locked} onChange={event => setTransaction(event.target.value)} /></Field>
-        <Button variant="secondary" disabled={locked || !transaction.trim()} onClick={checkAgain}>Look up</Button>
-      </div>}
+      {(!found || isUncertain(found) || !found.rows.some(exactVerified)) && <Field label="Transaction number">
+        <Input aria-label="Exact transaction number" value={transaction} disabled={locked} onChange={event => setTransaction(event.target.value)} />
+      </Field>}
     </DecisionCard>
   </div>;
 }

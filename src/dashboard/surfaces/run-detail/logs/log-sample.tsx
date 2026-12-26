@@ -57,7 +57,7 @@ function headerOf({ selection, onAction, onOpenLinked, filingAttempts, links, re
   const { snapshot, state, onChildRetry, onBatchMemberRetry } = resource;
   return {
     status: <RunStatus row={row} />,
-    subtitle: <StartedByLine surface={row} wrap className="mt-0.5" />,
+    subtitle: <StartedByLine surface={row} className="mt-0.5 block" />,
     notices: <RunNotices setupProblem={setupProblem} evidence={evidence} command={retry.looseCommand} />,
     refreshing: state === "loading" && snapshot !== undefined,
     toolbar: <><RunToolbar runId={row.runId} parentRun={row.parent} onOpenLinked={onOpenLinked} filingAttempts={filingAttempts} />
@@ -85,11 +85,8 @@ function bodyOf(input: BodyInput): LogPanelBody {
   };
 }
 
-export function LogSample({ selection, initialStepId, confirm, ...navigation }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
-  return <ServedLogSample selection={selection} initialStepId={initialStepId} confirm={confirm} {...navigation} />;
-}
-
-function ServedLogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: { selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
+export function LogSample({ selection, initialStepId, confirm, reviewOpen, reviewFocus, onReview, onLogs, onAction, onOpenLinked }: {
+  selection: LogSelection; initialStepId?: string; confirm?: RunWiringConfirm } & ServedNavigation) {
   const data = useRunLogData(selection, confirm, initialStepId);
   const { resource, projection, shown, duoWait, failureMissing, setupProblem, searchNotes } = data;
   const { snapshot, command, state, retryable, error, onChildRetry, onBatchMemberRetry, onUcpathDecision } = resource;

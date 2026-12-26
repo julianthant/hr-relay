@@ -98,10 +98,21 @@ export function CommandNote({ command: { state, feedback }, className }: { comma
 
 const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
 
+function revealOnOpen(node: HTMLDivElement | null) {
+  const root = node?.closest('[role="region"]');
+  if (!node || !root) return;
+  const frame = requestAnimationFrame(() => {
+    const box = node.getBoundingClientRect();
+    const view = root.getBoundingClientRect();
+    if (box.top < view.top || box.bottom > view.bottom) reveal(node);
+  });
+  return () => cancelAnimationFrame(frame);
+}
+
 function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
   if (command === undefined) return undefined;
   if (command.state !== "refused") return <div className="py-0.5"><CommandNote command={command} /></div>;
-  return <div ref={openedRefused ? undefined : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
+  return <div ref={openedRefused ? revealOnOpen : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
 }
 
 function ServedDecision({ decision, served, command, onAnswer, onCancel }: {

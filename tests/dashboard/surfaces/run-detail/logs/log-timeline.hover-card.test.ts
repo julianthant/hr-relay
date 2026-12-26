@@ -37,6 +37,17 @@ describe("Logs timeline hover card", () => {
     assert.equal(document.querySelector(".log-step-card-title")?.textContent, "Identity approval");
   });
 
+  it("names reached stages by their visible action and keeps the full title", async () => {
+    await mount(["Identity approval", "Kuali finalization", "Pending terminations"].map(label => ({
+      id: label, label, stepId: label, state: "completed", substeps: [],
+    })));
+    const buttons = Array.from(document.querySelectorAll("nav button"));
+    assert.deepEqual(buttons.map(button => button.querySelector("[data-one-line]")?.textContent), ["Approve", "Finalize", "Terminations"]);
+    assert.match(buttons[0].ariaLabel ?? "", /^Approve · Identity approval · /u);
+    assert.match(buttons[1].ariaLabel ?? "", /^Finalize · Kuali finalization · /u);
+    assert.match(buttons[2].ariaLabel ?? "", /Pending terminations · /u);
+  });
+
   it("lists a focused step's substeps with their durations", async () => {
     await mount();
     await focus(/Read hire data/u);

@@ -11,7 +11,7 @@ const STRIP_LABELS = new Map([
   ["Identity approval", "Approve"],
   ["Kuali extraction", "Extract"],
   ["Kronos timecard", "Timecard"],
-  ["Pending terminations", "Pending"],
+  ["Pending terminations", "Terminations"],
   ["UCPath transaction", "UCPath"],
   ["Kuali finalization", "Finalize"],
 ]);
@@ -36,11 +36,13 @@ function TimelineCell({ stage, align, panel, onJump }: { stage: LogTimelineStage
   const style = LOG_TIMELINE_STYLES[stage.state];
   const label = stage.statusLabel ?? style.label;
   const target = stage.stepId;
-  const aria = `${stage.label} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
+  const short = STRIP_LABELS.get(stage.label) ?? stage.label;
+  const name = stage.label.toLowerCase().includes(short.toLowerCase()) ? stage.label : `${short} · ${stage.label}`;
+  const aria = `${name} · ${label}${stage.time ? ` · ${stage.time}` : ""}${stage.durationLabel ? ` · ${stage.durationLabel}` : ""}`;
   const body = <>
     <span className={cn("flex min-w-0 items-center gap-1.5 text-caption", style.color)}>
       <span aria-hidden className={cn("size-1.5 shrink-0 rounded-full", stage.state === "pending" ? "border border-ui-stroke-control" : "bg-current")} />
-      <span data-one-line className="truncate">{STRIP_LABELS.get(stage.label) ?? stage.label}</span>
+      <span data-one-line className="truncate">{short}</span>
     </span>
     <span aria-hidden className={cn("block h-2.5 w-full rounded-sm", style.bar, stage.state === "completed" && "group-hover:brightness-90 group-focus-visible:brightness-90")} />
     {stage.state !== "pending" && (stage.state !== "completed" || stage.durationLabel !== undefined) && <span className={cn("text-caption tabular-nums", stage.state === "completed" ? "text-ui-muted" : style.color)}>{stage.state === "completed" ? stage.durationLabel : label}</span>}

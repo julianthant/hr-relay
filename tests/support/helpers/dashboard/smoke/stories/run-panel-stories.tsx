@@ -82,10 +82,10 @@ const LOG_HEADER = {
     play: search("employment"), ready: "text=/\\d+ of \\d+/" },
   "assistant-started": panel("The run header of a run the assistant started", { steps: readingSteps, timeline: reading,
     status: <RunStateChips row={queueStoryRow("done", 42, { startedBy: { kind: "assistant", readOnly: true } })} />,
-    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} wrap className="mt-0.5" />, rerun: { label: "Rerun", run: noop } }),
+    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />, rerun: { label: "Rerun", run: noop } }),
   "assistant-started-long": { ...panel("The run header of an assistant-started dry run for an operator with a long name", { steps: readingSteps, timeline: reading,
     status: <RunStateChips row={queueStoryRow("running", 43, { dryRun: true, resolvedInstances: [{ system: "ucpath", instance: "test" }], startedBy: { kind: "assistant", readOnly: true } })} />,
-    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} wrap className="mt-0.5" />,
+    subtitle: <StartedByLine surface={{ startedBy: { kind: "assistant", readOnly: true } }} className="mt-0.5 block" />,
     toolbar: <LogActionButton variant="ghost" label="Back to Emergency Contact batch" aria-label="Back to Emergency Contact batch" className="max-w-48" icon={<ArrowLeft aria-hidden className="size-4 shrink-0" />} text={<span className="min-w-0 truncate">Emergency Contact batch</span>} />,
     headerActions: <><LogHeaderButton label="Pause Alex Morgan" icon={<Pause aria-hidden className="size-4" />} onClick={noop} /><LogHeaderButton label="Stop Alex Morgan" icon={<Square aria-hidden className="size-4" />} onClick={noop} /></>,
     rerun: { label: "Rerun", run: noop }, operator: "Alexandria Montgomery-Rivera of the Office of Academic Personnel Operations" }) },
@@ -234,8 +234,8 @@ const preview = (state: DryRunState): Story => {
     { id: "read", label: "Read the request", state: "exercised", detail: "Request read" },
     { id: "write", label: "File the termination", state, detail: state === "not-clicked" ? "Submit not clicked" : state === "skipped" ? "Not needed" : state === "unavailable" ? "Not exercised" : state === "done" ? "Already in UCPath; the form was not staged." : "Filled" },
   ];
-  const content = <div className="mt-4 min-w-0 p-4"><FullDryRunPreview stages={stages} facts={[{ label: "Read the request", value: "Morgan, Alex", sample: true }]} /></div>;
-  return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], content }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
+  const trailingContent = <div className="mt-4 min-w-0 p-4"><FullDryRunPreview stages={stages} facts={[{ label: "Read the request", value: "Morgan, Alex", sample: true }]} /></div>;
+  return panel(`A dry-run plan with a ${state} step`, { steps: [], timeline: [], trailingContent }, "section[aria-label='Full dry-run preview'], [role='region'][aria-label='Full dry-run preview']");
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 

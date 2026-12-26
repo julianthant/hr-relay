@@ -4,12 +4,14 @@ import { act, createElement } from "react";
 import { it, vi } from "vitest";
 import { TooltipProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
+import { LogSearch } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-search.js";
 import type { LogEntry, LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
 import type { SearchLogNotes } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-search.js";
 import { SEARCH_PAUSE_MS } from "../../../../../src/dashboard/state/search-wiring-adapter.js";
 import { RunIdSchema } from "../../../../../src/rules/identity/ids.js";
 import { RUN } from "../../../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { mountRunWiring } from "../../../../support/helpers/dashboard/run-wiring-harness.js";
+import { RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
 const mount = mountRunWiring();
 const time = "10:00:00 AM";
@@ -45,4 +47,33 @@ it("asks the server for the last typed text and again only when the log has a ne
 
   await act(async () => root.render(feed([note("a"), read("b"), read("c"), note("d")])));
   await asked(searchNotes, 2);
+});
+
+it("searches both sections of a parked stage without dimming the question", async () => {
+  const title = "UCPath transaction";
+  const steps: LogStep[] = [
+    { id: "read", time, title: "Read", entries: [note("read")] },
+    { id: "action", time, title, entries: [note("action")] },
+    { id: "question", time, title, header: false, entries: [{ kind: "decision", id: "park", time, decision: RUN_DECISIONS["write-parked"] }] },
+  ];
+  let tools: LogTools | undefined;
+  const navigation = (_jump: unknown, next: LogTools) => {
+    tools = next;
+    return createElement(LogSearch, { tools: next, onOpenChange: () => undefined });
+  };
+  await mount(createElement(TooltipProvider, null, createElement(LogFeed, { steps, navigation })));
+  await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Search logs"]')?.click());
+  const field = document.querySelector<HTMLInputElement>('input[aria-label="Search logs"]');
+  assert.ok(field);
+  const enter = (shiftKey: boolean) => act(async () => {
+    field.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", shiftKey, bubbles: true }));
+  });
+  await act(async () => tools?.setQuery(title));
+  assert.equal(tools?.total, 2);
+  assert.deepEqual(Array.from(document.querySelectorAll("section[aria-labelledby] > time"), node => node.parentElement?.classList.contains("opacity-45")), [true, false, false]);
+  await enter(false);
+  assert.equal(tools?.position, 2);
+  await enter(true);
+  assert.equal(tools?.position, 1);
+  assert.equal(document.activeElement, field);
 });

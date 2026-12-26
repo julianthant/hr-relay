@@ -244,7 +244,9 @@ describe('compact run headers', () => {
       useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Dry run' }, availableSections: ['logs'] },
         { dryRunPreview: DryRunPreviewWireSchema.parse({ state: 'unavailable', reason }) }));
       const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
-      assert.match(markup, /Dry-run preview unavailable/); assert.match(markup, text);
+      assert.match(markup, /Dry-run preview unavailable/);
+      assert.match(markup, text);
+      assert.doesNotMatch(markup, /No actions yet/);
     }
   });
 
@@ -256,6 +258,7 @@ describe('compact run headers', () => {
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
     assert.equal(container.querySelectorAll('[aria-label="Full dry-run preview"]').length, 1);
+    assert.doesNotMatch(container.textContent, /No actions yet/);
   });
 
   it('lists a system completion as a Done row and keeps the count and Not clicked row', () => {
