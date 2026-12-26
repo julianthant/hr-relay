@@ -38,6 +38,48 @@ for (const viewport of [{ width: 1024, height: 720 }, { width: 1440, height: 900
     expect(await heading.boundingBox()).toEqual(before);
   });
 
+  test(`Run check yields to a password failure and returns after Retry at ${String(viewport.width)} px`, { tag: "@settings" }, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto("/");
+    await page.evaluate(() => {
+      const mount: unknown = Reflect.get(window, "mount");
+      if (typeof mount !== "function") throw new Error("Missing gallery mount");
+      Reflect.apply(mount, window, [{ story: "settings/notice/opened-for-check" }]);
+    });
+    const instruction = page.getByText("UCSD sign-in: change the highlighted setting", { exact: true });
+    const failure = page.getByText("Could not confirm the save", { exact: true });
+    const edit = page.getByRole("button", { name: "Edit UCSD username" });
+    await expect(instruction).toBeVisible();
+    await expect(edit).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const heading = page.locator(".ds-page-heading").first();
+    const password = page.locator('[data-settings-path="protected.ucpathPassword"]');
+    const row = await password.boundingBox();
+    const before = await heading.boundingBox();
+    const guidance = await instruction.boundingBox();
+    await page.getByRole("button", { name: "Edit UCSD password" }).click();
+    await page.locator('input[name="ucpathPassword"]').fill("synthetic-input");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(failure).toBeVisible();
+    await expect(instruction).toHaveCount(0);
+    const warning = await page.locator(".settings-save-problem").boundingBox();
+    if (!warning || !before || !guidance) throw new Error("Missing Account notice or heading");
+    expect(warning.y + warning.height).toBeLessThanOrEqual(before.y);
+    expect(await heading.boundingBox()).toEqual(before);
+    expect(await password.boundingBox()).toEqual(row);
+    await page.evaluate(() => {
+      const restore: unknown = Reflect.get(window, "restoreCredentials");
+      if (typeof restore !== "function") throw new Error("Missing credential recovery");
+      Reflect.apply(restore, window, []);
+    });
+    await page.getByRole("button", { name: "Retry" }).click();
+    await expect(failure).toHaveCount(0);
+    await expect(instruction).toBeVisible();
+    expect(await instruction.boundingBox()).toEqual(guidance);
+    expect(await heading.boundingBox()).toEqual(before);
+    expect(await password.boundingBox()).toEqual(row);
+  });
+
   for (const [story, duoLabel] of [
     ["settings/credential-combo/none-saved", "Not set up"],
     ["settings/duo-keys/one-key", "Work security key"],

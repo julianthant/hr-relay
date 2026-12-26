@@ -92,6 +92,7 @@ function saveSettings(state: SettingsState, payload: string) {
   const body: unknown = JSON.parse(payload);
   commands.push(body);
   if (save === "never") return never();
+  if (save === "lost-credential") Reflect.set(globalThis, "restoreCredentials", () => { state.save = "applied"; });
   if (save === "lost" || save === "lost-credential") throw new TypeError("Failed to fetch");
   const ordinary = SettingsCommandRequestSchema.safeParse(body);
   const protectedRequest = ProtectedSettingsCommandRequestSchema.safeParse(body);

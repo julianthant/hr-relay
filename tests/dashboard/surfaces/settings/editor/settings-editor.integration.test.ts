@@ -169,7 +169,7 @@ it("publishes failed reload, keeps its draft, and blocks new submissions", async
   await settingsAction(() => h.controller().submit()); assert.equal(h.commands.length, 0);
 });
 
-it("refuses a queued Next run shortcut taken by Previous run while Send waits", async () => {
+async function queueShortcut() {
   const authority = await syntheticSettingsAuthority();
   cleanups.push(authority.close);
   const h = await mountSettingsHarness(authority, "keyboard", undefined, true);
@@ -196,9 +196,19 @@ it("refuses a queued Next run shortcut taken by Previous run while Send waits", 
   assert.ok(save);
   await settingsAction(() => save.click());
   assert.equal(save.getAttribute("aria-disabled"), "true");
+  return { authority, h, field, save, click, reply };
+}
+
+async function takeShortcut({ authority, h, reply }: Awaited<ReturnType<typeof queueShortcut>>) {
   assert.equal(authority.apply({ "preferences.shortcuts.bindings.previous": { set: ["x"] } }).state, "applied");
   await settingsAction(h.ports.deliver);
   await settingsAction(() => reply.resolve());
+}
+
+it("refuses a queued Next run shortcut taken by Previous run while Send waits", async () => {
+  const queued = await queueShortcut();
+  const { authority, h, field, save } = queued;
+  await takeShortcut(queued);
   assert.equal(document.querySelector('[role="dialog"] [role="alert"]')?.textContent, "Shortcut already assigned");
   assert.equal(field.value, "x");
   assert.equal(save.disabled, true);
@@ -206,4 +216,22 @@ it("refuses a queued Next run shortcut taken by Previous run while Send waits", 
   const bindings = authority.read().sections.flatMap(section => section.leaves);
   assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.previous")?.effectiveValue, ["x"]);
   assert.deepEqual(bindings.find(leaf => leaf.path === "preferences.shortcuts.bindings.next")?.effectiveValue, ["j", "ArrowDown"]);
+});
+
+it.each(["Next run", "Search"])("keeps a new %s draft editable after a cancelled shortcut is refused", async title => {
+  const queued = await queueShortcut();
+  const cancel = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Cancel");
+  assert.ok(cancel);
+  await settingsAction(() => cancel.click());
+  await queued.click(`button[aria-label="Edit ${title} shortcut"]`);
+  const field = document.querySelector<HTMLInputElement>(`input[aria-label="${title} shortcut 1"]`);
+  assert.ok(field);
+  await settingsAction(() => { field.dispatchEvent(new KeyboardEvent("keydown", { key: "z", bubbles: true, cancelable: true })); });
+  await takeShortcut(queued);
+  const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(node => node.textContent === "Save");
+  assert.ok(save);
+  assert.ok(document.querySelector('[role="dialog"] [role="alert"]') === null);
+  assert.equal(field.value, "z");
+  assert.equal(save.disabled, false);
+  assert.equal(queued.h.commands.length, 1);
 });

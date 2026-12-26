@@ -70,13 +70,13 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
 function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
   checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined; retry?: () => void }>;
 }) {
+  const failure = saveProblem.title !== undefined && <FailureNotice className="settings-save-problem" key={saveProblem.attempt} form="row" sentence={saveProblem.title}
+    {...(saveProblem.retry && { action: { label: "Retry", onClick: saveProblem.retry } })} />;
   return <>
-    {saveProblem.title !== undefined && <FailureNotice className="settings-save-problem" key={saveProblem.attempt} form="row" sentence={saveProblem.title}
-      {...(saveProblem.retry && { action: { label: "Retry", onClick: saveProblem.retry } })} />}
-    {(stale || checkName !== undefined) && <div className="settings-notices">
+    {stale || checkName !== undefined ? <div className="settings-notices">
       {stale && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
-      {checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />}
-    </div>}
+      {failure || (checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />)}
+    </div> : failure}
     {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
   </>;
 }
