@@ -7,7 +7,7 @@ const censusSupported = () => process.platform === "darwin";
 export const profileProcessQuery = { spawnSync, supported: censusSupported };
 const refuse = (): never => { throw new Error("profile-process-closure-unproved"); };
 
-export function windowsCommandState(root: string, volume: string): "mapped" | "command" | "clear" | "unproved" {
+export function windowsCommandState(root: string, volume: string): "mapped" | "command" | { protected: string } | "unproved" {
   const script = `$relayPid = ${process.pid}\n$volume = '${volume}'\n${processScript}`;
   const result = profileProcessQuery.spawnSync("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe",
     ["-NoProfile", "-NonInteractive", "-Command", script], {
@@ -16,7 +16,8 @@ export function windowsCommandState(root: string, volume: string): "mapped" | "c
   if (result.error !== undefined || result.signal !== null || result.stderr !== "") return "unproved";
   if (result.status === 27 && result.stdout === "") return "command";
   if (result.status === 45 && result.stdout === "") return "mapped";
-  return result.status === 0 && result.stdout === "clear" ? "clear" : "unproved";
+  if (result.status !== 0 || !/^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(result.stdout)) return "unproved";
+  return { protected: result.stdout };
 }
 
 function requireRoot(path: string, descendants = false): void {

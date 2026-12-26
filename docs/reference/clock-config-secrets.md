@@ -595,7 +595,13 @@ The Windows probe matches process owners from [Windows Terminal Services](https:
 to process IDs and creation times. It uses [VirtualQueryEx](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-virtualqueryex)
 to walk memory regions and [GetMappedFileName](https://learn.microsoft.com/en-us/windows/win32/api/psapi/nf-psapi-getmappedfilenamew)
 to compare file names with the root’s device path. It reads no process memory and requests no file
-changes. A limited query can confirm that the same process exited. An inaccessible live same-user process or an uncertain region blocks the check.
+changes. A limited query can confirm that the same process exited. An uncertain region blocks the check.
+If Windows denies a live same-user mapping query, Relay requires a recognized
+[process protection level](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/ns-processthreadsapi-process_protection_level_information)
+on the same process. Two readings must agree on the process ID, creation time and protection level.
+An unknown, absent or failed protection result refuses. The file probes still reject writers,
+delete conflicts and writable mappings. A protected process could retain a read-only view, which
+cannot change the bytes Relay copies. An executable name never grants an exception.
 
 If Windows CI enters the callback with either read-only view still mapped, the Windows custody proof stays unavailable.
 

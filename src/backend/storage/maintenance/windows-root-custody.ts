@@ -130,6 +130,15 @@ function census(root: string) {
   const hasUsers = restartManager(native);
   const checks = rootChecks(native);
   let baseline: Map<string, string> | undefined;
+  let protectedProcesses: string | undefined;
+  const clearProcesses = (volume: string) => {
+    const state = windowsCommandState(root, volume);
+    if (state === "command" || state === "unproved") throw new CustodyError(state);
+    if (state === "mapped") return false;
+    protectedProcesses ??= state.protected;
+    requireProof(protectedProcesses === state.protected);
+    return true;
+  };
   return (pins?: DisposableStack) => {
     let clear = false;
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -137,9 +146,7 @@ function census(root: string) {
       baseline ??= entries;
       if (baseline.size !== entries.size) throw new CustodyError("changed");
       for (const [path, id] of entries) if (baseline.get(path) !== id) throw new CustodyError("changed");
-      const state = windowsCommandState(root, volume);
-      if (state === "command" || state === "unproved") throw new CustodyError(state);
-      const available = !busy && state === "clear" && !hasUsers(files);
+      const available = clearProcesses(volume) && !busy && !hasUsers(files);
       if (clear && available) {
         if (pins) pinEntries(native, entries, pins);
         return;
