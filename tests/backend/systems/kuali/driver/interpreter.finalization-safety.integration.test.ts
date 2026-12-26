@@ -448,19 +448,20 @@ describe("Kuali finalization safety", () => {
     await assert.rejects(fixture.commit(), /checklist/iu);
     assert.deepEqual(fixture.forwarded, []);
   });
-  it.each([true, false])("blocks the Save handler after pointerdown with transient change %s", async transient => {
+  it.each(["transient task", "persistent task", "renamed button"])("blocks the Save handler after pointerdown with %s", async variant => {
     const fixture = await stageSave(saveVariables());
-    await page.getByRole("button", { name: "Save" }).evaluate((button, restore) => {
+    await page.getByRole("button", { name: "Save" }).evaluate((button, change) => {
       button.addEventListener("click", () => {
         document.body.dataset.wrongTask = "clicked";
         const instruction = document.querySelector("p");
-        if (instruction && restore) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1";
+        if (instruction && change === "transient task") instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1";
       }, true);
       button.addEventListener("pointerdown", () => {
+        if (change === "renamed button") return button.setAttribute("aria-label", "Mark Complete");
         const instruction = document.querySelector("p");
         if (instruction) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
       });
-    }, transient);
+    }, variant);
     await assert.rejects(fixture.commit(), /checklist/iu);
     assert.equal(await page.locator("body").getAttribute("data-wrong-task"), null);
     assert.deepEqual(fixture.forwarded, []);

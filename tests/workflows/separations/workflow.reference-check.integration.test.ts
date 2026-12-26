@@ -247,6 +247,7 @@ describe("Separations composition with a reference spreadsheet", () => {
     } }, { step: "identity-review", facts: { emplId: COMPOSITION_EID, ucpathName: COMPOSITION_UCPATH_NAME } }]));
     assert.ok(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "done", JSON.stringify(run.lifecycle));
     assert.deepEqual(c.searches, []);
+    assert.equal(c.nodeSpans(run, "job-summary").length, 1);
     assert.equal(c.ucpath.employmentRecords[0]?.positionNumber, "40012345");
     assert.equal(c.ucpath.rows[0]?.transactionId, COMPOSITION_RECEIPT);
     assert.deepEqual(c.commits(), ["commit:kuali.rrss-document.save-button", "commit:ucpath.smart-hr.save-and-submit-button"]);

@@ -56,7 +56,7 @@ export const UCPATH_HIRE_UI = deepFreeze({
 
 export async function requireSearchCriteria(page: Page, eid: string, name: string) {
   for (const filter of UCPATH_HIRE_UI.searchFilters(page)) {
-    if ((await filter.inputValue()).trim() !== "") throw new Error("ucpath-hire-search-filter-not-cleared");
+    if (await filter.inputValue() !== "") throw new Error("ucpath-hire-search-filter-not-cleared");
   }
   if (await UCPATH_HIRE_UI.searchEid(page).inputValue() !== eid || await UCPATH_HIRE_UI.searchName(page).inputValue() !== name) {
     throw new Error("ucpath-hire-search-filter-not-cleared");

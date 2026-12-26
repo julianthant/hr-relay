@@ -83,8 +83,8 @@ async function routeSweepFixture(page: Page, foreignChecked: boolean, detail = "
     <input id="UC_SS_TBH_DVW_NAME">
     <label><input type="checkbox">Case Sensitive</label>
     <button onclick="document.getElementById('UC_SS_TBH_DVW_ACTION').value = '${detail === "filtered rows" ? "HIR" : ""}'">Clear</button>
-    <input id="UC_SS_TBH_DVW_EMPLID">
-    <select id="UC_SS_TBH_DVW_EMPLID$op"><option value="2">Equals</option></select>
+    <input id="UC_SS_TBH_DVW_EMPLID" oninput="if ('${detail}' === 'wrong employee') this.value = '10800000'">
+    <select id="UC_SS_TBH_DVW_EMPLID$op"><option value="2">${detail === "wrong operator" ? "Begins With" : "Equals"}</option></select>
     <button id="PTS_CFG_CL_WRK_PTS_SRCH_BTN" onclick="window.searches = 1; show('result')">Search</button>
     <button onclick="window.submits = 1">Save and Submit</button>
     <template id="result">${detail === "filtered empty" ? "No matching values were found" : result}</template>
@@ -150,7 +150,7 @@ function expiringCapability(budgetMs: number) {
   return mintMutationCapability(PositiveIntSchema.parse(1), FingerprintSchema.parse("a".repeat(64)), () => expires - performance.now());
 }
 
-it.each(["filtered empty", "filtered rows", "return filter"])("refuses %s without submitting", async detail => {
+it.each(["filtered empty", "filtered rows", "return filter", "wrong operator", "wrong employee"])("refuses %s without submitting", async detail => {
   const browser = await chromium.launch({ headless: true });
   try {
     const page = await browser.newPage();
@@ -364,11 +364,11 @@ it.each([false, true])("refuses a substituted pending job with a foreign checkbo
     });
     await assert.rejects(
       ucpathSmartHrOperations.stagePendingTerminationSweep(() => undefined, page, sweepTarget([transactionRow()]), OBSERVED_AT),
-      /review/iu,
+      { message: "Review the pending terminations in UCPath, then start again." },
     );
     await assert.rejects(
       ucpathSmartHrOperations.commit(() => undefined, page, UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, expiringCapability(1000)),
-      /review/iu,
+      { message: "Review the pending terminations in UCPath, then start again." },
     );
     assert.equal(await page.locator("body").getAttribute("data-selected"), null);
     assert.equal(await page.locator('[id="SELECT$0"]').isChecked(), false);

@@ -1,3 +1,4 @@
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { readTransactionFindingsOnPage, scanTerminationTransactionsOnPage } from "./transaction-findings-operation.js";
 import type { Page } from "playwright";
 import { recordBrowserAction } from "../../browser-shared/action-notes.js";
@@ -27,7 +28,7 @@ import { completeTerminationWizard, STEP_BOUND_MS } from "./smart-hr-wizard.js";
 export { readStagedWizardSubjectOnPage } from "./smart-hr-wizard.js";
 export { readInProgressSubjectOnPage } from "./smart-hr-pending-grid.js";
 
-const REVIEW_PENDING = "Review pending terminations in UCPath.";
+const REVIEW_PENDING = ERROR_CATALOG.PENDING_TERMINATIONS.text;
 
 const DRIVER_ANCHOR = Object.freeze({
   errorBanner: ".PSERROR, #ALERTMSG, .ps_alert-error",
