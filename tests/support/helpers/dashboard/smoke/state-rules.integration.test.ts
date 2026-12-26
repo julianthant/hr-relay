@@ -354,7 +354,7 @@ it.each(["enter", "leave", "neither"] as const)("checks the submenu keys when %s
   else assert.match(found.join(" "), fault === "enter" ? /ArrowRight/u : /ArrowLeft/u);
 });
 
-it.each(["passive", "action", "tab stop", "listener", "named"] as const)("checks a %s presentation wrapper around a listbox", async kind => {
+it.each(["passive", "action", "tab stop", "listener"] as const)("checks a %s presentation wrapper around a listbox", async kind => {
   await page.setContent('<style>[role=option][data-current], button:focus {outline: 3px solid blue}</style>'
     + '<button role="combobox" aria-label="Pick" aria-controls="options" aria-expanded="true" aria-activedescendant="one">Pick</button>'
     + '<div role="presentation" tabindex="-1" data-base-ui-focusable><div id="options" role="listbox">'
@@ -368,7 +368,6 @@ it.each(["passive", "action", "tab stop", "listener", "named"] as const)("checks
         if (event.target === wrapper) trigger.removeAttribute("aria-activedescendant");
       });
     }
-    if (mode === "named") wrapper.ariaLabel = "Wrapper";
     if (mode === "action") wrapper.onclick = () => trigger.click();
     if (mode === "tab stop") wrapper.tabIndex = 0;
     trigger.onkeydown = event => {
@@ -387,7 +386,7 @@ it.each(["passive", "action", "tab stop", "listener", "named"] as const)("checks
   }, kind);
   const found = await focus();
   if (kind === "passive") assert.deepEqual(found, []);
-  else assert.match(found.join(" "), kind === "named" ? /"Wrapper" cannot be reached/u : /"One\s+Two" cannot be reached/u);
+  else assert.match(found.join(" "), /"One\s+Two" cannot be reached/u);
 });
 
 async function openCalendar() {
@@ -413,6 +412,12 @@ async function openCalendar() {
 it("walks the dates and the header buttons before returning to the date trigger", async () => {
   await openCalendar();
   assert.deepEqual(await focus(), []);
+});
+
+it("reports a named calendar shell even when the dates fill it", async () => {
+  await openCalendar();
+  await page.locator("#calendar").evaluate(panel => { panel.ariaLabel = "Date panel"; });
+  assert.match((await focus()).join(" "), /"Date panel" cannot be reached/u);
 });
 
 it("reports a tabbable calendar shell with a separate padding action", async () => {
