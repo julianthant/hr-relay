@@ -1,5 +1,5 @@
 import { defineTaskContract } from "../../../../src/models/task/task-contract.js";
-import { UcpathSubmitCompensation } from "../../../../src/models/systems/ucpath/submit-compensation.js";
+import { syntheticSubmission } from "./executor.js";
 import { UcpathStageCompensation } from "../../../../src/models/systems/ucpath/stage-compensation.js";
 import { compensationTargetExample } from "../../../../src/models/systems/ucpath/match-compensation.js";
 import { CompensationInput, CompensationCanonicalInput } from "../../../../src/models/workflows/comp-update/input.js";
@@ -8,7 +8,7 @@ import { flow } from "../../../../src/workflow-kit/flow.js";
 import { defineWorkflowDescriptor, type AnyWorkflowDescriptor } from "../../../../src/workflow-kit/workflow.js";
 
 export function legacyCompensationResolution(current: AnyWorkflowDescriptor) {
-  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = UcpathSubmitCompensation;
+  const { id, title, effect, input, output, errorCodes, subject, scenarios, writeSafety, example } = syntheticSubmission;
   const previous = defineTaskContract({ id, title, effect, input, output, errorCodes, subject, scenarios, example,
     writeSafety: { ...writeSafety, idempotency: { ...writeSafety.idempotency, recoveryAbsence: { kind: "operator-only", reason: "Legacy resolution admitted absence" } } } });
   const graph = flow(CompensationInput).transaction("save-compensation", { dependsOn: [],

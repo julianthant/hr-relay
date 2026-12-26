@@ -34,6 +34,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/interleaving-harness.ts` | Replays an async open with close at each wrapped dependency and reports any retained resources. |
 | `helpers/browser/fake-onbase-page.ts` | synthetic OnBase import/retrieval page with exact filters and saved-PDF evidence |
 | `fixtures/backend/dashboard-lane-reads.ts` | lane-read fixtures (sleeping, cached, process-fact, history, write and stuck-transaction reads) and the lane entry that serves them beside Relay's reads |
+| `fixtures/kronos-pay-rule-save.ts` | Pay rule commit contract for fake People sessions in executor and dashboard journeys. |
 | `fixtures/kronos-pay-rule-journey.ts` | People reads and a single Save across synthetic dashboard workers |
 | `fixtures/new-kronos-people.ts` | Intercepted People editor and dated pay rule rows |
 | `fixtures/new-kronos.ts` | Refuses People operations in timecard-only fixtures |

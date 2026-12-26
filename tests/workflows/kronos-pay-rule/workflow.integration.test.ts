@@ -22,12 +22,10 @@ import { payRuleHistoryDigest } from "../../../src/rules/kronos/pay-rule-verdict
 import { PayRuleReadSchema, PEOPLE_DISPLAYED_EID, type PayRuleTarget } from "../../../src/models/ui/new-kronos-pay-rule.js";
 import { NewKronosTimecardDriverSchema } from "../../../src/models/ui/new-kronos-timecard.js";
 import { assertMintedMutationCapability } from "../../../src/workflow-kit/mutation-capability.js";
-import { compileWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
-import { kronosPayRuleWorkflow } from "../../../src/workflows/kronos-pay-rule/workflow.js";
+import { payRuleDescriptor as descriptor, payRuleStores } from "../../support/fixtures/integration/pay-rule-executor.js";
 
-const world = createReferenceCheckWriteWorld();
+const world = createReferenceCheckWriteWorld(payRuleStores);
 afterEach(world.cleanup);
-const { descriptor } = compileWorkflow(kronosPayRuleWorkflow);
 const input = { emplId: "10000001" };
 const before = { code: "SX-8-CT-30", effectiveDate: "2025-07-01" };
 const older = { code: "SX-8-OT-30", effectiveDate: "2024-07-01" };

@@ -20,23 +20,29 @@ import { afterEach, expect, it } from "vitest";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { syntheticTransferDescriptor as descriptor, sctDriver, sctRemote, sctReopenedReadAt } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { transferExecutorDescriptor, transferStores } from "../../support/fixtures/salary-cost-transfer/executor.js";
+import { retainedTransfer } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { ManualScheduler, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../support/helpers/phase1f-executor-harness.js";
 
-const world = createReferenceCheckWriteWorld();
+const world = createReferenceCheckWriteWorld(transferStores);
 afterEach(world.cleanup);
 const resolveDescriptor = (id: string) => id === descriptor.id ? descriptor : undefined;
 type DriverOptions = NonNullable<Parameters<typeof sctDriver>[0]>;
-async function fixture(options?: DriverOptions, remote = sctRemote()) {
+async function fixture(options?: DriverOptions, remote = sctRemote(), selected = transferExecutorDescriptor) {
   const { driver, events } = sctDriver(options, remote);
-  const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
+  const h = await world.fixture(selected, sessionFactoryHarness({ ucpath: () => driver }));
   const run = async (dryRun = false) => {
-    const settled = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], dryRun));
+    const queued = selected === descriptor && !dryRun ? retainedTransfer(h) : h.start(SCT_INPUT_EXAMPLE, [], dryRun);
+    const settled = await h.execute(queued);
     const id = settled.envelope.runId, db = h.database.authority;
     return { settled, failures: db.failures.listByRun(id).map(f => f.summary), intents: db.writeIntents.listByRun(id), result: db.runResults.get(id)?.result.value };
   };
   return { h, run, events, remote };
+}
+function retainedFixture(options?: DriverOptions, remote = sctRemote()) {
+  return fixture(options, remote, descriptor);
 }
 it.each([
   ["readJobSummary", "job", "Job Summary"],
@@ -77,7 +83,7 @@ it("salary-cost-transfer/submitted — protects each phase and verifies Pending 
   expect(f.events.filter(e => e.startsWith("commit-"))).toEqual(["commit-draft", "commit-run", "commit-validate", "commit-submit"]);
 });
 it("refuses a changed payroll row before reusing the prior draft for Run", async () => {
-  const f = await fixture({ rowDrift: true });
+  const f = await retainedFixture({ rowDrift: true });
   expect((await f.run()).failures).toEqual([]);
   const before = f.events.length;
   const again = await f.run();
@@ -121,8 +127,8 @@ it("cancels before acquiring the payroll session", async () => {
 
 it("cancels after the confirmed draft and reuses it on a new run with the same target", async () => {
   let beforeRunFence: (() => void) | undefined;
-  const f = await fixture({ onStage: phase => { if (phase === "run") beforeRunFence?.(); } });
-  const pending = f.h.start(SCT_INPUT_EXAMPLE, []);
+  const f = await retainedFixture({ onStage: phase => { if (phase === "run") beforeRunFence?.(); } });
+  const pending = retainedTransfer(f.h);
   const writes = f.h.database.authority.writeIntents;
   const id = pending.envelope.runId;
   beforeRunFence = () => {
@@ -172,7 +178,9 @@ function resolveWrite(database: AuthorityDatabase, clock: Clock, parked: RunReco
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
-  const descriptors = { resolve: resolveDescriptor };
+  const selected = [descriptor, transferExecutorDescriptor].find(candidate => candidate.contractFingerprint === parked.envelope.contractFingerprint);
+  assert.ok(selected);
+  const descriptors = { resolve: (id: string) => id === selected.id ? selected : undefined };
   const ids = { uuid: randomUUID };
   const kernel = createCommandKernel({
     authority: database, lifecycle: testRunService(database, clock), clock, ids, appVersion: "0.1.0",
@@ -292,7 +300,7 @@ function reopenedExecutor(database: AuthorityDatabase, clock: Parameters<typeof 
 const phases = ["draft", "run", "validate", "submit"] as const;
 
 it("recovers an interrupted Save after reopening with the original saved draft", async () => {
-  const f = await fixture({ lost: "draft" });
+  const f = await retainedFixture({ lost: "draft" });
   const initial = await f.run();
   const [parked] = initial.intents;
   assert.ok(parked?.status === "parked" && parked.taskId === SaveSctDraft.id);
@@ -309,7 +317,7 @@ it("recovers an interrupted Save after reopening with the original saved draft",
 });
 
 it.each(["a replaced draft ID", "stale saved membership"] as const)("keeps Save parked after reopening with %s", async change => {
-  const f = await fixture({ lost: "draft" });
+  const f = await retainedFixture({ lost: "draft" });
   const initial = await f.run();
   const [parked] = initial.intents;
   assert.ok(parked?.status === "parked" && parked.taskId === SaveSctDraft.id);
@@ -364,7 +372,7 @@ it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group memb
   const remote = groupBothPayrollMembers();
   const observedGroups = remote.groups.map(({ groupId, members }) => ({ groupId, members: structuredClone(members) }));
   if (observation === "initial") swapObservedPeriods(remote);
-  const f = await fixture(observation === "reopened" ? { lost: "run" } : undefined, remote);
+  const f = await retainedFixture(observation === "reopened" ? { lost: "run" } : undefined, remote);
   const initial = await f.run();
   const { settled, intents } = initial;
   const draft = intents.find(intent => intent.taskId === SaveSctDraft.id);
@@ -414,7 +422,7 @@ it.each(["initial", "reopened"] as const)("keeps Run parked on a same-group memb
 });
 
 it.each(["run", "validate", "submit"] as const)("authenticates prior receipts before recovering %s once", async lost => {
-  const f = await fixture({ lost }, sctRemote({ sameDate: true }));
+  const f = await retainedFixture({ lost }, sctRemote({ sameDate: true }));
   const initial = await f.run();
   const parked = initial.intents.find(intent => intent.status === "parked");
   assert.ok(parked);
@@ -448,7 +456,7 @@ it.each(["run", "validate", "submit"] as const)("authenticates prior receipts be
 });
 
 it.each(["run", "validate", "submit"] as const)("keeps %s parked after reopening with stale saved draft membership", async lost => {
-  const f = await fixture({ lost });
+  const f = await retainedFixture({ lost });
   const initial = await f.run();
   const parked = initial.intents.find(intent => intent.status === "parked");
   assert.ok(parked);
@@ -478,7 +486,7 @@ it.each(["run", "validate", "submit"] as const)("keeps %s parked after reopening
 });
 
 it.each(["run", "validate", "submit"] as const)("holds %s without a probe when an earlier confirmation is missing", async lost => {
-  const f = await fixture({ lost });
+  const f = await retainedFixture({ lost });
   const { settled, intents } = await f.run();
   const parked = intents.find(intent => intent.status === "parked");
   assert.ok(parked);
@@ -499,7 +507,7 @@ it.each(["run", "validate", "submit"] as const)("holds %s without a probe when a
 });
 
 async function expectSubmitParkedAfterReopen(options: DriverOptions) {
-  const f = await fixture({ lost: "submit" }, sctRemote({ sameDate: true }));
+  const f = await retainedFixture({ lost: "submit" }, sctRemote({ sameDate: true }));
   const initial = await f.run();
   const parked = initial.intents.find(intent => intent.status === "parked");
   assert.ok(parked);
@@ -548,7 +556,7 @@ it("stops before staging when no trustworthy draft search exists", async () => {
 });
 
 it("reopens all four receipts with every payroll member and reconstructs the validated submission", async () => {
-  const f = await fixture();
+  const f = await retainedFixture();
   const { settled, intents } = await f.run();
   assert.equal(intents.length, 4);
   f.h.closeDatabase();

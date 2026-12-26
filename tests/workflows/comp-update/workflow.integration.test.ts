@@ -11,7 +11,7 @@ import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-ex
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { legacyCompensationResolution } from "../../support/fixtures/comp-update/legacy-resolution.js";
-import { compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
+import { compensationExecutorDescriptor as descriptor, compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { workflowPreflightScope } from "../../../src/backend/runs/start/preflight-scope.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -22,7 +22,6 @@ import { readFixtureTimeline } from "../../support/helpers/storage/captured-logs
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 afterEach(() => { vi.unstubAllEnvs(); });
-const descriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
 async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}, selected = descriptor) {
   const fixture = compensationExecutorFixture(options);
   const harness = await world.executorHarness({ descriptor: selected, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
