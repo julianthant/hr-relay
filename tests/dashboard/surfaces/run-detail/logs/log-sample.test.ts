@@ -37,7 +37,7 @@ function assertFoundTransactions(container: HTMLElement): void {
   const table = container.querySelector('[aria-label="UCPath found transactions"]'); assert.ok(table);
   assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
   assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
-  assert.match(table.textContent ?? '', /authority unverified/);
+  assert.match(table.textContent ?? '', /Could not verify the list/);
   for (const label of ['Submitted', 'Not submitted']) {
     const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
     assert.ok(button?.disabled);

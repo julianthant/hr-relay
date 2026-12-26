@@ -66,7 +66,8 @@ const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => ser
 function decisionBody(decision: LogDecision, fieldLabel?: string) {
   const { field, comparison, served } = decision;
   return <>
-    {decision.attemptedAction && decision.attemptedAction !== decision.title && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
+    {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
+      <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
     {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
     {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
@@ -91,7 +92,7 @@ const frame = (decision: LogDecision, answeredKind: string | undefined, children
 
 export function CommandNote({ command: { state, feedback }, className }: { command: LogDecisionCommand; className?: string }) {
   if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
-  if (state === "refused") return feedback === undefined ? null : <FailureNotice sentence={feedback} className={className} />;
+  if (state === "refused") return feedback === undefined ? null : <FailureNotice form="row" sentence={feedback} className={className} />;
   return feedback === undefined ? null : <Banner title={feedback} className={className} />;
 }
 
