@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { DryRunWriteSafetyCountsSchema } from "../../../../models/trust/dry-run-scenario.js";
-import { BrowserSystemIdSchema, ItemIdSchema, RunIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../../rules/identity/ids.js";
+import { BrowserSystemIdSchema, ItemIdSchema, RunIdSchema, TaskIdSchema, WorkflowIdSchema, WriteIntentIdSchema } from "../../../../rules/identity/ids.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { authenticateParkedWriteRecheck } from "../../../../rules/write-safety/parked-resolution.js";
 import { IdempotencyKeySchema, WriteAttemptRecordSchema, WriteIntentRecordSchema, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
@@ -216,13 +216,14 @@ function listAttemptingByItem(connection: WriteIntentConnection, input: unknown)
   }));
 }
 
-function listWriteIntents(connection: WriteIntentConnection, where: string, value: string, protectRead = false) {
-  const rows = connection.prepare(`SELECT * FROM write_intents WHERE ${where} ORDER BY created_at, id`).all(value);
-  return Object.freeze(rows.map(row => readListedWrite(row, protectRead, () => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema))));
+function listWriteIntents(connection: WriteIntentConnection, where: string, values: readonly string[], options?: { protectRead: boolean; useStatusIndex?: boolean }) {
+  const index = options?.useStatusIndex ? " INDEXED BY write_intents_status_idx" : "";
+  const rows = connection.prepare(`SELECT * FROM write_intents${index} WHERE ${where} ORDER BY created_at, id`).all(...values);
+  return Object.freeze(rows.map(row => readListedWrite(row, options?.protectRead === true, () => connection.parseNativeRow("write_intents", row, WriteIntentRecordSchema))));
 }
 
 function listUnresolved(connection: WriteIntentConnection) {
-  return listWriteIntents(connection, "status IN ('attempting', ?)", "parked", true).map(intent => {
+  return listWriteIntents(connection, "status IN ('attempting', ?)", ["parked"], { protectRead: true }).map(intent => {
     if (intent.status !== "attempting" && intent.status !== "parked") throw new Error("unresolved intent index disagrees with its record");
     return intent;
   });
@@ -276,11 +277,13 @@ function createWriteIntentRepository(connection: WriteIntentConnection): WriteRe
       IdempotencyKeySchema.parse(idempotencyKey),
     ),
     listAttemptingByItem: (input: unknown) => listAttemptingByItem(connection, input),
-    listBySystem: (system: string, settlement: "settled" | "unresolved" | "recorded") => listWriteIntents(connection, {
+    listBySystem: (system: string, settlement: "settled" | "unresolved" | "recorded", taskId?: string) => listWriteIntents(connection, {
       settled: "system = ? AND status IN ('committed', 'observed-present')", unresolved: "system = ? AND status IN ('attempting', 'parked')",
       recorded: "system = ?",
-    }[settlement], BrowserSystemIdSchema.parse(system), settlement !== "settled"),
-    listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", RunIdSchema.parse(runId)),
+    }[settlement] + (taskId === undefined ? "" : " AND json_extract(payload_json, '$.taskId') = ?"),
+    [BrowserSystemIdSchema.parse(system), ...(taskId === undefined ? [] : [TaskIdSchema.parse(taskId)])],
+    { protectRead: settlement !== "settled", useStatusIndex: settlement === "unresolved" && taskId !== undefined }),
+    listByRun: (runId: string) => listWriteIntents(connection, "json_extract(payload_json, '$.runId') = ?", [RunIdSchema.parse(runId)]),
     listUnresolved: () => listUnresolved(connection),
     countDryRunEvidenceByRun: (runId: string) => countDryRunEvidenceByRun(connection, runId),
   });

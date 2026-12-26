@@ -101,19 +101,19 @@ function clientForWindow(origin: string) {
   } });
 }
 
-async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert") {
+async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, cleanups: (() => Promise<void> | void)[], fault?: "fail-run-insert", capturedAt?: string) {
   vi.stubGlobal("IntersectionObserver", class {
     observe() {}
     disconnect() {}
   });
-  const dashboard = await startDashboardJourneyProcess(cleanups, fault);
+  const dashboard = await startDashboardJourneyProcess(cleanups, fault, capturedAt);
   let { origin } = dashboard;
   let shown: Readonly<{ client: DashboardClient; runId: string; day: string }> | undefined;
   const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
     output: dashboard.output().slice(-6_000) });
   const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
     `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId, shown.day)}\n${diagnostics()}`);
-  const relay = { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+  const relay = { ...dashboard, client: clientForWindow(origin), waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
     async secondWindow() {
       const other = createDashboardAppMount();
       cleanups.push(other.dispose);
@@ -124,7 +124,7 @@ async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, c
     async crashAndRestart() {
       await screen.dispose();
       origin = await dashboard.crashAndRestart();
-      Object.assign(relay, { origin }, journeyRequests(origin));
+      Object.assign(relay, { origin, client: clientForWindow(origin) }, journeyRequests(origin));
     },
     waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
       waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
@@ -133,10 +133,10 @@ async function openJourney(screen: ReturnType<typeof createDashboardAppMount>, c
       assert.equal(run.outcome, outcome, diagnostics());
     },
     queueRow: (runId: string) => openQueueRow(shown?.client, runId, dashboard.stored.runDay(runId)),
-    async show(runId?: string) {
+    async show(runId?: string, section?: "review") {
       await screen.dispose();
       const day = runId === undefined ? systemClock.todayLocal() : dashboard.stored.runDay(runId);
-      window.history.replaceState(null, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}`}`);
+      window.history.replaceState(null, "", `/?day=${day}${runId === undefined ? "" : `&run=${runId}`}${section === undefined ? "" : "&section=review"}`);
       const client = clientForWindow(origin);
       shown = runId === undefined ? undefined : { client, runId, day };
       await screen.mountSurface(client, createElement(DashboardApp));
@@ -158,5 +158,5 @@ export function createRunJourneyWorld() {
     window.sessionStorage.clear();
     for (const step of cleanups.splice(0).reverse()) await step();
   }
-  return { open: (fault?: "fail-run-insert") => openJourney(screen, cleanups, fault), cleanup };
+  return { open: (fault?: "fail-run-insert", capturedAt?: string) => openJourney(screen, cleanups, fault, capturedAt), cleanup };
 }

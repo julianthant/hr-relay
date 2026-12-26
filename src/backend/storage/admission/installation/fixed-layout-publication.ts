@@ -18,6 +18,7 @@ import { requireRuntimeAdmission } from "../admission-identity.js";
 import type { RuntimeAdmission } from "../admission.js";
 import { offlineMaintenanceWorkspace, RuntimeLifetimeLock, type OfflineMaintenanceOperation } from "../lifetime-lock.js";
 import { assertNoOldBuildRuntimeArtifacts, lstatMaybe } from "../process-root.js";
+import { issuePublication } from "../layout-transfer.js";
 import { fail, readStrict } from "./control-files.js";
 import type { FixedLayoutLease } from "./installation-types.js";
 import { assertIssuedInstallationLease, hasLocalAdmission } from "./lease-custody.js";
@@ -25,7 +26,6 @@ import { InstallationSchema, LocatorSchema, type InstallationLocator } from "./l
 import { CONTROL, MarkerSchema, markerPath } from "./root-ownership.js";
 
 export type FixedLayoutPublication = Readonly<{ operationId: string }>;
-const fixedLayoutPublications = new WeakMap<FixedLayoutPublication, { lifetime: RuntimeLifetimeLock; intent: FixedLayoutIntent; consumed: boolean }>();
 
 type FixedLayoutOwner = Readonly<{ lease: FixedLayoutLease; readLocator(): InstallationLocator }>;
 
@@ -42,9 +42,9 @@ export function fixedLayoutBindings({ lease, readLocator }: FixedLayoutOwner, ta
 }
 
 function issueFixedLayoutPublication(lifetime: RuntimeLifetimeLock, intent: FixedLayoutIntent): FixedLayoutPublication {
-  const proof = Object.freeze({ operationId: intent.operationId });
-  fixedLayoutPublications.set(proof, { lifetime, intent: readFixedLayoutIntent(intent.targetWorkspace) ?? (() => { throw new Error("fixed-layout-journal-missing"); })(), consumed: false });
-  return proof;
+  const journal = readFixedLayoutIntent(intent.targetWorkspace);
+  if (journal === undefined) throw new Error("fixed-layout-journal-missing");
+  return issuePublication(intent.operationId, lifetime, consume => publishLayout(journal, lifetime, consume));
 }
 
 type ProfileSource = Readonly<{ admission: RuntimeAdmission; closure: StoppedBackupClosure }>;
@@ -154,10 +154,7 @@ function moveFixedLayoutFiles(operation: OfflineMaintenanceOperation, intent: Fi
   return publishFixedLayoutIntent(operation, { ...intent, phase: "configuring" });
 }
 
-export function consumeFixedLayoutPublication(proof: FixedLayoutPublication, lifetime: RuntimeLifetimeLock): string {
-  const source = fixedLayoutPublications.get(proof);
-  if (source === undefined || source.lifetime !== lifetime || source.consumed) fail("fixed-layout-publication-unissued");
-  const intent = source.intent;
+function publishLayout(intent: FixedLayoutIntent, lifetime: RuntimeLifetimeLock, consume: () => void): string {
   lifetime.assertExclusiveWorkspaceTarget(intent.sourceWorkspace);
   assertMaintenanceCustodyAvailable("layout-migration");
   if (hasLocalAdmission(join(intent.sourceWorkspace, CONTROL)) || hasLocalAdmission(join(intent.targetWorkspace, CONTROL))
@@ -172,7 +169,7 @@ export function consumeFixedLayoutPublication(proof: FixedLayoutPublication, lif
     if (current === undefined || current.phase !== "configuring") fail("fixed-layout-publication-missing");
     assertFixedLayoutConfiguring(current);
     proveProfileRootsUnused([join(intent.sourceWorkspace, rebuildRuntimeIsolation.stateRoot), join(intent.targetWorkspace, rebuildRuntimeIsolation.stateRoot)]);
-    source.consumed = true;
+    consume();
   } catch (error) {
     retain = hasUnprovedSourceClosure(error);
     if (retain) {

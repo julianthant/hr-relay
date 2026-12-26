@@ -31,8 +31,8 @@ import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
 import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion, upgradeArchivedWorkbooks } from "./history-archive-admission.js";
 import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
+export { copySeedCheckpointRow };
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
-
 const commandFamilies = "family IN ('run-lifecycle','run','start','bulk-parent','bulk-child','failure-resolution','ocr-review','gate','workflow-batch') OR (family='worker-browser' AND json_extract(request_json,'$.type')='check-parked-write')";
 const dashboardEvidenceTables = {
   run_requests: " WHERE id IN (SELECT json_extract(payload_json,'$.origin.startPlanId') FROM run_batches WHERE id IN (SELECT session_id FROM runs))",
@@ -341,9 +341,7 @@ export function checkStagedHistory(localPath: string, archivePath: string, bindi
     checkIdentities(local, false);
   } finally { local.close(); }
 }
-
 type ArchiveAttach = "upgrade" | "validate";
-
 function attach(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   assertArchiveFile(path);
   if (mode === "upgrade") upgradeHistoryArchive(database, path, binding);
@@ -410,9 +408,12 @@ function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDa
       && missingNativeIndexes(native, probe).length === 0;
   } finally { probe.close(); }
 }
-
 function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): void {
-  if (archiveIsCurrent(native, path, binding)) return;
+  try {
+    if (archiveIsCurrent(native, path, binding)) return;
+  } catch (error) {
+    if (typeof error !== "object" || error === null || !("errcode" in error) || error.errcode !== 776) throw error;
+  }
   const archive = new DatabaseSync(path);
   try {
     archive.exec("BEGIN IMMEDIATE");
@@ -437,7 +438,6 @@ function upgradeHistoryArchive(native: DatabaseSync, path: string, binding: Prof
     } catch (error) { archive.exec("ROLLBACK"); throw error; }
   } finally { archive.close(); }
 }
-
 export function attachHistoryArchive(database: DatabaseSync, path: string, binding: ProfileDatabaseBinding, mode: ArchiveAttach = "upgrade") {
   attach(database, path, binding, mode);
   const { offset } = z.strictObject({ offset: z.number().int().nonnegative() }).parse(

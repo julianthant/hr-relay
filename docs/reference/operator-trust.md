@@ -228,8 +228,17 @@ reason and no purge deadline.
 `createDiagnosticRetentionSweep` in `src/backend/logs/diagnostics/diagnostic-retention.ts` reads due
 records, re-evaluates their disposition at one instant, and delegates purge to the canonical
 lifecycle service. It reports purged records, vanished records, and artifact ids without a remaining
-diagnostic reference. Dashboard timeline composition sweeps at startup and every 24 hours. It
-keeps bundle associations while shared or pending attachment bytes still need them.
+diagnostic reference. Relay keeps bundle associations while shared or pending attachment bytes still need them.
+
+The dashboard starts cleanup after its first finished HTTP response, including an error response.
+Event streams do not count. Cleanup also runs every 24 hours. If the daily timer fires first, the
+next response does not start another sweep. Each sweep fixes its cutoff at the start and processes
+one expired capture per turn, ordered by deadline and then ID. Shutdown stops the next turn.
+
+Relay checks that the run has ended and all saves have committed before removing files and again
+under the lock that removes the row. It reports a failed capture once and continues with the next.
+If Relay cannot read the list, it reports the failure and ends the sweep. The next dashboard start
+or daily sweep retries any remaining due captures.
 
 `src/backend/storage/sqlite/migrations.ts` creates `diagnostic_snapshots`, `diagnostic_files`,
 `run_failures`, and `run_receipts`. The repository API retains names such as `diagnosticBundles` and

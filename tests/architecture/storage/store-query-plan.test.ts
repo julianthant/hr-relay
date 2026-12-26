@@ -56,6 +56,24 @@ describe("store query plans", () => {
     expect(unused).toEqual([]);
   });
 
+  it("uses the status index for one bound unresolved contact lookup", async () => {
+    const fixture = await trustWorld();
+    try {
+      const { statements } = traceSqliteStatements(() =>
+        fixture.database.authority.writeIntents.listBySystem("ucpath", "unresolved", "ucpath/save-emergency-contact"));
+      const reads = statements.filter(({ sql }) => sql.includes("FROM write_intents"));
+      assert.equal(reads.length, 1);
+      const [read] = reads;
+      assert.ok(read);
+      assert.match(read.sql, /json_extract\(payload_json, '\$\.taskId'\) = \?/u);
+      using raw = new DatabaseSync(fixture.profile.path, { readOnly: true });
+      const plan = raw.prepare(`EXPLAIN QUERY PLAN ${read.sql}`).all("ucpath", "ucpath/save-emergency-contact");
+      assert.match(plan.map(row => row.detail).join(" "), /SEARCH write_intents USING INDEX write_intents_status_idx/u);
+    } finally {
+      await fixture.dispose();
+    }
+  });
+
   it("replays checkpoints through the table's unique key", () => {
     const replays = audit.planned.filter(statement => /FROM run_checkpoints WHERE workflow ?= ?\? AND item_id ?= ?\?/u.test(statement.sql));
     expect(replays.length).toBeGreaterThan(0);
@@ -132,6 +150,8 @@ const plan = (database: DatabaseSync, sql: string) => database.prepare(`EXPLAIN 
   .map(row => z.object({ detail: z.string() }).parse(row).detail).join("\n");
 
 const PINNED_PLANS: readonly (readonly [RegExp, RegExp, string?])[] = [
+  [/^SELECT runs\.id FROM json_each\(\?\) ids CROSS JOIN main\.runs WHERE runs\.id=ids\.value AND runs\.state='terminal'/u,
+    /SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u],
   [/^SELECT id, request_json, parent_id FROM commands WHERE id IN \(SELECT value FROM json_each\(\?1\)\) OR parent_id IN \(SELECT value FROM json_each\(\?1\)\)/u,
     /SEARCH commands USING INDEX commands_child_idx \(parent_id=\?\)/u, `bounded: it orders one ${String(CHANGE_LOG_PAGE_ENTRIES)}-entry change-log page's command groups (their commands, children and referenced parents), since each page's closure is checked on its own`],
   [/^SELECT \* FROM run_state_facts WHERE run_id=\? ORDER BY cursor$/u,

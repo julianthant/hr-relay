@@ -69,13 +69,11 @@ export function demoPlan(plan: ReturnType<typeof planCopySeed>): ReturnType<type
   const runs = plan.runs.map(row => {
     const person = demoPerson(row.run.lifecycle.state === "terminal" && row.run.lifecycle.outcome === "interrupted" ? "interrupted" : row.state);
     const values = demoValues(person);
-    const title = person.name;
     const events = row.events.flatMap((event): SpanEventWire[] => {
-      if (event.t === "run.queued") return [{ ...event, title }];
       if (event.t !== "span.ended" || event.kind !== "task" || event.outcome !== "done") return [event];
       return [...observedBy(row.run, row.workflow, event, values), event];
     });
-    return { ...row, run: { ...row.run, displayName: title }, events };
+    return { ...row, events };
   });
   return { ...plan, runs };
 }

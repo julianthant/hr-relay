@@ -100,12 +100,12 @@ function workflowLabel({ labels, records }: Pick<ReaderDeps, "labels" | "records
 const dailyRecordsExportLimit = `This export exceeds the daily records limit of ${DAILY_RECORDS_MAX_ROWS.toLocaleString("en-US")} source runs or rows. Select a shorter date range.`;
 
 export const dailyRecordsRefusalMessages: readonly string[] = [
-  DAILY_RECORDS_FUTURE, dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
+  dailyRecordsRangeLimit, dailyRecordsExportLimit, DAILY_RECORDS_EXPORT_EMPTY,
 ];
 
 function dailyRecordsSnapshot({ database, clock, personKey, sourceIdentity, records }: SnapshotDeps, query: DailyRecordsQuery) {
   const today = searchPartitionDay(clock.now());
-  if (query.to > today) throw new SectionUnavailableError(DAILY_RECORDS_FUTURE);
+  if (query.to > today) throw new SectionUnavailableError(DAILY_RECORDS_FUTURE + today);
   const keyOf = (eid: string) => FingerprintSchema.parse(createHmac("sha256", personKey).update(sourceIdentity).update("\0").update(eid).digest("hex"));
   return { today, keyOf, records, sourceIdentity, personKey, generation: database.getMeta().authorityGeneration };
 }
