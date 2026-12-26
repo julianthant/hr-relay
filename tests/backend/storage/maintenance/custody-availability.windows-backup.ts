@@ -171,6 +171,18 @@ async function checkLinkedMove(f: Profile, directory: string, previous: string) 
   }
 }
 
+async function freshStartupWarnings(workspace: string) {
+  const { stderr } = await captureNode(["--import", testProcessImport(), "--input-type=module", "-e", `
+    import { RuntimeLifetimeLock } from "./src/backend/storage/admission/lifetime-lock.ts";
+    import { initializeRegisteredPersonStores } from "./src/backend/app/composition/startup-person-stores.ts";
+    import { manualClock } from "./src/rules/time/clock.ts";
+    const lock = await RuntimeLifetimeLock.acquire(0);
+    try { await initializeRegisteredPersonStores(process.argv[1], lock, { primaryDisplay: null }, manualClock(new Date(process.argv[2]))); }
+    finally { await lock.close(); }
+  `, workspace, clock.now().toISOString()], { env: credentialKeychainTestEnvironment(process.env), timeoutMs: 60_000 });
+  return stderr.split("An unfinished backup file could not be identified.").length - 1;
+}
+
 export async function checkInterruptedBackup(f: Profile, id: string, scenario: "move" | "torn" | "missing" | "linked" | "linked move") {
   f.admission.release();
   f.machine.release();
@@ -191,7 +203,7 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   writePrivateStage(broken + ".sqlite.tmp", Buffer.from("keep"));
   if (scenario === "linked") fs.linkSync(broken + ".sqlite.tmp", broken + ".attempt");
   const warnings = vi.spyOn(process.stderr, "write");
-  const restart = async () => {
+  const restart = async (linked = scenario === "linked") => {
     const lifetime = await RuntimeLifetimeLock.acquire(0);
     try {
       await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
@@ -199,13 +211,24 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
       assert.deepEqual(readFileSync(join(directory, previous[0])), bytes);
       assert.equal(existsSync(join(directory, stage)), false);
       assert.equal(readFileSync(broken + ".sqlite.tmp", "utf8"), "keep");
-      if (scenario === "linked") assert.equal(fs.lstatSync(broken + ".attempt").nlink, 2);
+      if (linked) assert.equal(fs.lstatSync(broken + ".attempt").nlink, 2);
       assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("An unfinished backup file could not be identified.")).length, 1);
     } finally { await lifetime.close(); }
   };
   try {
     await restart();
     await restart();
+    if (scenario === "linked") {
+      assert.equal(existsSync(broken + ".reported"), false);
+      assert.equal(await freshStartupWarnings(f.workspace), 1);
+      assert.equal(existsSync(broken + ".reported"), false);
+      assert.equal(fs.lstatSync(broken + ".attempt").nlink, 2);
+      fs.unlinkSync(broken + ".attempt");
+      await restart(false);
+      assert.equal(readFileSync(broken + ".reported").length, 0);
+      assert.equal(await freshStartupWarnings(f.workspace), 0);
+      assert.equal(readFileSync(broken + ".sqlite.tmp", "utf8"), "keep");
+    }
   } finally { warnings.mockRestore(); }
 }
 

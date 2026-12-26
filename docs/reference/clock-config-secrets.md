@@ -1676,8 +1676,11 @@ the note stays and the backup still does not count. Startup retries the recorded
 Crash recovery trusts Relay’s private attempt notes against accidents and crashes. It cannot protect
 against someone deliberately editing those files. Relay removes only matching single-link files in
 the recorded attempt folder and the note itself through checked handles. Missing or damaged notes
-and hard-linked leftovers produce one warning per attempt. A hard link still blocks whole-profile
-custody. Recovery can check other private attempt folders individually.
+and hard-linked leftovers trigger a warning. A hard link blocks whole-profile custody, but Relay
+can still check other private attempt folders individually. Until Relay proves custody of the whole
+profile, it cannot safely save a warning marker. It warns once per attempt in each process, so a
+fresh process can warn again. Once Relay has full custody, it saves a marker for the attempt.
+Later processes skip the warning while that marker remains.
 
 At shutdown and on retry, Relay reports “Backup could not be confirmed” if it cannot confirm
 publication after the move. A retention failure after confirmation reports “Backup made. Clean-up
