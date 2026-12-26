@@ -50,7 +50,8 @@ This map names the current source, test, and documentation owners. Relay runs lo
 owns the contract fingerprint and build id.
 `src/backend/app/host/closed-terminal.ts` owns what the backend and the launchers do when their terminal closes.
 `src/backend/app/bootstrap/stop-limit.ts` derives their stop deadline and reports unfinished stops.
-At the deadline, `scripts/dev/launcher-stop.ts` loads `src/backend/app/bootstrap/workspace-stop.ts`
+`scripts/dev/launcher-stop.ts` signals dashboard children and handles the stop deadline and repeat interrupts.
+At the deadline, it loads `src/backend/app/bootstrap/workspace-stop.ts`
 to check the workspace before recording a forced backend stop.
 `npm run web:build` produces the dashboard bundle in `dist/`. The build keeps only React Aria's `en-US` strings, so a browser
 in another language reads English labels; date and number formats do not change. The build also leaves out each top-level

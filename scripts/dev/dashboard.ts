@@ -1,6 +1,6 @@
-import { LAUNCHER_STOP_MS, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
-import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild, stopDevelopmentChild } from "./windows-launch.js";
-import { forceLauncherStop } from "./launcher-stop.js";
+import { STOP_TIMEOUT_EXIT, reportIncompleteStop } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild } from "./windows-launch.js";
+import { forceDashboardStop, signalDashboard, stopDeadline, type Managed } from "./launcher-stop.js";
 import { runSeededDashboard, type SeededRequest } from "./seeded.js";
 import type { ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -25,12 +25,6 @@ import { CopyDuoScreensSchema, type CopyDuoScreen } from "../../src/models/profi
 
 const repositoryRoot = fileURLToPath(new URL("../..", import.meta.url));
 const STARTUP_PROGRESS_MS = 30_000;
-interface Managed {
-  readonly name: string;
-  readonly child: ChildProcess;
-  closed: boolean;
-  signalSent?: NodeJS.Signals;
-}
 export interface DashboardLauncherOptions {
   readonly mode?: "dashboard" | "backend" | "web";
   readonly profile?: RuntimeProfile;
@@ -91,7 +85,7 @@ function launchConfig(options: DashboardLauncherOptions) {
   const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
   if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
   const workspace = launchWorkspace(options);
-  return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace };
+  return { store: options.seeded?.storeDirectory, seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace };
 }
 
 export function runDevDashboard(options: DashboardLauncherOptions = {}): Promise<number> {
@@ -127,9 +121,8 @@ type SessionConfig = ReturnType<typeof launchConfig> & {
 };
 class DashboardSession {
   private readonly managed: Managed[] = [];
-  private stopping = false;
-  private finished = false;
-  private deadline?: ReturnType<typeof setTimeout>;
+  private phase: "running" | "stopping" | "forcing" | "finished" = "running";
+  private cancelDeadline?: () => void;
   private result = 0;
   private forwardedSignal: NodeJS.Signals | undefined;
   private ready = false;
@@ -147,14 +140,14 @@ class DashboardSession {
     this.progress = undefined;
   }
 
-  private completeIfClosed(expired = false): void {
+  private finish(incomplete = false): void {
     const { signals, mode, frontendOwnerFile, launchNonce, writeError, releaseSeeded } = this.config;
-    if (this.finished || !this.stopping || !expired && !this.managed.every(item => item.closed)) return;
-    this.finished = true;
+    this.phase = "finished";
     signals.removeListener("SIGINT", this.onInterrupt);
     signals.removeListener("SIGTERM", this.onTerminate);
     for (const signal of TERMINAL_CLOSE_SIGNALS) signals.removeListener(signal, this.onTerminalClose);
-    clearTimeout(this.deadline);
+    this.cancelDeadline?.();
+    if (incomplete) return this.completion.resolve(STOP_TIMEOUT_EXIT);
     if (mode === "backend" && this.ready && !releaseFrontendOwner(frontendOwnerFile, launchNonce, writeError)) this.result = 1;
     try { releaseSeeded(); }
     catch {
@@ -164,25 +157,28 @@ class DashboardSession {
     this.completion.resolve(this.result);
   }
 
+  private completeIfClosed(): void {
+    if (this.phase === "stopping" && this.managed.every(item => item.closed)) this.finish();
+  }
+
+  private async expire(interrupt: boolean) {
+    this.result = 1;
+    this.phase = "forcing";
+    const outcome = await forceDashboardStop(this.managed, this.config, interrupt);
+    if (outcome === "incomplete") return this.finish(true);
+    if (process.platform !== "win32") return this.finish();
+    this.phase = "stopping";
+    this.completeIfClosed();
+  }
+
   private stop(signal: NodeJS.Signals, code: number): void {
-    if (this.stopping) return;
-    this.stopping = true;
+    if (this.phase !== "running") return;
+    this.phase = "stopping";
     this.result = code;
     this.forwardedSignal = signal;
-    this.deadline = setTimeout(() => {
-      this.result = 1;
-      const { marker, workspace, profile, seededEnvironment, writeError } = this.config;
-      const open = this.managed.filter(item => !item.closed);
-      const backend = seededEnvironment ? undefined : open.find(item => item.name === "bff")?.child;
-      void forceLauncherStop(open.map(item => item.child), backend, { marker, workspace, profile }, message => writeError(`${message}\n`))
-        .finally(() => this.completeIfClosed(process.platform !== "win32"));
-    }, LAUNCHER_STOP_MS);
+    this.cancelDeadline = stopDeadline(this.config.signals, interrupt => { void this.expire(interrupt); });
     this.stopProgress();
-    for (const item of this.managed) {
-      const { child, closed } = item;
-      if (closed || child.exitCode !== null || child.signalCode !== null) continue;
-      if (stopDevelopmentChild(child, signal, item.name === "bff" && this.config.profile !== "production")) item.signalSent = signal;
-    }
+    signalDashboard(this.managed, signal, this.config.profile);
     this.completeIfClosed();
   }
 
@@ -197,13 +193,15 @@ class DashboardSession {
     const item: Managed = { name, child, closed: false };
     this.managed.push(item);
     child.on("error", (error) => {
-      writeError(`[dashboard] could not start ${name}: ${error.message}\n`);
-      if (this.stopping) this.result = 1;
+      if (process.platform !== "win32" || child.pid === undefined && this.phase === "running") {
+        writeError(`[dashboard] could not start ${name}: ${error.message}\n`);
+      }
+      if (this.phase !== "running") this.result = 1;
       else this.stop("SIGTERM", 1);
     });
     child.on("exit", (code, signal) => {
-      if (this.finished) return;
-      if (!this.stopping) {
+      if (this.phase === "finished") return;
+      if (this.phase === "running") {
         const how = signal === null ? `exit code ${String(code)}` : `signal ${signal}`;
         writeError(`\n[dashboard] ${name} stopped (${how}); stopping the rest.\n`);
         this.stop("SIGTERM", code ?? 1);
@@ -236,7 +234,7 @@ class DashboardSession {
     const backend = this.launch("bff", [...workerExecArgv(["--conditions=development"]), ...(options.seeded !== undefined
       ? [fileURLToPath(new URL("../../src/backend/app/bootstrap/seeded-dashboard.ts", import.meta.url))] : backendCommand(profile, copySignin))], { ipc: true });
     this.progress = setInterval(() => {
-      if (this.stopping || this.ready) return;
+      if (this.phase !== "running" || this.ready) return;
       writeError("[dashboard] still starting (preparing saved data)...\n");
     }, STARTUP_PROGRESS_MS);
     backend.on("message", (message: unknown) => this.handleMessage(message));
@@ -245,7 +243,7 @@ class DashboardSession {
 
   private handleMessage(message: unknown) {
     const { copySignin } = this.config;
-    if (this.stopping || message === null || typeof message !== "object" || !("type" in message)) return;
+    if (this.phase !== "running" || message === null || typeof message !== "object" || !("type" in message)) return;
     if (copySignin !== undefined && message.type === "relay-copy-signin-phone") {
       copySignin.phone();
       return;

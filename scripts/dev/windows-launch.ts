@@ -21,24 +21,35 @@ export function ownedNodeArgs(args: readonly string[]) {
 type Owner = { job: ReturnType<typeof createWindowsJob>; resume?: () => void };
 const owners = new Map<ChildProcess, Owner>();
 
-function closeOwnedJob(child: ChildProcess, owner: Owner) {
-  try {
-    owner.job.close();
-  } catch (error) {
-    child.emit("error", error);
-    return;
-  }
-  owner.resume?.();
+function retire(child: ChildProcess, owner: Owner) {
+  if (owner.job.closed() && owners.delete(child)) return owner.resume;
 }
 
-export function forceDevelopmentChild(child: ChildProcess) {
-  const owner = owners.get(child);
-  if (!owner) {
-    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+function closeOwnedJob(child: ChildProcess, owner: Owner, close: () => unknown) {
+  try {
+    close();
+  } catch (first) {
+    try {
+      if (!owner.job.closed()) owner.job.close();
+    } catch (retry) {
+      if (first instanceof Error && first !== retry && first.cause === undefined && Object.isExtensible(first)) first.cause = retry;
+    }
+    const resume = retire(child, owner);
+    try { child.emit("error", first); }
+    finally { resume?.(); }
     return;
   }
-  closeOwnedJob(child, owner);
-  if (!owner.job.closed()) closeOwnedJob(child, owner);
+  retire(child, owner)?.();
+}
+
+export function forceDevelopmentChild(child: ChildProcess): boolean {
+  const owner = owners.get(child);
+  if (owner) {
+    closeOwnedJob(child, owner, owner.job.close);
+    return owner.job.closed();
+  }
+  if (child.exitCode === null && child.signalCode === null && (process.platform !== "win32" || child.pid !== undefined)) child.kill("SIGKILL");
+  return true;
 }
 
 export function spawnDevelopmentChild(command: string, args: readonly string[], options: SpawnOptions, owned = true) {
@@ -52,14 +63,8 @@ export function spawnDevelopmentChild(command: string, args: readonly string[], 
   }), "worker");
   const owner = { job };
   owners.set(child, owner);
-  child.once("exit", () => {
-    try {
-      reconcileExit();
-    } catch (error) {
-      child.emit("error", error);
-      if (!job.closed()) closeOwnedJob(child, owner);
-    }
-  });
+  if (child.pid === undefined) child.once("error", () => retire(child, owner)?.());
+  else child.once("exit", () => closeOwnedJob(child, owner, reconcileExit));
   return child;
 }
 
@@ -74,11 +79,10 @@ export function stopDevelopmentChild(child: ChildProcess, signal: NodeJS.Signals
 export function onDevelopmentChildClose(child: ChildProcess, done: (code: number | null, signal: NodeJS.Signals | null) => void) {
   function finish(code: number | null, signal: NodeJS.Signals | null) {
     const owner = owners.get(child);
-    if (owner && !owner.job.closed()) {
-      owner.resume = () => finish(code, signal);
+    if (owner) {
+      owner.resume = () => done(code, signal);
       return;
     }
-    owners.delete(child);
     done(code, signal);
   }
   if (process.platform !== "win32" || !child.connected || child.pid === undefined) {

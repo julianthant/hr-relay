@@ -624,8 +624,11 @@ the seeded flag.
 The launcher creates a fresh temporary store and reserves three distinct free ports for the backend,
 lifetime lock and frontend. It passes their validated values to the backend and Vite through
 `RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store after shutdown.
-On Windows, a stop deadline forces the owned jobs and marks the stop as failed. The launcher
-keeps the folders and launcher port until the children exit and their job handles close.
+On Windows, preparation has one stop deadline. Once the seeded server starts, its dashboard
+handles the stop deadline. The seeded server does not take the outer launcher port. Launches
+that bind that port hold it until the launcher ends. If the final job close fails or you press
+Ctrl-C again during shutdown, Relay reports an incomplete stop, leaves the folders in place
+and exits with a failure status.
 
 The launcher marks each folder it owns with a file named for its role, `.relay-seeded-store` in the
 store, `.relay-seeded-vite-cache` in its Vite cache and `.relay-seeded-reservation` in its

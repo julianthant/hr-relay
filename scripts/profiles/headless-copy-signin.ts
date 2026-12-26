@@ -5,7 +5,6 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { BrowserContext, Page } from "playwright";
-import { LAUNCHER_STOP_MS } from "../../src/backend/app/bootstrap/stop-limit.js";
 import { applicationDataWorkspace, rebuildRuntimeIsolation } from "../../src/backend/app/config/runtime-isolation.js";
 import { DEFAULT_BROWSER_LAUNCHER, type OwnedBrowserProcess } from "../../src/backend/runtime/browser/native-browser.js";
 import { acquireEntrypointAdmission } from "../../src/backend/storage/admission/bootstrap-admission.js";
@@ -15,7 +14,7 @@ import { runtimeProfiles } from "../../src/models/config/define-runtime-isolatio
 import { DEVELOPMENT_DEBUG_MIRROR_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { DASHBOARD_LAUNCH_NONCE_ENV } from "../../src/models/dashboard/dashboard-frontend-owner.js";
 import type { ProfileRegistryDocument } from "../../src/models/profiles/profile.js";
-import { forceLauncherStop } from "../dev/launcher-stop.js";
+import { forceLauncherStop, leaveLauncherFiles, stopDeadline } from "../dev/launcher-stop.js";
 import { checkedLocalAppData, onDevelopmentChildClose, spawnDevelopmentChild, stopDevelopmentChild } from "../dev/windows-launch.js";
 import { branchEnvironment, resolveCheckoutProfile, type CheckoutProfile } from "../dev/checkout-profile.js";
 import { assertCopySigninTarget, readCopyWorkspace, waitForFrontend } from "./copy-signin.js";
@@ -117,14 +116,14 @@ export function dashboardProcesses(checkout: string, { branch, ports, workspace 
   const signal = parent === undefined ? stop.signal : AbortSignal.any([parent, stop.signal]);
   const nonce = randomBytes(32).toString("hex");
   const env = headlessChildEnvironment(undefined, branch, nonce);
-  const children: { process: ChildProcess; ipc: boolean; closed: Promise<boolean> }[] = [];
+  const children: { process: ChildProcess; ipc: boolean; closed: Promise<boolean>; fail: () => void }[] = [];
   return { checkout, ports, workspace, env, children, signal, stop, nonce, stopping: false, expired: false, closed: Promise.withResolvers<boolean>() };
 }
 
 type Processes = ReturnType<typeof dashboardProcesses>;
 
 export function haltDashboard(processes: Processes) {
-  const { children, closed, workspace } = processes;
+  const { children, closed } = processes;
   if (process.platform === "win32" && processes.stopping) return closed.promise;
   processes.stopping = true;
   for (const { process: child } of processes.children) {
@@ -133,16 +132,21 @@ export function haltDashboard(processes: Processes) {
   }
   const completion = Promise.all(children.map(child => child.closed)).then(results => results.every(Boolean));
   if (process.platform !== "win32") return completion;
-  const deadline = setTimeout(() => {
-    processes.expired = true;
-    const backend = children.find(child => child.ipc)?.process;
-    void forceLauncherStop(children.map(child => child.process), backend, { workspace }, message => process.stderr.write(`${message}\n`));
-  }, LAUNCHER_STOP_MS);
-  void completion.then(success => {
-    clearTimeout(deadline);
-    closed.resolve(!processes.expired && success);
-  });
+  const cancel = stopDeadline(process, interrupt => { void expireDashboard(processes, interrupt); });
+  void completion.then(success => closed.resolve(!processes.expired && success));
+  void closed.promise.then(cancel);
   return closed.promise;
+}
+
+async function expireDashboard(processes: Processes, interrupt: boolean) {
+  const { children, workspace } = processes;
+  processes.expired = true;
+  const backend = children.find(child => child.ipc)?.process;
+  const owned = children.map(child => child.process);
+  const write = (message: string) => { process.stderr.write(`${message}\n`); };
+  if (await forceLauncherStop(owned, backend, { workspace }, write) && !interrupt) return;
+  await leaveLauncherFiles(owned, { workspace }, "profile files", write);
+  for (const child of children) child.fail();
 }
 
 function stopped() {
@@ -153,11 +157,10 @@ export function launch(processes: Processes, args: readonly string[], ipc = fals
   const { checkout, env, stop, children } = processes;
   const child = spawnDevelopmentChild(process.execPath, args, { cwd: checkout, env, stdio: ipc ? ["inherit", "inherit", "inherit", "ipc"] : "inherit" });
   let failed = false;
-  const closed = new Promise<boolean>(resolve => {
-    onDevelopmentChildClose(child, (code, childSignal) => {
-      if (!processes.stopping) stop.abort(stopped());
-      resolve(!processes.expired && !failed && (code === 0 || childSignal === "SIGTERM"));
-    });
+  const { promise: closed, resolve } = Promise.withResolvers<boolean>();
+  onDevelopmentChildClose(child, (code, childSignal) => {
+    if (!processes.stopping) stop.abort(stopped());
+    resolve(!processes.expired && !failed && (code === 0 || childSignal === "SIGTERM"));
   });
   if (process.platform === "win32") {
     child.on("error", () => {
@@ -165,7 +168,7 @@ export function launch(processes: Processes, args: readonly string[], ipc = fals
       stop.abort(stopped());
     });
   } else child.once("error", () => { stop.abort(stopped()); });
-  children.push({ process: child, ipc, closed });
+  children.push({ process: child, ipc, closed, fail: () => resolve(false) });
   return { child, closed };
 }
 
@@ -234,6 +237,8 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
   const { signal, stop } = processes;
   const halt = () => { void haltDashboard(processes); };
   signal.addEventListener("abort", halt, { once: true });
+  const interrupt = () => stop.abort(stopped());
+  if (process.platform === "win32") process.once("SIGINT", interrupt);
   let browser: OwnedBrowserProcess | undefined;
   let context: BrowserContext | undefined;
   let result: T;
@@ -260,7 +265,8 @@ export async function withHeadlessCopySignin<T>(use: (session: HeadlessCopySessi
     signal.removeEventListener("abort", halt);
     try { await browser?.stop(30_000, context === undefined ? undefined : true); }
     finally {
-      dashboardClosed = await haltDashboard(processes);
+      try { dashboardClosed = await haltDashboard(processes); }
+      finally { process.off("SIGINT", interrupt); }
     }
   }
   if (!dashboardClosed) throw stopped();
