@@ -157,25 +157,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const script = args?.at(-1);
       assert.ok(args && script && script.includes("exit 23"));
       const diagnostic = script.replace(/exit (23|3[1-5]|37|38)\b/gu, '[Console]::Write([IO.Path]::GetFileName($p.Name) + " " + $failure); exit $1');
-      const details = diagnostic.replace("public static class CommandReader {", `$&
-    [DllImport("kernel32.dll")]
-    static extern bool GetProcessInformation(IntPtr process, int kind, out uint value, uint size);
-    public static string Protection(uint id) {
-        IntPtr h = OpenProcess(0x1000, false, id);
-        if (h == IntPtr.Zero) return "unknown";
-        uint level;
-        try { return GetProcessInformation(h, 7, out level, 4) ? level.ToString() : "unknown"; }
-        finally { if (!CloseHandle(h)) throw new InvalidOperationException(); }
-    }`).replace("catch { exit ([CommandReader]::Stage) }\n  if ($mapped)", `catch {
-    if ([CommandReader]::Stage -eq 50) {
-      $item = Get-CimInstance Win32_Process -Property Name,SessionId -Filter "ProcessId=$id"
-      [Console]::Write(([IO.Path]::GetFileName($item.Name),[CommandReader]::Protection($id),$item.SessionId,[CommandReader]::AccessError) -join " ")
-    }
-    exit ([CommandReader]::Stage)
-  }
-  if ($mapped)`);
-      assert.notEqual(details, diagnostic);
-      return query(command, [...args.slice(0, -1), details], options);
+      return query(command, [...args.slice(0, -1), diagnostic], options);
     });
     resources.defer(() => calls.mockRestore());
     const steps = new Map<number, string>([
@@ -201,11 +183,26 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
         const code = error && "code" in error ? error.code : null;
         const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
         const imageAndFailure = status && [23, 31, 32, 33, 34, 35, 37, 38, 50].includes(status) ? stdout.toString() : undefined;
-        assert.ok(!error && signal === null && stderr === "" && status === 0 && stdout === "clear",
+        assert.ok(!error && signal === null && stderr === "" && status === 0 && /^clear(?:\|[1-9]\d*:[1-9]\d*:[0-48])*$/u.test(stdout.toString()),
           JSON.stringify({ status, signal, code, step, imageAndFailure }));
       }
     }
     assert.ok(calls.mock.calls.length >= 4);
+  });
+
+  it.each(["busy", "lost", "changed", "unknown", "none", "failed", "stable"])("checks protected process evidence for %s", async mode => {
+    await using resources = new AsyncDisposableStack();
+    const { file, run } = await setup(resources);
+    if (mode === "busy") resources.defer((await hold(file, "writer")).stop);
+    const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    resources.defer(() => calls.mockRestore());
+    const answer = (stdout: string, status = 0) => ({ pid: 1, output: [], status, signal: null, stdout, stderr: "" });
+    calls.mockReturnValue(answer("clear|42:123:3"));
+    if (mode === "lost" || mode === "changed") calls.mockReturnValueOnce(answer("clear|42:123:3")).mockReturnValueOnce(answer(mode === "lost" ? "clear" : "clear|42:123:2"));
+    if (mode === "unknown" || mode === "none") calls.mockReturnValueOnce(answer("clear|42:123:" + (mode === "none" ? "4294967294" : "99")));
+    if (mode === "failed") calls.mockReturnValueOnce(answer("", 50));
+    if (mode === "stable") run(() => undefined);
+    else assert.throws(() => run(() => assert.fail()), { message: mode === "busy" ? "windows-root-busy" : "windows-root-unproved" });
   });
 
   it.each(["same", "changed"])("checks an exited process with a %s creation time", async identity => {
