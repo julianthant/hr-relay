@@ -59,6 +59,7 @@ describe("CI file selection", () => {
       "tests/backend/runs/commands/ordinary-path-validator.windows-native.integration.test.ts",
       "tests/backend/runtime/windows-job.windows-native.integration.test.ts",
       "tests/backend/storage/maintenance/custody-availability.windows-native.integration.test.ts",
+      "tests/backend/storage/maintenance/process-closure.windows-native.integration.test.ts",
       "tests/backend/storage/maintenance/windows-root-custody.windows-native.integration.test.ts",
       "tests/backend/storage/private-path.windows-native.integration.test.ts",
       "tests/backend/storage/sqlite/profile-local-databases.windows-native.integration.test.ts",

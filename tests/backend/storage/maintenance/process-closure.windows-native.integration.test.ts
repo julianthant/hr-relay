@@ -1,12 +1,18 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { renameSync, writeFileSync } from "node:fs";
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, it, vi } from "vitest";
+import { createNativeBrowserProbe } from "../../../../src/backend/runtime/browser/native-browser.js";
+import { BrowserRootsSchema } from "../../../../src/backend/storage/browser-root-contract.js";
 import { createBrowserRoots } from "../../../../src/backend/storage/browser-roots.js";
 import { profileProcessQuery } from "../../../../src/backend/storage/maintenance/process-closure.js";
 import { proveWindowsProfileClosed } from "../../../../src/backend/storage/maintenance/profile-inventory.js";
 import { createPrivateDirectory } from "../../../../src/backend/storage/private-path.js";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { BrowserProfileStillClosingError } from "../../../../src/workflow-kit/session.js";
+import { createBrowserSessionFactoryFixtures } from "../../../support/helpers/browser/session-factory-fixtures.js";
 import { createBoundProfileFixture, withOfflineMaintenance } from "../../../support/helpers/admission-fixture.js";
 import { startOwnedChild } from "../../../support/helpers/owned-child.js";
 
@@ -59,6 +65,32 @@ async function setup(resources: AsyncDisposableStack, closed = true) {
   return { run, file, profileRoot, profileDirectory, roots, launch, fixture };
 }
 
+async function proveBrowserExit(resources: AsyncDisposableStack, file: string, root: string, directory: string) {
+  const clock = manualClock(new Date("2026-12-01T00:00:00.000Z"));
+  const context = createBrowserSessionFactoryFixtures(clock, randomUUID(), { schedule: () => ({ cancel() {} }) }).fakeLauncher();
+  const native = createNativeBrowserProbe({
+    clock, signal: new AbortController().signal, launchTimeoutMs: 5000, closeProofMs: 5000,
+    launcher: { async launch(input) {
+      const instance = await context.launcher.launch(input);
+      const browser = await visitor(file, true);
+      resources.defer(browser.stop);
+      assert.ok(input.ownedProcess);
+      input.ownedProcess({
+        exited: () => browser.child.exitCode === 0,
+        onExit(callback) { browser.child.once("exit", callback); },
+        async stop() {
+          await browser.stop();
+          await context.page.close();
+          await instance.close();
+        },
+      });
+      return instance;
+    } },
+  });
+  await native.probe(root, directory);
+  assert.equal(context.contextClosed(), true);
+}
+
 describe.skipIf(process.platform !== "win32")("stopped Windows profile closure", () => {
   it("requires fresh native closure under the same maintenance lease for each proof", async () => {
     await using resources = new AsyncDisposableStack();
@@ -68,9 +100,7 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
       assert.equal(root, profileRoot);
       assert.equal(directory, profileDirectory);
       assert.throws(() => fixture.lifetime.assertRuntimeAvailable(), { reason: "offline-maintenance-busy" });
-      const browser = await visitor(file, true);
-      await browser.stop();
-      assert.equal(browser.child.exitCode, 0);
+      await proveBrowserExit(resources, file, root, directory);
     });
     await run(probe);
     await run(probe);
@@ -102,6 +132,25 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
     }
   });
 
+  it("refuses a still-closing browser and leaves its probing record intact", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { run, roots } = await setup(resources);
+    const failure = new BrowserProfileStillClosingError(new Error("synthetic busy browser"));
+    await assert.rejects(run(async () => { throw failure; }), error => error === failure);
+    assert.equal(roots.inventory().roots[0]?.native?.phase, "probing");
+    await assert.rejects(run(async () => undefined), /windows-profile-browser-unproved/u);
+  });
+
+  it("refuses a registry revision added during an otherwise successful probe", async () => {
+    await using resources = new AsyncDisposableStack();
+    const { run, fixture } = await setup(resources);
+    const registry = join(fixture.machine.stateRoot, "machine", "browser-roots.json");
+    await assert.rejects(run(async () => {
+      const current = BrowserRootsSchema.parse(JSON.parse(readFileSync(registry, "utf8")));
+      writeFileSync(registry, JSON.stringify({ ...current, revision: current.revision + 1 }));
+    }), /windows-profile-census-changed/u);
+  });
+
   it.each(["replacement", "addition", "late command", "unreadable"])("invalidates closure after %s during the probe", async scenario => {
     await using resources = new AsyncDisposableStack();
     const { run, file, fixture } = await setup(resources);
@@ -115,10 +164,10 @@ describe.skipIf(process.platform !== "win32")("stopped Windows profile closure",
       if (scenario === "unreadable") {
         const query = vi.spyOn(profileProcessQuery, "spawnSync");
         resources.defer(() => query.mockRestore());
-        query.mockReturnValueOnce({ pid: 1, output: [], status: 23, signal: null, stdout: "", stderr: "" });
+        query.mockReturnValueOnce({ pid: 1, output: [], status: 39, signal: null, stdout: "", stderr: "" });
       }
     });
-    const message = scenario === "late command" ? "windows-root-command" : scenario === "unreadable" ? "windows-root-unproved" : "windows-root-changed";
+    const message = scenario === "late command" ? "windows-root-command" : scenario === "unreadable" ? "windows-root-unreadable" : "windows-root-changed";
     await assert.rejects(run(probe), { message });
     assert.equal(probe.mock.calls.length, 1);
   });
