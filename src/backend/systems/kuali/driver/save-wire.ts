@@ -85,6 +85,7 @@ const SubmitResponseSchema = z.object({
 
 export type StagedExpectation = Readonly<{
   kind: "finalization";
+  verifyAction: () => Promise<void>;
   actionId: string;
   documentId: string;
   documentNumber: string;

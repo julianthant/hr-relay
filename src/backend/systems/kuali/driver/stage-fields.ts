@@ -73,6 +73,7 @@ async function awaitModelPropsReplaced(
 }
 
 interface Stage {
+  verifyAction: () => Promise<void>;
   visit: KualiVisit;
   documentNumber: string;
 }
@@ -81,7 +82,7 @@ async function stageText(
   id: ElementId,
   value: string,
   what: string,
-  { visit, documentNumber }: Stage,
+  { visit, documentNumber, verifyAction }: Stage,
 ): Promise<void> {
   const { assertCurrent, page } = visit;
   assertCurrent();
@@ -97,6 +98,7 @@ async function stageText(
     assertCurrent();
     await stampModelProps(assertCurrent, handle, documentNumber, what);
     assertCurrent();
+    await verifyAction();
     await field.fill(value, { timeout: FIELD_TIMEOUT_MS });
     assertCurrent();
     recordBrowserAction("typed", id, value);
@@ -104,10 +106,12 @@ async function stageText(
     let displayed = (await field.inputValue({ timeout: FIELD_TIMEOUT_MS })).trim();
     if (displayed !== value) {
       assertCurrent();
+      await verifyAction();
       await field.clear({ timeout: FIELD_TIMEOUT_MS });
       assertCurrent();
       recordBrowserAction("cleared", id);
       assertCurrent();
+      await verifyAction();
       await field.pressSequentially(value, { delay: 30, timeout: FIELD_TIMEOUT_MS });
       assertCurrent();
       recordBrowserAction("typed", id, value);
@@ -127,7 +131,7 @@ async function stageDiscrete(
   locator: Locator,
   act: () => Promise<void>,
   what: string,
-  { visit, documentNumber }: Stage,
+  { visit, documentNumber, verifyAction }: Stage,
 ): Promise<void> {
   const { assertCurrent } = visit;
   assertCurrent();
@@ -141,6 +145,7 @@ async function stageDiscrete(
     assertCurrent();
     await stampModelProps(assertCurrent, handle, documentNumber, what);
     assertCurrent();
+    await verifyAction();
     await act();
     assertCurrent();
     await awaitModelPropsReplaced(visit, handle, documentNumber, what);
@@ -261,8 +266,8 @@ async function stageFinalPay(stage: Stage, fields: KualiFinalizationFields) {
   await stageText(KUALI_RRSS_TIMEKEEPER_COMMENTS_FIELD, fields.timekeeperComments, "timekeeper comments", stage);
 }
 
-export async function stageFields(visit: KualiVisit, documentNumber: string, fields: KualiFinalizationFields) {
-  const stage = { visit, documentNumber };
+export async function stageFields(visit: KualiVisit, documentNumber: string, fields: KualiFinalizationFields, verifyAction: () => Promise<void>) {
+  const stage = { visit, documentNumber, verifyAction };
   await stageDepartment(stage, fields);
   await stageDates(stage, fields);
   await stageTemplate(stage, fields);

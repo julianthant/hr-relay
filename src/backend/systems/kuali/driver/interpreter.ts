@@ -22,6 +22,8 @@ import {
 } from "./save-wire.js";
 import { readActionListForDocument } from "./action-list.js";
 import { readSeparationDocument } from "./separation-read.js";
+import { readFinalizationFields } from "./document-controls.js";
+import { compareKualiFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 import { stageSeparationFinalization, readSavedSeparationFinalization } from "./finalization.js";
 
 const SUBMIT_OBSERVE_TIMEOUT_MS = 30_000;
@@ -91,6 +93,8 @@ function observeSave(visit: KualiVisit, state: SaveRoute, expectation: StagedExp
     try {
       assertCurrent();
       const postData = validatedStagedSave(request, expectation);
+      forwarded = request;
+      await expectation.verifyAction();
       assertCurrent();
       validation = { state: "valid", postData };
     } catch (error) {
@@ -102,7 +106,6 @@ function observeSave(visit: KualiVisit, state: SaveRoute, expectation: StagedExp
       await route.abort().then(() => refused.reject(error), refused.reject);
       return;
     }
-    forwarded = request;
     await route.fallback({ postData: validation.postData }).catch(refused.reject);
   };
   return settled;
@@ -132,6 +135,9 @@ async function commit(visit: KualiVisit, state: SaveRoute, id: ElementId, capabi
     throw new Error("Kuali Save cannot be intercepted on a page controlled by a service worker");
   }
   assertCurrent();
+  const current = await readFinalizationFields(visit, expectation.documentNumber);
+  if (compareKualiFinalizationFields(expectation.fields, current.fields).length) throw new Error("Review the staged Kuali fields.");
+  await expectation.verifyAction();
   const settled = observeSave(visit, state, expectation);
   try {
     await clickWithMutationCapability(capability, save, FIELD_TIMEOUT_MS);

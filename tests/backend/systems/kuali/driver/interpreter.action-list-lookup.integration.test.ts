@@ -123,7 +123,7 @@ describe("Kuali Action List lookup proof", () => {
     await context.route(DOCUMENT_URL, route => route.fulfill({
       contentType: "text/html",
       body: `
-        <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</div>
+        <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1
         <h1>${TARGET.documentNumber}</h1>
         <label>EID*<input value="${TARGET.emplId}"></label>
         <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>
@@ -141,7 +141,7 @@ describe("Kuali Action List lookup proof", () => {
         <label>Does not need Final Pay (transfer employee)<input type="radio" name="finalPay"></label>
         <label>Other<input type="radio" name="finalPay"></label>
         <label>Timekeeper/Approver Comments:<textarea></textarea></label>
-        <button>Save</button>
+        <button>Save</button></div>
         <script>
           for (const control of document.querySelectorAll("input,select,textarea")) {
             control.__reactPropsFixture = {};

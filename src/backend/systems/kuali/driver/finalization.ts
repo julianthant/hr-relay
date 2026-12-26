@@ -20,14 +20,33 @@ import type {
   KualiFinalizationTarget,
 } from "../../../../models/ui/kuali-separation-finalization.js";
 import { kualiFinalizationConflictReason } from "../finalization-verdict.js";
-import { readChecklistRefusal } from "./separation-checklist.js";
+import { actionDialog, readChecklistRefusal } from "./separation-checklist.js";
 import type { KualiVisit } from "./document-page.js";
-import { NAVIGATION_TIMEOUT_MS, exactlyOne, openDocument } from "./document-page.js";
+import { NAVIGATION_TIMEOUT_MS, assertExactKualiDocumentUrl, exactlyOne, openDocument, readDisplayedEid } from "./document-page.js";
 import { lookupActionList } from "./action-list.js";
 import { readFinalizationFields } from "./document-controls.js";
 import { stageFields } from "./stage-fields.js";
 
 const failFinalizationStage = taskFailer(KualiStageSeparationFinalization);
+
+async function bindAction(visit: KualiVisit, view: Awaited<ReturnType<typeof openDocument>>) {
+  const { page, assertCurrent } = visit;
+  const refusal = await readChecklistRefusal(visit, view.documentNumber);
+  if (refusal !== undefined) throw new Error(refusal);
+  const dialog = await actionDialog(page).elementHandle();
+  return async () => {
+    assertCurrent();
+    assertExactKualiDocumentUrl(page.url(), view.actionId);
+    const reason = await readChecklistRefusal(visit, view.documentNumber);
+    if (reason !== undefined) throw new Error(reason);
+    if (!await actionDialog(page).evaluate((current, initial) => current === initial, dialog)
+      || await readDisplayedEid(assertCurrent, page) !== view.observedEid) {
+      throw new Error("Review the employee in the Kuali Action dialog.");
+    }
+    await exactlyOne(assertCurrent, page, KUALI_RRSS_SAVE_BUTTON);
+    assertCurrent();
+  };
+}
 
 async function prepareFinalization(visit: KualiVisit, target: KualiFinalizationTarget, fields: KualiFinalizationFields) {
   const { assertCurrent } = visit;
@@ -49,6 +68,8 @@ async function prepareFinalization(visit: KualiVisit, target: KualiFinalizationT
       subject: target.emplId,
     });
   }
+  const verifyAction = await bindAction(visit, view);
+  await verifyAction();
   const before = await readFinalizationFields(visit, view.documentNumber);
   if (before.fields.timekeeperComments !== target.variables.observedExistingComments) {
     throw new KualiCommentsChangedError({
@@ -66,7 +87,7 @@ async function prepareFinalization(visit: KualiVisit, target: KualiFinalizationT
       observedOptions: before.departmentOptions,
     });
   }
-  return { view, documentId, before };
+  return { view, documentId, before, verifyAction };
 }
 
 export async function stageSeparationFinalization(visit: KualiVisit,
@@ -74,11 +95,9 @@ export async function stageSeparationFinalization(visit: KualiVisit,
 ): Promise<KualiFinalizationStaging> {
   const target = KualiFinalizationTargetSchema.parse(input);
   const fields = kualiFinalizationFields(target.variables);
-  const { assertCurrent, page, now } = visit;
-  const { view, documentId, before } = await prepareFinalization(visit, target, fields);
-  const refusal = await readChecklistRefusal(visit);
-  if (refusal !== undefined) throw new Error(refusal);
-  await stageFields(visit, view.documentNumber, fields);
+  const { assertCurrent, now } = visit;
+  const { view, documentId, before, verifyAction } = await prepareFinalization(visit, target, fields);
+  await stageFields(visit, view.documentNumber, fields, verifyAction);
   assertCurrent();
   const after = await readFinalizationFields(visit, view.documentNumber);
   const mismatches = compareKualiFinalizationFields(fields, after.fields);
@@ -89,8 +108,9 @@ export async function stageSeparationFinalization(visit: KualiVisit,
     });
   }
   assertCurrent();
-  await exactlyOne(assertCurrent, page, KUALI_RRSS_SAVE_BUTTON);
+  await verifyAction();
   visit.staged = {
+    verifyAction,
     kind: "finalization",
     actionId: view.actionId,
     documentId,
@@ -122,9 +142,11 @@ export async function readSavedSeparationFinalization(visit: KualiVisit,
     assertCurrent();
     const view = await openDocument(visit, { actionId: target.actionId, documentNumber: target.documentNumber });
     assertCurrent();
-    const refusal = await readChecklistRefusal(visit);
+    const refusal = await readChecklistRefusal(visit, view.documentNumber);
     if (refusal !== undefined) throw new Error(refusal);
     const observed = await readFinalizationFields(visit, view.documentNumber);
+    const changed = await readChecklistRefusal(visit, view.documentNumber);
+    if (changed !== undefined) throw new Error(changed);
     const mismatches = compareKualiFinalizationFields(expected, observed.fields);
     if (mismatches.length === 0) {
       assertCurrent();

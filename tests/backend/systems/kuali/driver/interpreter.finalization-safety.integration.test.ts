@@ -102,7 +102,7 @@ afterEach(async () => { await context?.close(); });
 function documentForm(transactionNumber = "", payrollTitle = "", emplId: string = TARGET.emplId): string {
   return `
     <title>Form - RRSS Separation Request Form - Kuali</title>
-    <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1
+    <div role="dialog" aria-label="Action"><p>PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</p>
     <label>Employee Last Name, First Name*<input value="Fixture, Person"></label>
     <label>Location*<input value="Synthetic Hall"></label>
     <label>Type of Termination*<select><option>Move out of Area</option></select></label>
@@ -381,7 +381,7 @@ describe("Kuali finalization safety", () => {
     );
   }, 25_000);
 
-  it.each(["", "Task 2", "Task 3", "Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
+  it.each(["", "Task 2", "Task 3", "Task 1 / Task 2", "Task 1 PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"])(
     "refuses intake and filling after the active instruction changes to %j", async instruction => {
       const { driver } = await setupActionList();
       let body = documentForm();
@@ -399,6 +399,44 @@ describe("Kuali finalization safety", () => {
       assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
     },
   );
+
+  it.each(["heading", "field", "Save"])("refuses a detached %s before filling", async part => {
+    const { driver } = await setupActionList();
+    const boundary = part === "heading" ? "</p>" : part === "field" ? "<label>Payroll Title*" : "<button>Save";
+    const body = documentForm().replace(boundary, "</div>" + boundary);
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET), /Action|checklist/iu);
+    assert.equal(await page.locator("body").getAttribute("data-edited"), null);
+  });
+
+  it("stops filling when the checklist advances during the first edit", async () => {
+    const { driver } = await setupActionList();
+    const body = documentForm() + `<script>document.addEventListener("input", () => {
+      document.querySelector("p").textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+    });</script>`;
+    await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
+    await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+    assert.equal(await page.getByRole("textbox", { name: "Payroll Title Code*" }).inputValue(), "");
+  });
+
+  it("refuses Save when the staged checklist advances", async () => {
+    const fixture = await stageSave(saveVariables());
+    await page.locator("p").evaluate(node => { node.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2"; });
+    await assert.rejects(fixture.commit(), /checklist/iu);
+    assert.deepEqual(fixture.forwarded, []);
+  });
+
+  it("aborts a Save request when the action changes on click", async () => {
+    const fixture = await stageSave(saveVariables());
+    await page.getByRole("button", { name: "Save" }).evaluate(button => {
+      button.addEventListener("pointerdown", () => {
+        const instruction = document.querySelector("p");
+        if (instruction) instruction.textContent = "PLEASE REVIEW AND COMPLETE CHECKLIST - Task 2";
+      });
+    });
+    await assert.rejects(fixture.commit(), /checklist/iu);
+    assert.deepEqual(fixture.forwarded, []);
+  });
 
   it("reports a different saved number as a conflict requiring review", async () => {
     await context.route(DOCUMENT_URL, route => route.fulfill({

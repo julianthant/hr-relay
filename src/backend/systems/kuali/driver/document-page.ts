@@ -6,6 +6,8 @@ import type { ElementId } from "../../../../rules/identity/ids.js";
 import { KUALI_RRSS_EID_FIELD, KualiActionIdSchema, KualiDocumentNumberSchema } from "../../../../models/ui/kuali-rrss-document.js";
 import { KUALI_RRSS_SPACE_ID, KUALI_UI_REGISTRY } from "./ui-registry.js";
 import type { KualiLocatorRecipe } from "./ui-registry.js";
+import { KUALI_ACTION_LIST_SEARCH_GO_BUTTON, KUALI_ACTION_LIST_SEARCH_INPUT } from "../../../../models/ui/kuali-action-list.js";
+import { actionControl } from "./separation-checklist.js";
 import type { StagedExpectation } from "./save-wire.js";
 
 export const KUALI_HOST = "ucsd.kualibuild.com";
@@ -49,7 +51,8 @@ export async function exactlyOne(assertCurrent: () => void, page: Page, id: Elem
     );
   }
   assertCurrent();
-  return locator;
+  if (id === KUALI_ACTION_LIST_SEARCH_INPUT || id === KUALI_ACTION_LIST_SEARCH_GO_BUTTON) return locator;
+  return actionControl(page, locator);
 }
 
 export function documentUrl(actionId: string): string {
@@ -178,8 +181,6 @@ async function waitForDocumentReady(assertCurrent: () => void, page: Page, actio
   assertExactKualiDocumentUrl(page.url(), actionId);
   assertCurrent();
   const documentNumber = await readDocumentNumberHeading(assertCurrent, page, actionId);
-  assertCurrent();
-  await exactlyOne(assertCurrent, page, KUALI_RRSS_EID_FIELD);
   assertCurrent();
   return documentNumber;
 }
