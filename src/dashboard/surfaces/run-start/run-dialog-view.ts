@@ -44,7 +44,6 @@ type RunDialogViewInput = Readonly<{
   typedOcr: boolean;
   browserMode: BrowserMode;
   supportsDryRun: boolean;
-  dryRunDescription: string;
   dryRun: boolean;
   launchFields: ReturnType<typeof runStartGates>["launchFields"];
   checks: RunChecksState;
@@ -75,8 +74,8 @@ function visibleStages(stage: RunDialogState["stage"], display: Pick<RunDialogVi
   return { showSteps, showInput, showChecks: stage === "Start" };
 }
 
-const nothingEntered = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
-  preview.entries.length === 0 && preview.problem === null && !pdfInput.loading;
+const hideInputHint = ({ preview, pdfInput }: RunDialogViewInput["input"]): boolean =>
+  preview.problem !== null ? preview.rowProblems === undefined : preview.entries.length === 0 && !pdfInput.loading;
 
 function footerView(hint: string | null, inFooter: boolean, checks: RunChecksState, sending: boolean) {
   return {
@@ -96,7 +95,7 @@ export function runDialogView(view: RunDialogState, gates: LaunchGates, fingerpr
   const planRefusal = onLastStage && plan !== null ? planRefusalNotice(plan.refused, submittedPreviewEntries(input.preview), isRerun, failedCheckSentence(checks) !== undefined) : null;
   const reasons: Reasons = [blockedReason, stepsBlockedReason, optionsBlockedReason];
   const hint = stageHint(currentStage, onLastStage, reasons, {
-    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || nothingEntered(input),
+    hideInput: input.spreadsheets.compatibilityMissing || input.savedRows.workbookRows.state === "error" || hideInputHint(input),
     rowFailure: (display.stepsView.stepsFailure?.rowKey ?? "") !== "",
   });
   const { primary } = runDialogControls(view, gates, fingerprint);
