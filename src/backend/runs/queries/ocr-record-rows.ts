@@ -67,6 +67,7 @@ type RowContext = {
 type CurrentRecord = ReturnType<typeof initialOcrReviewRecords>[number];
 
 function pageHistory({ source, pages }: RowContext, current: CurrentRecord) {
+  if ("manualEntry" in source.seed.accounting && current.provenance !== undefined) return [];
   const pageMembers = ocrRecordSourcePages(source.seed.records, current).map(number => {
     const index = source.seed.accounting.manifest.pages.findIndex(page => page.sourcePage === number);
     const page = source.seed.accounting.outcomes[index];
