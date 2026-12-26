@@ -43,7 +43,10 @@ const longRun = Array.from({ length: 241 }, (_, index) => {
 });
 
 export const MEMBER = {
-  "long-run": panel("Screenshots far apart in a long run", { steps: longRun, timeline: [] }),
+  "before-append": panel("Two hundred steps", { steps: longRun.slice(0, 200), timeline: [] }),
+  "after-append": panel("One more step", { steps: longRun.slice(0, 201), timeline: [] }),
+  "long-run": panel("Screenshots far apart in a long run", { steps: longRun,
+    timeline: [{ id: "middle", label: "Middle", state: "completed", stepId: "119", substeps: [] }] }),
   "replay-focus": panel("Sending an answer again by keyboard", { steps: separationLogs.slice(0, 6), timeline: logTimelineSample("reading"), logNotices: <ReplayNotice /> }),
   loaded: member("A running child run", {}),
   refreshing: member("A running child run while its logs refresh", {}, { refreshing: true }),

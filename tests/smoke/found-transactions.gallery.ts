@@ -47,3 +47,17 @@ test("one question names the selected transaction on its confirmation button", a
   await expect(card).toHaveCount(1);
   await expect(card.getByRole("button", { name: "Saved as T009000001", exact: true })).toBeEnabled();
 });
+
+test("the answer button shows the whole transaction or the selected check", async ({ mount, page }) => {
+  await mount(STORY);
+  const input = page.getByRole("textbox", { name: "Transaction number" });
+  const action = page.locator('form button[type="submit"]');
+  for (const number of ["T1234567890", "T12345678901", "T123456789012"]) {
+    await input.fill(number);
+    await expect(action).toHaveText(`Saved as ${number}`);
+    expect(await action.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  await page.getByRole("button", { name: "Saved in UCPath Answer" }).click();
+  await page.getByRole("menuitemradio", { name: "Check again" }).click();
+  await expect(action).toHaveText("Check again");
+});

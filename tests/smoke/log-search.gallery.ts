@@ -81,8 +81,13 @@ for (const width of [1024, 1280, 1600]) {
     await page.setViewportSize({ width, height: 720 });
     await mount("run-panel/log-header/search-child");
     await page.getByRole("button", { name: "Search logs" }).click();
+    const input = page.getByRole("searchbox", { name: "Search logs" });
+    await input.fill("employment");
+    await expect(page.getByRole("search").getByRole("status")).toHaveText("1 of 2");
+    expect(await input.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     const panel = page.getByRole("region", { name: "Selected run logs" });
     const edge = await panel.boundingBox();
+    expect((await panel.locator("header").first().boundingBox())!.height).toBeLessThanOrEqual(45);
     for (const control of [panel.getByRole("button", { name: "Close search" }), panel.getByRole("button", { name: "More actions" })]) {
       const box = await control.boundingBox();
       expect(box!.x + box!.width).toBeLessThanOrEqual(edge!.x + edge!.width);
@@ -154,4 +159,17 @@ test("the run menu closes on Escape and returns focus to its button", async ({ m
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toBeHidden();
   await expect(more).toBeFocused();
+});
+
+test("Tab after a timeline jump visits the next and last screenshots", async ({ mount, page }) => {
+  await mount("run-panel/member/long-run");
+  await page.getByRole("button", { name: /Middle/ }).click();
+  const line = page.getByRole("heading", { name: "Read record 120" });
+  await expect(line).toBeFocused();
+  const before = await line.boundingBox();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Enlarge screenshot captured at 09:02:01" })).toBeFocused();
+  expect(await line.boundingBox()).toEqual(before);
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("button", { name: "Enlarge screenshot captured at 09:04:01" })).toBeFocused();
 });

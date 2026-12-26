@@ -1,3 +1,4 @@
+import { CrossDateSearchPageSchema } from "../../src/models/dashboard/search.js";
 import { DESKTOP_VIEWPORTS } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.js";
 
@@ -78,3 +79,28 @@ test("a link with the wrong day opens the exact run on its own day", async ({ da
   expect(new URL(page.url()).searchParams.get("day")).toBe(day);
   expect(searches).toHaveLength(1);
 });
+
+for (const outcome of ["deleted", "missing", "failed"] as const) {
+  test(`a wrong-day link stops after one search when the run is ${outcome}`, async ({ dashboard, page, failures }) => {
+    if (outcome === "failed") {
+      failures.allow(/^(?:http 503: GET |console: Failed to load resource: the server responded with a status of 503 .* )http:\/\/127\.0\.0\.1:\d+\/api\/v1\/search\?/u, "The exact lookup failed");
+    }
+    await dashboard.open();
+    const run = dashboard.runId("doneRun");
+    const link = new URL(page.url());
+    link.searchParams.set("day", "2025-01-02");
+    link.searchParams.set("run", run);
+    let searches = 0;
+    await page.route(url => url.pathname === "/api/v1/search" && url.searchParams.get("q") === run, async route => {
+      searches++;
+      if (outcome === "failed") return route.fulfill({ status: 503 });
+      const result = CrossDateSearchPageSchema.parse(await (await route.fetch()).json());
+      const results = result.results.map(row => outcome === "deleted" ? { ...row, partitionDay: "2025-01-03" } : { ...row, runId: dashboard.runId("cancelledRun") });
+      await route.fulfill({ json: { ...result, results } });
+    });
+    await page.goto(link.href);
+    await expect(page.getByText(outcome === "failed" ? "Could not load logs" : "Run unavailable", { exact: true })).toBeVisible();
+    expect(new URL(page.url()).searchParams.get("day")).toBe(outcome === "deleted" ? "2025-01-03" : "2025-01-02");
+    expect(searches).toBe(1);
+  });
+}
