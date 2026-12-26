@@ -26,7 +26,8 @@ export const gateDecisionEntries = deepFreeze([
       label: "Use this roster row" }],
   })),
   ...["onboarding", "onboarding-hire-writes", "onboarding-reference-check"].map(workflowId => ({
-    workflowId, gateId: "hire-review", decisionPath: "decision", resolution: { source: "operator" },
+    workflowId, gateId: "hire-review", decisionPath: "decision",
+    resolution: { source: "operator", reviewedRows: { nodeId: "other-hires", rowsPath: "transactions", idPath: "transactionId", answerPath: "transactionIds" } },
     arms: [
       { value: "new-hire", outcome: "approved", summary: "an operator reviewed the complete transaction findings, ruled out every UCPath match and approved a new hire",
         label: "Approve new hire" },
