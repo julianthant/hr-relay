@@ -119,7 +119,7 @@ shows `MM/DD/YYYY`, includes Today, and is capped at the served local Today. A f
 date produces Choose a valid date. Date changes clear the served run selection. Live elapsed
 values use `state/served-clock.ts`, calibrated from the bootstrap server instant with monotonic
 browser time. A completed duration uses its terminal bound rather than advancing with now.
-While the window is hidden the clock ticks once a minute, which still moves the day at midnight.
+The clock stops while hidden. On return it updates immediately, including Today across midnight.
 The browser's monotonic time stops while the computer sleeps. When the clock finds itself 5 seconds
 or more apart from the browser's wall time, it reads the server instant again. A failed read keeps the
 old instant and is tried again when the window next becomes visible or gets the focus.

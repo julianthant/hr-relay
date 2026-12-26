@@ -2,7 +2,6 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { systemClock } from "../../rules/time/clock.js";
 
 const SERVED_CLOCK_TICK_MS = 1000;
-const HIDDEN_CLOCK_TICK_MS = 60_000;
 const CLOCK_GAP_MS = 5000;
 
 export function deriveServedNow(servedInstant: string, sinceReceiptMs: number): string {
@@ -37,24 +36,24 @@ function servedReading(servedInstant: string, origins = clockOrigins()) {
   };
 }
 
-function runTicks(tickMs: number, advance: () => void, returned: () => void): () => void {
-  let handle: ReturnType<typeof setInterval> | undefined;
-  const restart = () => {
-    clearInterval(handle);
-    handle = setInterval(advance, document.visibilityState === "hidden" ? Math.max(tickMs, HIDDEN_CLOCK_TICK_MS) : tickMs);
+export function visibleInterval(tickMs: number, advance: () => void, onReturn?: () => void): () => void {
+  const visible = () => document.visibilityState === "visible";
+  const start = () => visible() ? setInterval(advance, tickMs) : undefined;
+  let handle = start();
+  const returned = () => {
+    if (visible()) (onReturn ?? advance)();
   };
   const visibilityChanged = () => {
-    restart();
-    if (document.visibilityState === "visible") returned();
-    else advance();
+    clearInterval(handle);
+    handle = start();
+    returned();
   };
-  restart();
   document.addEventListener("visibilitychange", visibilityChanged);
-  window.addEventListener("focus", returned);
+  if (onReturn) window.addEventListener("focus", returned);
   return () => {
     clearInterval(handle);
     document.removeEventListener("visibilitychange", visibilityChanged);
-    window.removeEventListener("focus", returned);
+    if (onReturn) window.removeEventListener("focus", returned);
   };
 }
 
@@ -74,7 +73,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
     void readInstant().then(instant => {
       reading = servedReading(instant, origins);
       rereading = "idle";
-      if (stop !== undefined) advance();
+      if (stop !== undefined && document.visibilityState === "visible") advance();
     }, () => { rereading = "failed"; });
   };
   const returned = (): void => {
@@ -88,7 +87,7 @@ export function createServedClock(servedInstant: string, tickMs: number = SERVED
       listeners.add(listener);
       if (stop === undefined) {
         current = now();
-        stop = runTicks(tickMs, advance, returned);
+        stop = visibleInterval(tickMs, advance, returned);
       }
       return () => {
         listeners.delete(listener);

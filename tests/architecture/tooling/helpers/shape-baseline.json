@@ -270,7 +270,6 @@
     "src/dashboard/surfaces/run-detail/logs/log-feed-search.ts": 1,
     "src/dashboard/surfaces/run-detail/review/review-focus-model.ts": 3,
     "src/dashboard/surfaces/run-start/run-start-lifecycle-model.ts": 1,
-    "src/dashboard/surfaces/sessions/session-idle-model.ts": 1,
     "src/dashboard/surfaces/settings/editor/settings-editor-model.ts": 1,
     "src/dashboard/surfaces/settings/general/chatgpt-account-model.ts": 1,
     "src/dashboard/surfaces/settings/navigation/settings-search-target-model.ts": 2,

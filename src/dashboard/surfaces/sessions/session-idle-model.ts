@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { visibleInterval } from '../../state/served-clock.js';
 import { systemClock, type Clock } from '../../../rules/time/clock.js';
 import { sessionWorkerAuthorityKey, sessionWorkerLifetimeKey, type SessionsViewState } from './sessions-view-model.js';
 import type { RefreshRequest, SessionPreviewOperation, SessionPreviewRequest } from "./session-preview-contract.js";
@@ -116,11 +117,10 @@ export function useIdleSessionRefresh(data: SessionsViewState, operations: Opera
   const counting = Object.values(countdowns).some(countdown => !countdown.waiting);
   useEffect(() => {
     if (!counting) return;
-    const timer = setInterval(() => {
+    return visibleInterval(1000, () => {
       for (const request of schedule.current.due(clock.nowMs(), target => refreshBlocked(latest.current.operations, target))) void latest.current.send(request);
       publish();
-    }, 1000);
-    return () => clearInterval(timer);
+    });
   }, [clock, counting]);
   const confirmed = (request: SessionPreviewRequest, readback?: SessionsViewState) => {
     schedule.current.confirm(request, clock.nowMs(), readback ?? latest.current.data);
