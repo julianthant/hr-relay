@@ -212,7 +212,7 @@ function reviewProvider({ clock, options }: OpenReview) {
     if (!failed && options.failSubscriptionPageOnce === sourcePage) {
       failed = true;
       return ProviderAdapterOutcomeSchema.parse({
-        response: { state: "unavailable", reason: { code: "adapter-unavailable", message: "Synthetic page reading failure" } },
+        response: { state: "unavailable", reason: { code: "adapter-unavailable", message: "OCR provider not connected" } },
         evidence: { summary: "Synthetic page reading failure", capturedAt: clock.now().toISOString() },
       });
     }

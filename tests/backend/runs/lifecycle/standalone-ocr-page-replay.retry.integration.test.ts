@@ -9,7 +9,9 @@ import { createTimelineEmitter } from "../../../../src/backend/storage/events/ti
 import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
 import { transferBoundFixtureWorkers } from "../../../support/helpers/synthetic-database-admission.js";
 import { afterEach, it } from "vitest";
-import { workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { createOperatorProjection } from "../../../../src/backend/app/composition/dashboard/queue.js";
+import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
+import { descriptorSetHash, workflowModuleOf } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { requireLifecycleApplied } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../../../../src/backend/runs/settings/run-settings.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
@@ -139,11 +141,25 @@ function runningPage(f: Fixture) {
 function refusesUnconfirmed(f: Fixture) {
   const [source] = attempts(f);
   assert.ok(source?.lifecycle.state === "terminal");
+  const projection = createOperatorProjection({ database: f.database, stateRoot: f.harness.authority.stateRoot, clock: f.clock,
+    reader: f.canonical.lifecycle, appVersion: "0.1.0", descriptorSetHash: descriptorSetHash([source.envelope.contractFingerprint]),
+    ledger: createTransactionHistory(f.database.authority), descriptors: { resolve: f.resolve } });
+  const row = projection.queueSurface(source.envelope.runId);
+  assert.ok(row);
+  assert.equal(row.cardLine, "Page 1 has no confirmed reading · Rerun");
+  assert.ok(row.actions.some(action => action.kind === "navigation" && action.navigate.kind === "rerun"));
+  assert.ok(row.actions.every(action => action.kind !== "command" || action.command !== "retry"));
   const result = f.canonical.kernel.execute(command(f, source, "retry"));
-  assert.partialDeepStrictEqual(result, { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Use Rerun" });
+  assert.partialDeepStrictEqual(result, { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Rerun" });
   assert.deepEqual(attempts(f), [source]);
   assert.equal(f.ocrCalls(), 1);
 }
+
+it("refuses Retry after a provider invocation loses its response", async () => {
+  const f = await fixture({ onSubscriptionRead: () => { throw new Error("Synthetic lost response"); } });
+  await settleSource(f, "failed");
+  refusesUnconfirmed(f);
+});
 
 it("requires a fresh reading after cancellation inside the provider before the extract commit", async () => {
   const controller = new AbortController();
@@ -220,20 +236,25 @@ it("refuses an otherwise intact reading from a different worker model", async ()
   const source = await settleSource(f, "failed");
   assert.equal(f.ocrCalls(), 2);
   assert.partialDeepStrictEqual(f.canonical.kernel.execute(command(f, source, "retry")),
-    { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Use Rerun" });
+    { state: "rejected", code: "invalid-state", message: "Page 1 has no confirmed reading · Rerun" });
   assert.deepEqual(attempts(f), [source]);
   assert.equal(f.ocrCalls(), 2);
 });
 
-it("rejects provenance-only damage without a different output or publication", async () => {
+it.each(["provenance", "origins", "observed time"] as const)("rejects damaged extract %s with unchanged output and publication", async damage => {
   const f = await fixture({ partial: true });
   const source = await settleSource(f, "failed");
   const { authority } = f.database, { runCheckpoints } = authority;
   assert.equal(standaloneOcrRetryRefusal(authority, source, f.resolve), undefined);
   const damaged = { ...authority, runCheckpoints: { ...runCheckpoints,
     listByAttempt: (...args: Parameters<typeof runCheckpoints.listByAttempt>) => runCheckpoints.listByAttempt(...args)
-      .map(row => row.nodeId === "extract" ? { ...row, provenance: [] } : row) } };
+      .map(row => {
+        if (row.nodeId !== "extract") return row;
+        if (damage === "origins") return { ...row, observationOrigins: [] };
+        if (damage === "observed time") return { ...row, provenance: row.provenance.map(fact => ({ ...fact, originalObservedAt: "2000-01-01T00:00:00.000Z" })) };
+        return { ...row, provenance: [] };
+      }) } };
   assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, source, f.resolve),
-    { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Use Rerun" });
+    { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Rerun" });
   assert.equal(f.ocrCalls(), 2);
 });

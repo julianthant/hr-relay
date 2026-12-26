@@ -555,7 +555,7 @@ it.each(["extract", "read-page-reading"] as const)("retries a cancelled Standalo
   const checkpoints = authority.runCheckpoints;
   const damaged = { ...authority, runCheckpoints: { ...checkpoints, listByAttempt: (...args: Parameters<typeof checkpoints.listByAttempt>) =>
     checkpoints.listByAttempt(...args).map(row => row.runId === pageId && row.nodeId === "extract" ? { ...row, provenance: [] } : row) } };
-  assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, cancelled, resolve), { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Use Rerun" });
+  assert.partialDeepStrictEqual(standaloneOcrRetryRefusal(damaged, cancelled, resolve), { reason: "illegal-transition", message: "Page 1 has no confirmed reading · Rerun" });
   const missingCompletion = { ...authority, runStateFacts: { ...authority.runStateFacts, list: (id: string) =>
     authority.runStateFacts.list(id).filter(({ fact }) => id !== pageId || fact.kind !== "step-finished"
       || !fact.execution.includes(`/${nodeId}#`)) } };
