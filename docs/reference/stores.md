@@ -90,7 +90,7 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_34 registered stores · 154 bound tasks · 0 pending contracts._
+_39 registered stores · 160 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
