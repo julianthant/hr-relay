@@ -35,7 +35,7 @@ export function focusAssistantPanel(panel: HTMLElement): void {
   if (panel.hidden) return;
   const conversation = panel.querySelector<HTMLElement>(".hub-assistant-slot:not([hidden])");
   const target = conversation?.querySelector<HTMLElement>('textarea[name="message"]:not(:disabled)')
-    ?? conversation?.querySelector<HTMLElement>('.hub-panel-content > [role="alert"] button:not(:disabled)')
+    ?? conversation?.querySelector<HTMLElement>('.hub-composer-wrap > [data-notice][role="alert"] button:not(:disabled)')
     ?? panel.querySelector<HTMLElement>('button[aria-label="History"]:not(:disabled)')
     ?? panel;
   focusOpened(target);

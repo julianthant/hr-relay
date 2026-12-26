@@ -237,10 +237,13 @@ function runActionButton(label: string): HTMLButtonElement {
   return control;
 }
 
-async function openRunDialog(triggerLabel: string) {
+async function openRunDialog(triggerLabel: string, focus = "button") {
   const trigger = runActionButton(triggerLabel);
   assert.equal(trigger.disabled, false);
-  trigger.focus();
+  const origin = focus === "row" ? trigger.closest("[data-demo-row-id]")?.querySelector<HTMLElement>("[data-queue-open]") : trigger;
+  assert.ok(origin);
+  await act(async () => origin.focus());
+  assert.ok(document.activeElement === origin);
   await click(trigger);
   return vi.waitFor(() => {
     const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
@@ -250,9 +253,11 @@ async function openRunDialog(triggerLabel: string) {
 }
 
 it.each([
-  { trigger: "Pause", submit: "Confirm pause", rename: false },
-  { trigger: "Rename run", submit: "Save the name", rename: true },
-])("dismisses the $trigger dialog on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename }) => {
+  { trigger: "Pause", submit: "Confirm pause", rename: false, focus: "button" },
+  { trigger: "Rename run", submit: "Save the name", rename: true, focus: "button" },
+  { trigger: "Pause", submit: "Confirm pause", rename: false, focus: "row" },
+  { trigger: "Rename run", submit: "Save the name", rename: true, focus: "row" },
+])("dismisses $trigger opened with $focus focus on access loss and requires a fresh action after recovery", async ({ trigger, submit, rename, focus }) => {
   const recovery = Promise.withResolvers<"installed">();
   let revoke: (() => void) | undefined;
   function Access({ children }: { children: ReactNode }) {
@@ -264,7 +269,7 @@ it.each([
     return createElement(DashboardAccessContext.Provider, { value }, children);
   }
   const writes = await mount(async () => INSTALLED, undefined, dashboard => createElement(Access, { children: dashboard }));
-  const dialog = await openRunDialog(trigger);
+  const dialog = await openRunDialog(trigger, focus);
   const original = rename ? renameField(dialog).value : undefined;
   if (rename) {
     const field = renameField(dialog);
@@ -290,6 +295,7 @@ it.each([
   assert.ok(runActionButton(trigger).disabled);
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await click(staleSubmit);
+  assert.deepEqual([...writes], []);
   await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
 
   await act(async () => {

@@ -40,7 +40,10 @@ it("keeps the served assistant closed until requested and preserves its close an
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
     panel = host.querySelector<HTMLElement>("#hub-shell-assistant"); assert.ok(panel);
     assert.equal(panel.hidden, false); assert.equal(launcher.getAttribute("aria-expanded"), "true");
-    assert.equal(document.activeElement?.textContent, "Sign in");
+    const accountAction = panel.querySelector<HTMLButtonElement>('.hub-composer-wrap > [data-notice][role="alert"] button');
+    assert.ok(accountAction);
+    assert.equal(accountAction.textContent, "Sign in");
+    assert.ok(document.activeElement === accountAction);
     await act(async () => panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })));
     assert.equal(panel.hidden, true); assert.equal(document.activeElement === launcher, true);
     await act(async () => launcher.click());
@@ -48,8 +51,7 @@ it("keeps the served assistant closed until requested and preserves its close an
     assert.equal(document.activeElement?.textContent, "Sign in");
     await act(async () => panel.querySelector<HTMLButtonElement>('[aria-label="Close assistant"]')?.click());
     assert.ok(document.activeElement === launcher);
-    const accountAction = panel.querySelector<HTMLButtonElement>('.hub-panel-content > [role="alert"] button');
-    assert.ok(accountAction);
+    assert.ok(panel.contains(accountAction));
     accountAction.disabled = true;
     await act(async () => launcher.click());
     assert.equal(document.activeElement?.getAttribute("aria-label"), "History");

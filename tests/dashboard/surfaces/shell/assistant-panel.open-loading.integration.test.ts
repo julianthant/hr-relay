@@ -166,9 +166,10 @@ it.each([
     await act(async () => root.render(createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(AssistantPanel, {
       conversationPort: { initial: () => ({ id: "chat", title: "New chat", files: [] }) }, served: served as never, controls: { onOpenSettings() {} },
     })))));
-    const alert = host.querySelector('.hub-panel-content > [role="alert"]');
-    assert.equal(alert?.querySelector("button")?.textContent, action);
-    assert.equal(host.textContent?.includes(readOnlyReason), true);
+    const alerts = host.querySelectorAll('.hub-composer-wrap > [data-notice][role="alert"]');
+    assert.equal(alerts.length, action === undefined ? 0 : 1);
+    assert.equal(alerts[0]?.querySelector("button")?.textContent, action);
+    assert.equal(host.textContent?.split(readOnlyReason).length, 2);
     assert.equal(host.textContent?.includes("Model unavailable"), namesModel);
   } finally {
     await act(async () => root.unmount());
