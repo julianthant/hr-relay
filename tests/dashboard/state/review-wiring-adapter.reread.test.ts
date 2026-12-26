@@ -63,6 +63,10 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   assert.ok(button(host, "Check result"));
   assert.equal(nameInput(host)?.value, "Retained Edit");
   assert.equal(nameInput(host)?.disabled, true);
+  assert.equal(host.querySelectorAll('[aria-label="Record selection"] [role="checkbox"]').length, 0);
+  assert.equal(host.querySelectorAll('[aria-haspopup="listbox"]').length, 0);
+  assert.match(host.textContent ?? "", /Record 1 · Selected/u);
+  assert.equal(host.querySelector<HTMLElement>('[data-ocr-review-heading][role="heading"]')?.tabIndex, 0);
   const before = reads.count;
   reads.failing = false;
   await act(async () => button(host, "Check result").click());
@@ -72,6 +76,29 @@ it("keeps the shown review and an unconfirmed edit on Check result after a faile
   assert.ok(host.querySelector('button[aria-label="Retry"]') === null);
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(h.commands.length, 1);
+});
+
+it("marks only the changed relationship while a save reply is lost", async () => {
+  const h = editorWorld(true, false);
+  const host = await mountEditorHost(h, target => (root = createRoot(target)));
+  const relationship = host.querySelector<HTMLButtonElement>('button[aria-label="Relationship"]');
+  assert.ok(relationship);
+  await act(async () => relationship.click());
+  const sibling = document.querySelector<HTMLElement>('[data-slot="select-content"][data-open] [role="option"][data-value="Sibling"]');
+  assert.ok(sibling);
+  await act(async () => {
+    sibling.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerType: "mouse" }));
+    sibling.click();
+    await vi.advanceTimersByTimeAsync(30);
+  });
+  await saveEdits();
+  assert.ok(button(host, "Check result"));
+  const labels = [...host.querySelectorAll("dt")].filter(label => label.textContent?.startsWith("Relationship"));
+  assert.deepEqual(labels.map(label => [label.textContent, label.nextElementSibling?.textContent]), [
+    ["RelationshipEdited", "Sibling"],
+    ["Relationship", "Spouse"],
+  ]);
   assert.equal(h.commands.length, 1);
 });
 
