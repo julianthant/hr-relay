@@ -36,7 +36,8 @@
 .workflow-rail h3 { display: flex; align-items: center; gap: 8px; margin: 0; padding: 0 8px 6px; color: var(--ds-fg-muted); font-size: 14px; font-weight: 400; }
 .workflow-rail button { display: flex; width: 100%; height: 32px; align-items: center; gap: 8px; padding: 0 8px 0 30px; border: 0; border-radius: 10px; color: var(--ds-sidebar-fg); font-size: var(--ds-text-ui); font-weight: 400; text-align: left; cursor: pointer; }
 .workflow-rail button:hover { background: var(--ds-surface-3); }
-.workflow-rail button[aria-current="page"] { background: var(--ds-surface-selected); }
+.workflow-rail button[aria-current="page"] { position: relative; background: var(--ds-surface-selected); }
+.workflow-rail button[aria-current="page"]::before { content: ""; position: absolute; left: 0; width: 3px; height: 14px; border-radius: 2px; background: var(--ds-accent); }
 
 .dashboard-shell:not([data-settings-takeover="true"]):has(.workspace-rail[data-collapsed]) { --shell-rail-width: 0px; }
 .workspace-rail[data-collapsed] { width: var(--ds-w-queue-column); height: 56px; left: var(--ds-space-cozy); flex-direction: row; justify-content: space-between; align-items: center; background: transparent; border: 0; }
@@ -44,7 +45,8 @@
 .workspace-rail[data-collapsed] .workspace-rail-header { height: 100%; padding: 0; background: transparent; }
 .workspace-rail[data-collapsed] .workspace-rail-footer { padding: 0; }
 .workspace-rail[data-collapsed] .workspace-rail-icons { padding: 0; margin: 0; border: 0; gap: 8px; }
-.workspace-rail[data-collapsed] ~ main .dashboard-queue-column { margin-top: calc(56px - var(--ds-space-cozy)); }
+.workspace-rail[data-collapsed] ~ main > :first-child:not(.dashboard-panel-columns):not(:has(.dashboard-panel-columns)) { margin-top: 56px; }
+.workspace-rail[data-collapsed] ~ main > :first-child .dashboard-queue-column { margin-top: calc(56px - var(--ds-space-cozy)); }
 .workspace-rail-actions { display: flex; flex-shrink: 0; align-items: center; gap: var(--ds-space-base); }
 
 .dashboard-panel-columns { display: grid; height: 100%; min-height: 0; grid-template-columns: var(--ds-w-queue-column) minmax(0,1fr); gap: var(--ds-space-cozy); padding: var(--ds-space-cozy); background: var(--ui-canvas); }

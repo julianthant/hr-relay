@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { PanelLeft, Search } from "lucide-react";
-import { EmptyState, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
+import { deletionNoticeText } from "../../../../../../src/dashboard/app/deletion-notice-model.js";
+import { EmptyState, FailureNotice, IconButton, Panel, PanelBody } from "../../../../../../src/dashboard/ds/ui.js";
 import { dsText } from "../../../../../../src/dashboard/ds/theme/tokens.js";
 import { NotificationsPopover, type NotificationsShow } from "../../../../../../src/dashboard/surfaces/notifications/notifications-popover.js";
 import { MacSidebar } from "../../../../../../src/dashboard/surfaces/shell/mac-window.js";
@@ -33,7 +34,7 @@ const TOAST = {
   info: toast(NOTICE_BY_TONE.info, 'text=/^Relay repaired a saved file/'),
 } satisfies Record<NotificationItem["tone"], Story>;
 
-function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false, mac = false }: { mac?: boolean;
+function PopoverScene({ state: initialState, show: initial = "all", open = true, notice, openError, collapsed = false, mac = false, deletion }: { mac?: boolean; deletion?: boolean;
   state: NotificationsState; show?: NotificationsShow; open?: boolean; notice?: string; openError?: string; collapsed?: boolean }) {
   const [show, setShow] = useState(initial);
   const [state, setState] = useState(initialState);
@@ -51,7 +52,11 @@ function PopoverScene({ state: initialState, show: initial = "all", open = true,
     </div></header><div className="workspace-rail-body"><WorkflowRail workflows={SHELL_STORY_WORKFLOWS} counts={SHELL_STORY_COUNTS_IDLE} active="person-lookup" onSelect={noop} /></div></aside>;
   return <StoryFrame mac={mac}>
     {mac ? <MacSidebar hidden={collapsed} onHide={noop} bell={bellNode}>{rail}</MacSidebar> : rail}
-    <main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
+    <main className="flex min-h-0 flex-1 flex-col">
+      {deletion && <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
+        <FailureNotice form="row" {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} />
+      </div>}
+      <div className="dashboard-panel-columns"><div className="dashboard-queue-column"><h1 className="sr-only">Person Lookup queue</h1>{emptyPanel("No runs on this day")}</div>
       <div className="dashboard-log-column">{emptyPanel("Select a run")}</div></div></main>
   </StoryFrame>;
 }
@@ -142,8 +147,9 @@ const BELL = {
 } satisfies Record<BellState, Story>;
 
 const BELL_COLLAPSED = {
+  deletion: { title: "Hidden sidebar above the account notice", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed deletion /> },
   unread: { ...BELL.unread, title: "The bell with unread notifications, sidebar minimized", render: () => <PopoverScene state={BELL_STATE.unread} open={false} collapsed /> },
-} satisfies Record<"unread", Story>;
+} satisfies Record<"unread" | "deletion", Story>;
 
 const macHidden = () => <PopoverScene state={POPOVER_FEW} mac collapsed open={false} />;
 const MAC = {

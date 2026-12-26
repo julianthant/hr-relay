@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { act, createElement, type ComponentProps } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { TooltipProvider } from "@radix-ui/react-tooltip";
-import { afterEach, it, vi } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { RailSearch } from "../../../../../src/dashboard/surfaces/shell/search/navbar-view.js";
 
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
@@ -58,7 +58,7 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
 it("opens the selected spreadsheet by its library key", async () => {
   const host = document.body.appendChild(document.createElement("div"));
   root = createRoot(host);
-  const onAction = vi.fn();
+  const onAction = vi.fn((_action: string, _key?: string, close?: () => void) => close?.());
   const sheets = [{ id: "roster-east", name: "East roster", detail: "July" }];
   const data = { today: "2026-08-03", counts: {}, results: [], sheets };
   const search = createElement(RailSearch, { data, workflows: [], onAction, onWorkflow: () => {}, onResult: () => {} });
@@ -67,8 +67,8 @@ it("opens the selected spreadsheet by its library key", async () => {
   const result = [...document.querySelectorAll<HTMLElement>(".search-palette-row")].find(row => row.textContent === "East rosterJuly");
   assert.ok(result);
   await act(async () => result.click());
-  assert.deepEqual(onAction.mock.calls, [["spreadsheets", "roster-east"]]);
-  assert.equal(document.querySelector(".search-palette"), null);
+  expect(onAction.mock.calls).toStrictEqual([["spreadsheets", "roster-east", expect.any(Function)]]);
+  assert.ok(document.querySelector(".search-palette") === null);
 });
 
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done", status: "verifiedDone" as const });

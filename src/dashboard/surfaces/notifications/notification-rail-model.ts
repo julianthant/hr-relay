@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import { listedItems, noticeTitle, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
+import { listedItems, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -28,7 +28,7 @@ export type NotificationRailModel = Readonly<{
   onOpenItem: (item: NotificationItem) => void;
 }>;
 export function alertSwitch(item: NotificationItem, preferences: PersonPreferences["notifications"]): boolean {
-  if (item.read || item.quiet === true) return false;
+  if (item.read || item.quiet === true || item.event?.kind === "write-parked") return false;
   if (item.tone === "positive") return preferences.runFinished !== "never";
   if (item.tone === "warning") return preferences.needsYou;
   if (item.tone === "danger") return preferences.failures;
@@ -109,9 +109,9 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
     onClearAll: show => { void served.clearAll(show); },
   };
 }
-function alertLine({ title, subject }: NotificationItem): { title: string; name?: string } {
-  const event = noticeTitle(title).replace(/\.$/u, "");
-  return subject === "" ? { title: event } : { title: `${event}: ${subject}`, name: subject };
+function alertLine({ title, subject, event }: NotificationItem): { title: string; name?: string } {
+  const line = event?.kind === "verified-done" ? event.text : title.replace(/\.$/u, "");
+  return subject === "" ? { title: line } : { title: `${line}: ${subject}`, name: subject };
 }
 function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;

@@ -45,6 +45,6 @@ export function useWorkspaceRows(epoch: WorkspaceEpoch, route: AppRouteState, ca
   const activeWorkflowId = requested !== undefined && !unavailableScopes.has(requested) ? requested : selectedWorkflowId;
   const queueAvailable = workflows.some(workflow => workflow.id === activeWorkflowId)
     || unavailableScopes.size > 0 || shownQueueRows.some(row => row.workflowId === activeWorkflowId && row.parent !== null);
-  return { runRows, unavailableScopes, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
+  return { runRows, shownQueueRows, queueRows: dayView.served === undefined ? NO_QUEUE_ROWS : shownQueueRows,
     selectedRow, logRow, activeWorkflowId, queueAvailable, canSelectWorkflowId, chooseWorkflow: setSelectedWorkflowId };
 }

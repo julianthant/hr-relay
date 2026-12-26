@@ -78,7 +78,18 @@ const OUTCOME = {
   neutral: row("A finished run with nothing to file", queueStoryRow("done", 13, { outcome: { label: "Not found", tone: "neutral" } })),
 } satisfies Record<OutcomeTone, Story>;
 
+function pair(status: "done" | "partial", failed: number): QueueSurfaceWire {
+  if (QUEUE_STORY_GROUP.surfaceKind !== "operation") throw new Error("Expected a group");
+  return { ...QUEUE_STORY_GROUP, status, memberRunIds: QUEUE_STORY_GROUP.memberRunIds.slice(0, 2), memberRollup: { total: 2, terminal: 2, failed } };
+}
+
 const ROW = {
+  "failed-unloaded": { title: "A finished group with an unloaded failure",
+    render: () => <QueueStory surfaces={[pair("done", 1)]} /> },
+  "partial-pair": { title: "A group with one warning and one success", render: () => <QueueStory surfaces={[
+    pair("partial", 0),
+    { ...QUEUE_STORY_MEMBERS[0], status: "done" }, { ...QUEUE_STORY_MEMBERS[1], status: "partial" },
+  ]} /> },
   group: { title: "A group whose people have not loaded", render: () => <QueueStory surfaces={[QUEUE_STORY_GROUP]} /> },
   member: {
     title: "A group listing its people, one open",
@@ -92,6 +103,6 @@ const ROW = {
   "assistant-started": openRow("A run the assistant started, read only", queueStoryRow("done", 16, { startedBy: { kind: "assistant", readOnly: true } })),
   "assistant-started-live": openRow("A run the assistant started that writes", queueStoryRow("running", 17, { startedBy: { kind: "assistant", readOnly: false } })),
   paused: row("A paused run, its current step still", queueStoryRow("running", 15, { pauseControl: { state: "paused", expectedVersion: 1 } })),
-} satisfies Record<"group" | "member" | "buttons" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
+} satisfies Record<"failed-unloaded" | "partial-pair" | "group" | "member" | "buttons" | "long-title-dry-run" | "paused" | "assistant-started" | "assistant-started-live", Story>;
 
 export const QUEUE_ROW_STORIES = defineSurface("queue", { interaction: INTERACTIONS, status: STATUS, outcome: OUTCOME, row: ROW });

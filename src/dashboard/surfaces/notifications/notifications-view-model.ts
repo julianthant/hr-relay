@@ -25,7 +25,6 @@ export type NotificationItem = Readonly<{
   mode?: "live" | "dry-run";
   first?: true;
 }>;
-export const noticeTitle = (title: string) => title === "Run completed" ? "Done" : title;
 export const itemClearable = (item: NotificationItem) => item.readOnlyHistory !== true && !(item.kind === "command" && item.standing === true);
 export const itemSweepable = (item: NotificationItem) => itemClearable(item) && item.standing !== true;
 

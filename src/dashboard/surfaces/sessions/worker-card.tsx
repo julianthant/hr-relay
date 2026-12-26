@@ -1,5 +1,4 @@
 import { Loader2, Monitor, Pause, Play, RotateCw, Square, Trash2 } from "lucide-react";
-import { toastSentence } from "../../ds/primitives/toast-model.js";
 import { Button, FailureNotice, Tooltip } from "../../ds/ui.js";
 import { IconActionButton } from "../shared/actions/icon-action-button.js";
 import { cn } from "../../lib/class-names.js";
@@ -81,7 +80,7 @@ export function WorkerCard({ worker, countdown, operation, disabled = false, onC
       <WorkerStatus worker={worker} countdown={countdown} removing={removing} note={note} /></header>
     <Tooltip content={worker.subject ?? "No run assigned"} whenCut><p className="mb-0 mt-1 truncate text-caption text-ui-secondary">{worker.subject ?? "No run assigned"}</p></Tooltip>
     <Browsers worker={worker} wide={wide} />
-    {!removing && <WorkerOperationNote operation={operation} />}
+    <div className="mb-2 h-8 shrink-0">{!removing && <WorkerOperationNote operation={operation} />}</div>
     <footer className="flex items-center justify-between gap-2 border-t border-ui-stroke pt-2"><WorkerElapsed worker={worker} /><span className="flex h-7 items-center gap-1">
       <WorkerControls worker={worker} locked={locked} onControl={onControl} />
     </span></footer>
@@ -116,7 +115,16 @@ export function IdleRefreshRing({ countdown }: { countdown: IdleSessionCountdown
 
 function WorkerOperationNote({ operation }: { operation?: SessionPreviewOperation }) {
   if (!operation) return null;
-  if (operation.state === "refused") return <FailureNotice form="row" className="my-2" sentence={toastSentence(operation.message, "Could not change this worker")} />;
+  if (operation.state === "refused") {
+    const { message } = operation;
+    const action = message.replace(/\.$/u, "").split(". ").at(-1);
+    const short = message.endsWith("already finished or changed") ? "Run changed, check it again" : action;
+    return <Tooltip content={message} variant="wrap">
+      <div data-worker-operation="" role="group" aria-label={message} tabIndex={0}>
+        <FailureNotice form="row" className="py-[3px] [&_span]:line-clamp-1" sentence={short || "Could not change this worker"} />
+      </div>
+    </Tooltip>;
+  }
   if (operation.request.action === "refresh") return null;
-  return <div role="status" className="my-2 text-caption text-ui-secondary">{operation.message}</div>;
+  return <div role="status" className="truncate text-caption text-ui-secondary">{operation.message}</div>;
 }

@@ -42,7 +42,7 @@ describe("one row for one event", () => {
     const { event: _event, ...unknownKind } = done("c", "Morrow, Bea");
     assert.deepEqual(ids(unknownMode, { ...unknownMode, id: "b" }), [["a"], ["b"]]);
     const found = rows(unknownKind, { ...unknownKind, id: "d" });
-    assert.deepEqual(found.map(row => [row.text, row.detail]), Array(2).fill(["Done", "Bea Morrow in Onboarding"]));
+    assert.deepEqual(found.map(row => [row.text, row.detail]), Array(2).fill(["Run completed", "Bea Morrow in Onboarding · Done."]));
   });
 
   it("counts repeats of one person and drops the workflow when people differ in it", () => {

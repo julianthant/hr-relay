@@ -92,7 +92,8 @@ const header = (title: string, changed: boolean, play?: Story["play"], { ready, 
     days={{ day: changed ? "2026-10-29" : "2026-10-30", today: "2026-10-30", onDay: noop }}
     options={{ sort: changed ? "oldest" : "attention", order: changed ? "oldest" : "newest", onSort: noop,
       group: changed ? "started-by" : "status", groups: groupChoices([queueStoryRow("done", 1)]), onGroup: noop,
-      active: changed ? ["failed"] : ["all"], counts: () => new Map(), onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
+      active: changed ? ["failed"] : ["all"], counts: () => new Map([["all", 2], ["running", 1], ["failed", 1], ["needsYou", 1]]),
+      onFilter: noop }} {...(dayMark === undefined ? {} : { dayMark })} /></StoryFrame> });
 const openOptions: Story["play"] = async page => {
   await page.getByRole("button", { name: /^Options/ }).press("Enter");
   await page.getByRole("menu", { name: "Queue options" }).waitFor();

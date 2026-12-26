@@ -60,7 +60,7 @@ it("keeps every full workflow name keyboard accessible without any letter tiles"
     const button = host.querySelector<HTMLButtonElement>(`button[aria-label="${entry.label}"]`);
     assert.ok(button);
     assert.equal(button.textContent, entry.label);
-    assert.equal(button.querySelector("svg"), null);
+    assert.ok(button.querySelector("svg") === null);
     assert.equal(button.tabIndex, 0);
   }
   assert.equal(host.querySelector('[aria-current="page"]')?.getAttribute("aria-label"), "OCR");

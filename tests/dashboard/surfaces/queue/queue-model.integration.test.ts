@@ -234,7 +234,7 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const group = document.querySelector('[data-queue-batch-id]');
     assert_m1.ok(group);
     assert_m1.equal(group.getAttribute("aria-label"), "Person Lookup batch — done");
-    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "1 of 2 done");
+    assert_m1.equal(group.querySelector('[data-queue-member-count]')?.textContent, "2 of 2 ended");
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[1].runId}"]`)?.textContent ?? "", /Cancelled/u);
     assert_m1.equal(group.querySelector('[data-hover-label="Review the result"]') !== null, warning);
     assert_m1.equal(document.querySelector('[data-queue-band="finished"]')?.textContent, band);
@@ -285,11 +285,10 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     for (const label of ["Inactive", "Not found"]) assert_m1.ok(group.textContent?.includes(label));
     assert_m1.match(group.querySelector(`tr[data-demo-row-id="${rows[0].runId}"] button`)?.getAttribute("aria-label") ?? "", /, active$/u);
     const failed = lookupRow(2, { status: "failed" });
-    const counts = queueCardCounts([rows[0], failed, rows[2]], "person-lookup");
-    assert_m1.equal(counts.get("all"), 1);
-    assert_m1.equal(counts.get("failed"), 1);
-    assert_m1.equal(counts.get("done"), 1);
-    assert_m1.equal(counts.get("needsYou"), 1);
+    const counts = queueCardCounts([rows[0], failed, rows[2]], "person-lookup")[0];
+    assert_m1.deepEqual(counts.statusCounts, [{ status: "failed", count: 1 }]);
+    assert_m1.equal(counts.count, 1);
+    assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "done"), [rows[0], failed, rows[2]]);
     assert_m1.deepEqual(filterQueueSurfaces([rows[0], failed, rows[2]], "failed"), [rows[0], failed, rows[2]]);
     await render([lookupRow(1, { status: "done" }), rows[1], rows[2]]);
     assert_m1.match(document.querySelector('[data-queue-mark]')?.getAttribute('data-hover-label') ?? "", /^Done, duration unknown$/u);

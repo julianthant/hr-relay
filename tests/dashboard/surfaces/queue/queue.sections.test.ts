@@ -78,7 +78,7 @@ it("keeps the count of a one-person group beside why the person failed", async (
   const [parent, person] = group(10, "Contact form", "queued", [["Avery", "failed"]]);
   assert.ok(parent && person);
   await render([parent, QueueSurfaceWireSchema.parse({ ...person, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } })]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "0 of 1 done · Expected page not shown");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 1 ended · Expected page not shown");
   await render(group(10, "Contact form", "running", [["Avery", "blocked"]]));
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 person to check · 0 of 1 done");
 });
@@ -156,8 +156,8 @@ it("gives the selected person of a Lookup batch their own actions on their own l
 
 it("counts the people of a batch and keeps the count apart from what went wrong", async () => {
   await render(group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"], ["Cy", "cancelled"]]));
-  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "1 of 3 done");
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 3 done · 1 failed · 1 cancelled");
+  assert.equal(host.querySelector("[data-queue-member-count]")?.textContent, "3 of 3 ended");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "3 of 3 ended · 1 failed · 1 cancelled");
   const [unloaded] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"], ["Cy", "cancelled"]]);
   assert.ok(unloaded);
   await render([unloaded]);
@@ -273,7 +273,7 @@ it("counts, orders and names the people of a group by the one status of Save and
   const surface = filingGroup("running", [{ title: "Filed", filing: "filed" }, { title: "Stopped", filing: "cancelled" }, { title: "Waiting", filing: "queued" },
     { title: "Failed", filing: "failed" }, { title: "Unclear import", filing: "verification" }]);
   await renderFiling(surface);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 people to check · 1 of 5 done · 1 failed");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 people to check · 2 of 5 ended · 1 failed");
   await renderFiling(surface, [queueItemKey(surface)]);
   const names = [...host.querySelectorAll("tbody tr")].map(row => row.querySelector("button")?.textContent);
   assert.deepEqual(names, ["Failed", "Stopped", "Unclear import", "Waiting", "Filed"]);
@@ -304,7 +304,7 @@ it.each([
   const outcome = { label: "Done with a filing exception", tone: "warning" };
   await renderFiling(filingGroup("done", [{ title: "Ann", filing }, { title: "Ben", filing: "filed" }], { outcome }));
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `1 of 2 done · ${failed}Done with a filing exception`);
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, `${failed ? "2 of 2 ended" : "1 of 2 done"} · ${failed}Done with a filing exception`);
 });
 
 it.each([
@@ -313,20 +313,20 @@ it.each([
 ])("keeps a group out of Failed while another filing is %s", async (filing, band) => {
   await renderFiling(filingGroup("done", [{ title: "Ann", filing: "failed" }, { title: "Ben", filing }, { title: "Cy", filing: "filed" }]));
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "1 of 3 done · 1 failed");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 3 ended · 1 failed");
 });
 
 it.each([
-  ["done", "failed", "failed", "1 of 2 done · 1 failed"],
-  ["done", "interrupted", "failed", "1 of 2 done · 1 interrupted"],
+  ["done", "failed", "failed", "2 of 2 ended · 1 failed"],
+  ["done", "interrupted", "failed", "2 of 2 ended · 1 interrupted"],
   ["done", "running", "active", "1 of 2 done"],
   ["done", "queued", "queued", "1 of 2 done"],
-  ["partial", "failed", "failed", "1 of 2 done · 1 failed"],
+  ["partial", "failed", "failed", "2 of 2 ended · 1 failed"],
   ["failed", "running", "active", "1 of 2 done"],
   ["interrupted", "queued", "queued", "1 of 2 done"],
-  ["running", "failed", "active", "1 of 2 done · 1 failed"],
-  ["queued", "failed", "queued", "1 of 2 done · 1 failed"],
-  ["cancelled", "failed", "cancelled", "1 of 2 done · 1 failed"],
+  ["running", "failed", "active", "2 of 2 ended · 1 failed"],
+  ["queued", "failed", "queued", "2 of 2 ended · 1 failed"],
+  ["cancelled", "failed", "cancelled", "2 of 2 ended · 1 failed"],
 ])("places a %s group with a %s person by its people, with and without records", async (status, person, band, line) => {
   await render(group(10, "Contact form", status, [["Ann", person], ["Ben", "done"]]));
   assert.deepEqual(sections(), [`# ${band}`, "Contact form"]);
@@ -387,7 +387,7 @@ it("shows every person who waits for the operator, folded and open, behind any n
 it("keeps the reason and the warnings of a group beside its count", async () => {
   const [failed, ...people] = group(10, "Week 31", "failed", [["Ann", "done"], ["Ben", "failed"]]);
   await render([QueueSurfaceWireSchema.parse({ ...failed, cardLine: "Expected page not shown", liveMessage: { state: "present", value: "The page did not load." } }), ...people]);
-  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Expected page not shown · 1 of 2 done · 1 failed");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Expected page not shown · 2 of 2 ended · 1 failed");
   const [warned, ...others] = group(20, "Week 32", "partial", [["Cy", "done"], ["Di", "done"]]);
   await render([QueueSurfaceWireSchema.parse({ ...warned, warnings: { state: "present", count: 2, first: "Check the dates" } }), ...others]);
   assert.equal(host.querySelector("[data-queue-line]")?.textContent, "2 of 2 done · 2 warnings: Check the dates");

@@ -1,3 +1,6 @@
+import { ERROR_CATALOG } from "../../../../../../src/models/failures/error-catalog.js";
+import { commandResultTitle } from "../../../../../../src/dashboard/surfaces/shared/actions/actions-model.js";
+import { ENTRY } from "./command-notice-stories.js";
 import { useEffect, useState } from "react";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AddWorkers } from "../../../../../../src/dashboard/surfaces/sessions/add-workers.js";
@@ -42,12 +45,15 @@ function RaiseErrorStack() {
     if (!mounted) return;
     toast({ tone: "success", title: "Workers added" });
     toast({ tone: "success", title: "Worker removed" });
-    toast({ tone: "danger", title: "Could not cancel · Run already ended" });
+
   }, [mounted, toast]);
   return null;
 }
-const errorStack = (theme: "dark" | "light"): Story => ({ title: `An error toast in front of two results, ${theme}`, ready: 'text=/^Could not cancel/', play: page => page.waitForTimeout(600),
-  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open={false} onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
+const errorStack = (theme: "dark" | "light"): Story => ({ title: `A changed run and two results, ${theme}`,
+  ready: 'text="Run changed, check it again"', play: page => page.waitForTimeout(600),
+  render: () => <StoryFrame theme={theme}><RaiseErrorStack /><SessionsView data={ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.idle)} open
+    operations={{ [SESSION_WORKER_BY_STATE.running.id]: { ...SESSION_OPERATION_BY_STATE.refused, message: commandResultTitle(ENTRY) } }}
+    onOpenChange={noop} onControl={noop} workflows={SESSION_STORY_WORKFLOWS} /></StoryFrame> });
 const withToast = (title: string, data: SessionsViewState, { open = true, count = 1, play, named = false }: { open?: boolean; count?: number; play?: Story["play"]; named?: boolean } = {}): Story => {
   const base = bar(title, data, { open });
   return { ...base, ready: '[data-ds-toast-state]', ...(play === undefined ? {} : { play }), render: () => <StoryFrame>
@@ -86,7 +92,7 @@ const OPERATION = {
 const ADDING: Readonly<Record<string, SessionPreviewOperation>> = { add: { request: { id: "add-1", target: "add", action: "add", workflow: "separations", count: 1, ordinal: 1 }, state: "pending", message: "Adding workers…" } };
 
 const DUO_SETUP_REFUSED: SessionWorker = { ...SESSION_WORKER_BY_STATE.idle, state: "failed", action: "Worker setup stopped.",
-  elapsed: "0s", browsers: [], browsersNote: "Set up Duo in Settings" };
+  elapsed: "0s", browsers: [], browsersNote: ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text };
 
 const addDialog = () => <StoryFrame><AddWorkers data={ready(SESSION_WORKER_BY_STATE.running)} workflows={SESSION_STORY_WORKFLOWS} onAdd={noop} onAdded={noop} /></StoryFrame>;
 
@@ -116,7 +122,7 @@ const COMBINATION = {
   mixed: bar("Cards for busy and idle workers", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE)),
   "all-states": bar("One worker in every state", ready(...Object.values(SESSION_WORKER_BY_STATE))),
   "one-row-light": bar("Five workers in one row, the next card peeking, light", ready(SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.starting, ...QUIET_IDLE), { theme: "light" }),
-  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: 'text="Set up Duo in Settings"' }),
+  "duo-setup-refused": bar("A worker stopped during Duo setup", ready(DUO_SETUP_REFUSED), { theme: "light" }, { ready: `text="${ERROR_CATALOG.DUO_READY_CREDENTIAL_REQUIRED.text}"` }),
   stale: bar("Counts held from the last day while the next loads, controls locked", { state: "ready", workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], stale: true }, {}, { ready: '[data-sessions-stale] [role="status"]' }),
   "read-only": bar("A read-only dashboard: controls off", { state: "ready",
     workers: [SESSION_WORKER_BY_STATE.running, SESSION_WORKER_BY_STATE.failed], readOnlyReason: "Sample dashboard is read-only." }),

@@ -10,6 +10,7 @@ import type { WorkspaceRail } from "../../../src/dashboard/surfaces/shell/worksp
 import type { DashboardDayWire } from "../../../src/models/dashboard/projection.js";
 import { createFixtureBff } from "../../support/helpers/dashboard/fixture-bff.js";
 import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-queue.js";
+import { run, uuid, NOW } from "../../support/helpers/dashboard/queue-sections-fixtures.js";
 import { servedFixtureSources } from "../../support/helpers/dashboard/mock-world/workflow-composition.js";
 
 type RailProps = Parameters<typeof WorkspaceRail.type>[0];
@@ -73,7 +74,7 @@ it("skips a rail render for equal counts and renders once for changed counts", a
   assert(before);
   const drawn = renders.mock.calls.length;
   const workflowCounts = structuredClone(FIXTURE_DAY_WIRE.workflowCounts);
-  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces: [{ ...row, status: row.status === "failed" ? "running" : "failed" }, ...others] });
+  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces: [{ ...row, title: "Updated title" }, ...others] });
   const after = handed.at(-1);
   assert(after);
   assert.ok(handed.length > draws);
@@ -84,9 +85,9 @@ it("skips a rail render for equal counts and renders once for changed counts", a
   assert.equal(renders.mock.calls.length, drawn);
   const first = after.rail.counts?.[0];
   assert.ok(first);
-  const changedCounts = workflowCounts.map(entry => entry.workflowId === first.workflowId
-    ? { ...entry, count: 7, statusCounts: [{ status: "running" as const, count: 7 }] } : entry);
-  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts: changedCounts });
+  const session = { state: "present", itemScope: "workflow", sessionId: uuid(700), presentation: { layout: "batch", groupInQueue: true, version: 1, startedAt: NOW } };
+  const queueSurfaces = ["Ann", "Ben"].map((name, index) => run(index + 1, name, "running", { workflowId: first.workflowId, session }));
+  await deliver({ ...FIXTURE_DAY_WIRE, workflowCounts, queueSurfaces });
   assert.equal(renders.mock.calls.length, drawn + 1);
-  assert.equal(handed.at(-1)?.rail.counts?.[0]?.count, 7);
+  assert.deepEqual(handed.at(-1)?.rail.counts, [{ workflowId: first.workflowId, count: 1, statusCounts: [{ status: "running", count: 1 }] }]);
 });

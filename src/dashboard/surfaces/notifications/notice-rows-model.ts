@@ -1,5 +1,5 @@
 import { formatInstantDate } from "../../lib/date-format.js";
-import { itemClearable, itemSweepable, noticeTitle, type NotificationItem } from "./notifications-view-model.js";
+import { itemClearable, itemSweepable, type NotificationItem } from "./notifications-view-model.js";
 
 export type NoticeRowView = Readonly<{ key: string; items: readonly NotificationItem[]; text: string; detail: string }>;
 export type NoticeSection = Readonly<{ label: string; rows: readonly NoticeRowView[] }>;
@@ -62,7 +62,7 @@ function rowDetail(items: readonly NotificationItem[]): string {
   const who = people(items), place = who !== "" && workflow !== "" ? `${who} in ${workflow}` : who || workflow;
   const subject = [place, occurrences(items)].filter(Boolean).join(", ");
   return [subject,
-    first.event === undefined && !first.gone && !["Done.", "Completed successfully."].includes(first.detail) ? first.detail : "",
+    first.event === undefined && !first.gone ? first.detail : "",
     first.mode === "dry-run" ? "Dry run" : "", first.gone ? "This run was deleted" : ""].filter(Boolean).join(" · ");
 }
 
@@ -73,7 +73,7 @@ function noticeRows(items: readonly NotificationItem[]): readonly NoticeRowView[
     if (members === undefined) byKey.set(key, [item]);
     else members.push(item);
   }
-  return [...byKey].map(([key, members]) => ({ key, items: members, text: members[0].event?.text ?? noticeTitle(members[0].title), detail: rowDetail(members) }));
+  return [...byKey].map(([key, members]) => ({ key, items: members, text: members[0].event?.text ?? members[0].title, detail: rowDetail(members) }));
 }
 
 const answersFirst = (a: NotificationItem, b: NotificationItem) => Number(b.first === true) - Number(a.first === true);
