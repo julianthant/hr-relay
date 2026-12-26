@@ -25,7 +25,7 @@ export function syncArtifactDirectory(root: string): void {
 
 const MAX_DIAGNOSTIC_ENVELOPE_BYTES = Math.ceil(10 * 1024 * 1024 / 3) * 4 + 4096;
 
-type ReadPurpose = "stage" | "pending" | "reclaim" | "publish";
+type ReadPurpose = "sync" | "stage" | "pending" | "reclaim" | "publish";
 
 export function inspectStoredFile(admission: RuntimeAdmission, path: string, digest: string, purpose: ReadPurpose = "publish") {
   admission.checks.assertArtifactRoot(path);
@@ -76,6 +76,7 @@ function inspectOwnedStoredFile(path: string, digest: string, purpose: ReadPurpo
     } else if (after.nlink !== status.nlink || fileChanged(after) !== fileChanged(status)) throw new Error("diagnostic-stage-custody-changed");
     const decoded = decodeStoredArtifact(JSON.parse(stored.toString("utf8")) as unknown, digest);
     const storedDigest = createHash("sha256").update(stored).digest("hex");
+    if (purpose === "sync") fsyncSync(descriptor);
     assertStagePath(path, status);
     return { path, device: status.dev, inode: status.ino, storedDigest, ...decoded };
   } finally { closeSync(descriptor); }
@@ -93,6 +94,12 @@ function assertSameFile(current: FileIdentity, captured: FileIdentity) {
   if (current.device !== captured.device || current.inode !== captured.inode || current.storedDigest !== captured.storedDigest) {
     throw new Error("diagnostic-stage-custody-changed");
   }
+}
+
+export function assertDiagnosticPublication(admission: RuntimeAdmission, final: ReturnType<typeof inspectStoredFile>, sync = false) {
+  const current = inspectStoredFile(admission, final.path, final.ref.sha256, sync ? "sync" : "reclaim");
+  if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
+  if (sync) syncArtifactDirectory(admission.artifactRoot);
 }
 
 export function assertDiagnosticStage(admission: RuntimeAdmission, captured: ReturnType<typeof inspectDiagnosticStage>): void {

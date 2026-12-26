@@ -364,6 +364,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   let noteEmitted = false;
   const hasRetiredNotes = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
     envelope.type === "run-notes" && envelope.text.includes(retiredRunId));
+  const hasRetiredChange = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
+    envelope.type === "change" && envelope.text.includes(retiredRunId));
   const streamCovered = (text: string) => {
     const envelopes = envelopesOf(text);
     const laterRunId = later?.envelope.runId;
@@ -371,7 +373,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
       && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
       && hasRetiredNotes(envelopes)
-      && envelopes.some(envelope => envelope.type === "change" && (envelope.text.includes(retiredRunId) || envelope.text.includes(laterRunId)))
+      && hasRetiredChange(envelopes)
       && envelopes.some(envelope => (envelope.type === "change" || envelope.type === "snapshot") && envelope.text.includes(laterRunId));
   };
   const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, async text => {
@@ -382,7 +384,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
         level: "step", message: "Sweepsentinel committed note" });
       noteEmitted = true;
     }
-    if (owed === undefined && hasRetiredNotes(envelopes)) {
+    if (owed === undefined && hasRetiredNotes(envelopes) && hasRetiredChange(envelopes)) {
       owed = envelopes.filter(envelope => envelope.type === "notification-publication").length + notices.length;
       for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
       later = seedLaterRetiredRun(database, clock, config);
