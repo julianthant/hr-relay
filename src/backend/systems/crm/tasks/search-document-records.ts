@@ -1,6 +1,6 @@
 import { defineTask } from "../../../../workflow-kit/task.js";
 import { CrmSearchDocumentRecords } from "../../../../models/systems/crm/search-document-records.js";
-import { CrmSearchMiss, CrmDocumentSearchSchema, CrmDocumentIdentitySchema } from "../../../../models/systems/crm/documents.js";
+import { CrmSessionLost, CrmSearchMiss, CrmDocumentSearchSchema, CrmDocumentIdentitySchema } from "../../../../models/systems/crm/documents.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
 import { crmDriver } from "../driver-declaration.js";
@@ -23,13 +23,11 @@ export const searchDocumentRecordsTask = defineTask(crmDriver, CrmSearchDocument
         }
       } catch (cause) {
         ctx.signal.throwIfAborted();
+        if (cause instanceof CrmSessionLost) return ctx.fail("CRM_DOCUMENT_SOURCE_UNAVAILABLE", ERROR_CATALOG.CRM_DOCUMENT_SOURCE_UNAVAILABLE.text);
         problems.push({ subject, problem: cause instanceof CrmSearchMiss ? cause.problem : "search" });
       }
     }
     ctx.signal.throwIfAborted();
-    if (records.length === 0 && problems.every(row => row.problem === "search" || row.problem === "identity")) {
-      return ctx.fail("CRM_DOCUMENT_SOURCE_UNAVAILABLE", ERROR_CATALOG.CRM_DOCUMENT_SOURCE_UNAVAILABLE.text);
-    }
     const output = CrmDocumentSearchSchema.parse({ records, ...(problems.length === 0 ? {} : { problems }) });
     ctx.recordData({ direction: "read", field: "records", value: output.records });
     if (output.problems !== undefined) ctx.recordData({ direction: "read", field: "problems", value: output.problems });

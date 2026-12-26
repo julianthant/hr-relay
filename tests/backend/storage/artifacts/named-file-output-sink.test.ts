@@ -2,7 +2,7 @@ import { NamedFileArtifactOutputSchema } from "../../../../src/models/artifacts/
 import { forceExactFileMetadata } from "../../../support/helpers/exact-file-metadata.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { it } from "vitest";
@@ -254,5 +254,38 @@ it.each(["prepare", "published"] as const)("removes CRM stages after a %s failur
     assert.equal(existsSync(first), point === "published");
     if (point === "published") assert.deepEqual(readFileSync(first), f.bytes);
     assert.equal(existsSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), false);
+  } finally { f.close(); }
+});
+
+it.each([false, true])("reclaims a dead CRM writer's stages on restart with a published link present %s", async linked => {
+  const f = await collectionFixture();
+  try {
+    const row = { ...f.request.row, projectionId: "crm-run-archives" };
+    const lock = await f.sink.writerLockPath(row);
+    const stages = [f.bytes, f.secondBytes].map((bytes, index) => {
+      const path = join(f.directory, `.relay-${row.outboxId}-${String(index)}.tmp`);
+      writeFileSync(path, bytes, { mode: 0o600 });
+      const { dev, ino } = lstatSync(path);
+      return { path, entry: `${String(dev)}:${String(ino)}` };
+    });
+    const first = stages[0];
+    assert.ok(first);
+    const published = join(f.directory, row.sourceRunId, "July 6", "July 6.zip");
+    if (linked) {
+      mkdirSync(join(f.directory, row.sourceRunId, "July 6"), { recursive: true });
+      linkSync(first.path, published);
+    }
+    writeFileSync(lock, `2147483647\n2026-11-01T12:00:00.000Z\n${row.outboxId}\n${stages.map(stage => stage.entry).join("\n")}\n`, { mode: 0o600 });
+    const restarted = createNamedFileOutputSink({ artifacts: f.artifacts, documentsDirectory: () => f.directory });
+    await restarted.writerLockPath(row);
+    assert.equal(existsSync(lock), false);
+    assert.ok(stages.every(stage => !existsSync(stage.path)));
+    if (linked) {
+      assert.deepEqual(readFileSync(published), f.bytes);
+      assert.equal(existsSync(join(f.directory, row.sourceRunId, "August 2", "August 2.zip")), false);
+    } else {
+      await restarted.project({ ...f.request, row, lockPath: lock });
+      assert.deepEqual(readFileSync(published), f.bytes);
+    }
   } finally { f.close(); }
 });

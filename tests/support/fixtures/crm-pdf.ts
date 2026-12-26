@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-const sample = readFileSync(new URL("./documents/synthetic-sample.pdf", import.meta.url), "ascii");
+const sample = readFileSync("tests/support/fixtures/documents/synthetic-sample.pdf", "ascii");
 
 export function crmPdf(label: string) {
   const marker = "SYNTHETIC TEST DOCUMENT";

@@ -2,7 +2,8 @@ import { defineTask } from "../../../../workflow-kit/task.js";
 import { CrmReadIdocs } from "../../../../models/systems/crm/read-idocs.js";
 import { CrmSessionLost, CrmDownloadIssue, CrmDownloadedPeopleSchema, CrmIdocsBytesSchema, type CrmIdocsBytes, type CrmDocumentIdentity } from "../../../../models/systems/crm/documents.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
-import { completeCrmPdf, crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
+import { assertReadableCrmPdf } from "../../../../rules/crm-doc-download/readable-pdf.js";
+import { crmDocumentIndices, matchesCrmDocumentSubject } from "../../../../rules/crm-doc-download/documents.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { crmDriver } from "../driver-declaration.js";
 
@@ -14,7 +15,7 @@ function problemOf(read: CrmIdocsBytes, identity: CrmDocumentIdentity, indices?:
   const names = new Set<string>();
   for (const document of read.documents) {
     const name = document.fileName.normalize("NFC").toLowerCase();
-    if (names.has(name) || !completeCrmPdf(document.bytes)) return "pdf";
+    if (names.has(name)) return "pdf";
     names.add(name);
   }
   return undefined;
@@ -39,6 +40,7 @@ export const readIdocsTask = defineTask(crmDriver, CrmReadIdocs, {
           people.push({ ...record, problem, documents: [] });
           continue;
         }
+        for (const document of read.documents) await assertReadableCrmPdf(document.bytes, ctx.signal);
       } catch (cause) {
         ctx.signal.throwIfAborted();
         if (cause instanceof CrmSessionLost) return ctx.fail("CRM_DOCUMENT_DOWNLOAD_FAILED", ERROR_CATALOG.CRM_DOCUMENT_DOWNLOAD_FAILED.text);

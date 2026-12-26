@@ -8,6 +8,7 @@ import { ReadCrmWorksheetArchives } from "../../../models/workflows/crm-doc-down
 import { CrmWorksheetArchiveSchema } from "../../../models/workflows/crm-doc-download/documents.js";
 import { evidenceLeaves } from "../../../models/trust/evidence-classification.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
+import { assertReadableCrmPdf } from "../../../rules/crm-doc-download/readable-pdf.js";
 import { completeCrmPdf } from "../../../rules/crm-doc-download/documents.js";
 import { groupCrmWorksheetDocuments } from "../../../rules/crm-doc-download/worksheets.js";
 import { defineTask } from "../../../workflow-kit/task.js";
@@ -17,7 +18,8 @@ async function readRetainedPdf(
   document: CrmWorksheetPerson["documents"][number],
   signal: AbortSignal,
 ) {
-  const chunks: Buffer[] = []; let length = 0;
+  const chunks: Buffer[] = [];
+  let length = 0;
   for await (const chunk of await artifacts.open(document.artifact)) {
     signal.throwIfAborted();
     if (!(chunk instanceof Uint8Array)) throw new Error("CRM retained PDF yielded non-byte data");
@@ -28,6 +30,7 @@ async function readRetainedPdf(
   const bytes = Buffer.concat(chunks);
   if (bytes.byteLength !== document.artifact.bytes || createHash("sha256").update(bytes).digest("hex") !== document.artifact.sha256
     || !completeCrmPdf(bytes)) throw new Error("CRM retained PDF bytes changed");
+  await assertReadableCrmPdf(bytes, signal);
   return bytes;
 }
 

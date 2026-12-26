@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { StartPlanIngress } from "../../../models/dashboard/start-plan.js";
 import type { RunRecord } from "../../../models/run/record.js";
 import { CrmReadIdocs } from "../../../models/systems/crm/read-idocs.js";
-import { CrmDocDownloadCanonicalInput } from "../../../models/workflows/crm-doc-download/input.js";
+import { CrmDocDownloadCanonicalInput, CrmSourceRowsSchema } from "../../../models/workflows/crm-doc-download/input.js";
 import { CrmDocumentRowChoiceSchema, ReadCrmDocumentRows } from "../../../models/workflows/crm-doc-download/read-document-rows.js";
 import { bindCrmWorksheetPeople, crmRowBindings } from "../../../rules/crm-doc-download/reference.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
@@ -26,7 +26,7 @@ export function crmRerunSubmissions(repositories: AuthorityRepositories, run: Ru
     const libraries = new Map(references(run).map(source => [source.digest, source.value.snapshot.libraryId]));
     const selected = crmRowBindings(choice ?? captured, libraries);
     const owners = new Set(selected.map(row => row.subject));
-    prior = [...prior.filter(row => !owners.has(row.subject)), ...selected];
+    prior = CrmSourceRowsSchema.parse([...prior.filter(row => !owners.has(row.subject)), ...selected]);
   }
   return submissions.map(value => {
     const { people } = z.strictObject({ people: z.string() }).parse(value);

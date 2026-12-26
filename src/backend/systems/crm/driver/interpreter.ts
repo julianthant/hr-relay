@@ -291,12 +291,12 @@ async function discoverRecords(assertCurrent: () => void, page: Page, input: Rea
   }));
 }
 
-async function readDocuments(assertCurrent: () => void, page: Page, input: CrmIdocsReadInput) {
+async function readDocuments<T>(assertCurrent: () => void, page: Page, read: () => Promise<T>) {
   let crashed = false;
   const onCrash = () => { crashed = true; };
   page.once("crash", onCrash);
   try {
-    return await readCrmIdocsOnPage(assertCurrent, page, input);
+    return await read();
   } catch (error) {
     try { assertCurrent(); }
     catch { throw new CrmSessionLost(); }
@@ -320,8 +320,8 @@ export function createCrmOnboardingDriver(assertCurrent: () => void, page: Page)
       return { binding: CrmSubjectBindingSchema.parse({ state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID,
         expectedEid: input.emplId, observedEid: resolution.record.observedEid }), output };
     },
-    findDocumentRecord: (input: CrmDocumentSubject) => findCrmDocumentRecordOnPage(assertCurrent, page, input),
-    readIdocs: (input: CrmIdocsReadInput) => readDocuments(assertCurrent, page, input),
+    findDocumentRecord: (input: CrmDocumentSubject) => readDocuments(assertCurrent, page, () => findCrmDocumentRecordOnPage(assertCurrent, page, input)),
+    readIdocs: (input: CrmIdocsReadInput) => readDocuments(assertCurrent, page, () => readCrmIdocsOnPage(assertCurrent, page, input)),
     readHireData: (input: Readonly<{ email: string }>) => readCrmHireDataOnPage(assertCurrent, page, input.email),
     searchOnboardingRecords: (input: Readonly<{ name?: string; eid?: string }>) => discoverRecords(assertCurrent, page, input),
     async verifyOnboardingRecord(input: CrmDiscoveredRecord) {

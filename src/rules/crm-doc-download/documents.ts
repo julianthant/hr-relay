@@ -26,7 +26,9 @@ export function completeCrmPdf(bytes: Uint8Array): boolean {
   const decoder = new TextDecoder("latin1");
   if (decoder.decode(bytes.subarray(0, 5)) !== "%PDF-") return false;
   const trailer = /startxref\s+(\d+)\s+%%EOF[\s\0]*$/u.exec(decoder.decode(bytes.subarray(-1024)));
-  return trailer !== null && Number(trailer[1]) > 0 && Number(trailer[1]) < bytes.length;
+  if (trailer === null) return false;
+  const offset = Number(trailer[1]);
+  return offset > 0 && offset < bytes.length && /^(?:xref\s|\d+\s+\d+\s+obj\b)/u.test(decoder.decode(bytes.subarray(offset, offset + 64)));
 }
 
 export function crmDocumentIndices(total: number, requested?: readonly number[]): readonly number[] {
