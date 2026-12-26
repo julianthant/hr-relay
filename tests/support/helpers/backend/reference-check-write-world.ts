@@ -90,11 +90,12 @@ function reviewActions({ database, clock, execution, h, descriptor, resolve }: A
 }
 
 async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>, descriptor: AnyWorkflowDescriptor,
-  sessions: SessionFactoryHarness, { resolve, artifacts }: {
+  sessions: SessionFactoryHarness, { resolve, artifacts, stores }: {
+    stores: RunExecutorDependencies["stores"] | undefined;
     resolve: (id: string) => AnyWorkflowDescriptor | undefined;
     artifacts?: RunExecutorDependencies["artifacts"];
   }) {
-  const h = await world.executorHarness({ descriptor, sessions });
+  const h = await world.executorHarness({ descriptor, sessions, ...(stores === undefined ? {} : { stores }) });
   const { database, path, clock, stateRoot } = h.authority, admission = boundProfileAdmission(path);
   const settings = readSettings(database.authority), resolved = resolveConfigWithProvenance(settings.settings, hostConfigFacts({}), clock,
     { stateRoot: admission.stateRoot, artifactRoot: admission.artifactRoot });
@@ -123,11 +124,11 @@ async function prepareWrite(world: ReturnType<typeof createRunExecutorTestWorld>
   return { database, clock, execution, h, descriptor, resolve, stateRoot, library, writeSequencer };
 }
 
-export function createReferenceCheckWriteWorld() {
+export function createReferenceCheckWriteWorld(stores?: RunExecutorDependencies["stores"]) {
   const world = createRunExecutorTestWorld();
   return { cleanup: world.cleanup, async fixture(descriptor: AnyWorkflowDescriptor, sessions: SessionFactoryHarness, resolve: (id: string) => AnyWorkflowDescriptor | undefined = id => id === descriptor.id ? descriptor : undefined,
     artifacts?: RunExecutorDependencies["artifacts"]) {
-    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts });
+    const prepared = await prepareWrite(world, descriptor, sessions, { resolve, artifacts, stores });
     const { database, clock, stateRoot, library, execution } = prepared;
     const spreadsheet = (name: string, sheetName: string, fields: readonly string[], rows: readonly (readonly (string | number)[])[]): z.infer<typeof WorkbookActiveSelectionSchema> => {
       const saved = library.create({ name, themes: [], hasFormulas: false, sheets: [{ id: "sheet", name: sheetName, width: fields.length, hidden: [], headerRow: 1,

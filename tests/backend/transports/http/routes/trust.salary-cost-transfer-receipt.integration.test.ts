@@ -16,6 +16,7 @@ import { SctSubmissionProof } from "../../../../../src/models/ui/ucpath-salary-c
 import { SCT_INPUT_EXAMPLE } from "../../../../../src/models/workflows/salary-cost-transfer/input.js";
 import { testRunService } from "../../../../support/fixtures/run-lifecycle-fixtures.js";
 import { syntheticTransferDescriptor as descriptor, sctDriver } from "../../../../support/fixtures/salary-cost-transfer/driver.js";
+import { retainedTransfer } from "../../../../support/fixtures/salary-cost-transfer/retained.js";
 import { createReferenceCheckWriteWorld } from "../../../../support/helpers/backend/reference-check-write-world.js";
 import { sessionFactoryHarness } from "../../../../support/helpers/phase1f-executor-harness.js";
 import { bindFixtureLogFiles } from "../../../../support/helpers/storage/captured-logs.js";
@@ -29,7 +30,7 @@ const payrollValues = /member-earned|member-retro|09\/26\/2026|10\/10\/2026|Retr
 async function fixture(lost?: "run" | "submit", options: { dryRun?: true } = {}) {
   const { driver } = sctDriver(lost === undefined ? {} : { lost });
   const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
-  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], options.dryRun));
+  const run = await h.execute(options.dryRun ? h.start(SCT_INPUT_EXAMPLE, [], true) : retainedTransfer(h));
   const { database, clock, path, stateRoot } = h;
   const reader = testRunService(database, clock);
   const trust = createReceiptService({ database, runReader: reader, descriptors: [descriptor] });

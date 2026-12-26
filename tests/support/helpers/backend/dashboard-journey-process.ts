@@ -11,6 +11,7 @@ import { credentialKeychainTestEnvironment } from "../credential-keychain-fake.j
 import { startOwnedChild } from "../owned-child.js";
 import { journeyUcpathControls } from "../separations-journey-ucpath.js";
 import { contactControls, journeyWorkerControls } from "./journey-worker-controls.js";
+import { journeyPreload } from "./dashboard-child-world.js";
 import { editStoredProof } from "./stored-proof-edit.js";
 
 const DASHBOARD_CHILD = join(process.cwd(), "tests", "support", "processes", "dashboard-signal-child.ts");
@@ -70,7 +71,7 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "hire-journey" | "fail-run-insert" = "journey", capturedAt?: string) {
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "pay-rule-journey" | "hire-journey" | "fail-run-insert" = "journey", capturedAt?: string) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
@@ -82,7 +83,7 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const output: string[] = [];
   const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   let origin = "";
-  const preload = fault === "hire-journey" ? ["--import", join(process.cwd(), "tests/support/processes/onboarding-journey-preload.ts")] : [];
+  const preload = journeyPreload(fault);
   const { child, stop } = await startOwnedChild({
     command: process.execPath,
     args: ["--conditions=development", "--import", testProcessImport(), ...preload, DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],

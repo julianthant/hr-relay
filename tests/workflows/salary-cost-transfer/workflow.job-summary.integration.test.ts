@@ -8,7 +8,8 @@ import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-jo
 import { UCPATH_PUBLIC_ORIGIN } from "../../../src/models/trust/sign-in-registry.js";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
-import { syntheticTransferDescriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { syntheticTransferDescriptor as descriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { retainedTransfer } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
 import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
@@ -23,11 +24,11 @@ async function servedLogs(h: Awaited<ReturnType<typeof world.fixture>>, runId: s
   using files = bindFixtureLogFiles(database, { path, stateRoot, admission: boundProfileAdmission(path) }, true);
   const timeline = { ...database.authority.timelineEvents, ...files.reader };
   const reader = testRunService(database, clock);
-  const descriptors = { resolve: (id: string) => id === syntheticTransferDescriptor.id ? syntheticTransferDescriptor : undefined };
+  const descriptors = { resolve: (id: string) => id === descriptor.id ? descriptor : undefined };
   const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, descriptors,
-    appVersion: "0.1.0", descriptorSetHash: syntheticTransferDescriptor.contractFingerprint, ledger: createTransactionHistory(database.authority) });
+    appVersion: "0.1.0", descriptorSetHash: descriptor.contractFingerprint, ledger: createTransactionHistory(database.authority) });
   projection.ingestFromTimeline();
-  const trust = createReceiptService({ database, runReader: reader, descriptors: [syntheticTransferDescriptor] });
+  const trust = createReceiptService({ database, runReader: reader, descriptors: [descriptor] });
   const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, trust, canonical: { database, reader, descriptors } });
   const panel = await readRunPanel(deps, runId, new AbortController().signal);
   expect(panel.logs.runId).toBe(runId);
@@ -44,7 +45,7 @@ async function preview(...errors: Error[]) {
     return driver.readJobSummary(input);
   };
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, readJobSummary }) });
-  const h = await world.fixture(syntheticTransferDescriptor, sessions);
+  const h = await world.fixture(descriptor, sessions);
   const scheduler = new ManualScheduler(h.clock, 2_000);
   const schedule = scheduler.schedule.bind(scheduler);
   using _schedule = vi.spyOn(ManualScheduler.prototype, "schedule").mockImplementation(schedule);
@@ -69,8 +70,8 @@ it("retains registered sign-in evidence through a bounded transfer probe refusal
     throw new Error("PrivateLookupMarker wrapper", { cause: loginFailure() });
   });
   const sessions = sessionFactoryHarness({ ucpath: () => ({ ...driver, probeSalaryCostTransfer }) });
-  const h = await world.fixture(syntheticTransferDescriptor, sessions);
-  const run = await h.execute(h.start(SCT_INPUT_EXAMPLE, []));
+  const h = await world.fixture(descriptor, sessions);
+  const run = await h.execute(retainedTransfer(h));
   expect(probeSalaryCostTransfer).toHaveBeenCalledTimes(1);
   expect(events).toEqual(["payroll"]);
   expect(h.database.authority.writeIntents.listByRun(run.envelope.runId)).toEqual([]);

@@ -1,5 +1,5 @@
 import { SctRunProof, SctSubmissionProof, SctTarget } from "../../../src/models/ui/ucpath-salary-cost-transfer.js";
-import { CreateSctRedistribution, SaveSctDraft, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
+import { CreateSctRedistribution, SaveSctDraft, SaveSctValidation, SubmitSct } from "../../../src/models/systems/ucpath/save-sct-phase.js";
 import { deriveSchemaHash } from "../../../src/models/validation/schema-bound-value.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -20,6 +20,7 @@ import { afterEach, expect, it } from "vitest";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { descriptorRuntimeNodes } from "../../../src/workflow-kit/workflow.js";
 import { syntheticTransferDescriptor as descriptor, sctDriver, sctRemote, sctReopenedReadAt } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { retainedTransfer } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { canonicalChildExecution } from "../../support/helpers/backend/canonical-child-execution.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { ManualScheduler, recordingLogger, sessionFactoryHarness, sessionManagerFor } from "../../support/helpers/phase1f-executor-harness.js";
@@ -32,7 +33,8 @@ async function fixture(options?: DriverOptions, remote = sctRemote()) {
   const { driver, events } = sctDriver(options, remote);
   const h = await world.fixture(descriptor, sessionFactoryHarness({ ucpath: () => driver }));
   const run = async (dryRun = false) => {
-    const settled = await h.execute(h.start(SCT_INPUT_EXAMPLE, [], dryRun));
+    const queued = dryRun ? h.start(SCT_INPUT_EXAMPLE, [], dryRun) : retainedTransfer(h);
+    const settled = await h.execute(queued);
     const id = settled.envelope.runId, db = h.database.authority;
     return { settled, failures: db.failures.listByRun(id).map(f => f.summary), intents: db.writeIntents.listByRun(id), result: db.runResults.get(id)?.result.value };
   };
@@ -70,6 +72,7 @@ it("salary-cost-transfer/submitted — protects each phase and verifies Pending 
   expect(result.failures).toEqual([]);
   expect(result.result).toEqual({ state: "submitted", transactionId: "SCT900001", approval: "Pending" });
   expect(result.intents).toHaveLength(4);
+  expect(new Set(result.intents.map(intent => intent.taskId))).toEqual(new Set([SaveSctDraft.id, CreateSctRedistribution.id, SaveSctValidation.id, SubmitSct.id]));
   const again = await f.run();
   expect(f.events.filter(event => event === "payroll")).toHaveLength(2);
   expect(again.failures).toEqual([]);
@@ -97,7 +100,8 @@ it.each(["draft", "run", "validate", "submit"] as const)("parks a lost %s respon
   expect(held.message).toContain("empty search");
   expect(f.h.current(result.settled)).toEqual(result.settled);
   expect(f.h.database.authority.writeIntents.listByRun(result.settled.envelope.runId)).toEqual(result.intents);
-  await expect(f.run()).rejects.toThrow(/active-run-exists/u);
+  await expect(f.run(true)).rejects.toThrow(/active-run-exists/u);
+  expect(f.events.filter(e => e === "commit-" + lost)).toHaveLength(1);
 });
 it.each(["wrongPerson", "wrongRecord"] as const)("refuses %s before Save", async key => {
   const f = await fixture({ [key]: true });
@@ -113,7 +117,7 @@ it("parks a conflicting verification without starting redistribution", async () 
 });
 it("cancels before acquiring the payroll session", async () => {
   const f = await fixture();
-  const pending = f.h.start(SCT_INPUT_EXAMPLE, []);
+  const pending = retainedTransfer(f.h);
   f.h.cancel(pending);
   expect(f.h.current(pending).lifecycle).toMatchObject({ state: "terminal", outcome: "cancelled" });
   expect(f.events).toEqual([]);
@@ -122,7 +126,7 @@ it("cancels before acquiring the payroll session", async () => {
 it("cancels after the confirmed draft and reuses it on a new run with the same target", async () => {
   let beforeRunFence: (() => void) | undefined;
   const f = await fixture({ onStage: phase => { if (phase === "run") beforeRunFence?.(); } });
-  const pending = f.h.start(SCT_INPUT_EXAMPLE, []);
+  const pending = retainedTransfer(f.h);
   const writes = f.h.database.authority.writeIntents;
   const id = pending.envelope.runId;
   beforeRunFence = () => {
@@ -172,6 +176,7 @@ function resolveWrite(database: AuthorityDatabase, clock: Clock, parked: RunReco
   assert.ok(parked.lifecycle.state === "parked-write");
   const intent = database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
   assert.ok(intent?.status === "parked");
+  assert.equal(parked.envelope.contractFingerprint, descriptor.contractFingerprint);
   const descriptors = { resolve: resolveDescriptor };
   const ids = { uuid: randomUUID };
   const kernel = createCommandKernel({

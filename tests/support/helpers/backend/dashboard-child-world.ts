@@ -16,8 +16,14 @@ export interface RealChildRecord {
   readonly child: Parameters<typeof ownWorkerChild>[0];
 }
 
-export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-", hireJourney = false): WorkerCliLaunchSpec {
-  const preload = hireJourney ? ["--import", join(process.cwd(), "tests/support/processes/onboarding-journey-preload.ts")] : [];
+export function journeyPreload(fault: string) {
+  if (fault === "hire-journey") return ["--import", join(process.cwd(), "tests/support/processes/onboarding-journey-preload.ts")];
+  if (fault === "pay-rule-journey") return ["--import", new URL("../../pay-rule-journey-preload.ts", import.meta.url).href];
+  return [];
+}
+
+export function fixtureWorkerLaunch(lifetime: RuntimeLifetimeLock, barrier = "-", fault = ""): WorkerCliLaunchSpec {
+  const preload = journeyPreload(fault);
   return { environment: credentialKeychainTestEnvironment(process.env), command: process.execPath, cwd: process.cwd(),
     prefixArgs: Object.freeze(["--import", testProcessImport(), ...preload, join(process.cwd(), "tests", "support", "processes", "fixture-pool-worker.ts"), String(lifetime.port), barrier]) };
 }

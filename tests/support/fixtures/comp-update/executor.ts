@@ -1,5 +1,7 @@
 import { refusePayRuleOperations } from "../new-kronos.js";
-import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
+import { executorStores } from "../integration/executor-contracts.js";
+import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { compensationWorkflow } from "../../../../src/workflows/comp-update/workflow.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
 import { ucpathSession } from "../../../../src/backend/systems/ucpath/session-provider.js";
@@ -7,11 +9,13 @@ import { matchCompensationTask } from "../../../../src/backend/systems/ucpath/ta
 import { compensationKey, CompensationVerdictSchema } from "../../../../src/models/systems/ucpath/match-compensation.js";
 import { deriveIdempotencyKeyDigest } from "../../../../src/rules/write-safety/write-safety.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
-import { defineBrowserStore, defineTaskStoreRegistry } from "../../../../src/workflow-kit/task-registry.js";
+import { defineBrowserStore } from "../../../../src/workflow-kit/task-registry.js";
 import { createDeterministicUcpathPersonOrgDriver } from "../../../../src/backend/systems/ucpath/driver/fake.js";
 import { assertMintedMutationCapability } from "../../../../src/workflow-kit/mutation-capability.js";
 import { CompensationSourceSchema, CompensationStagedSchema, CompensationProofSchema, COMPENSATION_STAGED, type CompensationTarget } from "../../../../src/models/ui/ucpath-compensation.js";
 import { COMP_JOB, COMP_HISTORY } from "./job-history.js";
+
+export const compensationExecutorDescriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
 
 type CompensationFixtureOptions = {
   lastDateWorked?: string; lastClockInDate?: string;
@@ -93,5 +97,5 @@ function compensationSyntheticStore(options: CompensationFixtureOptions, events:
     },
   });
   const replacement = defineBrowserStore("ucpath", ucpathDriver, ucpathSession, { ...ucpathStore.tasks, matchCompensation: match });
-  return defineTaskStoreRegistry(taskStoreRegistry.stores.map(store => store.namespace === "ucpath" ? replacement : store), taskStoreRegistry.corpus);
+  return executorStores(replacement);
 }

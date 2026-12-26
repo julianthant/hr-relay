@@ -10,8 +10,9 @@ import { canonicalChildExecution } from "../../support/helpers/backend/canonical
 import { createRunExecutorTestWorld } from "../../support/helpers/backend/run-executor-world.js";
 import { sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 import { testRunLifecycle } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { retainedExecutorRun } from "../../support/fixtures/salary-cost-transfer/retained.js";
 import { legacyCompensationResolution } from "../../support/fixtures/comp-update/legacy-resolution.js";
-import { compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
+import { compensationExecutorDescriptor as descriptor, compensationExecutorFixture } from "../../support/fixtures/comp-update/executor.js";
 import { RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
 import { workflowPreflightScope } from "../../../src/backend/runs/start/preflight-scope.js";
 import { createStartPlanService } from "../../../src/backend/runs/commands/start-plan-service.js";
@@ -22,7 +23,6 @@ import { readFixtureTimeline } from "../../support/helpers/storage/captured-logs
 const world = createRunExecutorTestWorld();
 afterEach(world.cleanup);
 afterEach(() => { vi.unstubAllEnvs(); });
-const descriptor = compileWorkflow({ ...compensationWorkflow, surfaces: {} }).descriptor;
 async function setup(options: Parameters<typeof compensationExecutorFixture>[0] = {}, selected = descriptor) {
   const fixture = compensationExecutorFixture(options);
   const harness = await world.executorHarness({ descriptor: selected, stores: fixture.stores, sessions: sessionFactoryHarness({ ucpath: () => fixture.ucpath, "new-kronos": () => fixture.kronos }) });
@@ -37,7 +37,8 @@ async function setup(options: Parameters<typeof compensationExecutorFixture>[0] 
   });
   const run = async (dryRun = false) => {
     clock.advanceWall(1);
-    const queued = execution.start(selected, { emplId: "10000001" }, { dryRun });
+    const input = { emplId: "10000001" };
+    const queued = dryRun ? execution.start(selected, input, { dryRun }) : retainedExecutorRun(harness.authority, selected, input);
     const settled = await execution.execute(queued, world.SIGNAL);
     return { run: settled.run, lifecycle: settled.run?.lifecycle, result: database.authority.runResults.get(queued.envelope.runId),
       failures: database.authority.failures.listByRun(queued.envelope.runId), intents: database.authority.writeIntents.listByRun(queued.envelope.runId) };
@@ -50,6 +51,7 @@ it("comp-update/transaction — files one independently verified compensation tr
   assert.deepEqual(first.failures, []);
   const result = CompensationResultSchema.parse(first.result?.result.value);
   assert.equal(result.state, "saved");
+  assert.equal(first.intents[0]?.taskId, "ucpath/submit-compensation");
   assert.equal(first.intents[0]?.idempotencyKey, "ucpath:paypath-compensation|10000001|0");
   const again = await f.run();
   assert.deepEqual(again.failures, []);
@@ -126,7 +128,7 @@ it.each(["lost", "missing", "wrong-detail", "verify-wrong-detail"] as const)("pa
   const f = await setup({ afterSubmit }), first = await f.run();
   assert.equal(first.intents[0]?.status, "parked");
   if (afterSubmit === "verify-wrong-detail") assert.equal(f.events.filter(event => event === "receipt").length, 2);
-  await assert.rejects(f.run(), /active-run-exists/u);
+  await assert.rejects(f.run(true), /active-run-exists/u);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
 });
 
@@ -184,7 +186,7 @@ async function verifyAbsentRefusal(staleAbsence: boolean) {
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "parked");
   assert.deepEqual(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId), attempts);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
-  await assert.rejects(f.run(), /active-run-exists/u);
+  await assert.rejects(f.run(true), /active-run-exists/u);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
 }
 
@@ -198,6 +200,7 @@ it("recovers a lost compensation submission on an independently observed matchin
   assert.equal(f.execution.kernel.execute(resolutionCommand(f, first, "recheck-write")).state, "applied");
   const resumed = await f.execution.execute(parked, world.SIGNAL);
   assert.ok(resumed.run?.lifecycle.state === "terminal" && resumed.run.lifecycle.outcome === "done");
+  assert.equal(intent.taskId, "ucpath/submit-compensation");
   assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.status, "committed");
   assert.equal(f.database.authority.writeAttempts.listByIntent(intent.writeIntentId).length, 1);
   assert.equal(f.events.filter(event => event === "submit").length, 1);
