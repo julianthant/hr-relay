@@ -108,11 +108,15 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
   await expect(page.locator(LAUNCHER)).toBeVisible();
   expect(await boxOf(page, LAUNCHER)).toEqual(corner);
   await expect(page.locator(".sv2-row")).toHaveCount(SHEETS);
+  await page.keyboard.press("Tab");
   const scrolled = await page.locator(".settings-content").evaluate(content => {
     content.scrollTop = content.scrollHeight;
     return content.scrollTop;
   });
   expect(scrolled, "the list is longer than the window").toBeGreaterThan(0);
+  const finalRow = page.locator(".sv2-row").last();
+  await finalRow.focus();
+  await expect(finalRow).toHaveCSS("outline-offset", "-2px");
   const row = await boxOf(page, ".sv2-row >> nth=-1");
   expect(row.y + row.height).toBeLessThanOrEqual(corner.y);
   await page.locator(LAUNCHER).click();

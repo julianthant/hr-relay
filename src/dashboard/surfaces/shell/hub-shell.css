@@ -6,6 +6,7 @@
 body:has(#hub-shell-assistant:not([hidden])) .settings-content:has(.hub-sheets-library) { --sheet-extra-x:480px;--sheet-extra-y:min(70dvh,560px);--sheet-collapse:0ms; }
 .settings-content:has(.hub-sheets-library)::after { content:"";flex:none;height:var(--sheet-extra-y,0px);transition:height var(--sheet-collapse,var(--ds-dur-exit)) ease-out; }
 .settings-content .sv2-list { overflow-x:auto; }
+.settings-content .sv2-list .sv2-row { --ds-focus-ring-offset:-2px; }
 .settings-content :is(.sv2-list>ul,.sv2-grid) { position:relative; }
 .settings-content :is(.sv2-list>ul,.sv2-grid)::after { content:"";position:absolute;left:100%;top:0;height:1px;
   width:var(--sheet-extra-x,0px);transition:width var(--sheet-collapse,var(--ds-dur-exit)) ease-out; }

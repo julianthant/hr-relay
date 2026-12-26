@@ -15,7 +15,7 @@ ol.reply-bullets li::before{content:counter(list-item) ".";left:0;top:0;width:au
 .reply-heading{font-weight:500}
 .reply-table{position:relative;timeline-scope:--ds-table-scroll}
 #hub-panel-assistant .reply-table:has(thead th+th)::after{content:"›" / "";
-  position:absolute;inset:0 -8px 0 auto;z-index:12;width:40px;box-sizing:border-box;padding:6px 6px 0 0;text-align:right;color:var(--ui-secondary);font-size:18px;
+  position:absolute;inset:0 -8px 0 auto;z-index:12;width:40px;box-sizing:border-box;padding:6px 6px 0 0;text-align:right;color:var(--ui-secondary);font-size:var(--ds-text-section);
   background:linear-gradient(to left,var(--ui-panel) 30%,transparent);
   pointer-events:none;opacity:0;animation:reply-table-more linear both!important;animation-timeline:--ds-table-scroll!important}
 @keyframes reply-table-more{0%,90%{opacity:1}100%{opacity:0}}
