@@ -283,7 +283,9 @@ export function auditRebuildRatchetArm(
     case "wait-for-timeout-allowlist": violations = auditCalls(resolved.files, new Set(["waitForTimeout"]), "waitForTimeout is forbidden"); break;
     case "inline-selectors-workflows": violations = auditInlineSelectors(resolved.files); break;
     case "evaluate-named-fn": violations = auditEvaluate(resolved.files); break;
-    case "import-cycles": violations = auditCycles(resolved.files, tempRoot, cycles); break;
+    case "import-cycles":
+      violations = auditCycles(resolved.files, tempRoot, cycles);
+      break;
     case "control-layering": violations = auditLayering(resolved.files, tempRoot, layeringRatchet); break;
     case "code-conventions": violations = auditConventions(resolved.files, repoRoot); break;
     case "frontend-tailwind-compliance": violations = auditFrontend(resolved.files); break;
