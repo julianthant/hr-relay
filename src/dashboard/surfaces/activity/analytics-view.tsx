@@ -46,13 +46,14 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   const { draft, finished } = dates;
   const selected = workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label;
   const triggerLabel = <Tooltip content={selected} whenCut variant="wrap"><span className="truncate">{selected}</span></Tooltip>;
+  const workflowOptions = workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>);
   const workflowMenu = <DropdownMenu>
     <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger max-w-[220px]" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
       {triggerLabel}
     </Button></DropdownMenuTrigger>
     <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="min-w-[var(--anchor-width)]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
       <DropdownMenuRadioItem closeOnClick value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
-      {workflows.map(row => <DropdownMenuRadioItem closeOnClick key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
+      {workflowOptions}
     </DropdownMenuRadioGroup></DropdownMenuContent>
   </DropdownMenu>;
   const told = draft?.from === shown.from && draft.to === shown.to;
@@ -106,13 +107,14 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
   const details = workflowDetails(row);
   const cols = Math.max(...details.map(detail => detail.values.length));
   const unavailable = openRunsState === "unavailable";
+  const detailRows = details.map(detail => <Fragment key={detail.label}>
+    <dt>{detail.label}</dt>
+    {detail.values.map(([name, figure]) => <dd key={name}>{name} <span className="tabular-nums">{figure}</span></dd>)}
+    {Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />)}
+  </Fragment>);
   return <TableDetails columns={6}>
     <dl className="ds-usage-details" style={{ "--usage-cols": cols + 1 } as CSSProperties}>
-      {details.map(detail => <Fragment key={detail.label}>
-        <dt>{detail.label}</dt>
-        {detail.values.map(([name, figure]) => <dd key={name}>{name} <span className="tabular-nums">{figure}</span></dd>)}
-        {Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />)}
-      </Fragment>)}
+      {detailRows}
     </dl>
     {onOpenRuns && <Button variant="ghost" size="sm" className={`-ml-2 mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
       aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
