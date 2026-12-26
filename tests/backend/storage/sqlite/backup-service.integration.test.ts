@@ -300,7 +300,8 @@ describe("backup log copy and state snapshot order", () => {
       for (const { name } of state.prepare("SELECT name FROM sqlite_schema WHERE type='trigger' AND tbl_name='runs'").all()) state.exec(`DROP TRIGGER "${String(name)}"`);
       state.prepare("DELETE FROM runs WHERE id=?").run(run.envelope.runId);
     } finally { state.close(); }
-    assert.throws(() => sealBackupLogDatabases(statePath, logDir, false), /backup-log-boundary-unproved/u);
+    assert.equal(countRows(statePath, "SELECT count(*) AS count FROM deleted_runs WHERE run_id=?", run.envelope.runId), 0);
+    assert.throws(() => sealBackupLogDatabases(statePath, logDir, false), { message: "backup-log-boundary-unproved" });
   });
 
   it("waits for an admission whose committed log row is still in transit", async () => {
