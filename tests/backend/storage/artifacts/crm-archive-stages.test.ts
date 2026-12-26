@@ -4,6 +4,9 @@ import { rename, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, it, vi } from "vitest";
+import { manualClock } from "../../../../src/rules/time/clock.js";
+import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
+import { createArtifactSinkProjector } from "../../../../src/backend/storage/artifacts/artifact-sink-projector.js";
 import { RuntimeAdmission } from "../../../../src/backend/storage/admission/admission.js";
 import { createContentAddressedArtifactWriter } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { reclaimCrmArchiveStages } from "../../../../src/backend/storage/artifacts/crm-archive-stages.js";
@@ -126,6 +129,40 @@ it("blocks another CRM claimant while the public lock name is vacant", async () 
     f.reclaim();
     assert.equal(blocked, true);
     assert.equal(await f.sink.writerLockPath(f.row), f.lock);
+  } finally { f.close(); }
+});
+
+it("retains a substituted CRM lock and both failures when the projector releases its writer", async () => {
+  const f = await fixture();
+  try {
+    const primary = new Error("projection interrupted");
+    const unexpected = (): never => { throw new Error("unexpected authority mutation"); };
+    const projector = createArtifactSinkProjector({
+      authority: {
+        artifactOutbox: { get: () => f.row, listPending: () => [f.row], markProjected: unexpected },
+        artifactSinkHeads: { get: () => undefined, record: unexpected },
+        generatedArtifacts: { get: unexpected, publication: {
+          assertAvailable() { throw primary; }, assertPrepared: unexpected, prepare: unexpected, fail: unexpected,
+        } },
+      },
+      withAuthorityTransaction: unexpected, clock: manualClock(new Date(f.row.createdAt)),
+      lockDir: join(f.root, "locks"), sinks: { "documents-file": f.sink },
+    });
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(renameSync).mockImplementationOnce((source, claimed) => {
+      assert.equal(source, f.lock);
+      fs.renameSync(f.lock, join(f.root, "owned"));
+      writeFileSync(f.lock, "other writer", { mode: 0o600, flag: "wx" });
+      fs.renameSync(source, claimed);
+    });
+    await assert.rejects(projector.projectOutbox([f.row.outboxId]), error => {
+      assert.ok(error instanceof AggregateError && hasUnprovedSourceClosure(error));
+      assert.equal(error.errors[0], primary);
+      assert.match(String(error.errors[1]), /artifact-sink-lock-custody-changed/u);
+      return true;
+    });
+    assert.equal(readFileSync(f.lock, "utf8"), "other writer");
+    assert.equal(readFileSync(join(f.root, "owned"), "utf8"), `${String(process.pid)}\n${f.row.createdAt}\n${f.row.outboxId}\n`);
   } finally { f.close(); }
 });
 
