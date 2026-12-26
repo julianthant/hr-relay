@@ -14,6 +14,7 @@ import { WorkflowBootstrapPrimitiveSchema } from "../../../../src/models/dashboa
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import { assertCheckingStart } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -110,13 +111,19 @@ describe("the Run dialog's Checks section", () => {
 
   it("keeps Start off while checking and when readiness cannot be read", async () => {
     const pending = Promise.withResolvers<ReturnType<typeof h.readiness>>();
-    const slow = await h.openDialog(h.stubClient({ readPreflight: () => pending.promise }));
+    const submitStartPlan = vi.fn(async () => h.planResponse(PLAN_ID));
+    const slow = await h.openDialog(h.stubClient({ readPreflight: () => pending.promise, submitStartPlan }));
     await slow.type(h.TYPED);
     await slow.press("Next");
-    assert.equal(slow.disabled("Start run"), true);
+    assertCheckingStart();
+    await slow.press("Start run");
+    assert.equal(await slow.enter({ on: document.body }), false);
+    assert.deepEqual(submitStartPlan.mock.calls, []);
     assert.ok(slow.text().includes("Checking"));
     await act(async () => { pending.resolve(h.readiness([PASSING])); });
     assert.equal(slow.disabled("Start run"), false);
+    assert.equal(fixButton("Start run")?.hasAttribute("aria-disabled"), false);
+    assert.deepEqual(submitStartPlan.mock.calls, []);
     await h.cleanup();
     const down = await h.openDialog(h.stubClient({
       readPreflight: async () => ({ state: "unavailable", reason: "The runtime is restarting." }),

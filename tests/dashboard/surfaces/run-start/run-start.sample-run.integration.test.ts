@@ -123,7 +123,8 @@ function AccessCommits({ access, onCommit, children }: { access: "installed" | "
   return createElement(DashboardAccessContext.Provider, { value: access }, children);
 }
 
-const launchEnabled = () => h.buttons().some(button => /^Start .*run$/u.test(h.buttonName(button)) && !button.disabled && button.getAttribute("data-disabled") === null);
+const launchEnabled = () => h.buttons().some(button => /^Start .*run$/u.test(h.buttonName(button))
+  && !button.matches(':disabled, [data-disabled], [aria-disabled="true"]'));
 
 async function openOcrDialog(rerun: boolean) {
   let access: "unavailable" | "installed" = "installed";
@@ -172,6 +173,9 @@ it.each([false, true])("keeps an OCR launch blocked after environment recovery u
   await render(false, "installed", held.promise);
   assert.deepEqual(commits, [false, false]);
   assert.equal(launchEnabled(), false);
+  const start = h.buttons().find(button => /^Start .*run$/u.test(h.buttonName(button)));
+  assert.ok(start);
+  await act(async () => start.click());
   assert.equal(await dialog.enter({ on: document.body }), false);
   assert.equal(provider.mock.calls.length, checked + 1);
   assert.deepEqual(planned.mock.calls, []);
@@ -179,6 +183,7 @@ it.each([false, true])("keeps an OCR launch blocked after environment recovery u
   await settleAll();
   assert.equal(launchEnabled(), true, dialog.text());
   assert.equal(provider.mock.calls.length, checked + 1);
+  assert.deepEqual(planned.mock.calls, []);
 });
 
 it.each([false, true])("requires fresh OCR on the first commit after Settings and ignores late replies, rerun = %s", async rerun => {

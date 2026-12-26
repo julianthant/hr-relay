@@ -15,7 +15,7 @@ import { FIXTURE_LAUNCH_SETTINGS } from "../../../support/fixtures/dashboard/fix
 import { RUN_DIALOG_RERUN_SOURCE } from "../../../support/fixtures/dashboard/run-dialog-story-fixtures.js";
 import { launchSettingsFixture, settingsStoryServer } from "../../../support/fixtures/dashboard/settings-story-fixtures.js";
 import { createRunStartDialogHarness } from "../../../support/helpers/dashboard/run-start-dialog-harness.js";
-import { settleAll, snapshot, typed } from "./run-start.dialog-plan.js";
+import { assertCheckingStart, settleAll, snapshot, typed } from "./run-start.dialog-plan.js";
 
 const h = createRunStartDialogHarness();
 afterEach(h.cleanup);
@@ -195,14 +195,17 @@ it("discards a delayed credential read when the replacement check reports an out
   let report = combined;
   const launchSettings = vi.fn(() => pending.promise);
   const readPreflight = vi.fn(async () => report);
-  const dialog = await h.openDialog(h.stubClient({ readPreflight, launchSettings }));
+  const submitStartPlan = vi.fn(async () => h.planResponse("5a000000-0000-4000-8000-000000000001"));
+  const dialog = await h.openDialog(h.stubClient({ readPreflight, launchSettings, submitStartPlan }));
   await dialog.rerender(props);
   await dialog.type(h.TYPED);
   await dialog.press("Next");
   assert.equal(readPreflight.mock.calls.length, 1);
   assert.equal(launchSettings.mock.calls.length, 1);
   assert.equal(await dialog.enter({ on: document.body }), false);
-  assert.equal(dialog.disabled("Start run"), true);
+  assertCheckingStart();
+  await dialog.press("Start run");
+  assert.deepEqual(submitStartPlan.mock.calls, []);
   await dialog.rerender({ ...props, hidden: true });
   report = h.readiness([outage]);
   await dialog.rerender(props);
@@ -212,6 +215,7 @@ it("discards a delayed credential read when the replacement check reports an out
   assert.equal(launchSettings.mock.calls.length, 1);
   assert.deepEqual(h.closed, []);
   assert.equal(onFixCheck.mock.calls.length, 0);
+  assert.deepEqual(submitStartPlan.mock.calls, []);
   assert.match(dialog.text(), /reach CRM/u);
   assert.equal(dialog.disabled("Start run"), true);
 });
