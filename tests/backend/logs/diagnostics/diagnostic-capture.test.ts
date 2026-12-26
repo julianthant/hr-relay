@@ -297,3 +297,16 @@ it("lists managed artifact references by sha256 regardless of row order, so stop
     assert.deepEqual(f.db.custody.readManagedArtifactReferences().map(reference => reference.sha256), sorted);
   } finally { await f.dispose(); }
 });
+
+it("keeps the diagnostic stage if its published file disappears before disposal", async () => {
+  const f = await fixture();
+  try {
+    const stage = await f.writer.stageDiagnostic(Buffer.from("synthetic"), { mediaType: "application/json" }, "ordinary");
+    const ref = stage.publish();
+    rmSync(join(f.admission.artifactRoot, `${ref.sha256}.artifact`));
+    assert.throws(() => stage.dispose(), { code: "ENOENT" });
+    assert.deepEqual(pendingDiagnosticArtifacts(f.admission), [ref]);
+  } finally {
+    await f.dispose();
+  }
+});
