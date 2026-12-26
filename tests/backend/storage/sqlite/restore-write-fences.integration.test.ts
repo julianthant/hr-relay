@@ -580,7 +580,10 @@ it.each(["finish", "gap", "abort"])("releases captured keys at the 8192-leaf bud
       }
     } finally { set.mockRestore(); }
     assert.equal(changes.size, 1);
-    if (outcome === "abort") { db.exec("ROLLBACK"); throw abort; }
+    if (outcome === "abort") {
+      db.exec("ROLLBACK");
+      throw abort;
+    }
     const next = capture.finish(outcome === "gap" ? undefined : 1);
     for (const map of changes) assert.equal(map.size, 0);
     db.exec("COMMIT");
