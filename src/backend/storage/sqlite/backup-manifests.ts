@@ -25,8 +25,21 @@ export function backupCounts(path: string): boolean {
   return !token || fileStatus(join(dirname(path), ".authority-" + token + ".attempt"), true) === undefined;
 }
 
+class WindowsBackupPendingError extends Error {
+  override readonly name = "WindowsBackupPendingError";
+}
+
 export function requireCompletedBackup(path: string) {
-  if (!backupCounts(path)) throw new Error("windows-backup-pending");
+  if (!backupCounts(path)) throw new WindowsBackupPendingError("windows-backup-pending");
+}
+
+export function publishedBackup<T extends { backupFileName: string }>(path: string, manifest: T): T {
+  if (process.platform === "win32" && /\.shutdown\.sqlite$/iu.test(manifest.backupFileName)) {
+    const expected = manifest.backupFileName + ".manifest.json";
+    if (basename(path) !== expected || !shutdownManifestToken(expected)) throw new WindowsBackupPendingError("windows-backup-pending");
+  }
+  requireCompletedBackup(path);
+  return manifest;
 }
 
 export async function sha256File(path: string): Promise<string> {
@@ -90,10 +103,10 @@ export function readStoppedBackupMembership(admissionInput: RuntimeAdmission, ma
   const admission = requireRuntimeAdmission(admissionInput), manifestPath = resolve(manifestPathInput);
   admission.checks.assertReadOnlyAuthorityDatabase(join(admission.stateRoot, "state.db"));
   admission.checks.assertStateRoot(manifestPath);
-  requireCompletedBackup(manifestPath);
   const file = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
   if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
   const manifest = parseCurrentBackupManifest(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes)));
+  publishedBackup(manifestPath, manifest);
   const expected = admission.upgrade.authorityBackupExpectedSource();
   assertExpectedBackupSource(expected, manifest);
   if (manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) throw new Error("profile-maintenance-backup-source-mismatch");

@@ -28,7 +28,7 @@ import {
 } from "./backup-inspection.js";
 import { backupThreadIdle, copyLiveLogsOffThread, inspectAuthorityBackupOffThread, sealBackupLogsOffThread } from "./backup-inspection-worker.js";
 import { validateFile as validateLogFile } from "./profile-local-databases.js";
-import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, requireCompletedBackup, sha256File, sqliteCompanions } from "./backup-manifests.js";
+import { assertExpectedBackupSource, expectedBackupLogs, parseCurrentBackupManifest, publishedBackup, sha256File, sqliteCompanions } from "./backup-manifests.js";
 import { activeLogWriter } from "../events/log-writer.js";
 import { LOG_DATABASE_NAMES, PROFILE_LOG_FILES } from "../events/log-mutations.js";
 import { LOG_DATABASE_CUTOVER_VERSION } from "./migrations.js";
@@ -150,8 +150,8 @@ export async function verifyBackupLogFiles(backupPath: string, manifest: Pick<Au
 }
 
 export function parseBackupManifestFile(manifestPath: string): AuthorityBackupManifest {
-  requireCompletedBackup(manifestPath);
-  return parseCurrentBackupManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+  const manifest = parseCurrentBackupManifest(JSON.parse(readFileSync(manifestPath, "utf8")));
+  return publishedBackup(manifestPath, manifest);
 }
 
 export function readVerifiedBackupManifestAtPath<T>(admissionInput: RuntimeAdmission, manifestPathInput: string,
@@ -234,11 +234,11 @@ export function verifyStoppedBackupManifestAtPath(admissionInput: RuntimeAdmissi
 
 function verifyStoppedManifest(manifestPath: string, expected: AuthorityBackupExpectedSource, assertPath: (path: string) => void,
   inspect: (path: string, manifest: StoppedAuthorityBackupManifest) => BackupCopyInspection): VerifiedBackup {
-  requireCompletedBackup(manifestPath);
   const file = readPrivateFile(manifestPath, { label: "lock", maxBytes: 64_000 });
   if (file === undefined) throw new Error("profile-maintenance-backup-manifest-required");
   const value: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(file.bytes));
   const manifest = expected.kind === "profile" ? parseCurrentBackupManifest(value) : UnboundPredecessorBackupManifestSchema.parse(value);
+  publishedBackup(manifestPath, manifest);
   assertExpectedBackupSource(expected, manifest);
   if (expected.kind === "profile" && manifest.sourceDatabaseIdentity !== authoritySourceDatabaseIdentity(expected)) throw new Error("profile-maintenance-backup-source-mismatch");
   const backupPath = join(dirname(manifestPath), manifest.backupFileName);
