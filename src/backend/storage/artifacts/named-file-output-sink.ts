@@ -1,3 +1,4 @@
+import { crmArchiveLock, reclaimCrmArchiveStages } from "./crm-archive-stages.js";
 import { asyncFileStatus, asyncDescriptorStatus, privateFileNumber } from "../file-identity.js";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -21,7 +22,8 @@ async function optionalStat(path: string) {
 }
 
 async function verifiedBytes(artifacts: ContentAddressedArtifactWriter, artifact: ArtifactRef, request: ArtifactSinkProjectionRequest) {
-  const chunks: Buffer[] = []; let length = 0;
+  const chunks: Buffer[] = [];
+  let length = 0;
   for await (const chunk of await artifacts.open(artifact)) {
     await request.assertCurrent();
     if (!(chunk instanceof Uint8Array)) throw new Error("named-file-output-non-byte-artifact");
@@ -48,7 +50,11 @@ type NamedOptions = Readonly<{
 export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
   return Object.freeze({
     sinkId: "documents-file",
-    async writerLockPath(row: ArtifactOutboxStorageRecord) { return (await destination(options, row)).lockPath; },
+    async writerLockPath(row: ArtifactOutboxStorageRecord) {
+      const target = await destination(options, row);
+      reclaimCrmArchiveStages(target.directory, row);
+      return target.lockPath;
+    },
     async project(request: ArtifactSinkProjectionRequest) {
       await request.assertCurrent();
       const target = await destination(options, request.row);
@@ -64,15 +70,27 @@ export function createNamedFileOutputSink(options: NamedOptions): ArtifactSink {
         throw new Error("named-file-output-collection-manifest-mismatch");
       }
       const staged = await stageFiles({ options, target, request, custody }, manifest);
-      request.prepare(target.output.artifact); await options.fault?.("prepared"); await assertParents(true); request.assertPrepared(target.output.artifact);
-      for (const file of staged) {
-        await assertParents(false); await assertStage(file); request.assertPrepared(target.output.artifact);
-        await linkStage(file, conflict);
-        await options.fault?.("published"); await assertParents(false);
+      try {
+        request.prepare(target.output.artifact);
+        await options.fault?.("prepared");
+        await assertParents(true);
+        request.assertPrepared(target.output.artifact);
+        for (const file of staged) {
+          await assertParents(false);
+          await assertStage(file);
+          request.assertPrepared(target.output.artifact);
+          await linkStage(file, conflict);
+          await options.fault?.("published");
+          await assertParents(false);
+        }
+        await syncParents(orderedParents);
+        await options.fault?.("directory-synced");
+        await assertParents(false);
+        await verifyPublished(staged, conflict);
+      } catch (error) {
+        if (target.crm && !hasUnprovedSourceClosure(error)) await cleanFailedStages(staged, custody, error);
+        throw error;
       }
-      await syncParents(orderedParents);
-      await options.fault?.("directory-synced"); await assertParents(false);
-      await verifyPublished(staged, conflict);
       return { contentSha256: target.output.artifact.sha256, artifact: target.output.artifact };
     },
   });
@@ -86,8 +104,10 @@ async function destination(options: NamedOptions, row: ArtifactOutboxStorageReco
   const canonical = await realpath(directory);
   const name = "fileName" in output ? output.fileName : "collection";
   const files = "files" in output ? output.files : [{ relativePath: output.fileName, artifact: output.artifact }];
-  return { output, directory: canonical, lockPath: join(canonical, `.${name}.relay-output.lock`),
-    files: files.map(file => ({ ...file, path: join(canonical, file.relativePath) })) };
+  const crm = row.projectionId === "crm-run-archives";
+  const parent = crm ? join(canonical, row.sourceRunId) : canonical;
+  return { output, crm, directory: canonical, lockPath: crm ? crmArchiveLock(canonical, row) : join(canonical, `.${name}.relay-output.lock`),
+    files: files.map(file => ({ ...file, path: join(parent, file.relativePath) })) };
 }
 
 type Destination = Awaited<ReturnType<typeof destination>>;
@@ -97,7 +117,10 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
   const parents = new Set([target.directory]);
   for (const file of target.files) {
     let parent = dirname(file.path);
-    while (parent !== target.directory) { parents.add(parent); parent = dirname(parent); }
+    while (parent !== target.directory) {
+      parents.add(parent);
+      parent = dirname(parent);
+    }
   }
   const orderedParents = [...parents].sort((a, b) => a.length - b.length);
   const identities = new Map<string, { dev: number | bigint; ino: number | bigint }>();
@@ -105,7 +128,10 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
     let current = await optionalStat(path);
     const previous = identities.get(path);
     if (current === undefined && previous !== undefined) throw new Error("named-file-output-directory-custody-changed");
-    if (current === undefined && create) { await mkdir(path, { mode: 0o700 }); current = await asyncFileStatus(path); }
+    if (current === undefined && create) {
+      await mkdir(path, { mode: 0o700 });
+      current = await asyncFileStatus(path);
+    }
     if (current === undefined) return;
     if (!current.isDirectory() || current.isSymbolicLink() || await realpath(path) !== path
       || previous !== undefined && (previous.dev !== current.dev || previous.ino !== current.ino)) throw new Error("named-file-output-directory-custody-changed");
@@ -116,7 +142,11 @@ function parentCustody(target: Destination, request: ArtifactSinkProjectionReque
     for (const path of orderedParents) await assertParent(path, create);
     await request.assertCurrent();
   };
-  return { orderedParents, assertParents, assertParent };
+  const assertRoot = async () => {
+    await request.assertCurrent();
+    await assertParent(target.directory, false);
+  };
+  return { orderedParents, assertParents, assertRoot };
 }
 
 const assertStageIdentity = async (file: StagedFile) => {
@@ -132,7 +162,7 @@ const assertStage = async (file: StagedFile) => {
 async function stageFiles({ options, target, request, custody }: {
   options: NamedOptions; target: Destination; request: ArtifactSinkProjectionRequest; custody: ReturnType<typeof parentCustody>;
 }, manifest: Buffer) {
-  const { assertParents, assertParent } = custody;
+  const { assertParents, assertRoot } = custody;
   const staged: StagedFile[] = [];
   try {
     for (const [index, file] of target.files.entries()) {
@@ -142,7 +172,12 @@ async function stageFiles({ options, target, request, custody }: {
       const handle = await open(stage, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
       let primary: { error: unknown } | undefined;
       let identity;
-      try { identity = await asyncDescriptorStatus(handle); await handle.writeFile(bytes); await handle.sync(); }
+      try {
+        identity = await asyncDescriptorStatus(handle);
+        await request.recordStage?.(identity);
+        await handle.writeFile(bytes);
+        await handle.sync();
+      }
       catch (error) { primary = { error }; }
       try { await handle.close(); }
       catch (error) { throw retainAuthoritySourceClosure(primary === undefined ? [error] : [primary.error, error], { directory: { handle, stage } }); }
@@ -150,14 +185,14 @@ async function stageFiles({ options, target, request, custody }: {
       if (primary !== undefined) throw primary.error;
       if (identity === undefined) throw new Error("named-file-output-stage-identity-unavailable");
     }
-    await options.fault?.("staged"); await assertParents(false);
+    await options.fault?.("staged");
+    await assertParents(false);
     for (const file of staged) await assertStage(file);
   } catch (error) {
     if (hasUnprovedSourceClosure(error)) throw error;
     try {
       for (const file of staged) {
-        await request.assertCurrent();
-        await assertParent(target.directory, false);
+        await assertRoot();
         await assertStageIdentity(file);
         await unlink(file.stage);
       }
@@ -167,6 +202,21 @@ async function stageFiles({ options, target, request, custody }: {
     throw error;
   }
   return staged;
+}
+
+async function cleanFailedStages(staged: StagedFile[], custody: ReturnType<typeof parentCustody>, error: unknown) {
+  const failures: unknown[] = [];
+  for (const file of staged) {
+    try {
+      await custody.assertRoot();
+      const current = await optionalStat(file.stage);
+      if (!current) continue;
+      if (![1, 2].includes(privateFileNumber(current.nlink))) throw new Error("named-file-output-link-changed");
+      if (current.dev !== file.identity.dev || current.ino !== file.identity.ino || !current.isFile()) throw new Error("named-file-output-stage-owner-changed");
+      await unlink(file.stage);
+    } catch (failure) { failures.push(failure); }
+  }
+  if (failures.length) throw new AggregateError([error, ...failures], String(error), { cause: error });
 }
 
 async function syncParents(orderedParents: string[]) {

@@ -1,3 +1,4 @@
+import { reclaimCrmArchiveStages } from "../../../storage/artifacts/crm-archive-stages.js";
 import { join } from "node:path";
 import { ConfigSnapshotRecordSchema } from "../../../../models/config/snapshot.js";
 import type { Clock } from "../../../../rules/time/clock.js";
@@ -12,10 +13,6 @@ import { hasUnprovedSourceClosure, retainUnprovedSourceOwners } from "../../../s
 import type { AuthorityDatabase } from "../../../storage/sqlite/authority-database.js";
 import type { ArtifactOutboxStorageRecord } from "../../../storage/sqlite/storage-records.js";
 import { i9CheckTrackerTable } from "../../../../rules/i9-check/workbook.js";
-
-function documentsDirectory(row: ArtifactOutboxStorageRecord, directory: string) {
-  return row.projectionId === "crm-run-archives" ? join(directory, row.sourceRunId) : directory;
-}
 
 export function composeWorkerArtifactProjector(input: Readonly<{
   admission: RuntimeAdmission; database: AuthorityDatabase; artifacts: ContentAddressedArtifactWriter; clock: Clock;
@@ -40,6 +37,9 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     assertCurrent();
     return fixedLayoutOutputPath(snapshot.config.paths[key], profile.sourceRoot, admission.stateRoot);
   };
+  for (const row of database.authority.artifactOutbox.listPending()) {
+    if (row.projectionId === "crm-run-archives") reclaimCrmArchiveStages(outputPath(row, "onboardingDocsDir"), row);
+  }
   let xlsxSink: Promise<ArtifactSink> | undefined;
   const loadXlsxSink = () => xlsxSink ??= import("../../../storage/artifacts/xlsx-retention-sink.js").then(({ createXlsxRetentionSink }) =>
     createXlsxRetentionSink({ artifacts: input.artifacts, workbookPath: row => outputPath(row, "i9CheckTrackerPath"), view: i9CheckTrackerTable }));
@@ -47,7 +47,7 @@ export function composeWorkerArtifactProjector(input: Readonly<{
     withAuthorityTransaction: work => database.withAuthorityTransaction(work),
     lockDir: join(admission.stateRoot, "scratch", "artifact-sinks"),
     sinks: {
-      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => documentsDirectory(row, outputPath(row, "onboardingDocsDir")) }),
+      "documents-file": createNamedFileOutputSink({ artifacts: input.artifacts, documentsDirectory: row => outputPath(row, "onboardingDocsDir") }),
       "xlsx-retention": {
         sinkId: "xlsx-retention",
         writerLockPath: async row => (await loadXlsxSink()).writerLockPath(row),
