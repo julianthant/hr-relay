@@ -34,6 +34,8 @@ describe("Settings > Account erasure", () => {
     assert.equal(button?.textContent, "");
     assert.equal(button?.getAttribute("data-hover-label"), "Erase");
     assert.equal(button?.getAttribute("aria-label"), "Erase");
+    const description = document.getElementById(button?.getAttribute("aria-describedby") ?? "");
+    assert.equal(description?.textContent, "Runs, history and settings");
     assert.equal(button?.className, host?.querySelector("#reference button")?.className);
   });
 

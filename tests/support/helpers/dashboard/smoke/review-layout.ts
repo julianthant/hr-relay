@@ -1,5 +1,28 @@
 import { expect, type Locator } from "@playwright/test";
 
+export async function watchListTop(review: Locator) {
+  const positions = await review.evaluateHandle(dialog => {
+    const list = dialog.querySelector('[aria-label="Record review cards"]');
+    if (!list) throw new Error("Missing review cards");
+    const header = dialog.querySelector("header");
+    if (!header) throw new Error("Missing review header");
+    const tops = new Set([header.getBoundingClientRect().bottom]);
+    const record = () => { tops.add(list.getBoundingClientRect().top); };
+    record();
+    const observer = new MutationObserver(record);
+    observer.observe(dialog, { subtree: true, childList: true, attributes: true, characterData: true });
+    return { tops, observer, record };
+  });
+  return async () => {
+    const seen = await positions.evaluate(({ tops, observer, record }) => {
+      record();
+      observer.disconnect();
+      return [...tops];
+    });
+    expect(seen, "the review list stays at its original top").toHaveLength(1);
+  };
+}
+
 async function watchCardLayout(review: Locator) {
   const layouts = await review.getByLabel("Record review cards", { exact: true }).evaluateHandle(list => {
     const seen = { text: new Set<string>(), checkbox: new Set<string>() };

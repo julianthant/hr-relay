@@ -1,4 +1,4 @@
-import { checkRepairLayout } from "../support/helpers/dashboard/smoke/review-layout.js";
+import { checkRepairLayout, watchListTop } from "../support/helpers/dashboard/smoke/review-layout.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
 import { seededRequestOver, startScriptedRun } from "../support/helpers/dashboard/served-fixtures/seeded-scripted-executor.js";
 import { CRM_DOC_DOWNLOAD_SCRIPT, crmDocEmail, EMERGENCY_CONTACT_SCRIPT, I9_CHECK_START_SCRIPT, PERSON_LOOKUP_SCRIPT } from "../support/helpers/dashboard/served-fixtures/scripted-workflows.js";
@@ -147,6 +147,8 @@ export async function repairContactAddress({ dashboard, seeded, page, failures }
   await expect(review.locator('section[aria-label="OCR records"]:first-child')).toBeVisible();
   const second = review.getByRole("region", { name: "Record 2", exact: true });
   const include = second.getByRole("group", { name: "Record selection" }).getByRole("checkbox");
+  await include.hover();
+  const checkTop = await watchListTop(review);
   await include.uncheck();
   await expect(include).toBeEnabled();
   const states = review.getByText(/^(?:Selected|Not selected)$/u);
@@ -156,10 +158,18 @@ export async function repairContactAddress({ dashboard, seeded, page, failures }
   await street.fill("123 Example Street");
   await expect(states, "each record shows its selection while the repair waits").toHaveCount(2);
   await checkRepairLayout(review, street, states);
+  await checkTop();
   await page.setViewportSize({ width: 512, height: 420 });
+  const checkSmallTop = await watchListTop(review);
   await street.press("s");
   await expect(states).toHaveCount(2);
   await checkRepairLayout(review, street, states);
+  const other = second.locator('input[name="contact.name"]');
+  await other.fill("Taylor Example");
+  await review.getByRole("button", { name: "Discard local changes", exact: true }).click();
+  await expect(include).toBeEnabled();
+  await expect(other).toHaveValue("Taylor Example");
+  await checkSmallTop();
   expect(seeded.scripted.writes()).toHaveLength(0);
 }
 

@@ -41,6 +41,9 @@ export async function selectFilteredRows(page: Page) {
   await search.fill("2 x");
   await expect(grid.locator('[data-cell="0:0"]')).toHaveText(source(2));
   await search.press("Tab");
+  const clear = page.locator(".ds-search-field").filter({ has: search }).getByRole("button", { name: "Clear search", exact: true });
+  await expect(clear).toBeFocused();
+  await clear.press("Tab");
   await expect(grid).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("Shift+ArrowDown");

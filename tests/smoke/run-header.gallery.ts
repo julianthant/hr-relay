@@ -1,5 +1,21 @@
 import type { Page } from "@playwright/test";
 import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { watchListTop } from "../support/helpers/dashboard/smoke/review-layout.js";
+
+for (const viewport of [{ width: 1024, height: 700 }, { width: 512, height: 420 }]) {
+  test(`review keeps the list still after a failed refresh at ${viewport.width}`, async ({ mount, page }) => {
+    await page.setViewportSize(viewport);
+    await mount("run-panel/review-notice/refresh-failed");
+    const review = page.getByRole("dialog", { name: "Review records" });
+    const check = review.getByRole("button", { name: "Check result" });
+    await expect(review.getByText("Could not refresh review")).toBeVisible();
+    await check.hover();
+    const checkTop = await watchListTop(review);
+    await check.click();
+    await expect(check).toHaveCount(0);
+    await checkTop();
+  });
+}
 
 const WIDTHS = [1024, 1280, 1440] as const;
 const STATES = ["refreshing", "refresh-failed", "refresh-retrying", "evidence-missing", "unconfirmed", "replaying", "refresh-failed-unconfirmed", "all-notices"] as const;

@@ -17,7 +17,8 @@ const screen = createDashboardAppMount();
 afterEach(world.cleanup, 60_000);
 
 it("opens Records two days ahead and reads only the server day again on Today", async () => {
-  const relay = await world.open();
+  const capturedAt = "2026-07-06T20:00:00.000Z";
+  const relay = await world.open(undefined, capturedAt);
   const reads: (string | null)[] = [];
   const client = createDashboardClient({ baseUrl: relay.origin, fetchImpl: (url, init) => {
     const request = new URL(url);
@@ -27,7 +28,9 @@ it("opens Records two days ahead and reads only the server day again on Today", 
     return fetch(url, { ...init, headers });
   } });
   await client.readProfileSession();
-  const today = searchPartitionDay(new Date((await client.bootstrap()).serverClock.now));
+  const { serverClock } = await client.bootstrap();
+  assert.equal(serverClock.now, capturedAt);
+  const today = searchPartitionDay(new Date(serverClock.now));
   const ahead = shiftDay(today, 2);
   const clock = createServedClock(`${ahead}T20:00:00Z`);
   const empty = () => document.body.textContent?.includes("No records yet") || undefined;

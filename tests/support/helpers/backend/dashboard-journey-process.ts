@@ -63,7 +63,7 @@ function storedRows(path: string) {
   };
 }
 
-export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" = "journey") {
+export async function startDashboardJourneyProcess(cleanups: (() => Promise<void> | void)[], fault: "journey" | "fail-run-insert" = "journey", capturedAt?: string) {
   const profile = await createBoundProfileFixture();
   cleanups.push(() => profile.close());
   for (const name of ["package.json", "package-lock.json"]) copyFileSync(name, join(profile.workspace, name));
@@ -76,7 +76,8 @@ export async function startDashboardJourneyProcess(cleanups: (() => Promise<void
   const exited = Promise.withResolvers<{ code: number | null; signal: NodeJS.Signals | null }>();
   let origin = "";
   const { child, stop } = await startOwnedChild({
-    command: process.execPath, args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, fault],
+    command: process.execPath,
+    args: ["--conditions=development", "--import", testProcessImport(), DASHBOARD_CHILD, profile.workspace, controls, fault, ...(capturedAt === undefined ? [] : [capturedAt])],
     env: credentialKeychainTestEnvironment(process.env), readyMs: scaledMs(60_000), stopMs: 5_000, skipTerm: true, expectedExit: 0,
     async ready(started) {
       started.once("close", (code, signal) => { exited.resolve({ code, signal }); });
