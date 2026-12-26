@@ -56,7 +56,9 @@ it("shows every evidence time in Pacific time without naming the zone", () => {
 
 it("offers a refresh for changed records and no action for a future day", () => {
   expect(failureText({ kind: "stale" }, false)).toEqual({ sentence: "Records changed", action: "Refresh" });
-  expect(failureText({ kind: "future", today: "2026-12-21" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)" });
+  expect(failureText({ kind: "future" }, false)).toEqual({ sentence: "Choose dates through today (Pacific)" });
+  const refusal = { kind: "future", today: "2026-12-21" } as const;
+  expect(failureText(refusal, true)).toEqual({ sentence: "Choose dates through today (Pacific)" });
 });
 
 it("marks the first shortcut that matches and leaves out one that ends before the first covered day", () => {

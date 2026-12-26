@@ -45,7 +45,7 @@ it.each([
       logs.reconcile();
       logs.apply(captured.mutations);
       check();
-      const prepare = DatabaseSync.prototype.prepare;
+      const prepare = Reflect.get(DatabaseSync.prototype, "prepare");
       let recovered = false;
       using _boundary = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
         if (!recovered && sql.includes(`DELETE FROM ${table} WHERE`)) {
@@ -98,7 +98,7 @@ it.each(["timeline_events", "debug_events"])("defers two conflicting %s sweeps, 
     const logs = openLogDatabases(path, root);
     try {
       logs.apply(capture.mutations.splice(0));
-      const prepare = DatabaseSync.prototype.prepare;
+      const prepare = Reflect.get(DatabaseSync.prototype, "prepare");
       let lookup = false;
       let conflicts = 0;
       using _boundary = vi.spyOn(DatabaseSync.prototype, "prepare").mockImplementation(function (this: DatabaseSync, sql) {
@@ -132,6 +132,9 @@ it.each(["timeline_events", "debug_events"])("defers two conflicting %s sweeps, 
       assert.equal(prune().pruneDeferred, false);
       assert.deepEqual(read(), appended.filter(row => row.scope.kind !== "run" || row.scope.runId !== id(202)));
       assert.equal(read().length, 3);
-    } finally { capture.unbind(); logs.close(); }
+    } finally {
+      capture.unbind();
+      logs.close();
+    }
   } finally { await f.dispose(); }
 });

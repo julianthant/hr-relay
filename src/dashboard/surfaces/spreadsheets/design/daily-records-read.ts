@@ -115,7 +115,7 @@ export function createRecordsRead(owner: RecordsOwner, query: DailyRecordsQuery 
   };
 }
 
-export function failureText({ kind }: Exclude<RecordsFailure, { kind: "unreadable" }>, exporting: boolean): { sentence: string; action?: string } {
+export function failureText({ kind }: { kind: Exclude<RecordsFailure["kind"], "unreadable"> }, exporting: boolean): { sentence: string; action?: string } {
   if (kind === "future") return { sentence: "Choose dates through today (Pacific)" };
   if (kind === "empty") return { sentence: "No records match this selection" };
   if (kind === "stale") return { sentence: "Records changed", action: "Refresh" };

@@ -3,7 +3,7 @@ import { WorkbookIdSchema, WorkbookCellValuesSchema, WorkbookOperationReceiptSch
 import { defineTaskContract } from "../../task/task-contract.js";
 import { FingerprintSchema, taskId } from "../../../rules/identity/ids.js";
 import { WorkbookRowSubjectSchema } from "../../dashboard/workbook-vocabulary.js";
-export { WorkbookRowSubjectSchema, WorkbookRowResolutionReasonSchema } from "../../dashboard/workbook-vocabulary.js";
+export { WorkbookRowResolutionReasonSchema } from "../../dashboard/workbook-vocabulary.js";
 
 const text = z.string().min(1).refine(value => value.trim().length > 0);
 export const WorkbookTableSchema = z.strictObject({

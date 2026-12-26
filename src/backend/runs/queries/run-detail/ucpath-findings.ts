@@ -69,12 +69,16 @@ export function retainedUcpathFindings(deps: RunDetailQueryDeps, run: RunRecord,
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories: canonical.database.authority });
   if (node.id !== target.nodeId) throw new LogIdentityRefusedError("UCPATH_FINDINGS_NODE_MISMATCH");
   if (identity.implFingerprint !== taskImplFingerprint(UcpathReadTransactionFindings)) return { state: "unavailable" };
+  return projectUcpathFindings(parseFindings(evidence), rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
+}
+
+function parseFindings(evidence: NonNullable<Check["evidence"]>) {
   if (evidence.schemaHash !== deriveSchemaHash(UcpathReadTransactionFindings.output, "output")) {
     throw new LogIdentityRefusedError("UCPATH_FINDINGS_EVIDENCE_MISMATCH");
   }
   const parsed = UcpathTransactionFindingsReadSchema.safeParse(evidence.value);
   if (!parsed.success) throw new LogIdentityRefusedError("UCPATH_FINDINGS_PAYLOAD_INVALID");
-  return projectUcpathFindings(parsed.data, rebuildCommitInput(canonical.database.authority, descriptor, node, { run, intent }));
+  return parsed.data;
 }
 
 type Check = NonNullable<CommandAuditRecord["parkedWriteCheck"]>;
