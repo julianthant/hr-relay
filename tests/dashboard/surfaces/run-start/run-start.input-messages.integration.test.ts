@@ -101,7 +101,7 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     await dialog.type("10000001, Bad!!, 12");
     assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
     assert.equal(dialog.disabled("Next"), true);
-    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Check row 1 and separate people with a new line");
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Check row 1");
     await dialog.type("10000001\nRivera, Ana");
     assert.equal(dialog.disabled("Next"), false);
     assert.match(dialog.text(), /Parsed input2 runs/u);
@@ -117,17 +117,35 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
         assert.equal(dialog.disabled("Next"), false);
       }
     }
-    for (const person of ["O’Neil-Santos, José, Jr.", "De la Cruz Jr., María", "D'Angelo, Anne Marie", "Van der Meer"]) {
+    for (const person of ["O’Neil-Santos, José, Jr.", "De la Cruz Jr., María", "D'Angelo, Anne Marie", "Van der Meer",
+      "First\u00a0Sample", "Test‑Family, Given, V", "Sample, First, Ph.D.", "Lee, Ana, Jones"]) {
       await dialog.type(person);
       assert.match(dialog.text(), /Parsed input1 run/u);
       assert.equal(dialog.disabled("Next"), false);
     }
-    for (const row of ["10000002\tRivera", "10000002, 12", mail[0] + ", Rivera", "Lee, Ana, Jones"]) {
+    for (const row of ["10000002\tRivera", "10000002, 12", mail[0] + ", Rivera", "First Person,\tSecond Person"]) {
       await dialog.type("10000001\n" + row);
       const id = dialog.typedInput().getAttribute("aria-describedby");
-      assert.equal(document.getElementById(id ?? "")?.textContent, "Check row 2 and separate people with a new line");
+      assert.equal(document.getElementById(id ?? "")?.textContent, "Check row 2");
       assert.equal(dialog.disabled("Next"), true);
     }
+  });
+
+  it("keeps each good entry removable beside a doubtful third line", async () => {
+    const dialog = await open("person-lookup");
+    await dialog.type("10000001,10000002\n\n10000003, Wrong");
+    assert.match(dialog.text(), /Parsed input3 entries/u);
+    assert.equal(document.querySelector('[role="alert"]')?.textContent, "Check row 3");
+    assert.equal(dialog.disabled("Next"), true);
+    const rows = [...document.querySelectorAll('[aria-label="Parsed input"] .ds-run-row')];
+    assert.deepEqual(rows.map(row => row.textContent?.includes("Not valid")), [false, false, true]);
+    await dialog.press("Remove 10000001");
+    assert.match(dialog.text(), /Parsed input2 entries/u);
+    assert.equal(dialog.typedInput().value, "10000002;10000003, Wrong");
+    assert.equal(dialog.disabled("Next"), true);
+    await dialog.type(";;;");
+    assert.doesNotMatch(dialog.text(), RAW);
+    assert.equal(dialog.disabled("Next"), true);
   });
 
   it("shows the semicolon separator by example in Person Lookup", async () => {

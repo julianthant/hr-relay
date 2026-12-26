@@ -140,7 +140,9 @@ function reportFailure(context: TransportContext, { path, body, status = 200, me
   if (EXPECTED_REFUSALS[`${method.toUpperCase()} ${path.split("?")[0] ?? path}`]?.includes(status) === true) return;
   if (unreportedRefusal(body)) return;
   const readRoute = method.toUpperCase() === "GET" ? path.split(/[?#]/u)[0] : undefined;
-  for (const failure of debugFailureOutcomes(body, status, readRoute)) context.input.onFailure?.({ ...failure, ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
+  for (const failure of debugFailureOutcomes(body, status, readRoute)) {
+    context.input.onFailure?.({ ...failure, ...(status >= 400 && { status }), ...(reason === undefined ? {} : { reason }), route: diagnosticRequestRoute(path) });
+  }
 }
 
 export async function send(context: TransportContext, path: string, init?: RequestInit, retry = false): Promise<JsonResponse> {

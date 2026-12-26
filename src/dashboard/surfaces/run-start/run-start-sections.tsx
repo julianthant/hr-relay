@@ -156,15 +156,15 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
   view: RunDialogView; notice: RunStartNoticeText | null; onGoToQueue: () => void;
 }) {
   const { unanswered, error, planRefusal } = view;
-  const name = planRefusal?.name;
+  const { name, sentence, prefix, queue } = planRefusal ?? {};
   return <div className="flex min-h-[60px] shrink-0 flex-col gap-2 px-5 pt-3">
     {unanswered && <Banner form="row" title="The run may have started, check the Queue first" />}
     {error !== null && <FailureNotice form="row" sentence={error} />}
     {name !== undefined ? <NoticeLine live="alert" form="row" icon={<TriangleAlert className="text-ui-muted" />}
-      title={<span className="flex gap-1 whitespace-nowrap"><Tooltip content={name} variant="wrap" whenCut>
+      title={<span className="flex gap-1 whitespace-nowrap">{prefix && `${sentence} `}<Tooltip content={name} variant="wrap" whenCut>
         <span tabIndex={0} className="ds-focus truncate">{name}</span>
-      </Tooltip> {planRefusal?.sentence}</span>}
-      action={<Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
+      </Tooltip>{!prefix && ` ${sentence}`}</span>}
+      action={queue && <Button size="sm" variant="link" onClick={onGoToQueue}>Go to queue</Button>} />
       : planRefusal && <FailureNotice form="row" sentence={planRefusal.sentence} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}
   </div>;

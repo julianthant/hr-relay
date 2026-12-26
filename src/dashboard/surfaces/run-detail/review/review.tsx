@@ -29,12 +29,16 @@ function ReviewReadFailed({ refusal, onReread }: { refusal?: string; onReread: (
   } }} />;
 }
 
-export function ReviewNotice({ feedback, check, reload, repairRecordId }: Partial<Pick<OcrEditor, "feedback" | "check" | "reload" | "repairRecordId">>) {
-  const recover = check ?? reload;
+export function ReviewNotice({ feedback, check, reload, repairRecordId, state, reread }: Partial<Pick<OcrEditor,
+  "feedback" | "check" | "reload" | "repairRecordId" | "state" | "reread">>) {
+  const failed = state === "failed";
+  const recover = check ?? reload ?? (failed ? reread : undefined);
+  const message = failed ? "Could not refresh review" : feedback;
+  const label = check ? "Check result" : reload ? "Discard local changes" : "Retry";
   return <div className="min-h-12 shrink-0">
-    {feedback === "Pending" ? <span role="status" className="sr-only">Pending</span> : feedback &&
-      <FailureNotice form="row" sentence={toastSentence(feedback, recover ? feedback : "Could not save the review")}
-        {...(recover && { action: { label: check ? "Check result" : "Discard local changes", onClick: event => {
+    {message === "Pending" ? <span role="status" className="sr-only">Pending</span> : message &&
+      <FailureNotice form="row" sentence={toastSentence(message, recover ? message : "Could not save the review")}
+        {...(recover && { action: { label, onClick: event => {
           const region = event.currentTarget.closest<HTMLElement>("[data-notice]")?.parentElement?.parentElement ?? null;
           recover();
           if (repairRecordId !== undefined) refocusRecord(region, repairRecordId);
@@ -55,7 +59,6 @@ export function RunReview({ selection, focus }: { selection: LogSelection; focus
   const { discarded } = resource;
   const approval = approvalSummary(resource.page?.ocr, resource.includes);
   return <>
-    {resource.state === "failed" && <ReviewReadFailed refusal={resource.refusal} onReread={resource.reread} />}
     <ReviewNotice {...resource} />
     <RecordReview runId={selection.row.runId} subject={selection.row.title} readOnly={resource.readOnly || discarded} discarded={discarded}
       cards={cards.map(card => ({ ...card, selectionHeld: resource.repairRecordId !== undefined, approvalError: approval.contactBlockers.get(card.record.id),

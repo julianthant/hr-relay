@@ -112,10 +112,10 @@ it("keeps the heading focused quietly after a pointer repair and visibly after a
   await act(async () => second(HEADING).focus());
   document.dispatchEvent(new Event("pointerdown"));
   await show(true);
-  assert.equal(document.activeElement, second(HEADING));
+  assert.ok(document.activeElement === second(HEADING));
   assert.equal(second(HEADING).dataset.quietFocus, "");
   second(HEADING).dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
   await show(false);
-  assert.equal(document.activeElement, second(HEADING));
+  assert.ok(document.activeElement === second(HEADING));
   assert.equal(second(HEADING).hasAttribute("data-quiet-focus"), false);
 });

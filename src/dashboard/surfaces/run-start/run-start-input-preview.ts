@@ -14,24 +14,32 @@ export interface RunInputPreview {
   readonly dateProblems?: Readonly<Record<string, string>>;
 }
 
-function searchRows(parser: InputParserSpec, text: string) {
-  const { split, rules } = parser;
-  if (split.kind !== "delimited" || !rules.some(rule => rule.emit === "name")) return undefined;
-  const rows = split.delimiters.reduce((parts, delimiter) => parts.flatMap(row => row.split(delimiter)), [text]);
-  return rows.map(row => row.trim().replace(/,\s+/gu, ", ")).filter(Boolean);
+function identifier(value: string) {
+  return ENTRY_PATTERNS.eid.test(value) || ENTRY_PATTERNS.email.test(value);
 }
 
-function searchParts(row: string, index: number) {
-  const parts = row.split(/[,\t]/u).map(part => part.trim());
-  if (parts.every(value => ENTRY_PATTERNS.eid.test(value) || ENTRY_PATTERNS.email.test(value))) return parts;
-  if (/^\p{L}[\p{L}\p{M} .'’‐-]*(?:, *\p{L}[\p{L}\p{M} .'’‐-]*(?:, *(?:Jr\.?|Sr\.?|II|III|IV))?)?$/iu.test(row)) return [row];
-  throw new Error(`Check row ${index + 1} and separate people with a new line`);
-}
-
-function parseEntries(parser: InputParserSpec, text: string) {
-  const rows = searchRows(parser, text);
-  if (!rows || parser.split.kind !== "delimited") return parseInputRunText(parser, text);
-  return parseInputRunText(parser, rows.flatMap(searchParts).join(parser.split.delimiters[0]));
+function searchList(text: string, separator: string): RunInputPreview | string {
+  const rows: string[] = [];
+  const refusedIndexes: number[] = [];
+  let problem = null;
+  for (const [line, value] of text.split("\n").entries()) {
+    for (const raw of value.split(";")) {
+      const row = raw.trim();
+      if (!row) continue;
+      const parts = row.split(/[,\t]/u).map(part => part.trim());
+      if (parts.every(identifier)) {
+        parts.forEach(part => rows.push(part));
+        continue;
+      }
+      if (row.includes("\t") || row.split(/[,\s]+/u).some(identifier)) {
+        problem ??= `Check row ${line + 1}`;
+        refusedIndexes.push(rows.length);
+      }
+      rows.push(row);
+    }
+  }
+  if (!problem) return rows.join(separator);
+  return { entries: rows.map((sourceText, index) => ({ index, sourceText })), refusedIndexes, problem, submissions: [] };
 }
 
 function typedPeople({ surface, mode, text, draft, sourceInput }: {
@@ -48,7 +56,7 @@ function typedPeople({ surface, mode, text, draft, sourceInput }: {
   }
   const named = surface.submitsMode === false ? {} : { [surface.modeField]: mode.value };
   const parser = mode.parser;
-  if (parser.kind === "entries") return parseEntries(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
+  if (parser.kind === "entries") return parseInputRunText(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
   return tupleEntries(text, parser.delimiter).map(entry => parseNameTupleEntry(parser, entry, named, options));
 }
 
@@ -70,7 +78,7 @@ function previewTyped(declaration: TypedInputSurface, text: string, draft: Typed
 }
 
 function previewPlain(parser: InputParserSpec, text: string): RunInputPreview {
-  const parsed = parseEntries(parser, text);
+  const parsed = parseInputRunText(parser, text);
   const keys = parsed.map(entry => JSON.stringify(toRawSubmission(entry)));
   const entries = parsed.filter((_, index) => keys.indexOf(keys[index] ?? "") === index).map((entry, index) => ({ ...entry, index }));
   return { entries, submissions: entries.map(entry => JsonValueSchema.parse(toRawSubmission(entry))), problem: null };
@@ -86,21 +94,25 @@ function plainRefusal(caught: unknown): string {
   return caught instanceof Error ? caught.message : String(caught);
 }
 
-function refusedInput(surface: InputRunSurface, text: string, draft: TypedInputDraft) {
+function inputParser(surface: InputRunSurface, draft: TypedInputDraft) {
   const typed = surface.typedInput;
-  const chosen = typed === undefined ? undefined : draft[typed.modeField] ?? typed.initialMode;
-  const parser = typed?.modes.find(candidate => candidate.value === chosen)?.parser;
+  const parser = typed?.modes.find(candidate => candidate.value === (draft[typed.modeField] ?? typed.initialMode))?.parser;
   const entryParser = typed === undefined ? surface.parser : parser?.kind === "entries" ? parser.spec : undefined;
+  return { parser, entryParser };
+}
+
+function refusedInput(surface: InputRunSurface, text: string, draft: TypedInputDraft) {
+  const { parser, entryParser } = inputParser(surface, draft);
   const texts = parser?.kind === "name-tuple"
     ? tupleEntries(text, parser.delimiter).map(entry => maskedTupleRow(parser, entry))
-    : searchRows(entryParser ?? surface.parser, text) ?? splitEntries(entryParser ?? surface.parser, text);
+    : splitEntries(entryParser ?? surface.parser, text);
   return { entryParser, rows: texts.map((sourceText, index) => ({ index, sourceText })) };
 }
 
 function failedRowIndexes(parser: InputParserSpec, rows: RunInputPreview["entries"]): number[] {
   return rows.flatMap(row => {
     try {
-      parseEntries(parser, row.sourceText);
+      parseInputRunText(parser, row.sourceText);
       return [];
     } catch {
       return [row.index];
@@ -133,6 +145,13 @@ function refusedPreview(surface: InputRunSurface, text: string, draft: TypedInpu
 }
 
 export function previewRunInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {
+  const { entryParser } = inputParser(surface, draft);
+  const input = sourceInput === undefined && entryParser?.split.kind === "delimited" && entryParser.rules.some(rule => rule.emit === "name")
+    ? searchList(text, entryParser.split.delimiters[0]) : text;
+  return typeof input === "string" ? previewRecordInput(surface, input, draft, sourceInput) : input;
+}
+
+export function previewRecordInput(surface: InputRunSurface, text: string, draft: TypedInputDraft = {}, sourceInput?: JsonValue): RunInputPreview {
   if (text.trim().length === 0) return emptyPreview(surface, draft);
   try {
     if (surface.typedInput !== undefined) return previewTyped(surface.typedInput, text, draft, sourceInput);

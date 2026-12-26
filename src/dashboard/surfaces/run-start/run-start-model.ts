@@ -80,11 +80,11 @@ export const DRY_RUN_GONE = "Dry run is unavailable, use Start run for a live ru
 
 function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean) {
   if (entry.code === "active-run-exists") {
-    if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice` };
-    return { sentence: "already has a run in progress", name };
+    if (entry.message.includes("already in this plan")) return { sentence: "is listed twice", name };
+    return { sentence: "already has a run in progress", name, queue: true };
   }
   if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text };
-  if (entry.code === "input-invalid") return { sentence: `Cannot use ${name}` };
+  if (entry.code === "input-invalid") return name === "this item" ? { sentence: "Cannot use this item" } : { sentence: "Cannot use", name, prefix: true };
   if (entry.code === "dry-run-unsupported") return { sentence: rerun ? DRY_RUN_GONE : "Dry run is unavailable for this workflow" };
   return { sentence: entry.message.replace(/\.$/u, "") };
 }

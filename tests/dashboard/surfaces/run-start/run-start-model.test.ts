@@ -10,9 +10,75 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 describe("canonical Person Lookup launch input", () => {
   const surface = DESCRIPTORS.find(workflow => workflow.id === "person-lookup")?.surfaces.inputRun;
   assert.ok(surface);
-  it.each(["10000001, Bad!!, 12", "10000001, 10000", "Rivera, Ana, Chen, Lee", "Rivera, Ana\n10000001, Chen"])("refuses an ambiguous list in Search: %s", text => {
+  const A = "10000001", B = "10000002", C = "10000003";
+  const M = "one@example.test", N = "two@example.test";
+  const saved = { mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, name: `${A},${B}` };
+  const bad = "Check row 1";
+  it.each<[string, string[], (string | null)?, string?]>([
+    ["Family, Given, Jr.", ["Family, Given, Jr."]],
+    ["Family, Given Jr.", ["Family, Given Jr."]],
+    ["Given Family Jr.", ["Given Family Jr."]],
+    ["Family Jr., Given", ["Family Jr., Given"]],
+    ["Family, Given, III", ["Family, Given, III"]],
+    ["Family, Given, V", ["Family, Given, V"]],
+    ["Test-Family, Given", ["Test-Family, Given"]],
+    ["Test‑Family, Given", ["Test‑Family, Given"]],
+    ["O'Test, Given", ["O'Test, Given"]],
+    ["O’Test, José", ["O’Test, José"]],
+    ["De la Sample, First Middle", ["De la Sample, First Middle"]],
+    ["Dr. First Middle Sample", ["Dr. First Middle Sample"]],
+    ["Sample, First, Ph.D.", ["Sample, First, Ph.D."]],
+    ["First\u00a0Sample", ["First Sample"]],
+    ["Sample,\u00a0First", ["Sample, First"]],
+    [`${A}\t${B}`, [A, B]],
+    [`${A},${B}`, [A, B]],
+    [`${A};${B}`, [A, B]],
+    [`${A}\n${B}`, [A, B]],
+    [`${A} ${B}`, [`${A} ${B}`], bad],
+    [`${M}\t${N}`, [M, N]],
+    [`${M},${N}`, [M, N]],
+    [`${M};${N}`, [M, N]],
+    [`${M}\n${N}`, [M, N]],
+    [`${M} ${N}`, [`${M} ${N}`], bad],
+    [`${A},${M}`, [A, M]],
+    [`${M}\t${A}`, [M, A]],
+    [`${A} ${M}`, [`${A} ${M}`], bad],
+    [`${A}, Family`, [`${A}, Family`], bad],
+    [`${M}\tFamily`, [`${M}\tFamily`], bad],
+    [`Family, Given;${A}\n${M}`, ["Family, Given", A, M]],
+    ["Family, Given, Other, Person", ["Family, Given, Other, Person"]],
+    ["First Person,\tSecond Person", ["First Person,\tSecond Person"], bad],
+    ["First Person\tSecond Person", ["First Person\tSecond Person"], bad],
+    [`${A}\t\t${B}`, [`${A}\t\t${B}`], bad],
+    [`${A},,${B}`, [`${A},,${B}`], bad],
+    [`${A},${B},`, [`${A},${B},`], bad],
+    [`${A},${B}\t`, [A, B]],
+    [`${A};;${B};`, [A, B]],
+    [`${A}\r\n${B}\r\n`, [A, B]],
+    [`${A}\u00a0${B}`, [`${A}\u00a0${B}`], bad],
+    [`${A},\u00a0${B}`, [A, B]],
+    [`${A}\n\n${B}, Wrong`, [A, `${B}, Wrong`], "Check row 3"],
+    [`${A},${B}\n${C}, Wrong`, [A, B, `${C}, Wrong`], "Check row 2"],
+    [`${A},${A}`, [A]],
+    [`${M}\t${M}`, [M]],
+    [";;;", []],
+    ["\t\u00a0", []],
+    ["Family, Given, x, x", ["Family, Given, x, x"], "Match needs DOB or SSN; both cannot be x.", "match"],
+    [saved.name, [saved.name], null, "saved"],
+  ])("previews pasted sample %#", (text, expected, problem, kind) => {
+    const preview = previewRunInput(surface, text, kind === "match" ? { mode: "match" } : {}, kind === "saved" ? saved : undefined);
+    assert.equal(preview.problem, problem ?? null);
+    assert.deepEqual(preview.entries.map(entry => entry.sourceText), expected);
+    if (problem) assert.deepEqual(preview.submissions, []);
+    else if (kind === "saved") assert.deepEqual(preview.submissions, [saved]);
+    else assert.deepEqual(preview.submissions, expected.map(value => ({
+      mode: "search", crmCheck: true, keepNonHdh: false, includeCrmDates: true, ...([A, B, C].includes(value) ? { emplId: value } : { name: value }),
+    })));
+    if (problem?.startsWith("Check")) assert.deepEqual(preview.refusedIndexes, [expected.length - 1]);
+  });
+  it.each(["10000001, Bad!!, 12", "10000001, 10000", "First Person,\tSecond Person", "Rivera, Ana\n10000001, Chen"])("refuses an ambiguous list in Search: %s", text => {
     const preview = previewRunInput(surface, text);
-    assert.equal(preview.problem, `Check row ${text.includes("\n") ? 2 : 1} and separate people with a new line`);
+    assert.equal(preview.problem, `Check row ${text.includes("\n") ? 2 : 1}`);
     assert.deepEqual(preview.submissions, []);
   });
   it("splits clear identifiers in Search without reinterpreting saved input", () => {

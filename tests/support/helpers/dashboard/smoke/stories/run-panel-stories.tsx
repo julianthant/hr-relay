@@ -219,14 +219,14 @@ const preview = (state: DryRunState): Story => {
 };
 const DRY_RUN = { exercised: preview("exercised"), "not-clicked": preview("not-clicked"), done: preview("done"), unavailable: preview("unavailable"), skipped: preview("skipped") } satisfies Record<DryRunState, Story>;
 const reviewStory = (title: string, cards: RecordReviewProps["cards"],
-  { approvalError, notice, check, settled = false }: { approvalError?: string; notice?: string; check?: boolean; settled?: boolean } = {}): Story => {
+  { approvalError, notice, check, stale, settled = false }: { approvalError?: string; notice?: string; check?: boolean; stale?: boolean; settled?: boolean } = {}): Story => {
   function ReviewExample() {
     const [feedback, setFeedback] = useState(notice);
     const recover = () => setFeedback(undefined);
     const held = Boolean(feedback && !check);
     const shown = notice && !feedback && !check ? REVIEW_CARDS["employee-address"] : cards;
     return <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact">
-      <ReviewNotice feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
+      <ReviewNotice state={stale && feedback ? "failed" : "loaded"} feedback={feedback} {...(check ? { check: recover } : { reload: recover })} />
       <RecordReview runId="run-1" subject="Alex Morgan" cards={shown.map(card => ({ ...card, selectionHeld: held }))} readOnly={settled}
         discarded={false} disabled={Boolean(check && feedback)} actionsDisabled={Boolean(feedback)}
         approval={{ selectedCount: shown.filter(card => card.approvalError === undefined).length, error: approvalError }}
@@ -251,6 +251,7 @@ const REVIEW = {
 const REVIEW_NOTICE = {
   fullscreen: { ...reviewStory("Source page at full size", REVIEW_CARDS.ready),
     play: page => page.getByRole("button", { name: "Full screen", exact: true }).click() },
+  "refresh-failed": reviewStory("A failed refresh with a draft awaiting confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true, stale: true }),
   "check-result": reviewStory("Review waiting for confirmation", REVIEW_CARDS.ready, { notice: "Not confirmed yet.", check: true }),
   loading: { title: "Reading records", slowFetch: { region: '[role="dialog"]' },
     render: () => <StoryFrame><ReviewDialog open onOpenChange={noop} subject="Emergency Contact"><LogSkeleton /></ReviewDialog></StoryFrame> },
@@ -276,7 +277,7 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-} satisfies Record<"fullscreen" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+} satisfies Record<"fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
 const TIMELINE = {
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
 } satisfies Record<"hover-card", Story>;

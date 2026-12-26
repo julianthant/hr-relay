@@ -37,6 +37,42 @@ const hasButton = (host: HTMLElement, label: string) => [...host.querySelectorAl
 const runTargets = (h: ReturnType<typeof editorWorld>) => h.commands.map(request => request.family === "ocr-review" ? request.target.runId : request.family);
 const discardedRecords = (h: ReturnType<typeof editorWorld>) => h.page().ocr?.revision.records.filter(record => record.discarded).length;
 
+it("retries a failed refresh in place and enables fields only after a successful read", async () => {
+  const h = editorWorld(), host = await mountEditor(h);
+  const field = host.querySelector<HTMLInputElement>('input[name="contact.name"]');
+  assert.ok(field);
+  vi.spyOn(h.client, "runSection").mockRejectedValueOnce(new Error("Read failed"));
+  await act(async () => h.externalChange());
+  assert.equal(host.querySelector('[role="alert"]')?.textContent, "Could not refresh review");
+  assert.equal(field.disabled, true);
+  const retry = host.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+  assert.ok(retry);
+  await act(async () => retry.click());
+  assert.ok(host.querySelector('[role="alert"]') === null);
+  assert.ok(host.querySelector('input[name="contact.name"]') === field);
+  assert.equal(field.disabled, false);
+  assert.equal(h.commands.length, 0);
+});
+
+it("keeps the uncertain draft and recovery in place when a review refresh fails", async () => {
+  const h = editorWorld(true), host = await mountEditor(h);
+  await act(async () => changeInput(host, "contact.name", "Avery Lee"));
+  await saveEdits();
+  assert.ok(hasButton(host, "Check result"));
+  const read = vi.spyOn(h.client, "runSection").mockRejectedValueOnce(new Error("Read failed"));
+  await act(async () => h.externalChange());
+  assert.equal(read.mock.calls.length, 1);
+  assert.match(host.textContent ?? "", /Could not refresh review/u);
+  assert.doesNotMatch(host.textContent ?? "", /Could not load review/u);
+  assert.ok(hasButton(host, "Check result"));
+  const field = host.querySelector<HTMLInputElement>('input[name="contact.name"]');
+  assert.equal(field?.value, "Avery Lee");
+  assert.equal(field?.disabled, true);
+  assert.equal(button(host, "Approve records").disabled, true);
+  assert.equal(button(host, "Discard").disabled, true);
+  assert.equal(h.commands.length, 1);
+});
+
 it.each(LIFECYCLE)("keeps one OCR command lifecycle for a $host editor that is $editor when the reply is $reply", async ({ host, editor, reply }) => {
   const h = hostedWorld(reply === "lost");
   h.showParent(host === "batch");
@@ -50,7 +86,7 @@ it.each(LIFECYCLE)("keeps one OCR command lifecycle for a $host editor that is $
   if (reply === "after-advance") await act(async () => h.resumeRefresh());
   if (editor !== "unmounted") {
     assert.match(shown.textContent ?? "", /Pending/u);
-    assert.equal(shown.querySelector('[role="alert"]'), null);
+    assert.ok(shown.querySelector('[role="alert"]') === null);
     assert.equal(shown.querySelector('[role="status"].sr-only')?.textContent, "Pending");
   }
   await act(async () => release());

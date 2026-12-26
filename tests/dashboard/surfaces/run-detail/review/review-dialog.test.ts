@@ -62,7 +62,7 @@ it('shows an icon with the empty review message and no editable fields', () => {
     const status = host.querySelector('[role="status"]');
     assert.equal(status?.textContent, 'No records extracted');
     assert.ok(status?.querySelector('svg'));
-    assert.equal(host.querySelector('input'), null);
+    assert.ok(host.querySelector('input') === null);
   } finally {
     act(() => root.unmount());
     host.remove();
