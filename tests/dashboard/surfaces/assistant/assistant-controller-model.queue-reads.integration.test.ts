@@ -64,6 +64,11 @@ beforeEach(async () => {
       return { ...await server.client.assistantConversation(id), turnQueue: turnQueue && steerId ? { ...turnQueue, steerId } : turnQueue };
     },
     async assistantChangeTurn(operation: AssistantTurnOperation) {
+      if (operation.operation === 'steer') {
+        assert.equal(operation.conversationId, chatId);
+        steerId = operation.messageId;
+        return { state: 'updated' as const };
+      }
       assert.ok(operation.operation === 'enqueue');
       server.repository.changeQueue(operation, server.now(), { slug: ASSISTANT_DEFAULT_MODEL, effort: ASSISTANT_DEFAULT_EFFORT });
       return { state: 'updated' as const };
@@ -175,4 +180,13 @@ it('reads a change again until it is shown when it arrives during a model comman
   await pass(2_000);
   expect(shown()).toBe(true);
   expect(await readsDuring(10_000)).toBe(0);
+});
+
+it('reads back the selected message after steering', async () => {
+  await render(true);
+  await act(async () => { await current.queue?.enqueue('Check this', 'ask', []); });
+  const id = current.state.turnQueue?.items[0]?.messageId;
+  assert.ok(id);
+  await act(async () => { await current.queue?.steerQueued(id); });
+  expect(current.state.turnQueue?.steerId).toBe(id);
 });

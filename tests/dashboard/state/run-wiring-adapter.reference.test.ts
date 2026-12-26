@@ -118,7 +118,7 @@ it('closes the log with the run-level decision, draws a cancel and an interrupti
   assert.deepEqual(cancelling.entries.map(entry => entry.kind), ['note']);
   const interrupted = projectRunLogs(withDecision(projectDecision('stalled', [])), client);
   const time = paused.steps.at(-2)?.time;
-  assert.deepEqual(interrupted.steps.at(-1), { id: 'run-decision', time, title: 'Run interrupted', header: false,
+  assert.deepEqual(interrupted.steps.at(-1), { id: 'run-decision', time, title: 'Run interrupted', header: false, interrupted: true,
     entries: [{ kind: 'note', id: 'run-decision', time, message: 'Run interrupted' }] });
   const member = projectRunLogs(withDecision(projectDecision('member-failed', [{ id: 'retry', send: { via: 'action', actionKey: 'retry-child' } }])), client);
   assert.equal(member.steps.some(step => step.id === 'run-decision'), false);

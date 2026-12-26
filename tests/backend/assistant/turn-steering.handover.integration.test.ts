@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { it } from "vitest";
 import { z } from "zod";
 import { AssistantChangeOutput, AssistantToolRefusal } from "../../../src/backend/assistant/plugins/plugin.js";
+import { AssistantAcceptedTurnSchema } from "../../../src/models/dashboard/assistant.js";
 import { WorkbookLibraryEntrySchema } from "../../../src/models/dashboard/workbook-library.js";
 import { completedResponseStream, partialTextStream } from "../../support/helpers/chatgpt-response-stream.js";
 import { sessionAuthorizationFixture } from "../../support/helpers/assistant-session-claims.js";
@@ -463,10 +464,12 @@ it("refuses a call ID of the earlier message before anything runs", async () => 
     w.script.push(() => {
       chat.add("Only the first person");
       return repeated("read_fixture", { query: "lookup" });
-    }, repeated("start_session", START));
+    }, repeated("start_session", START), message("Unexpected start"));
     chat.add("Start Person Lookup");
     await chat.idle();
     assert.equal(w.counts().posts, 2);
+    assert.ok(w.bodies[1]?.input.some(item => "type" in item && item.type === "function_call" && item.call_id === callId));
+    assert.equal(chat.rows().at(-1)?.code, "ASSISTANT_INVALID");
     assert.deepEqual(modes, []);
   } finally {
     await chat.close();
@@ -534,6 +537,52 @@ it("asks before a start when Full access was turned off and on again during the 
     chat.add("Start Person Lookup", { approvalMode: "full-access" });
     await chat.idle();
     assert.deepEqual(modes, ["ask"]);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+});
+
+async function repeatedLookup(reference: string) {
+  const w = await world(), chat = chatOf(w);
+  try {
+    const modes = countStarts(w);
+    w.script.push(call("read_fixture", { query: "lookup" }), () => {
+      chat.add("Only the first person");
+      return call("start_session", { ...START, entries: ["[[E1.g1]]"] });
+    }, call("start_session", { ...START, entries: [reference] }), message("It was already started"));
+    chat.add(`Start Person Lookup for ${EXECUTOR_EID}`);
+    await chat.idle();
+    assert.equal(modes.length, 1);
+    assert.match(outputs(w, 3).at(-1) ?? "", /already-started/u);
+  } finally {
+    await chat.close();
+    await w.close();
+  }
+}
+
+it("recognizes a person reference for the same Employee ID after a message joins", () => repeatedLookup("[[P1.g1]]"));
+
+it("recognizes a padded reference for the same submission after a message joins", () => repeatedLookup("[[P1.g1]] "));
+
+it.each(["Alex Reed;Sam Lee", "   "])("answers an invalid lookup entry %j and accepts a corrected call", async entry => {
+  const w = await world(), chat = chatOf(w), s = sessionAuthorizationFixture();
+  try {
+    const calls = countStarts(w, (accepted, request) => {
+      const turn = AssistantAcceptedTurnSchema.parse({ ...accepted, ...s.owner });
+      return s.start(turn, request.workflowId, request.entries);
+    });
+    w.script.push(call("start_session", { ...START, entries: [entry] }), () => {
+      assert.equal(s.submitted.length, 0);
+      return call("start_session", START);
+    }, message("Started"));
+    chat.add(`Start Person Lookup for ${EXECUTOR_EID}`);
+    await chat.idle();
+    assert.deepEqual(outputs(w, 1), ['{"error":"ASSISTANT_PROPOSAL_REFUSED","text":"The plan refused this proposal. Review it in Run."}']);
+    assert.equal(w.bodies.length, 3);
+    assert.deepEqual(calls, ["ask", "ask"]);
+    assert.equal(s.plans.length, 1);
+    assert.equal(s.submitted.length, 1);
   } finally {
     await chat.close();
     await w.close();
