@@ -18,7 +18,9 @@ import { matchesGateSettlement, RunContinuationRefusedError } from "../../storag
 import { matchesFencedKey } from "../writes/write-resolution-binding.js";
 import type { RunExecutionContext } from "./run-execution-contract.js";
 
-export function authenticatePriorWrite(context: RunExecutionContext, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
+export function authenticatePriorWrite(context: Pick<RunExecutionContext, "runId" | "envelope"> & {
+  deps: Pick<RunExecutionContext["deps"], "authority">;
+}, node: Extract<RuntimeFlowNode, { kind: "transaction" }>,
   record: RunCheckpointRecord, { scope, attemptId }: { scope: RuntimeScope; attemptId?: string }) {
   const { deps, runId, envelope } = context;
   const commit = node.commit.uses;

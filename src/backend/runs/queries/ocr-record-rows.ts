@@ -15,6 +15,7 @@ import type { readOcrReviewAuthority } from "../lifecycle/ocr-review-authority.j
 import { OcrReviewRefusedError } from "../../processing/ocr/review-authority.js";
 import { originalCheckpoint, type AuthenticatedGroup } from "./ocr-record-source.js";
 import type { RecordSource } from "./ocr-record-members.js";
+import { cancelledUnresolvedSave } from "./cancelled-save-fact.js";
 
 export const stoppedMemberLabels = { failed: "Failed", blocked: "Blocked", cancelled: "Cancelled", interrupted: "Interrupted" } as const;
 
@@ -53,6 +54,7 @@ export function pageFailureMembers(repositories: AuthorityRepositories, owner: R
 }
 
 type RowContext = {
+  repositories: AuthorityRepositories;
   owner: RunRecord;
   source: RecordSource;
   review: ReturnType<typeof readOcrReviewAuthority>;
@@ -135,7 +137,9 @@ function presentRecord(context: RowContext, { initial, requested, record, childr
   const ref = { runId: owner.envelope.runId, recordId: record.recordId };
   const eid = current.assertedEid ?? (review === undefined ? record.assertedEid : null);
   const title = recordTitle(current, eid, record.sourcePage);
-  const { status, statusLabel } = lookupStatus(current, childStatus, children.length === 0 && requested.has(record.recordId) && review === undefined);
+  const looked = lookupStatus(current, childStatus, children.length === 0 && requested.has(record.recordId) && review === undefined);
+  const status = looked.status;
+  const statusLabel = child !== undefined && cancelledUnresolvedSave(context.repositories, child) ? "Save unclear" : looked.statusLabel;
   const target: QueueMemberTarget = review !== undefined && (!isStoppedMember(status) || status === "cancelled")
     ? { ...link(owner), panelKind: "review", section: "review", record: ref }
     : { ...link(child ?? owner), section: "logs" };

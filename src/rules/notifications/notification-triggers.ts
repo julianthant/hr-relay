@@ -18,6 +18,7 @@ import { eventIdentity, projectEvent } from "./notification-content.js";
 import { NotificationRecordSchema, NotificationTriggerSchema, type NotificationPark, type NotificationStandingSources } from "../../models/notifications/notifications.js";
 import type { RunLifecycle } from "../../models/run/record.js";
 import { sha256Hex } from "../validation/sha256.js";
+import { runNotificationPark } from "./notification-run-park.js";
 export const StorageHealthStateSchema = z.enum(["degraded", "failed"]);
 
 export const StorageHealthConcernSchema = z.enum([
@@ -150,11 +151,6 @@ export function notificationDeliverability(recordInput: unknown, nowInput: unkno
   return NotificationDeliverabilitySchema.parse({ state: "deliverable" });
 }
 
-function lifecyclePark(lifecycle: RunLifecycle): NotificationPark | undefined {
-  return lifecycle.state === "parked-gate" ? { trigger: "gate-waiting", id: lifecycle.gateId }
-    : lifecycle.state === "parked-write" ? { trigger: "write-parked", id: lifecycle.writeIntentId } : undefined;
-}
-
 function publicationPark(source: { event: unknown } | undefined): NotificationPark | undefined {
   const event = source === undefined ? undefined : NotificationTriggerEventSchema.parse(source.event);
   return event?.kind === "gate-opened" ? { trigger: "gate-waiting", id: event.gateId }
@@ -163,12 +159,13 @@ function publicationPark(source: { event: unknown } | undefined): NotificationPa
 
 export function notificationStandingSources(repositories: {
   runs: { get(runId: string): { lifecycle: RunLifecycle } | undefined };
+  writeIntents: { listByRun(runId: string): readonly { status: string; writeIntentId: string }[] };
   notificationPublications: { latest(notificationId: string): { event: unknown; occurredAt: string } | undefined };
   notificationHealth: { get(concern: string): { active: boolean; observedAt: string } | undefined };
   commands: { readForNotice(commandId: string): { result?: unknown } | undefined };
 }): NotificationStandingSources {
   return {
-    runPark: runId => { const run = repositories.runs.get(runId); return run === undefined ? undefined : lifecyclePark(run.lifecycle); },
+    runPark: runId => runNotificationPark(repositories.runs.get(runId), repositories.writeIntents.listByRun(runId)),
     noticePark: notificationId => publicationPark(repositories.notificationPublications.latest(notificationId)),
     storageConcern: notificationId => {
       const source = repositories.notificationPublications.latest(notificationId);
