@@ -45,7 +45,7 @@ export function createSessionDraft(text: string, save?: (text: string, settled: 
   return {
     read: () => draft,
     retain,
-    subscribe(listener: () => void) {
+    subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },

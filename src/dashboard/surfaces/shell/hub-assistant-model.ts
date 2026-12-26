@@ -7,7 +7,7 @@ import { createSessionDraft } from './composer-model.js';
 import { readAssistantAttachment, type AssistantConversation, type AssistantConversationPort, type AssistantFile, type AssistantPorts } from './assistant-panel-model.js';
 import type { AssistantHistory } from '../assistant/assistant-history-model.js';
 
-type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain(text: string, settled: boolean): void } }>;
+type HubAssistantSessionOptions = Readonly<{ onTitle?: (title: string) => void; initialTitle?: string; retainedDraft?: { read(): string; retain: (text: string, settled: boolean) => void } }>;
 
 export function createHubAssistantSession(id: string, adapter: ReturnType<typeof useSpreadsheetWiringAdapter>['adapter'], { onTitle, initialTitle, retainedDraft }: HubAssistantSessionOptions = {}) {
   let conversation: AssistantConversation = { id, title: initialTitle ?? 'New chat', files: [] };
