@@ -35,6 +35,7 @@ import type {
   KualiTextField,
   KualiTransactionNumberField,
 } from "../../../../models/ui/kuali-separation-document.js";
+import { readChecklistRefusal } from "./separation-checklist.js";
 import type { KualiVisit } from "./document-page.js";
 import {
   NAVIGATION_TIMEOUT_MS,
@@ -45,7 +46,6 @@ import {
   readTrimmedInput,
   DOCUMENT_TITLE_FORM_NAME,
   readDocumentFormType,
-  readChecklistRefusal,
 } from "./document-page.js";
 import {
   FINAL_PAY_OPTION_LABELS,

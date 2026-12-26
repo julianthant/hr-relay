@@ -20,8 +20,9 @@ import type {
   KualiFinalizationTarget,
 } from "../../../../models/ui/kuali-separation-finalization.js";
 import { kualiFinalizationConflictReason } from "../finalization-verdict.js";
+import { readChecklistRefusal } from "./separation-checklist.js";
 import type { KualiVisit } from "./document-page.js";
-import { NAVIGATION_TIMEOUT_MS, exactlyOne, openDocument, readChecklistRefusal } from "./document-page.js";
+import { NAVIGATION_TIMEOUT_MS, exactlyOne, openDocument } from "./document-page.js";
 import { lookupActionList } from "./action-list.js";
 import { readFinalizationFields } from "./document-controls.js";
 import { stageFields } from "./stage-fields.js";

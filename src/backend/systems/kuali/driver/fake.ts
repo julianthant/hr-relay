@@ -15,7 +15,7 @@ import { KUALI_RRSS_FINALIZATION_STAGED, KualiCommentsChangedError, KualiDepartm
   compareKualiFinalizationFields, kualiFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 import type { KualiFinalizationFieldName, KualiFinalizationReadBack, KualiFinalizationStaging, KualiFinalizationTarget, KualiObservedFinalizationFields } from "../../../../models/ui/kuali-separation-finalization.js";
 
-import { checklistRefusal } from "./document-page.js";
+import { checklistRefusal } from "./separation-checklist.js";
 import { KUALI_FAKE_DEPARTMENT_OPTIONS, readFakeSeparation } from "./fake-separation.js";
 
 const KUALI_FAKE_UNFINALIZED_FIELDS: KualiObservedFinalizationFields = Object.freeze({

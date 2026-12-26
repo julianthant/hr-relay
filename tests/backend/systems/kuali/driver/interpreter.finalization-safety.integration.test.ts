@@ -102,7 +102,14 @@ afterEach(async () => { await context?.close(); });
 function documentForm(transactionNumber = "", payrollTitle = "", emplId: string = TARGET.emplId): string {
   return `
     <title>Form - RRSS Separation Request Form - Kuali</title>
-    <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1</div>
+    <div role="dialog" aria-label="Action">PLEASE REVIEW AND COMPLETE CHECKLIST - Task 1
+    <label>Employee Last Name, First Name*<input value="Fixture, Person"></label>
+    <label>Location*<input value="Synthetic Hall"></label>
+    <label>Type of Termination*<select><option>Move out of Area</option></select></label>
+    <label>Division*<select><option>Example</option></select></label>
+    <label>Employee Type*<select><option>Student</option></select></label>
+    <label>Student Title Code*<select><option>4921</option></select></label>
+    <label>Additional Separation Comments (Optional)<textarea></textarea></label>
     <h1>${DOCUMENT_NUMBER}</h1>
     <label>EID*<input value="${emplId}"></label>
     <label>Department*<select><option>- - -</option><option>${TARGET.variables.department}</option></select></label>
@@ -120,8 +127,9 @@ function documentForm(transactionNumber = "", payrollTitle = "", emplId: string 
     <label>Does not need Final Pay (transfer employee)<input type="radio" name="finalPay"></label>
     <label>Other<input type="radio" name="finalPay"></label>
     <label>Timekeeper/Approver Comments:<textarea></textarea></label>
-    <button>Save</button>
+    <button>Save</button></div>
     <script>
+      document.addEventListener("input", () => document.body.dataset.edited = "yes");
       for (const control of document.querySelectorAll("input,select,textarea")) {
         control.__reactPropsFixture = {};
         control.addEventListener("input", () => { control.__reactPropsFixture = {}; });
@@ -380,11 +388,13 @@ describe("Kuali finalization safety", () => {
       await context.route(DOCUMENT_URL, route => route.fulfill({ contentType: "text/html", body }));
       await page.goto(DOCUMENT_URL);
       assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "absent");
+      assert.equal((await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER })).state, "read");
       body = body.replace("Task 1", instruction) + '<p>Task 1 fields</p><p>Task 2 fields</p><p>Transaction Number: T009991122</p>';
       const read = await driver.readSeparationDocument({ actionId: TARGET.actionId, documentNumber: DOCUMENT_NUMBER });
       assert.equal(read.state, "document-unavailable");
       assert.equal((await driver.readSavedSeparationFinalization(TARGET)).state, "unknown");
       await assert.rejects(driver.stageSeparationFinalization(TARGET), /checklist/iu);
+      assert.equal(await page.locator("body").getAttribute("data-edited"), null);
       assert.deepEqual(await page.locator("input:checked, select option:checked:not(:first-child)").allTextContents(), []);
       assert.equal(await page.getByRole("textbox", { name: "Payroll Title*" }).inputValue(), "");
     },
