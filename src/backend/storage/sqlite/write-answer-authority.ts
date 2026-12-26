@@ -163,8 +163,9 @@ function latestAnswer(repositories: AuthorityRepositories, run: RunRecord, inten
       prior.set(order.target.writeAttemptId, checks);
     }
     found = order === "current";
+    if (found && prior.size !== 0) return false;
   }
-  return found && prior.size === 0;
+  return found;
 }
 
 function provedAnswer(repositories: AuthorityRepositories, run: RunRecord, intent: Parked) {

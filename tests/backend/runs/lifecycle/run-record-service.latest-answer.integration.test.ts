@@ -91,9 +91,13 @@ it("reads after an earlier Check again but holds a later check for the same atte
   assert.deepEqual(parkedIntent(h.database), before);
 });
 
-it("requires closure proof for an expired Check again across generations", async () => {
+it.each([
+  ["expired", "missing"],
+  ["expired", "reordered"],
+  ["audited", "reordered"],
+] as const)("refuses an %s Check again across generations when Not saved is %s", async (checkState, damage) => {
   const { h, runId, check } = await waiting();
-  check(runId, true);
+  check(runId, checkState === "expired");
   assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
   const first = parkedIntent(h.database);
   assert.ok(first.status === "parked" && first.recheck);
@@ -110,11 +114,17 @@ it("requires closure proof for an expired Check again across generations", async
   }), /restore queued answer/u);
   assert.deepEqual(h.world.events, []);
   editOpenStore(DatabaseSync, h, raw => {
+    if (damage === "reordered") {
+      editStoredProof(raw, undefined, "UPDATE commands SET rowid=(SELECT MAX(rowid)+1 FROM commands) WHERE id=?", [commandId]);
+      return;
+    }
     editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
     editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [commandId]);
   });
+  const queued = h.database.authority.runs.get(runId);
   const before = parkedIntent(h.database);
   assert.deepEqual(claim(), { state: "refused", refusal: { reason: "none-eligible" } });
+  assert.deepEqual(h.database.authority.runs.get(runId), queued);
   assert.deepEqual(parkedIntent(h.database), before);
   assert.deepEqual(h.world.events, []);
 });
