@@ -151,7 +151,14 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
   it("proves the fixture command census with the real Windows query", async () => {
     await using resources = new AsyncDisposableStack();
     const { workspace, run } = await setup(resources);
+    const query = profileProcessQuery.spawnSync;
     const calls = vi.spyOn(profileProcessQuery, "spawnSync");
+    calls.mockImplementation((command, args, options) => {
+      const script = args?.at(-1);
+      assert.ok(args && script && script.includes("exit 23"));
+      const diagnostic = script.replace("exit 23", "[Console]::Write([IO.Path]::GetFileName($p.Name)); exit 23");
+      return query(command, [...args.slice(0, -1), diagnostic], options);
+    });
     resources.defer(() => calls.mockRestore());
     const steps = new Map<number, string>([
       [0, "clear output"], [1, "PowerShell invocation"], [10, "decode input"], [11, "empty root"],
@@ -173,7 +180,7 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
         const step = error ? "spawn" : signal ? "signal" : stderr ? "stderr" : steps.get(status ?? -1) ?? "unknown exit";
         const excerpt = (stderr ?? "").toString().replaceAll(workspace, "[fixture]").replaceAll(workspace.replaceAll("\\", "/"), "[fixture]").slice(0, 300);
         assert.ok(!error && signal === null && stderr === "" && status === 0 && stdout === "clear",
-          JSON.stringify({ status, signal, code, step, stderr: excerpt }));
+          JSON.stringify({ status, signal, code, step, stderr: excerpt, image: status === 23 ? stdout.toString() : undefined }));
       }
     }
     assert.ok(calls.mock.calls.length >= 4);
