@@ -1,3 +1,4 @@
+import { UcpathTransactionReceiptSchema } from "../../../../models/ui/ucpath-ss-smart-hr.js";
 import { publicWriteCommand, publicWriteTarget } from "../../commands/write-command-target.js";
 import { SectionUnavailableError } from "../../commands/refusals.js";
 import type { IdentityGateAnswerResolution } from "../../commands/operator-command-ingress.js";
@@ -14,7 +15,6 @@ import { availableSections, cancelledLogsIntent, cancelledQuestion, runWorkflowA
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import { ActionDescriptorWireSchema } from "../../../../models/dashboard/actions.js";
 import { BATCH_STOPPED_HINT, MARK_READ_BACK_FAILED, IDENTITY_REVIEW_TEXT, SAVED_ANSWER_HINT, SAVED_STAYS_PARKED_HINT, savedRecordSystem } from "../../decisions/decision-catalog.js";
-
 import { identityDetail, identityReviewReason } from "./identity-gate-detail.js";
 import { identityGateRef, identityOptionRef, readIdentityGate, type IdentityGateFacts } from "./identity-gate-evidence.js";
 import { readParkedWrite, parkedCheck, parkedPermissions, parkedDetail, type ParkedWrite } from "./parked-write.js";
@@ -260,7 +260,8 @@ function matchesSavedWriteChoice(panel: ReturnType<typeof buildParkedWritePayloa
   return action?.kind === "command" && action.command === "recheck-write" && action.confirmsSaved === true && action.writeTarget !== undefined
     && action.expectedVersion === expectedVersion
     && canonicalJsonStringify(action.writeTarget) === canonicalJsonStringify({ ...target, occurrenceKeyDigest: payload.occurrenceKeyDigest })
-    && (payload.transactionId === undefined || panel.acceptsTransactionId);
+    && (payload.transactionId === undefined || panel.acceptsTransactionId
+      && (panel.taskId !== "ucpath/create-termination" || UcpathTransactionReceiptSchema.safeParse(payload.transactionId).success));
 }
 
 export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedWriteAnswerRequest,
@@ -280,7 +281,6 @@ export function resolveSavedWriteAnswer(deps: RunDetailQueryDeps, answer: SavedW
 }
 
 export type GateParkSection = "parked-write" | "identity-gate";
-
 export function buildGateParkSection(
   deps: RunDetailQueryDeps,
   runId: string,

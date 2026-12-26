@@ -64,7 +64,7 @@ it("keeps a manual recheck's operator attribution without any assistant evidence
   const [settled] = settledSaveDecisions(f.repos, f.run, () => "Fixture Operator");
   assert.ok(settled);
   assert.equal(settled.id, f.repos.commands.get().commandId);
-  assert.equal(settled.decision.options[0]?.hint, "The operator answered Saved. Relay verified the selected transaction number.");
+  assert.equal(settled.decision.options[0]?.hint, "Relay verified the selected transaction number");
   assert.equal(settled.decision.answer?.label, "Saved in UCPath · T1234567");
   assert.equal(settled.decision.answer?.evidence, undefined);
   const command = f.repos.commands.get();

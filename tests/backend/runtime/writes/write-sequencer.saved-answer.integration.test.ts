@@ -274,6 +274,17 @@ describe("the operator's Saved answer", () => {
     assert.equal(assertHeld().message, "Relay found a record indistinguishable from one it read before this write was sent. The write stays parked.");
   });
 
+  it("admits six digits but never records or schedules a five-digit termination recheck", async () => {
+    const short = await answerSaved({ operatorConfirmedSaved: true, transactionId: "T12345" });
+    assert.equal(short.state, "rejected");
+    assert.equal(short.recorded, undefined);
+    assert.deepEqual(short.intent, short.original);
+    const valid = await answerSaved({ operatorConfirmedSaved: true, transactionId: "T123456" });
+    assert.equal(valid.state, "applied");
+    assert.ok(valid.intent?.status === "parked");
+    assert.equal(valid.intent.recheck?.transactionId, "T123456");
+  });
+
   it("refuses a termination's Saved answer without its transaction ID", async () => {
     const { state, intent, original } = await answerSaved({ operatorConfirmedSaved: true });
     assert.equal(state, "rejected");

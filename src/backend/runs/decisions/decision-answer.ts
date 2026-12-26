@@ -37,7 +37,7 @@ function savedDecisionText(taskId: string, exact: boolean) {
   return {
     title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
     option: { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
-      hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+      hint: exact ? "Relay verified the selected transaction number"
         : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
       send: { via: "command", family: "run", type: "recheck-write" } } as const,
   };

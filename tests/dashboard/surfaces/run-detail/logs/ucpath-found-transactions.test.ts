@@ -29,14 +29,30 @@ async function choose(from: string, to: string) {
   await act(async () => items[0].click());
 }
 
-function question() {
+function question(onAnswer = vi.fn()) {
   const drafts = new Map();
-  const onAnswer = vi.fn();
-  return (findings: LogDecision["findings"], writeKey = "first", refused = false) => createElement(TooltipProvider, null,
+  const { served, ...decision } = exampleDecision("parked");
+  assert.ok(served);
+  return (findings: LogDecision["findings"], writeKey = "first", refused = false, { checkId = "old", idle = true } = {}) => createElement(TooltipProvider, null,
     createElement(ServedDraftsContext.Provider, { value: drafts }, createElement(LogDecisionBlock, {
-      decision: { ...exampleDecision("parked"), screenshots: undefined, findings, writeKey, attempt: 2 },
+      decision: { ...decision, screenshots: undefined, findings, writeKey, attempt: 2, checkId,
+        served: idle ? served : { ...served, options: served.options.filter(option => option.id !== "check-again") } },
       onAnswer, command: refused ? { state: "refused", feedback: "Could not confirm the transaction" } : undefined,
     })));
+}
+
+async function enterNumber(value: string) {
+  const input = field();
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, value);
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+
+async function submit() {
+  const button = document.querySelector<HTMLButtonElement>('button[type="submit"]');
+  assert.ok(button);
+  await act(async () => button.click());
 }
 
 async function pickRow() {
@@ -71,10 +87,7 @@ describe("Found UCPath transactions", () => {
     const input = field();
     assert.equal(input.value, "T009000001");
     await click("Saved as T009000001");
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, " T009000002 ");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await enterNumber(" T009000002 ");
     await act(async () => root.render(card(true)));
     assert.ok(input.isConnected && input.disabled);
     assert.equal(document.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
@@ -86,6 +99,48 @@ describe("Found UCPath transactions", () => {
     await act(async () => item.click());
     await click("Confirm");
     assert.deepEqual(onAnswer.mock.calls, [[saved, { text: "T009000001" }], [saved, { text: " T009000002 " }], [check, {}]]);
+  });
+
+  it("requires a fresh number after Check again replaces the check", async () => {
+    const send = vi.fn(), card = question(send);
+    const root = await mount(card(FOUND_TRANSACTIONS));
+    await enterNumber("T009000001");
+    await choose("Saved in UCPath", "Check again");
+    await submit();
+    await act(async () => root.render(card({ ...FOUND_TRANSACTIONS, rows: [] }, "first", false, { checkId: "new" })));
+    await choose("Check again", "Saved in UCPath");
+    assert.equal(field().value, "");
+    await submit();
+    await enterNumber("T123456");
+    await submit();
+    assert.deepEqual(send.mock.calls.map(([option, answer]) => [option.id, answer]), [["check-again", {}], ["saved", { text: "T123456" }]]);
+  });
+
+  it.each(["T654321", ""])("keeps the latest edit %j and focus as Check again leaves and returns", async value => {
+    const send = vi.fn(), card = question(send);
+    const root = await mount(card(FOUND_TRANSACTIONS));
+    await enterNumber("T123456");
+    const input = field();
+    input.focus();
+    await act(async () => root.render(card(FOUND_TRANSACTIONS, "first", false, { idle: false })));
+    assert.ok(document.activeElement === input);
+    assert.equal(field().value, "T123456");
+    await enterNumber(value);
+    await act(async () => root.render(card(FOUND_TRANSACTIONS)));
+    assert.ok(document.activeElement === input);
+    assert.equal(field().value, value);
+    await submit();
+    assert.deepEqual(send.mock.calls.map(([option, answer]) => [option.id, answer]), value ? [["saved", { text: value }]] : []);
+  });
+
+  it("clears a picked number when a new check returns the same row", async () => {
+    const send = vi.fn(), card = question(send);
+    const root = await mount(card(FOUND_TRANSACTIONS));
+    await pickRow();
+    await act(async () => root.render(card(FOUND_TRANSACTIONS, "first", false, { checkId: "new" })));
+    assert.equal(field().value, "");
+    await submit();
+    assert.deepEqual(send.mock.calls, []);
   });
 
   it("drops the picked number after Check again even if the same row returns", async () => {
@@ -121,11 +176,7 @@ describe("Found UCPath transactions", () => {
     const card = question();
     const root = await mount(card(FOUND_TRANSACTIONS));
     await pickRow();
-    const input = field();
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "T123456789012");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
+    await enterNumber("T123456789012");
     await act(async () => root.render(card({ state: "unavailable" }, "first", true)));
     assert.equal(field().value, "T123456789012");
     assert.equal(document.querySelector('button[type="submit"]')?.textContent, "Saved");

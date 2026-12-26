@@ -47,6 +47,8 @@ async function parkTermination(h: CompositionHarness) {
   return { run, parkedRun, parked };
 }
 
+const RECHECK_ID = "cccccccc-0001-4000-8000-000100000000";
+
 function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Awaited<ReturnType<typeof parkTermination>>,
   answer: RecheckOptions["answer"] = { transactionId: TYPED_ID, operatorConfirmedSaved: true }) {
   const active = h.database.authority.runtimeConfig.get();
@@ -61,7 +63,7 @@ function requestRecheck(h: CompositionHarness, { run, parkedRun, parked }: Await
       ids: sequentialIdFactory("g") }),
     workerRuntime: { pool: unusedWorkerPool() },
   });
-  return kernel.execute({ commandId: "cccccccc-0001-4000-8000-000100000000", requestedAt: h.clock.now().toISOString(),
+  return kernel.execute({ commandId: RECHECK_ID, requestedAt: h.clock.now().toISOString(),
     requestedBy: "local-operator", source: "dashboard", family: "run", type: "recheck-write",
     target: { runId: run.envelope.runId, expectedVersion: parkedRun.version, writeIntentId: parked.writeIntentId,
       intentGeneration: parked.generation, writeAttemptId: parked.currentAttemptId, bindingProofDigest: parked.bindingProofDigest },
@@ -151,7 +153,7 @@ export function createTypedRecheckWorld() {
     compositions.push(h);
     const original = await parkTermination(h);
     const state = requestRecheck(h, original, answer);
-    return { state, intent: h.database.authority.writeIntents.get(original.parked.writeIntentId), original: original.parked };
+    return { state, recorded: h.database.authority.commands.get(RECHECK_ID), intent: h.database.authority.writeIntents.get(original.parked.writeIntentId), original: original.parked };
   }
   async function cleanup() {
     for (const composition of compositions.splice(0)) await composition.dispose();

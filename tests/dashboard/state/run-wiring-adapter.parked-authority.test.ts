@@ -15,9 +15,7 @@ import { FIXTURE_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fix
 import { UcpathReadTransactionFindings } from "../../../src/models/systems/ucpath/read-transaction-findings.js";
 import { authorityHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
 import { RUN, AT, NOTE, selectionAt, detailAt, native, logs } from "../../support/fixtures/dashboard/run-wiring-authority-fixtures.js";
-
 const harness = authorityHarness(RUN, AT);
-
 function withParkedDecision(write: ReturnType<typeof ParkedWriteDetailWireSchema.parse>) {
   return ParkedWriteDetailWireSchema.parse({ ...write, decision: parkedWriteDecision({ taskId: write.taskId, parkedCode: write.parkedCode, readBack: false, acceptsTransactionId: write.acceptsTransactionId }, write.actions) });
 }
@@ -55,7 +53,6 @@ function parkedClient(selected: LogSelection, sent: DashboardCommandRequest[], o
   } as unknown as DashboardClient;
   return { client, setWrite: (next: typeof write, revision = version) => { write = withParkedDecision(next); version = revision; } };
 }
-
 describe("served parked-write Logs decisions", () => {
   it("withholds execution callbacks for an unavailable workflow even with cached parked choices", async () => {
     const current = selectionAt(3), sent: DashboardCommandRequest[] = [];
@@ -69,7 +66,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
     assert.deepEqual(sent, []);
   });
-
   function findingsWrite() {
     const write = parkedAt();
     const recheck = write.actions.find(action => action.kind === "command" && action.command === "recheck-write");
@@ -85,7 +81,6 @@ describe("served parked-write Logs decisions", () => {
       ucpathFindings: { state: "found", findings: UcpathReadTransactionFindings.example,
         selectorVerification: "pending-live-verification", authoritative: false, matches: [] } }));
   }
-
   function checkOf(write: ReturnType<typeof findingsWrite>) {
     const check = write.decision?.options.find(option => option.id === "check-again");
     assert.ok(check);
@@ -104,7 +99,6 @@ describe("served parked-write Logs decisions", () => {
     assert.deepEqual(projection.ucpathFindings, { stepId: write.writeIntentId,
       presentation: { state: "found", complete: true, authoritative: false, rows: [] } });
   });
-
   for (const transactionNumber of [undefined, "T123456"]) it(`confirms the findings recheck with its original targets (${transactionNumber})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = findingsWrite(), fixture = parkedClient(selected, sent, { write });
@@ -117,6 +111,7 @@ describe("served parked-write Logs decisions", () => {
     const request = sent[0];
     if (transactionNumber === undefined) {
       assert.ok(request.family === "worker-browser" && request.type === "check-parked-write");
+      assert.equal(Object.hasOwn(request, "payload"), false);
       assert.ok(write.check?.state === "available"); assert.deepEqual(request.target, write.check.target);
       return;
     }
@@ -148,10 +143,25 @@ describe("served parked-write Logs decisions", () => {
     assert.deepEqual(sent, []);
     assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
   });
-  it("refuses a held confirmation after its worker lifetime changes", async () => {
+  async function heldQuestion() {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
     const fixture = parkedClient(selected, sent, { write }), h = await harness(fixture.client, (_pending, send) => confirmations.push(send));
     await h.render(selected);
+    return { sent, confirmations, write, fixture, h };
+  }
+  it("drops a held number after a new check at the same write version", async () => {
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
+    await act(async () => h.state?.onDecision?.(write.writeIntentId, savedOf(write), SAVED));
+    assert.ok(write.check?.state === "available");
+    fixture.setWrite(ParkedWriteDetailWireSchema.parse({ ...write, lastCheck: { commandId: NOTE, requestedBy: "local-operator", target: write.check.target,
+      observedAt: AT, held: true, evidenceDigest: "a".repeat(64), ...unseen("unknown", "PARKED_CHECK_UNKNOWN") } }));
+    await h.serve();
+    await h.render(selectionAt(3));
+    await act(async () => confirmations[0]());
+    assert.deepEqual(sent, []);
+  });
+  it("refuses a held confirmation after its worker lifetime changes", async () => {
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
     await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     assert.ok(write.check?.state === "available");
     const target = { ...write.check.target, lifetimeId: "bbbbbbbb-0002-4000-8000-000200000000" };
@@ -161,9 +171,7 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
   it("allows another held check after a settled result serves a new worker target", async () => {
-    const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
-    const fixture = parkedClient(selected, sent, { write }), h = await harness(fixture.client, (_pending, send) => confirmations.push(send));
-    await h.render(selected);
+    const { sent, confirmations, write, fixture, h } = await heldQuestion();
     await act(async () => h.state?.onDecision?.(write.writeIntentId, checkOf(write), {}));
     await act(async () => confirmations[0]()); assert.equal(h.state?.command?.state, "settled");
     assert.ok(write.check?.state === "available");
@@ -179,7 +187,6 @@ describe("served parked-write Logs decisions", () => {
     assert.ok(sent[1].family === "worker-browser" && sent[1].type === "check-parked-write");
     assert.equal(sent[1].target.lifetimeId, "bbbbbbbb-0002-4000-8000-000200000000");
   });
-
   for (const changed of [false, true]) it(`restores an uncertain held check and replays only its original occurrence (${changed})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [], write = findingsWrite();
     let replay = false;
@@ -217,11 +224,10 @@ describe("served parked-write Logs decisions", () => {
     await h.serve(); await h.render(selectionAt(3)); await act(async () => confirmations[0]());
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   for (const [acceptsId, choice, answer, verb, transactionId] of [
     [true, "saved", { text: " T123456 " }, "recheck-write", "T123456"],
     [true, "not-saved", {}, "resolve-write-absent", undefined],
-    [false, "saved", {}, "recheck-write", undefined],
+    [false, "saved", SAVED, "recheck-write", undefined],
     [false, "not-saved", {}, "resolve-write-absent", undefined],
   ] as const) it(`confirms and dispatches ${verb} (${acceptsId}, ${choice}, ${transactionId})`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: { pending: PendingCommand; send: () => void }[] = [];
@@ -256,7 +262,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => h.state?.onDecision?.(write.writeIntentId, saved, { text: "123456" }));
     assert.equal(confirmations.length, 0); assert.equal(sent.length, 0);
   });
-
   for (const change of ["version", "generation", "intent", "attempt"] as const) it(`refuses confirmation after the parked ${change} changes`, async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];
     const write = parkedAt(); const fixture = parkedClient(selected, sent);
@@ -272,7 +277,6 @@ describe("served parked-write Logs decisions", () => {
     await act(async () => confirmations[0]());
     assert.equal(sent.length, 0); assert.equal(h.outcomes.at(-1)?.kind, "refused");
   });
-
   for (const { result, facts, toasts } of [
     { result: "rejected", facts: { code: "invalid-state" }, toasts: ["refused", "refused"] },
     { result: "conflict", facts: { currentVersion: 4 }, toasts: ["refused", "conflict"] },
@@ -314,7 +318,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(h.state?.command, undefined);
     assert.deepEqual(h.outcomes.map(outcome => "feedback" in outcome && outcome.feedback.text), [sentence]);
   });
-
   it.each([
     { check: unseen("unknown", "PARKED_CHECK_UNKNOWN"), says: "Checked. Still unclear." },
     { check: unseen("unavailable", "PARKED_CHECK_UNAVAILABLE"), says: "This held write cannot be checked right now. It stays held." },
@@ -380,7 +383,6 @@ describe("served parked-write Logs decisions", () => {
     assert.equal(sent.length, 0);
   });
 });
-
 describe("a panel that arrives before its day admits", () => {
   it("offers no parked-write answer or UCPath check until the day is admitted", async () => {
     const selected = selectionAt(3), sent: DashboardCommandRequest[] = [], confirmations: (() => void)[] = [];

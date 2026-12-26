@@ -64,7 +64,9 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
 function decisionContext(decision: LogDecision, served?: RunDecisionWire) {
   const context = served?.context ?? served?.spreadsheetDifferences?.[0].source
   ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
-  return decision.findings && decision.attempt && decision.attempt > 1 ? [`Attempt ${decision.attempt}`, context].filter(Boolean).join(" · ") : context;
+  if (!decision.findings) return context;
+  const message = context?.replace(/\.$/u, "");
+  return decision.attempt && decision.attempt > 1 ? [`Attempt ${decision.attempt}`, message].filter(Boolean).join(" · ") : message;
 }
 
 function decisionBody(decision: LogDecision, fieldLabel?: string, selected?: string, onSelect?: (text: string) => void) {
@@ -144,7 +146,7 @@ function answerChoice(label: string | undefined, disabled: boolean, [choices, op
 function ServedDecision({ decision, served, draftKey, command, onAnswer, onCancel }: {
   draftKey: string;
   decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
-  const draft = useServedDraft(served, draftKey, decision.findings);
+  const draft = useServedDraft(served, draftKey, decision);
   const [choices, option, answer, , setAnswer] = draft;
   const [openedRefused] = useState(command?.state === "refused");
   const { disabled, number, pick, pending } = transactionInput(decision.findings, command, onAnswer, draft);
@@ -182,7 +184,7 @@ function previewDecision(decision: LogDecision) {
 export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
   if (decision.served) {
-    const draftKey = JSON.stringify([decision.writeKey, decision.served]);
+    const draftKey = decision.findings && decision.writeKey ? decision.writeKey : JSON.stringify([decision.writeKey, decision.served]);
     return <ServedDecision key={draftKey + (decision.checkId ?? "")} draftKey={draftKey} decision={decision}
       served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
   }

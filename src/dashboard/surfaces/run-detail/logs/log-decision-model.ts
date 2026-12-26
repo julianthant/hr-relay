@@ -9,7 +9,7 @@ type FailureDisplayWire = z.infer<typeof FailureDisplaySchema>;
 
 export type LogDecisionAnswer = Readonly<{ candidate?: string; typed?: string; date?: string; text?: string }>;
 
-type ServedDraft = Readonly<{ selected: string | undefined; answers: Readonly<Record<string, LogDecisionAnswer>> }>;
+type ServedDraft = Readonly<{ checkId?: string; selected: string | undefined; answers: Readonly<Record<string, LogDecisionAnswer>> }>;
 export const ServedDraftsContext = createContext<Map<string, ServedDraft> | undefined>(undefined);
 export type LogDecision = Readonly<{
   title: string;
@@ -86,12 +86,12 @@ function eligible(findings: LogDecision["findings"], picked: string) {
   return findings?.state === "found" && findings.authoritative && findings.rows.some(row => row.transactionNumber === picked && exactVerified(row));
 }
 
-export function useServedDraft(served: RunDecisionWire, draftKey: string, findings: LogDecision["findings"]) {
+export function useServedDraft(served: RunDecisionWire, draftKey: string, { findings, checkId }: LogDecision) {
   const drafts = useContext(ServedDraftsContext);
   const [picked, setPicked] = useState<string>();
   const [draft, setDraft] = useState<ServedDraft>(() => {
     const stored = drafts?.get(draftKey);
-    return { selected: stored?.selected ?? recommendedOption(served)?.id, answers: stored?.answers ?? {} };
+    return { checkId, selected: stored?.selected ?? recommendedOption(served)?.id, answers: stored?.checkId === checkId ? stored?.answers ?? {} : {} };
   });
   const choices = choiceOptions(served);
   const option = choices.find(candidate => candidate.id === draft.selected) ?? recommendedOption(served);
@@ -106,7 +106,7 @@ export function useServedDraft(served: RunDecisionWire, draftKey: string, findin
     (selected: string) => save({ ...draft, selected }),
     (next: LogDecisionAnswer, row?: string) => {
       setPicked(row);
-      if (option !== undefined) save({ ...draft, answers: { ...draft.answers, [option.id]: next } });
+      if (option !== undefined) save({ ...draft, selected: option.id, answers: { ...draft.answers, [option.id]: next } });
     },
   ] as const;
 }
