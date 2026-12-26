@@ -168,7 +168,7 @@ function InputSource({ scope }: { scope: InputScope }) {
   }
   return <TypedInput
     surface={inputRun.surface}
-    workflowId={view.workflowId}
+    key={view.workflowId}
     text={view.draft.text}
     onText={next => update(current => launchOptions.changeText(current, next))}
     preview={view.preview}

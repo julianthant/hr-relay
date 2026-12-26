@@ -48,8 +48,8 @@ export const runChecksBlocked = (state: RunChecksState): boolean =>
 
 type RunChecksClient = PreflightQueries & Pick<SettingsQueries, "launchSettings"> & Pick<ChatGptAccountQueries, "checkChatGptAccount">;
 type Selection = Parameters<PreflightQueries["readPreflight"]>[0];
-
 interface RunChecksScope {
+  readonly revision?: number | undefined;
   readonly duoNotSetUp?: boolean | undefined;
   readonly duoKeys?: Pick<DuoKeysPort, "read"> | undefined;
   readonly workflowId: string | undefined;
@@ -145,7 +145,7 @@ function beginRead(input: ReadInput, setState: (state: RunChecksState) => void):
 const mayPrepare = (active: boolean, binding: ReturnType<typeof useDashboardCommandBinding>, readOnlyReason: ReturnType<typeof useDashboardReadOnlyReason>): boolean =>
   active && binding !== undefined && binding.scope.readOnlyReason === undefined && readOnlyReason === undefined;
 
-export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp, duoKeys }: RunChecksScope) {
+export function useRunChecks(client: RunChecksClient, { workflowId, active, prepare, open, requiresOcr, duoNotSetUp, duoKeys, revision }: RunChecksScope) {
   const binding = useDashboardCommandBinding();
   const readOnlyReason = useDashboardReadOnlyReason() ?? binding?.scope.readOnlyReason;
   const eligible = mayPrepare(active, binding, readOnlyReason);
@@ -153,8 +153,8 @@ export function useRunChecks(client: RunChecksClient, { workflowId, active, prep
   writable.current = eligible;
   const actorId = binding?.scope.actorId;
   const authority = binding?.authority.epoch;
-  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys }),
-    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys]);
+  const scope = useMemo(() => ({ client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys, revision }),
+    [client, workflowId, active, actorId, authority, requiresOcr, eligible, readOnlyReason, duoKeys, revision]);
   const [read, setRead] = useState<Readonly<{ scope: typeof scope; state: RunChecksState }>>();
   const result: RunChecksState = read?.scope === scope ? read.state : { state: "checking" };
   const state = withDuoSetup(result, eligible && duoKeys === undefined, duoNotSetUp);

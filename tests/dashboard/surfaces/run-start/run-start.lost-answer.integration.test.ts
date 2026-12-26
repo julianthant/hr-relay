@@ -257,7 +257,7 @@ describe("a Start that Relay cannot answer for yet", () => {
     const { h, release } = await undecided();
     h.clock.advanceWall(601_000);
     release();
-    await vi.waitFor(() => assert.match(text(), /The plan expired and was rebuilt\. Review it again\./u), WAIT);
+    await vi.waitFor(() => assert.match(text(), /Review the rebuilt plan/u), WAIT);
     await unlocked();
     assert.equal(h.finalCommands.length, 1);
     assert.equal(h.queueRoots.length, 0);

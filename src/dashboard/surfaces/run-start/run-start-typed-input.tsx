@@ -88,9 +88,8 @@ function inputFields(surface: InputRunSurface, mode: TypedMode, preview: RunInpu
   return { inputError, inputErrorId, inputLabel, dates };
 }
 
-export function TypedInput({ surface, workflowId, text, onText, preview, inputRef, footerErrorId, draft = {}, locked = false, onValue, rows }: {
+export function TypedInput({ surface, text, onText, preview, inputRef, footerErrorId, draft = {}, locked = false, onValue, rows }: {
   surface: InputRunSurface;
-  workflowId: string;
   text: string;
   onText: (next: string) => void;
   preview: RunInputPreview;
@@ -127,7 +126,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
     </>}
     {rows === undefined
       ? <RunSection title="Input">
-        <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
+        <Textarea ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
           aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={footerErrorId ?? inputErrorId}
           placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
         {inputError !== null && !footerErrorId && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError.replace(/\.$/u, "")} /></div>}

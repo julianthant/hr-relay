@@ -1,7 +1,7 @@
 import { FailureNotice, NoticeLine } from "../../ds/primitives/failure-notice.js";
 import type { RunStartNoticeText } from "./run-start-launch-view.js";
 import { CircleAlert, Play, TriangleAlert } from "lucide-react";
-import { Banner, Button, DialogFooter, MetaLine, Tooltip } from "../../ds/ui.js";
+import { Banner, Button, DialogFooter, MetaLine, Popover, PopoverContent, PopoverTrigger, Tooltip } from "../../ds/ui.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import type { RunDialogView } from "./run-dialog-view.js";
 import { pdfRunOcrFooter } from "./run-start-pdfs.js";
@@ -17,7 +17,12 @@ type FooterProps = {
 
 function refusal({ name, sentence, prefix, queue }: { name?: string; sentence: string; prefix?: boolean; queue?: boolean }, onGoToQueue: () => void) {
   const title = name === undefined
-    ? <Tooltip content={sentence} variant="wrap" whenCut><span tabIndex={0} className="ds-focus line-clamp-2">{sentence}</span></Tooltip>
+    ? <Popover>
+      <PopoverTrigger className="ds-focus block w-full cursor-pointer truncate text-left">{sentence}</PopoverTrigger>
+      <PopoverContent title="Full notice" hideTitle side="top" onOpenAutoFocus={event => event.preventDefault()} className="p-3 [overflow-wrap:anywhere]">
+        <span aria-hidden>{sentence}</span>
+      </PopoverContent>
+    </Popover>
     : <>{prefix && `${sentence} `}<Tooltip content={name} variant="wrap" whenCut>
       <span role="group" aria-label={name} tabIndex={0} className="ds-focus inline-block max-w-[42%] truncate align-bottom">{name}</span>
     </Tooltip>{!prefix && ` ${sentence}`}</>;
@@ -38,7 +43,7 @@ function footerNotice({ view, notice, onGoToQueue, draftKept }: FooterProps) {
   if (planRefusal) return refusal(planRefusal, onGoToQueue);
   if (notice) return <FailureNotice form="row" {...notice} />;
   if (input.errorId && input.preview.problem !== null) return <div id={input.errorId}>{refusal({ sentence: input.preview.problem.replace(/\.$/u, "") }, onGoToQueue)}</div>;
-  if (view.onLastStage && view.expiredPlan) return <Banner form="row" title="The plan expired and was rebuilt. Review it again." />;
+  if (view.onLastStage && view.expiredPlan) return <Banner form="row" title="Review the rebuilt plan" />;
   return draftKept ? <span role="status">Draft kept</span> : null;
 }
 

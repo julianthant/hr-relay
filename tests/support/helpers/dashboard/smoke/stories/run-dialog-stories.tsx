@@ -132,7 +132,7 @@ const failingAtStart = () => {
 };
 const failedCheckRefusal = stage("A start refused by a check that failed after the list was read", failingAtStart, "Start", { then: async page => {
   await start(page);
-  await dialog(page).getByText("A check failed", { exact: true }).waitFor();
+  await dialog(page).locator('[data-run-check-fix="fiscal.current"]').waitFor();
   await visitSettings(page);
   await dialog(page).getByText("1 check failed", { exact: true }).last().waitFor();
   await dialog(page).getByText("A check failed").waitFor({ state: "detached" });
