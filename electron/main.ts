@@ -20,6 +20,12 @@ const installedData = join(app.getPath("appData"), "Relay", "electron");
 const refused = !app.isPackaged && !(CHECKOUT_PROFILE.test(process.env.RELAY_RUNTIME_PROFILE ?? "") && hasOwnData());
 
 app.setName("Relay");
+const windowsBackend = app.isPackaged && process.platform === "win32"
+  ? await import("./backend-launch.ts").then(({ prepareWindowsBackend }) => prepareWindowsBackend(process.resourcesPath)).catch((error: unknown) => {
+    dialog.showErrorBox("Relay stopped", error instanceof Error ? error.message : String(error));
+    app.exit(1);
+    throw error;
+  }) : undefined;
 if (app.isPackaged && !app.commandLine.hasSwitch("user-data-dir")) {
   mkdirSync(installedData, { recursive: true, mode: 0o700 });
   app.setPath("userData", installedData);
@@ -91,6 +97,10 @@ function openBackendWindow(address: string | undefined, ready: boolean): void {
 }
 
 async function startBackend(): Promise<void> {
+  if (windowsBackend !== undefined) {
+    watchBackend(windowsBackend(), undefined, undefined);
+    return;
+  }
   const { node, root } = sidecar();
   const env = app.isPackaged ? (await import("../src/models/config/secrets.ts")).workerBootstrapEnvironment() : undefined;
   const outdir = join(root, "dist", "backend");
@@ -139,7 +149,10 @@ function watchBackend(child: ChildProcess, pin: string | undefined, spawnError: 
   });
   child.once("exit", (code, signal) => {
     clearTimeout(forceTimer);
-    try { process.kill(-child.pid!, "SIGKILL"); } catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+    if (windowsBackend === undefined) {
+      try { process.kill(-child.pid!, "SIGKILL"); }
+      catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
+    }
     for (const failure of closureFailures) log.write(`${JSON.stringify(failure)}\n`);
     log.end(`backend exited with code ${String(code)}${signal === null ? "" : ` (${signal})`}\n`);
     backend = undefined;
