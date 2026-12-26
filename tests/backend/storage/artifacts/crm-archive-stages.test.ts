@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
-import { existsSync, linkSync, lstatSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { rename, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, it, vi } from "vitest";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
@@ -295,5 +295,78 @@ it("stops named stage cleanup after a fatal lock check even if the next check wo
     assert.equal(checks, 1);
     assert.equal(readFileSync(f.stage, "utf8"), "archive");
     assert.equal(readFileSync(join(f.directory, `.relay-${f.row.outboxId}-1.tmp`), "utf8"), "archive");
+  } finally { f.close(); }
+});
+
+it.each(["file", "stage"])("resumes an interrupted CRM %s claim without removing the published archive", async leaf => {
+  const f = await fixture();
+  try {
+    f.dead();
+    const published = join(f.directory, f.row.sourceRunId, "archive.zip");
+    mkdirSync(dirname(published));
+    linkSync(f.stage, published);
+    const claim = mkdtempSync(leaf === "file" ? `${f.stage}.claim-2147483647-` : `${f.stage}.claim-`);
+    renameSync(f.stage, join(claim, leaf));
+    await f.sink.writerLockPath(f.row);
+    assert.equal(existsSync(claim), false);
+    assert.equal(existsSync(f.lock), false);
+    assert.equal(readFileSync(published, "utf8"), "owned");
+    assert.equal(lstatSync(published).nlink, 1);
+  } finally { f.close(); }
+});
+
+it.each(["live", "foreign", "extra link", "occupied", "malformed"])("retains the CRM record and unresolved %s stage claim", async change => {
+  const f = await fixture();
+  try {
+    const record = f.dead();
+    const pid = change === "live" ? String(process.pid) : "2147483647";
+    const claim = mkdtempSync(`${f.stage}.claim-${pid}-`), path = join(claim, change === "malformed" ? "other" : "file");
+    renameSync(f.stage, path);
+    if (change === "foreign") {
+      renameSync(path, join(f.root, "owned"));
+      writeFileSync(path, "foreign", { mode: 0o600 });
+    }
+    if (change === "extra link") linkSync(path, join(f.root, "extra"));
+    if (change === "occupied") writeFileSync(f.stage, "other");
+    assert.throws(f.reclaim, /stage-/u);
+    assert.equal(readFileSync(f.lock, "utf8"), record);
+    assert.equal(readFileSync(path, "utf8"), change === "foreign" ? "foreign" : "owned");
+    if (change === "occupied") assert.equal(readFileSync(f.stage, "utf8"), "other");
+  } finally { f.close(); }
+});
+
+it("restores a CRM stage when the owner record changes during its rename", async () => {
+  const f = await fixture();
+  try {
+    f.dead();
+    const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+    vi.mocked(renameSync).mockImplementationOnce((source, target) => {
+      fs.renameSync(source, target);
+      writeFileSync(f.lock, "next writer");
+    });
+    assert.throws(f.reclaim, /lock-owner-changed/u);
+    assert.equal(readFileSync(f.stage, "utf8"), "owned");
+    assert.equal(readFileSync(f.lock, "utf8"), "next writer");
+  } finally { f.close(); }
+});
+
+it("keeps the CRM writer lock when async claim restoration collides", async () => {
+  const f = await fixture();
+  try {
+    const primary = new Error("projection interrupted");
+    const projector = failingProjector(f, () => {
+      const claim = mkdtempSync(`${f.stage}.claim-`);
+      writeFileSync(join(claim, "stage"), "retained");
+      writeFileSync(f.stage, "competing");
+      throw primary;
+    });
+    await assert.rejects(projector.projectOutbox([f.row.outboxId]), error => {
+      assert.ok(error instanceof AggregateError && hasUnprovedSourceClosure(error));
+      assert.equal(error.errors[0], primary);
+      assert.match(String(error.errors[1]), /stage-claim/u);
+      return true;
+    });
+    assert.equal(readFileSync(f.stage, "utf8"), "competing");
+    assert.equal(readFileSync(f.lock, "utf8"), `${String(process.pid)}\n${f.row.createdAt}\n${f.row.outboxId}\n`);
   } finally { f.close(); }
 });
