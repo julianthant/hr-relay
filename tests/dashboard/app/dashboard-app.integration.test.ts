@@ -304,7 +304,10 @@ afterEach_m1(_afterEachFixture0);
     await click(target);
     assert_m1.equal(document.body.textContent?.includes("Discard changes?"), false);
     if (surface === "search") assert_m1.equal(document.querySelector(".search-palette-notice")?.textContent, "This workflow is not available to select");
-    else assert_m1.match(document.body.textContent ?? "", /This workflow is not available to select\./);
+    else {
+      const notices = target.closest('[role="dialog"]')?.querySelectorAll('.notice-status[role="status"]');
+      assert_m1.deepEqual(Array.from(notices ?? [], node => node.textContent), ["Could not open this run · This workflow is not available to select"]);
+    }
     assert_m1.equal(location.search, before);
     assert_m1.equal(shellPreferences.snapshot().value.selectedWorkflowId, preference);
     assert_m1.equal(jobEndDate()?.value, editedJobEndDate);

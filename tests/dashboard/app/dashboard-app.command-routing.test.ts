@@ -294,5 +294,5 @@ it("an archive notice is retired and says so", async () => {
   const notice = { ...NOTICE, kind: "notification", trigger: "failed", severity: "error", title: "Run failed", sourceEvent: { state: "available", kind: "run-failed" }, link: { kind: "run", runId: failedRun } };
   const open = await openNotice(notice, NotificationTargetSchema.parse({ kind: "archive", runId: failedRun, reportDigest: "b".repeat(64) }));
   assert.equal(new URLSearchParams(location.search).get("run"), null);
-  assertPanelRefusal(open, /^Could not open this .*Archived notification targets are no longer available\.$/u);
+  assertPanelRefusal(open, /^Could not open this run · Archived notification targets are no longer available$/u);
 });
