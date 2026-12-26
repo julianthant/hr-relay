@@ -34,12 +34,12 @@ afterEach(() => {
   host = undefined;
 });
 
-async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed"): Promise<HTMLElement> {
+async function mountFailedRead(section: string, access: "installed" | "unavailable" = "installed", read?: Promise<never>): Promise<HTMLElement> {
   const container = document.createElement("div");
   host = container;
   document.body.append(container);
   const client = {
-    editableSettings: () => Promise.reject(new Error("read failed")),
+    editableSettings: () => read ?? Promise.reject(new Error("read failed")),
   } as unknown as DashboardClient;
   const element = createElement(DashboardClientProvider, {
     client,
@@ -107,6 +107,17 @@ describe("canonical Settings navigation", () => {
 
   it("says so when there is nothing at all to open", () => {
     assert.equal(resolveSettingsSection([{ id: "help", heading: "Help", entries: [] }], "").state, "empty");
+  });
+
+  it("defers shortcut editing through a slow initial read that fails", async () => {
+    const read = Promise.withResolvers<never>();
+    const page = await mountFailedRead("keyboard", "installed", read.promise);
+    assert.ok(page.querySelector('[aria-label="Loading shortcuts"]'));
+    assert.ok(page.querySelector('[aria-label="Edit Search shortcut"]') === null);
+    await act(async () => read.reject(new Error("read failed")));
+    assert.match(page.textContent ?? "", /Could not load settings/u);
+    assert.ok(page.querySelector('[aria-label="Loading shortcuts"]') === null);
+    assert.ok(page.querySelector('[aria-label="Edit Search shortcut"]') === null);
   });
 
   it("shows the read refusal without hiding tabs while an independent page is open", async () => {

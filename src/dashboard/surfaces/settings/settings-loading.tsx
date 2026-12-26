@@ -10,7 +10,12 @@ function generalLoadingGroups(contentOnly: boolean) {
   return [...assistant, APP_LOADING, ...runs];
 }
 
-const PERFORMANCE_LOADING = [{ title: "Navigation", rows: 3 }, { title: "Work", rows: 3 }, { title: "Sign-in & Duo", rows: 4 }, { title: "Additional limits", rows: 4 }];
+const PERFORMANCE_LOADING = [
+  { title: "Navigation", rows: 3, singleLine: [0, 2] },
+  { title: "Work", rows: 3, singleLine: [1, 2] },
+  { title: "Sign-in & Duo", rows: 4, singleLine: [2, 3] },
+  { title: "Additional limits", rows: 4 },
+];
 
 const ACCOUNT_LOADING = ["UCSD sign-in", "Workflow configuration"];
 

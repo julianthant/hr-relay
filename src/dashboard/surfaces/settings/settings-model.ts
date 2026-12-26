@@ -143,4 +143,5 @@ export type { SystemHostPresentation } from "./general/settings-hosts-model.js";
 export { storageNeedsAttention } from "./storage/storage-settings-model.js";
 export type { StorageHealthSummary } from "./storage/storage-settings-model.js";
 
+export const CREDENTIALS_UNKNOWN = "Credentials unavailable, reopen Settings";
 export const CREDENTIALS_UNAVAILABLE = "Could not load credentials";

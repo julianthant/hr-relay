@@ -42,7 +42,7 @@ export function settingsSearchIndex(groups: readonly SettingsNavGroup[], documen
   add("general", "ChatGPT account", "chatgpt.account", { description: "OpenAI sign in login subscription plan OCR manage usage" });
   add("general", "Full access", "assistant.fullAccess", { description: "Permissions assistant approval confirm actions" });
   const context = "University access";
-  add("account", "Duo security key", DUO_SECURITY_TARGET, { description: "Set up Fast Duo", context });
+  add("account", "Duo security key", DUO_SECURITY_TARGET, { description: "Set up Fast Duo connections", context });
   if (document === undefined) return results;
   for (const fact of PROFILE_WORKFLOW_FACTS) add("credentials", fact.label, fact.target, { description: "Signed-in profile read-only workflow configuration" });
   for (const section of document.sections) for (const leaf of section.leaves) {
@@ -51,7 +51,7 @@ export function settingsSearchIndex(groups: readonly SettingsNavGroup[], documen
   for (const row of document.protectedSettings.rows) {
     if (row.name === "sharepointOnboardingRosterUrl") continue;
     const label = UNIVERSITY_CREDENTIAL_LABELS[row.name];
-    add("credentials", label ?? row.label, `protected.${row.name}`, { description: label ? `UCPath ${row.purpose}` : row.purpose, context });
+    add("credentials", label ?? row.label, `protected.${row.name}`, { description: label ? `UCPath connections ${row.purpose}` : row.purpose, context });
   }
   return results;
 }

@@ -3,7 +3,7 @@ import { useMemo, useRef, type KeyboardEvent, type ReactNode, type RefObject } f
 import { EditableSettingsSectionIdSchema } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
 import { useViewState } from "../../app/navigation/view-route-model.js";
-import { Button, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
+import { Button, DelayedSpinner, Dialog, DialogContent, DialogFooter, FailureNotice, IconButton, NavRow, Banner, PageHeading, SearchInput, SectionLabel } from "../../ds/ui.js";
 import { dsFocus, dsIcon, dsText } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
 import { plural } from "../shared/status/format.js";
@@ -189,7 +189,8 @@ function OpenSectionBody({ page, editor, entry, saveProblem, requestExit, leaveS
   const editable = EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
     {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} leaveSheet={leaveSheet} />}
-    {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
+    {entry.id === SETTINGS_KEYBOARD_SECTION_ID && (editor.editor.state === "loaded"
+      ? <KeyboardSection onSaved={page.save?.onSaved} /> : <DelayedSpinner label="Loading shortcuts" />)}
     {editable && <EditableSettingsSection editor={editor} sectionId={entry.id} appearance={page.appearance} />}
     {entry.id === "account" && <AccountSection page={page} editor={editor} saveProblem={saveProblem} requestExit={requestExit} />}
     {entry.source === "served" && !RENDERED_SERVED_SECTION_IDS.has(entry.id) && <UnrenderedSection entry={entry} />}

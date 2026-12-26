@@ -64,6 +64,14 @@ describe("Settings field search", () => {
     assert.deepEqual(searchSettings(matches, "KEY").map(result => result.label), ["Key", "Key two", "Key one", "Show key", "New key"]);
   });
 
+  it("keeps both University searches in the same destination order", () => {
+    for (const query of ["University connections", "University access"]) {
+      const results = searchSettings(index, query);
+      assert.deepEqual(results.map(result => result.target), ["security.duo", "protected.ucpathUserId", "protected.ucpathPassword"]);
+      assert.ok(results.every(result => result.context === "University access"));
+    }
+  });
+
   it("names the Account group the same way as its heading", () => {
     const results = searchSettings(index, "university access");
     assert.deepEqual(results.map(result => result.label).sort(), ["Duo security key", "UCSD password", "UCSD username"]);

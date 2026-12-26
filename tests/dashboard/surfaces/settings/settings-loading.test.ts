@@ -17,6 +17,10 @@ it("keeps the heading immediate and holds the section's space while the read is 
     assert.match(host.textContent ?? "", /Performance/);
     const region = host.querySelector<HTMLElement>('[aria-busy="true"]');
     assert.ok(region);
+    const rows = [...region.querySelectorAll(".ds-form-group")].slice(0, 3);
+    assert.deepEqual(rows.map(group => [...group.children].map(row => row.classList.contains("settings-compact-row"))), [
+      [true, false, true], [false, true, true], [false, false, true, true],
+    ]);
     assert.ok(region.classList.contains("invisible"));
     act(() => { vi.advanceTimersByTime(SKELETON_WAIT_MS); });
     assert.ok(!region.classList.contains("invisible"));
