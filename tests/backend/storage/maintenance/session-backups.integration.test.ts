@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { chmodSync, cpSync, existsSync, linkSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -6,7 +7,8 @@ import { startLogWriter } from "../../../../src/backend/storage/events/log-write
 import { createSessionBackups, SESSION_BACKUP_INTERVAL_MS } from "../../../../src/backend/storage/maintenance/session-backups.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { AuthoritySourceClosureUnprovedError, hasUnprovedSourceClosure } from "../../../../src/backend/storage/source-closure.js";
-import { AuthorityBackupService } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { AuthorityBackupService, parseBackupManifestFile } from "../../../../src/backend/storage/sqlite/backup-service.js";
+import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
 import { boundProfileCredentials, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -89,6 +91,20 @@ function startCase(authority: OpenAuthority, clock: ReturnType<typeof manualCloc
   return { bound, clock, directory, sessionBackups, events, otherBackup, damage, names };
 }
 
+async function seedOtherKinds(f: ReturnType<typeof startCase>) {
+  const { manifests } = await f.otherBackup("clean-shutdown");
+  const [shutdown] = manifests;
+  expect(manifests).toHaveLength(1);
+  const backupFileName = shutdown.backupFileName.replace(/[0-9a-f-]{36}\.shutdown\.sqlite$/u, `${randomUUID()}.sqlite`);
+  const plain = { ...shutdown, backupFileName };
+  for (const suffix of ["", ".timeline.db", ".dashboard.db"]) {
+    cpSync(join(f.directory, shutdown.backupFileName + suffix), join(f.directory, backupFileName + suffix), { force: false, errorOnExist: true });
+  }
+  const path = join(f.directory, `${backupFileName}.manifest.json`);
+  writeFileSync(path, `${canonicalJsonStringify(plain)}\n`, { mode: 0o600, flag: "wx" });
+  expect(parseBackupManifestFile(path)).toEqual(plain);
+}
+
 async function fixture() {
   const clock = manualClock(new Date(START));
   const authority = await openAuthority(clock);
@@ -145,7 +161,7 @@ describe("hourly in-session backup", () => {
 
   it("keeps the previous in-session backup until the new one verified and leaves other kinds alone", async () => {
     const f = await fixture();
-    await f.otherBackup(undefined); await f.otherBackup("clean-shutdown");
+    await seedOtherKinds(f);
     const others = [...f.names(".shutdown.sqlite"), ...f.names(".shutdown.sqlite.manifest.json")];
     const plain = readdirSync(f.directory).filter(name => !name.includes(".shutdown")).sort();
     f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1); f.commitChange();
@@ -272,7 +288,7 @@ describe("hourly in-session backup", () => {
 
     it("keeps only the newest verified pair on the next check, even when the answer is recent", async () => {
       const f = await fixture();
-      await f.otherBackup(undefined); await f.otherBackup("clean-shutdown");
+      await seedOtherKinds(f);
       const others = readdirSync(f.directory).sort();
       await f.sessionBackup();
       f.clock.advanceWall(SESSION_BACKUP_INTERVAL_MS + 1);
