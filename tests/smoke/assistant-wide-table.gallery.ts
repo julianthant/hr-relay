@@ -12,6 +12,10 @@ test("a wide answer table fades at the right until the keyboard reaches its end"
   const left = () => scroller.evaluate(element => element.scrollWidth - element.clientWidth - element.scrollLeft);
   expect(await left(), "the table is wider than the panel").toBeGreaterThan(50);
   await expect.poll(() => fade(table)).toBe("1");
+  expect(await table.evaluate(element => getComputedStyle(element, "::after").content)).toContain("›");
+  const header = table.getByRole("columnheader").last();
+  const layer = await table.evaluate(element => Number(getComputedStyle(element, "::after").zIndex));
+  expect(layer).toBeGreaterThan(await header.evaluate(element => Number(getComputedStyle(element).zIndex)));
   await scroller.focus();
   await expect.poll(async () => {
     await page.keyboard.press("ArrowRight");

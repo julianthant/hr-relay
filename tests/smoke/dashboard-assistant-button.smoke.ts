@@ -115,6 +115,13 @@ test("the assistant button keeps its place on Spreadsheets, clear of the last ro
   expect(scrolled, "the list is longer than the window").toBeGreaterThan(0);
   const row = await boxOf(page, ".sv2-row >> nth=-1");
   expect(row.y + row.height).toBeLessThanOrEqual(corner.y);
+  await page.locator(".sv2-row").last().click();
+  await expect(page.getByRole("region", { name: "Worksheet cells" })).toBeVisible();
+  await page.locator(LAUNCHER).click();
+  await expect(page.locator("#hub-shell-assistant")).toBeVisible();
+  const panel = await boxOf(page, "#hub-shell-assistant");
+  expect(panel.x + panel.width).toBeLessThan(512);
+  await page.getByRole("button", { name: "Close assistant" }).click();
   await dashboard.openDataPage("General");
   await expect(page.locator(LAUNCHER)).toHaveCount(0);
 });
