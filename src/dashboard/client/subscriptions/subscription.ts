@@ -8,7 +8,7 @@ import { createDaySession, enter, openStream, runOf, stop, type DaySession } fro
 import { handleEnvelope } from "./day-stream-envelopes.js";
 
 export type SubscriptionState =
-  | { readonly state: "connecting" }
+  | { readonly state: "connecting"; readonly keep?: true }
   | { readonly state: "live" }
   | { readonly state: "reconnecting" }
   | { readonly state: "degraded" }

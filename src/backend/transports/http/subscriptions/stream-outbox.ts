@@ -40,10 +40,10 @@ export interface RowRead {
   readonly owners: Set<StreamOutbox>;
   readonly controller: AbortController;
   row?: RunPanelRow;
+  coverageKey?: string | undefined;
   settled: boolean;
   retry: boolean;
 }
-
 export interface RowsOf {
   readonly rows: readonly StreamRow[];
   readonly sync: readonly SyncRead[];
@@ -82,9 +82,11 @@ export class StreamOutbox {
   readonly #deps: StreamOutboxDeps;
   #phase: SubscriberQueue = { state: "open", outbox: [] };
   readonly #delivery: StreamDelivery;
+  logsPosition: number | undefined;
+  coverageKey: string | undefined;
   framed?: PromiseWithResolvers<void>;
 
-  constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps) {
+  constructor(day: string, run: RunId | undefined, deps: StreamOutboxDeps, readonly coveredLogs = false) {
     this.day = day;
     this.run = run;
     this.#deps = deps;
@@ -131,7 +133,7 @@ export class StreamOutbox {
     const entries = this.entries;
     if (entries === undefined) return;
     this.release(entries);
-    if (envelope.reason === "generation-changed") this.#delivery.hasRunPanel = false;
+    this.logsPosition = undefined;
     this.#delivery.held.clear();
     this.replace([]);
     this.push({ kind: "ready", envelope });
@@ -183,7 +185,7 @@ export class StreamOutbox {
         this.release([entry]);
         return;
       case "open": {
-        const waitAt = this.#delivery.hasRunPanel && entry.kind === "ready" && entry.envelope.type === "run-notes"
+        const waitAt = this.logsPosition !== undefined && entry.kind === "ready" && entry.envelope.type === "run-notes"
           ? phase.outbox.findIndex(queued => !entryReady(queued)) : -1;
         const outbox = waitAt === -1 ? [...phase.outbox, entry]
           : [...phase.outbox.slice(0, waitAt), entry, ...phase.outbox.slice(waitAt)];
@@ -207,6 +209,7 @@ export class StreamOutbox {
   #overflow(phase: Extract<SubscriberQueue, { state: "open" }>, outbox: readonly OutboxEntry[]): void {
     this.monthCountRead.abort();
     this.release(outbox);
+    this.logsPosition = undefined;
     this.#delivery.reset();
     this.#delivery.held.clear();
     if (phase.waiter === undefined) {

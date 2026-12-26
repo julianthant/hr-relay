@@ -1,5 +1,6 @@
 import type { DashboardDayWire } from "../../../models/dashboard/projection.js";
 import type { DashboardStreamEnvelope } from "../../../models/dashboard/subscription.js";
+import { coversLogs } from "./run-panel-notes.js";
 import { applyMonthCountResult, snapshotMonthCounts } from "./month-counts.js";
 import { applyDashboardDayPatch } from "../queries/day-state.js";
 import { DashboardClientError, protocolError } from "../errors.js";
@@ -117,9 +118,9 @@ function applySnapshot(session: DaySession, envelope: EnvelopeOf<"snapshot">): v
   session.deps.onDay(envelope.payload, envelope.cursor, session.monthCountState);
 }
 
-function restart(session: DaySession): void {
-  clearHeld(session);
-  enterWaiting(session, "connecting", false);
+function restart(session: DaySession, keep?: true): void {
+  clearHeld(session, keep);
+  enterWaiting(session, false, keep);
 }
 
 function patchedDay(session: DaySession, held: DashboardDayWire, envelope: EnvelopeOf<"change">): DashboardDayWire | undefined {
@@ -149,10 +150,8 @@ function applyChange(session: DaySession, envelope: EnvelopeOf<"change">): void 
   const { cursor, after } = cursors;
   const held = session.baseline.held;
   if (held !== undefined && cursor <= held.cursorNumber) return;
-  if (held === undefined || after > held.cursorNumber) {
-    restart(session);
-    return;
-  }
+  if (held === undefined || after > held.cursorNumber) return restart(session);
+  if (!coversLogs(session, envelope.logsThrough)) return restart(session, true);
   const patched = patchedDay(session, held.snapshot, envelope);
   if (patched === undefined) return;
   let next: DashboardDayWire = patched;

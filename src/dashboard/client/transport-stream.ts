@@ -58,6 +58,7 @@ async function rejectStreamResponse(context: TransportContext, response: Respons
 function streamHeaders(options: StreamOptions): Record<string, string> {
   return {
     accept: "text/event-stream",
+    "dashboard-logs-through": "1",
     ...(options.lastEventId === undefined ? {} : { "last-event-id": options.lastEventId }),
     ...(options.lastProjectionGeneration === undefined
       ? {}

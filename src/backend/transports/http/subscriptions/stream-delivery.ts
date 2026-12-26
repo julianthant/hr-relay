@@ -30,10 +30,24 @@ export function statusOnly(entry: OutboxEntry): boolean {
     && (entry.rows[0] ?? entry.sync[0])?.model === "notification-status";
 }
 
+function advanceNotes(owner: StreamOutbox, envelope: Extract<DashboardStreamEnvelope, { type: "run-notes" }>): void {
+  if (owner.logsPosition === undefined) return;
+  for (const { native } of envelope.notes) {
+    if (native.order === owner.logsPosition + 1) owner.logsPosition = native.order;
+  }
+}
+
+function canCover({ value }: RunPanelRow): boolean {
+  if (value.state !== "available") return false;
+  const { detail, logs, sections } = value;
+  return detail.captures?.state === "absent" && detail.gate.state === "absent" && sections.length === 0
+    && !detail.availableSections.includes("receipt") && detail.context.evidenceFacts === 0 && detail.settledSaveDecisions === undefined
+    && !logs.rows.some(row => row.kind !== "note" || row.note.screenshot !== undefined);
+}
+
 export class StreamDelivery {
   cursor: ProjectionCursor;
   readonly held = new Set<OutboxEntry>();
-  hasRunPanel = false;
   readonly #syncRows = new Map<SyncRowModel, StreamRow>();
   #handedBasis: QueuePatchBasis | undefined;
 
@@ -58,7 +72,6 @@ export class StreamDelivery {
   reset(): void {
     this.clearRows();
     this.#handedBasis = undefined;
-    this.hasRunPanel = false;
   }
 
   handOut(entry: OutboxEntry, owner: StreamOutbox, noteSyncRow: (owner: StreamOutbox, row: Exclude<StreamRow, RunPanelRow>) => void): DashboardStreamEnvelope {
@@ -67,6 +80,7 @@ export class StreamDelivery {
       if (entry.envelope.type === "reset-required") {
         this.reset();
       }
+      if (entry.envelope.type === "run-notes") advanceNotes(owner, entry.envelope);
       if (entry.envelope.type === "notification-publication") this.#syncRows.delete("notification-list");
       return entry.envelope;
     }
@@ -79,7 +93,8 @@ export class StreamDelivery {
       return read.row;
     })].filter(row => {
       if (row.model === "run-panel") {
-        this.hasRunPanel = row.value.state === "available" && row.value.logsPosition !== undefined;
+        owner.coverageKey = owner.coveredLogs && canCover(row) ? entry.reads.find(read => read.row === row)?.coverageKey : undefined;
+        owner.logsPosition = row.value.state === "available" ? row.value.logsPosition : undefined;
         return true;
       }
       const previous = this.#syncRows.get(row.model);

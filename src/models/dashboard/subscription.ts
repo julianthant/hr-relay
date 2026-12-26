@@ -148,6 +148,7 @@ const ChangeEnvelopeSchema = z.strictObject({
   after: ProjectionCursorSchema,
   position: TimelinePositionSchema,
   day: DashboardDayPatchSchema.optional(),
+  logsThrough: z.strictObject({ runId: RunIdSchema, position: TimelinePositionSchema }).optional(),
   monthCountResult: z.discriminatedUnion("state", [
     z.strictObject({ state: z.literal("available"), value: DashboardDayWireSchema.shape.monthCounts }),
     z.strictObject({ state: z.literal("unavailable"), code: z.literal("DASHBOARD_READ_FAILED") }),

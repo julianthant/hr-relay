@@ -107,6 +107,29 @@ function publish(sources: ChangeSources, { publication: wire, listed, target, po
   }
 }
 
+function publishLogChanges(sources: ChangeSources, change: Extract<RunQueueProjectionChange, { kind: "runs" }>): void {
+  const through = sources.projection.logPosition?.();
+  const owed = [...sources.subscribers].filter(owner => owner.isOpen && owner.run !== undefined && change.runIds.includes(owner.run));
+  if (owed.length === 0) return;
+  const cursor = sources.projection.takeCursor();
+  const position = change.position;
+  const refresh: StreamOutbox[] = [];
+  const key = owed.some(owner => owner.coverageKey !== undefined) ? sources.runPanels.coverageKey() : undefined;
+  for (const owner of owed) {
+    if (key === undefined || owner.coverageKey !== key || owner.run === undefined
+      || through === undefined || owner.logsPosition === undefined || owner.logsPosition < through || owner.pending > 0) {
+      refresh.push(owner);
+      continue;
+    }
+    const confirmed = unstampedChange({ cursor, position, logsThrough: { runId: owner.run, position: through } });
+    owner.push({ kind: "change", change: confirmed, rows: [], sync: [], reads: [] });
+  }
+  if (refresh.length === 0) return;
+  const update = unstampedChange({ cursor, position });
+  const readsFor = sources.runPanels.readsFor(refresh);
+  for (const owner of refresh) owner.push({ kind: "change", change: update, rows: [], sync: [], reads: readsFor(owner) });
+}
+
 export function onProjectionChange(sources: ChangeSources, change: RunQueueProjectionChange): void {
   if (change.kind === "generation") {
     const reset = DashboardStreamEnvelopeSchema.parse({
@@ -122,7 +145,7 @@ export function onProjectionChange(sources: ChangeSources, change: RunQueueProje
     return;
   }
   if (change.kind === "runs") {
-    sources.runPanels.publishRows(change.runIds, change.position);
+    publishLogChanges(sources, change);
     return;
   }
   const cursor = cursorNumber(change.cursor);

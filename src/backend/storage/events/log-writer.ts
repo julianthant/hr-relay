@@ -11,11 +11,14 @@ type CommitReply = Extract<ReturnType<typeof LogWriterReplySchema.parse>, { kind
 type TimelineListener = (notes: readonly TimelineEventRecord[]) => void;
 const activeWriters = new Map<string, LogWriter>();
 
-function updatesTimeline([, { request }]: [number, Pending]): boolean {
+function changesRetention(request: Pending["request"]): boolean {
   if (request.kind !== "append") return request.kind === "reconcile";
   const { mutation } = request;
-  return mutation.kind === "purge-runs" || (mutation.kind === "prune" && mutation.timelineBefore !== undefined)
-    || (mutation.kind === "append" && mutation.record.payload.kind !== "debug");
+  return mutation.kind === "purge-runs" || (mutation.kind === "prune" && mutation.timelineBefore !== undefined);
+}
+
+function updatesTimeline([, { request }]: [number, Pending]): boolean {
+  return request.kind === "append" && request.mutation.kind === "append" ? request.mutation.record.payload.kind !== "debug" : changesRetention(request);
 }
 
 export function activeLogWriter(statePath: string): LogWriter | undefined {
@@ -45,7 +48,7 @@ function writerState(input: LogWriterOptions, maxWaitMs: number, statePath: stri
   const pending = new Map<number, Pending>(), waiters = new Set<CommitWaiter>();
   const timelineListeners = new Set<TimelineListener>(), samples = new Map<number, (version: string | undefined) => void>();
   return { input, maxWaitMs, statePath, ready, exited, faulted, pending, waiters, timelineListeners, samples,
-    sent: 0, through: 0, generation: 0, sampleId: 0, retried: false };
+    sent: 0, through: 0, retention: 0, generation: 0, sampleId: 0, retried: false };
 }
 
 type State = ReturnType<typeof writerState> & {
@@ -153,7 +156,9 @@ function startThread(state: State, deadlines: Deadlines): void {
 function writerQueue(state: State, { watchReplies }: Deadlines) {
   const { pending, input } = state;
   const enqueue = (entry: Pending) => {
-    state.sent = entry.request.sequence;
+    const { request } = entry;
+    if (changesRetention(request)) state.retention++;
+    state.sent = request.sequence;
     pending.set(state.sent, entry);
     if (state.pausedThrough !== undefined && state.sent > state.pausedThrough) return;
     if (state.post !== undefined && pending.size === 1) watchReplies("commit");
@@ -187,6 +192,7 @@ function writerReads(state: State, { enqueue, publish }: Queue, { fail }: Deadli
   const { ready, timelineListeners, pending, waiters, samples } = state;
   return {
     ready: ready.promise,
+    retentionRevision: () => state.post === undefined || state.failure !== undefined ? undefined : state.generation + state.retention,
     committedRevision: () => {
       if (state.failure !== undefined) throw state.failure;
       return state.through;
