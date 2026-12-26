@@ -214,7 +214,7 @@ describe("dashboard wire boundary (ref frontend-backend-integration)", () => {
     const closure = bundleClosure("src/dashboard/app/main.tsx");
     expect(closure).toContain("src/models/processing/workbooks/reference-identity.ts");
     expect(closure).toContain("src/models/trust/evidence.ts");
-    expect(closure).toContain("src/models/workflow/gates.ts");
+    expect(closure).toContain("src/models/trust/receipt-vocabulary.ts");
     for (const owner of ["reference-fields", "read-result", "read-reference"]) {
       expect(closure).not.toContain(`src/models/processing/workbooks/${owner}.ts`);
     }
