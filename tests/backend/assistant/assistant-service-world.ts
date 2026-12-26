@@ -6,6 +6,7 @@ import { assistantPersonBinding } from "../../../src/backend/assistant/replies.j
 import { AssistantToolRefusal, referenceSchema, type AssistantChangeTool, type AssistantReadTool } from "../../../src/backend/assistant/plugins/plugin.js";
 import { sessionsPlugin } from "../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
+import { sessionComparison } from "../../../src/backend/assistant/authorization.js";
 import { DESCRIPTORS } from "../../../src/backend/app/registries/workflow-registry.js";
 import { AssistantInferenceRequestSchema, type AssistantApprovalMode, type AssistantM1RespondEnvelope } from "../../../src/models/dashboard/assistant.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
@@ -29,8 +30,9 @@ const Wire = AssistantInferenceRequestSchema.safeExtend({ store: z.literal(false
 type Step = string | ((body: z.infer<typeof Wire>, signal: AbortSignal | null | undefined) => string | ReadableStream<Uint8Array>);
 type TurnSessions = NonNullable<ReturnType<AssistantM1ServiceOptions["tools"]>["sessions"]>;
 export type AssistantM1Sessions = Pick<TurnSessions, "start"> & Readonly<{ forTurn?: (approvalMode: AssistantApprovalMode) => TurnSessions }>;
+const compare = sessionComparison({ resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) });
 const turnSessions = (offered: AssistantM1Sessions | undefined, approvalMode: AssistantApprovalMode): { sessions?: TurnSessions } =>
-  offered === undefined ? {} : { sessions: offered.forTurn?.(approvalMode) ?? { start: offered.start, fullAccessHeld: () => true } };
+  offered === undefined ? {} : { sessions: offered.forTurn?.(approvalMode) ?? { start: offered.start, compare, fullAccessHeld: () => true } };
 
 function scriptedProvider(account: Awaited<ReturnType<typeof chatGptFixture>>) {
   let catalogs = 0, onPost: (() => void) | undefined;

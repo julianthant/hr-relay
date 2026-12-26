@@ -11,9 +11,7 @@ type ApprovalMode = NonNullable<Enqueue['request']['approvalMode']>;
 type Change = (operation: AssistantTurnOperation) => Promise<void>;
 type Revisions = Readonly<{ conversation?: number; queue?: number }>;
 
-export class AssistantTurnDeliveryUnknown extends Error {
-  constructor() { super(ASSISTANT_UNKNOWN_NOTICE); }
-}
+export class AssistantTurnDeliveryUnknown extends Error { constructor() { super(ASSISTANT_UNKNOWN_NOTICE); } }
 
 export class AssistantFilesRecalled extends Error {}
 
@@ -157,7 +155,7 @@ export function createTurnQueue(ctx: ControllerContext) {
   let shown: AssistantM1ConversationWire | undefined;
   const displayedRevision = () => shown?.revision ?? restoredRevision;
   const target = (messageId: string) => ({ conversationId: ctx.conversationId, messageId });
-  const revised = (messageId: string) => ({ ...target(messageId), expectedQueueRevision: ctx.state.turnQueue?.revision ?? 0 });
+  const revised = (messageId: string, expectedQueueRevision: number) => ({ ...target(messageId), expectedQueueRevision });
   async function readQueue(signal: AbortSignal, owner: Binding): Promise<{ view: AssistantM1ConversationWire; shown: boolean } | undefined> {
     if (ctx.retired || client.assistantConversation === undefined || history?.observe === undefined) return undefined;
     const view = await client.assistantConversation(ctx.conversationId, signal);
@@ -193,8 +191,9 @@ export function createTurnQueue(ctx: ControllerContext) {
     displayedRevision,
     unresolved: () => tracking.unresolved.current,
     enqueue: createEnqueue(ctx, tracking, change, { displayedRevision, refresh: () => refreshQueue(new AbortController().signal) }),
-    editQueued: (messageId: string, message: string) => change({ ...revised(messageId), operation: 'edit', message }),
-    removeQueued: (messageId: string) => change({ ...revised(messageId), operation: 'remove' }).then(() => forget(tracking, messageId)),
+    editQueued: (messageId: string, message: string, revision: number) => change({ ...revised(messageId, revision), operation: 'edit', message }),
+    removeQueued: (messageId: string) => change({ ...revised(messageId, ctx.state.turnQueue?.revision ?? 0), operation: 'remove' }).then(() => forget(tracking, messageId)),
+    steerQueued: (messageId: string) => change({ ...target(messageId), operation: 'steer' }),
     stopTurn: (messageId: string) => change({ ...target(messageId), operation: 'stop' }),
   };
 }

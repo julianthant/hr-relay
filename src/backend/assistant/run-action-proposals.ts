@@ -53,7 +53,7 @@ function saveAnswer(run: RunRecord, check: { version?: number } | null, proof: S
   const runId = run.envelope.runId, expectedVersion = run.version;
   const base = { dryRun: false, options: null } as const;
   if (proof?.state === "ineligible") return refusal("I can only answer a waiting UCPath save decision.");
-  if (proof?.state === "unbound") return refusal("I can’t prove which UCPath transaction belongs to this decision.");
+  if (proof?.state === "unbound") return refusal("I cannot prove which UCPath transaction belongs to this decision.");
   if (proof?.state === "conflict") return refusal(conflict);
   if (proof?.state !== "saved" || check === null || proof.target.expectedVersion !== expectedVersion
     || (check.version !== undefined && check.version !== proof.evidence.version)) return refusal(noProof);
@@ -86,7 +86,7 @@ export function runActionCommand(identity: z.input<typeof CommandEnvelopeSchema>
 
 export function saveDecisionAnswerReply(result: z.output<typeof AssistantRowResultSchema> | undefined): { modelText: string; parts: AssistantReplyPart[] } {
   const text = result?.state === "applied" ? "I sent your Saved answer. It will appear in Logs once Relay verifies the selected transaction number and records your answer."
-    : result?.state === "unknown" ? "I couldn’t confirm the answer was sent. Check the run in Logs."
+    : result?.state === "unknown" ? "I could not confirm the answer was sent. Check the run in Logs."
       : "The save decision could no longer be verified. I left it unanswered.";
   return { modelText: text, parts: [{ kind: "text", runs: [{ kind: "plain", text }] }] };
 }

@@ -39,7 +39,7 @@ export function DecisionCard({ title, heading = title, context, failed, confirm 
     event.preventDefault();
     if (!preview && !answered && !disabled) onConfirm?.();
   };
-  return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
+  return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info">
     <QuestionCard title={heading} failed={failed} context={context}>
       {children}
       {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
