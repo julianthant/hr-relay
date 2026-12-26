@@ -11,9 +11,21 @@ import { captureNode } from "../../support/helpers/owned-child.js";
 import { ownJobs, workerReply } from "../../support/helpers/windows-job-request.js";
 import { createWindowsPrivateFixture } from "../../support/helpers/windows-private-path-fixture.js";
 
-function stagePlaywright(script: string, runtime: string, cache?: string) {
+async function stagePlaywright(script: string, runtime: string, cache?: string) {
+  const env = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (/^npm_config_offline$/iu.test(key) || (cache && /^npm_config_cache$/iu.test(key))) delete env[key];
+  }
+  env.npm_config_offline = "true";
+  if (cache) {
+    env.npm_config_cache = cache;
+    const cli = join(dirname(process.execPath), "node_modules/npm/bin/npm-cli.js");
+    const cwd = resolve(dirname(script), "../..");
+    const { stdout } = await captureNode([cli, "config", "get", "cache", "offline"], { cwd, env, timeoutMs: 120_000 });
+    assert.ok(stdout.trim().replaceAll("\r", "") === `cache=${cache}\noffline=true`, "Offline staging requires the empty cache");
+  }
   return captureNode(["--import", "tsx", script, runtime, "playwright"], {
-    env: { ...process.env, npm_config_offline: "true", ...(cache ? { npm_config_cache: cache } : {}) },
+    env,
     timeoutMs: 120_000,
   });
 }
