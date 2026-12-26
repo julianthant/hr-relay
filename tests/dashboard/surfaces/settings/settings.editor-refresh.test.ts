@@ -254,32 +254,41 @@ it.each([
 it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo after a failed read with %s fields", async credentials => {
   const story = settingsStoryServer({ credentials });
   const retry = Promise.withResolvers<Response>();
-  const begin = vi.fn(async () => undefined);
+  const begin = vi.fn(async () => "Setup is busy. Try later.");
   let reads = 0;
   const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async (url) => {
     assert.equal(new URL(url).pathname, "/api/v1/settings/editable");
     if (++reads === 1) throw new TypeError("synthetic settings read failure");
-    return retry.promise;
+    return reads === 2 ? retry.promise : story.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   } });
   const dom = await mountSettingsPage(client, "account", {
     accountPage: { values: {}, duoNotSetUp: true, onDuoSetup: begin, details: async () => { throw new Error("unexpected change"); } },
   });
   const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
-  const setup = () => duo()?.querySelector("button");
-  const missing = /Save your UCSD username and password first\./u;
+  const setup = () => {
+    const button = duo()?.querySelector("button");
+    assert.ok(button);
+    return button;
+  };
+  const guidance = () => duo()?.textContent ?? "";
+  const missing = /UCSD username and password required/u;
   assert.match(dom.textContent ?? "", /Could not load credentials/u);
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(setup()?.disabled, true);
+  assert.doesNotMatch(guidance(), missing);
+  assert.equal(setup().disabled, true);
   await act(async () => overlayButton("Retry").click());
   assert.equal(reads, 2);
-  assert.doesNotMatch(duo()?.textContent ?? "", missing);
-  assert.equal(setup()?.disabled, true);
-  await act(async () => setup()?.click());
+  assert.doesNotMatch(guidance(), missing);
+  assert.equal(setup().disabled, true);
+  await act(async () => setup().click());
   assert.equal(begin.mock.calls.length, 0);
   const fresh = await story.fetchImpl("http://relay.story.test/api/v1/settings/editable");
   await act(async () => retry.resolve(fresh));
-  assert.equal(setup()?.disabled, credentials === "empty");
-  assert.equal(missing.test(duo()?.textContent ?? ""), credentials === "empty");
+  assert.equal(setup().disabled, credentials === "empty");
+  assert.equal(missing.test(guidance()), credentials === "empty");
+  await act(async () => setup().click());
+  assert.equal(reads, credentials === "saved" ? 3 : 2);
+  assert.equal(begin.mock.calls.length, credentials === "saved" ? 1 : 0);
+  assert.equal(duo()?.querySelector('[role="alert"]')?.textContent, credentials === "saved" ? "Setup is busy" : undefined);
 });
 
 it("withdraws the missing-fields instruction while refreshing and after an unavailable protected read", async () => {
@@ -297,7 +306,7 @@ it("withdraws the missing-fields instruction while refreshing and after an unava
         details: async () => { throw new Error("unexpected change"); } } },
   }));
   const duo = () => host?.querySelector('[data-settings-path="security.duo"]');
-  const missing = /Save your UCSD username and password first\./u;
+  const missing = /UCSD username and password required/u;
   await render(true);
   assert.match(duo()?.textContent ?? "", missing);
   await render(false);

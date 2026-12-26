@@ -107,8 +107,8 @@ it.each(["open", "refused", "lost"])("opens the first Duo browser explicitly and
     assert.equal(button("Open Duo").disabled, false);
     assert.equal([...app.host.querySelectorAll("button")].some(node => node.textContent === "Reopen"), false);
     if (outcome !== "open") {
-      assert.equal(alert(), outcome === "refused" ? "Relay could not open Duo. Wait for Relay to finish the current operation."
-        : "Relay could not confirm that Duo opened. Check the setup browser before continuing.");
+      assert.equal(alert(), outcome === "refused" ? "Could not open Duo, wait for Relay to finish"
+        : "Check the setup browser before opening Duo again");
       assert.equal(button("Use this key").disabled, true);
       return;
     }
@@ -134,13 +134,14 @@ it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds firs
     await click("Set up Duo");
     assert.equal(document.activeElement?.textContent, "Set up Duo");
     assert.deepEqual(app.calls, [["begin", {}]]);
+    assert.equal(app.host.querySelector(".hub-duo-setup .heading p")?.textContent, "Select Use this key to finish");
     const cancel = outcome === "cancel";
     await click(cancel ? "Cancel setup" : "Use this key");
     assert.deepEqual(app.calls, [["begin", {}], [cancel ? "cancel" : "commit", { operationId }]]);
     if (outcome !== "commit" && !cancel) {
       if (outcome !== "changed") assert.equal(button("Use this key").disabled, true);
       assert.ok(app.host.querySelector(".hub-duo-setup"));
-      assert.match(app.host.textContent ?? "", outcome === "changed" ? /Cancel setup, check/ : /Reload|restart/);
+      assert.match(app.host.textContent ?? "", outcome === "changed" ? /Cancel setup, check/ : /Duo setup uncertain, reload to check Account|restart Relay/);
     } else {
       await vi.waitFor(() => assert.ok(button(cancel ? "Set up Duo" : "Rename Test key")));
       assert.equal(document.activeElement?.getAttribute("data-settings-path"), "security.duo");
@@ -162,7 +163,7 @@ it.each([
     await click("Set up Duo");
     await click(control);
     const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
-    assert.equal(alert?.textContent, `${subject} could not be verified. Reload to check Account.`);
+    assert.equal(alert?.textContent, subject === "Cancellation" ? "Could not confirm the cancellation" : "Duo setup uncertain, reload to check Account");
     if (action === "cancel") assert.equal(document.activeElement === alert?.firstElementChild, true);
     assert.equal(button("Cancel setup").disabled, true);
     assert.equal(button(control).disabled, true);
@@ -287,7 +288,6 @@ it.each([
     await app?.stop();
   }
 });
-
 it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after a %s Begin response", async outcome => {
   const app = await mount("saved", outcome);
   try {
@@ -302,7 +302,6 @@ it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after
     await app.stop();
   }
 });
-
 it.each(["applied", "reject"])("requires both protected saves and readbacks before first Duo setup (%s)", async outcome => {
   const app = await mount("empty", outcome);
   try {
@@ -359,13 +358,13 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       await click("Set up Duo");
       const heading = app.host.querySelector(".hub-duo-setup h1");
       assert.equal(heading?.textContent, "Interrupted Duo setup");
+      assert.equal(app.host.querySelector(".hub-duo-setup .heading p")?.textContent, "Cancel setup to return to Account");
       assert.equal(document.activeElement === heading, true);
       assert.deepEqual([...app.host.querySelectorAll(".hub-duo-setup button")].map(control => control.textContent), ["Cancel setup"]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
       assert.deepEqual(operations(), ["begin"]);
-
       await click("Cancel setup");
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
@@ -375,7 +374,8 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       assert.equal(app.signInFrames(), 0);
       if (outcome !== "interrupted") {
         const alert = app.host.querySelector(".hub-duo-setup [role=alert]");
-        assert.match(alert?.textContent ?? "", /Cancellation could not be verified. Reload/u);
+        assert.match(alert?.textContent ?? "", /^Could not confirm the cancellation$/u);
+        assert.equal(button("Reload").disabled, false);
         assert.equal(document.activeElement === alert?.firstElementChild, true);
         assert.equal(button("Cancel setup").disabled, true);
         await click("Cancel setup");

@@ -11,7 +11,7 @@ export type ReenrolScope = {
   account: Account | undefined; settle: ((value: Account) => void) | undefined;
   client: DashboardClient; operationId: string | undefined; profileId: string | undefined; cancelOnly: boolean;
   pending: "duo-switch" | "duo-cancel" | undefined; closing: boolean; status: "open" | "settled" | "held";
-  revision: number; inFlightSteps: number; counts: ProfileBusyCounts | undefined;
+  checkStart?: boolean; revision: number; inFlightSteps: number; counts: ProfileBusyCounts | undefined;
 };
 export type SwitchState = { held?: boolean; scope: ReenrolScope; feedback?: string | undefined; switching: boolean; waiting: boolean };
 export type Finish = (action: "complete" | "cancel", automatic?: boolean) => Promise<PublicProfileState>;
@@ -49,11 +49,16 @@ function finishRefusal(scope: ReenrolScope, operation: "duo-switch" | "duo-cance
   return undefined;
 }
 
+function uncertainMessage(scope: ReenrolScope, complete: boolean) {
+  if (scope.cancelOnly) return "Could not confirm the cancellation";
+  if (firstSetup(scope)) return "Duo setup uncertain, reload to check Account";
+  return complete ? "Key change uncertain, restart Relay if locked out" : "Could not confirm the cancellation";
+}
+
 function finishFailure(scope: ReenrolScope, failure: { error: unknown; feedback: string | undefined; uncertain: boolean; complete: boolean; automatic: boolean }) {
-  if (scope.cancelOnly || failure.uncertain && firstSetup(scope)) {
+  if (scope.cancelOnly || failure.uncertain) {
     scope.status = "held";
-    const subject = scope.cancelOnly ? "Cancellation" : "Duo setup";
-    return { ...settled(scope, `${subject} could not be verified. Reload to check Account.`), held: true };
+    return { ...settled(scope, uncertainMessage(scope, failure.complete)), held: true };
   }
   const message = failure.feedback ?? reenrolFailure(failure.error);
   if (scope.pending !== undefined || failure.complete) return settled(scope, message);
@@ -68,13 +73,13 @@ function finishedAccount(scope: ReenrolScope, result: PublicProfileState, comple
 }
 
 function allowsFinish(scope: ReenrolScope, action: Parameters<Finish>[0], automatic: boolean): boolean {
-  return !scope.cancelOnly || action === "cancel" && !automatic;
+  return !scope.closing && scope.inFlightSteps === 0 && (!scope.cancelOnly || action === "cancel" && !automatic);
 }
 
 export function useReenrolFinish(scope: ReenrolScope, current: () => boolean, { setDraft, setSwitchState }: ReenrolView) {
   return useCallback<Finish>(async (action, automatic = false) => {
     const { client, operationId } = scope;
-    if (operationId === undefined || !current() || scope.closing) throw scopeReplaced();
+    if (operationId === undefined || !current()) throw scopeReplaced();
     if (!allowsFinish(scope, action, automatic)) throw scopeReplaced();
     const complete = action === "complete";
     const operation = complete ? "duo-switch" : "duo-cancel";
