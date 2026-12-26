@@ -13,7 +13,7 @@ import type { QueueGrouping } from "./queue-grouping-model.js";
 import { NO_ACTIONS, queueMemberKey, type QueueActionsOf } from "./queue-members-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueItemLayout, type QueueBatch } from "./queue-batches-model.js";
-import { heldBands, keptSelection, queueBands, queueLines, rowHolds, useHeldPlaces, type KeptSelection } from "./queue-lines-model.js";
+import { heldBands, keptSelection, queueBands, queueLines, rowHolds, useHeldPlaces, type KeptSelection, type StartFailure } from "./queue-lines-model.js";
 import { QueueLineList, type QueueLineContext } from "./queue-lines.js";
 import type { LinkedRunWire, QueueSurfaceWire } from "./queue-model.js";
 
@@ -41,6 +41,7 @@ export interface QueueHandlers {
 export type QueueFilterScope = { kind: "needsYou" } | { kind: "status"; word: string };
 
 interface QueueListing {
+  failedStarts?: readonly StartFailure[];
   sort?: QueueSortKey;
   order?: QueueOrder;
   group?: QueueGrouping;
@@ -76,7 +77,7 @@ export const QueuePanel = memo(function QueuePanel({
   handlers,
   actionsOf = NO_ACTIONS,
   workflowLabelOf,
-  listing: { sort = "attention", order, group, sortNowIso = state.nowIso, filter, scope } = {},
+  listing: { sort = "attention", order, group, sortNowIso = state.nowIso, filter, scope, failedStarts } = {},
   panel: { panelLabel, onStartRun },
   renderBody,
 }: {
@@ -99,7 +100,7 @@ export const QueuePanel = memo(function QueuePanel({
   const { selectedRunId, selectedMember } = state;
   const selection = [...(selectedRunId === undefined ? [] : [selectedRunId]), ...(selectedMember === undefined ? [] : [queueMemberKey(selectedMember)])];
   const bands = heldBands(queueBands(displayTop, membersOf, { sort, ...(order === undefined ? {} : { order }), ...(drawnGroup === undefined ? {} : { group: drawnGroup }), nowIso: sortNowIso }), held);
-  const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)));
+  const lines = queueLines(bands, { open: doneOpen, folds: filter === undefined }, row => [...selection, ...(kept ?? [])].some(id => rowHolds(row, id, itemByRunId, membersOf)), failedStarts);
   const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const list = useRef<VirtuosoHandle>(null);
   useEffect(() => {
@@ -121,7 +122,7 @@ export const QueuePanel = memo(function QueuePanel({
         release();
         setKept(undefined);
       }}>
-      {top.length === 0 && queueEmpty(filter, panelLabel, onStartRun)}
+      {lines.length === 0 && queueEmpty(filter, panelLabel, onStartRun)}
       <div className="shrink-0"><QueueLineList lines={lines} ctx={ctx} scroller={scroller} listRef={list} /></div>
     </div>
   );
