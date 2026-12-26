@@ -16,7 +16,7 @@ import { ownWorkerChild } from "../../support/helpers/owned-child.js";
 import { createWorkerPool } from "../../../src/backend/runtime/workers/worker-pool.js";
 import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { member } from "../../support/helpers/backend/worker-pool-world.js";
-import { containFixture, jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../../support/helpers/windows-job-request.js";
+import { containFixture, ownJobs, profileId, startJobFixture, workerReply } from "../../support/helpers/windows-job-request.js";
 
 function alive(pid: number) {
   try {

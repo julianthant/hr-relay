@@ -541,7 +541,8 @@ handles. A backend crash closes them all. The detached shutdown backup stays out
 The backend opens the new child synchronously before Node can deliver exit and release its
 process handle. That handle keeps the process number from being reused during assignment.
 The worker preload waits on a separate pipe for one byte confirming membership. A closed pipe
-without that byte stops startup. The worker never opens the job. Worker exit closes its job,
+without that byte stops startup. Relay registers exit cleanup before assignment and destroys
+the gate if admission fails. The worker never opens the job. Worker exit closes its job,
 including private browsers and helpers. Failed closure holds settlement until reconciliation
 succeeds. It leaves shared Chromium and other workers alone.
 
@@ -550,7 +551,8 @@ uses a kill-on-close job for non-detached children. Silent breakaway lets their 
 leave that job. Relay's jobs disallow breakaway. For shared Chromium, the backend starts a
 Node launcher and assigns it to the browser job. The same gate that protects worker startup
 waits on descriptor 5. Only after the byte arrives does the launcher start Chromium, passing
-through debugging pipes 3 and 4 and standard error. Chromium and its descendants inherit the
+through debugging pipes 3 and 4 and standard error. It immediately closes its copies of both
+pipes so the backend can detect a disconnect while Chromium still runs. Chromium and its descendants inherit the
 job from creation, even when an intermediate process exits. The launcher mirrors Chromium's
 exit code. Launcher exit closes the browser job even when a renderer ignores pipe loss.
 
@@ -790,7 +792,9 @@ Internal pool retirement and lifetime shutdown request the durable stop directiv
 `WORKER_GRACEFUL_STOP_TIMEOUT_MS = 120_000` for the worker to close resources and write receipts.
 On Windows, Relay then closes the job handle to end the worker and its descendants together.
 The pool reports a failed close and retries once immediately. A second failure holds the slot
-as `kill-undelivered`. A successful force marks the exit as forced even with code zero and
+as `kill-undelivered`. Before each attempt, Relay checks the job’s active process count.
+Closing a confirmed empty job is cleanup. For a positive or unknown count, a successful
+close marks the exit as forced even with code zero and
 a final log acknowledgement. Relay reconciles that log before settlement. Closing the job
 after an ordinary exit leaves the exit unchanged.
 On macOS and Linux, Relay sends SIGTERM, waits `WORKER_SIGTERM_TIMEOUT_MS = 30_000`, then sends SIGKILL.

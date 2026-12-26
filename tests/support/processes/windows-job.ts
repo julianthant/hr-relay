@@ -124,7 +124,7 @@ async function backend() {
       else writeFileSync(join(root, "stalled"), String(worker.child.pid));
     }
     process.send?.("ready");
-    await new Promise<void>(() => undefined);
+    await once(process, "disconnect");
   } finally {
     await jobs.stop();
   }
