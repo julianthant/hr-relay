@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
 import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-registry.js";
+import { launchModes } from "../../../../src/backend/runs/start/launch-modes.js";
 import { projectStartSteps } from "../../../../src/backend/runs/start/step-selection.js";
 import { StartPlanRequestSchema } from "../../../../src/models/dashboard/start-plan.js";
 import { CompensationInput } from "../../../../src/models/workflows/comp-update/input.js";
@@ -13,7 +14,7 @@ it("captures one Compensation Update employee ID and leaves the protected rate a
   const descriptor = DESCRIPTORS.find(flow => flow.id === "comp-update");
   assert.ok(descriptor?.surfaces.inputRun);
   const workflow = { ...h.WORKFLOWS[0], workflowId: descriptor.id, label: descriptor.label, version: descriptor.version,
-    steps: projectStartSteps(descriptor), inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
+    launchModes: launchModes(descriptor), steps: projectStartSteps(descriptor), inputRun: { state: "present" as const, surface: descriptor.surfaces.inputRun } };
   let request: unknown;
   const dialog = await h.openDialog(h.stubClient({ submitStartPlan: async input => {
     request = input;

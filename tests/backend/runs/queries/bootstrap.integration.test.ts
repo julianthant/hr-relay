@@ -103,6 +103,7 @@ describe("bootstrap start-surface block", () => {
       expect([...served.keys()].sort())
         .toEqual(DESCRIPTORS.map((d) => String(d.id)).sort());
       const systemsByStep: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+        "comp-update": { eligibility: ["ucpath"], "work-history": ["new-kronos"], transaction: ["ucpath"] },
         "process-eid": { roster: [] },
         "person-lookup": { searching: ["ucpath"], "cross-verify": ["crm"], "active-status": ["ucpath"], "reference-check": [], "crm-dates": ["crm"] },
         separations: { "kuali-extraction": ["kuali"], "identity-check": ["ucpath"], "kronos-timecard": ["new-kronos"], "identity-review": [], "reference-check": [], "pending-termination": ["ucpath"], "ucpath-transaction": ["ucpath"], "kuali-finalization": ["ucpath", "kuali"] },
@@ -114,7 +115,7 @@ describe("bootstrap start-surface block", () => {
         "oath-upload": { "read-document": [], members: [], inquiry: ["servicenow"] },
         "oath-signature": { "crm-witness": ["crm"], employment: ["ucpath"], "reference-check": [], "signature-save": ["ucpath"] },
         "salary-cost-transfer": { transfer: ["ucpath"] },
-        "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath"] },
+        "work-study": { "ucpath-auth": ["ucpath"], "reference-check": [], transaction: ["ucpath", "new-kronos"] },
         "ucpath-transaction-lookup": { search: ["ucpath"] },
         "onbase-import": { "read-document": [], members: [] },
         "onbase-lookup": { "reference-check": [], lookup: ["onbase"] },
@@ -123,15 +124,23 @@ describe("bootstrap start-surface block", () => {
       };
       expect(served.has("emergency-contact-member")).toBe(false);
       expect(Object.keys(systemsByStep).sort()).toEqual([...served.keys()].sort());
+      const previews = new Map([
+        ["comp-update", { reason: "Cannot verify a compensation submission", stopPoint: "Stops before PayPath submission" }],
+        ["salary-cost-transfer", { reason: "Cannot verify a saved transfer", stopPoint: "Checks payroll rows without saving a draft" }],
+        ["oath-upload", { reason: "Oath Upload requires a dry run", stopPoint: "Stops before signer Save and inquiry submission" }],
+      ]);
       for (const descriptor of DESCRIPTORS) {
+        const preview = previews.get(descriptor.id);
         expect(served.get(String(descriptor.id)), String(descriptor.id)).toEqual({
           ...(descriptor.summary === undefined ? {} : { summary: descriptor.summary }),
-          ...(descriptor.id === "oath-upload" ? { liveHold: "Oath Upload requires a dry run" } : {}),
+          ...(preview !== undefined ? { liveHold: preview.reason } : {}),
           enqueue: descriptor.enqueue,
           version: descriptor.version,
 
-          launchModes: descriptor.id === "oath-upload" ? {
-            state: "preview-only", supportsDryRun: true, reason: "Oath Upload requires a dry run", stopPoint: "Stops before signer Save and inquiry submission",
+          launchModes: preview !== undefined ? {
+            state: "preview-only", supportsDryRun: true, ...preview,
+          } : descriptor.id === "kronos-pay-rule" ? {
+            state: "unverified", supportsDryRun: true, reason: "Cannot verify how this workflow can start",
           } : descriptor.id === "onboarding" ? {
             state: "preview-only", supportsDryRun: true, liveInputMode: "rehire",
             reason: "Cannot verify remote I-9 creation",

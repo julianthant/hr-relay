@@ -10,6 +10,7 @@ export function payRuleJourneyDriver(folder: string) {
   let staged: ReviewedPayRule | undefined;
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
+    readCompensationWorkHistory: async () => assert.fail("Unexpected compensation history"),
     searchEmployee: async () => assert.fail("Unexpected employee search"),
     readSeparationTimecard: async () => assert.fail("Unexpected timecard"),
     readPayRules: async ({ emplId }: PayRuleTarget) => ({

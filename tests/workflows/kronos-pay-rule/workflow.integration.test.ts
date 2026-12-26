@@ -47,6 +47,7 @@ function people(outcome: Outcome, events: string[], recovery: Recovery, reverse:
   const assignmentEnd = (bound: boolean) => outcome === "ended" && !bound ? "2026-06-30" : "2026-12-31";
   return NewKronosTimecardDriverSchema.parse({
     system: "new-kronos",
+    readCompensationWorkHistory: async () => assert.fail("Unexpected compensation history"),
     searchEmployee: async () => assert.fail("unexpected timecard search"),
     readSeparationTimecard: async () => assert.fail("unexpected timecard read"),
     read: async (id: string) => {

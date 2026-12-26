@@ -4,7 +4,7 @@
   "label": "Process EID",
   "icon": "Search",
   "categoryId": "search",
-  "descriptorFingerprint": "f7808a42fc855c68f4761f4ed472354e89f8ea3522ddb0129877ddcbfc5a240f",
+  "descriptorFingerprint": "7e0cc5de200cfeced789fe9d20802761fc092cd5bb0e56f45673ae976f033ccc",
   "availability": {
     "state": "available"
   },
@@ -21,6 +21,10 @@
         "kind": "import-workbook",
         "workflowId": "process-eid"
       }
+    },
+    "launchModes": {
+      "state": "live",
+      "supportsDryRun": true
     },
     "summary": "Read selected saved onboarding worksheets and look up missing employee IDs by exact UCPath transaction, without writing to either source.",
     "enqueue": "reject-active",

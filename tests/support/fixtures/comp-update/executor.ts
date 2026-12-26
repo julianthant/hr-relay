@@ -1,3 +1,4 @@
+import { refusePayRuleOperations } from "../new-kronos.js";
 import { taskStoreRegistry } from "../../../../src/backend/app/registries/task-registry.js";
 import { ucpathStore } from "../../../../src/backend/systems/ucpath/task-registry.js";
 import { ucpathDriver } from "../../../../src/backend/systems/ucpath/driver-declaration.js";
@@ -67,7 +68,7 @@ export function compensationExecutorFixture(options: CompensationFixtureOptions 
 function compensationKronosFixture(options: CompensationFixtureOptions, events: string[], now: string) {
   const unavailable = async (): Promise<never> => { throw new Error("This fixture only reads compensation work history"); };
   return {
-    system: "new-kronos" as const, searchEmployee: unavailable, readSeparationTimecard: unavailable,
+    system: "new-kronos" as const, ...refusePayRuleOperations, searchEmployee: unavailable, readSeparationTimecard: unavailable,
     async readCompensationWorkHistory(input: Readonly<{ emplId: string; expectedName: string; rangeStart: string; rangeEnd: string }>) {
       events.push("timecard");
       return { ...input, lastDateWorked: options.noHours ? null : options.lastDateWorked ?? "08/03/2026",
