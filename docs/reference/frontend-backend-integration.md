@@ -183,7 +183,7 @@ resolved at its owning contract before workflow execution.
 | Explain dashboard outcomes | Complete selected run population → period/status/workflow selection → matching population and exact Logs. Successful measured root runs alone supply workflow duration averages; all terminal runs supply duration tiles. | Count, export and drilldown must agree on one population. Missing duration differs from measured zero. Sorting/filtering precede paging; no labor-saving metric is implied. | `activity-drilldown.test.ts`, `activity-volume.test.ts`; Analytics filter browser spec. |
 | Explain a workflow | Stable definition/node/operation/field IDs, display conditions and sources → Explorer disclosure or source destination. | Use compiler/catalog authority; do not turn a preview definition into executable availability. Missing/withheld source values remain explicit. | `explorer-spec-view.integration.test.ts` and Explorer browser specs. |
 
-Served Sessions availability uses `SESSIONS_UNAVAILABLE`; a recorded crashed worker uses `WORKER_CRASHED`. The shared catalog owns fixed text with empty parameters. Command/context failures reuse `COMMAND_*` and `DASHBOARD_AUTHORITY_REPLACED`; original diagnostics remain nonrendered and never become message parameters. Operator stop and shutdown labels are informational.
+Served Sessions availability uses `SESSIONS_UNAVAILABLE`; a recorded crashed worker uses `WORKER_CRASHED`. The shared catalog owns fixed text with empty parameters. Command/context failures reuse `COMMAND_*` and `DASHBOARD_AUTHORITY_REPLACED`; original diagnostics remain nonrendered and never become message parameters. Operator stop and shutdown labels are informational. A Windows job closed to force a stop serves `stopReason: "forced"` even when the exit code is zero.
 
 Sessions Add retains one native plan and once-assigned spawn requests for exactly the newly admitted members. It confirms only after the exact plan and every selected spawn application are audited. Partial or lost replies stay uncertain; Check never starts unsent spawns. The mounted adapter retains the compound across Day/catalog reconnects. Full-page/process loss does not retain this private compound envelope: native operations and exclusions remain durable, but Check cannot reconstruct or finish unsent child requests. No automatic completion or retry is implied.
 
@@ -212,7 +212,7 @@ for a workflow. Malformed JSON never selects general readiness.
 | Preflight | `queries/preflight-queries.ts`, `queries/chatgpt-account-queries.ts` | `settings-preflight.ts`: `GET /api/v1/preflight`, `POST /api/v1/preflight/rerun`; explicit diagnostic through the existing `chatgpt-account.ts`: `POST /api/v1/settings/chatgpt-account/test-ocr` |
 | Clear run history | `commands/settings-commands.ts` | `storage.ts`: confirmed `POST /api/v1/storage/run-history/clear`, result-only `POST /api/v1/storage/run-history/result` (never starts an unrecorded command); requires the selected-person `runHistory` service in composition; Clear/result carry the confirmed profile ID and session epoch, admitted before effects and stripped from the internal journal request |
 | Notifications | `queries/notification-queries.ts` | `notifications.ts`: `GET /api/v1/notifications` and `/:notificationId/target` under the notifications path |
-| Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population/selected`, `/api/v1/reports/activity/population.csv` |
+| Analytics | `queries/activity-queries.ts` | `activity.ts`: `GET /api/v1/reports/activity`, `/api/v1/reports/activity/population`, `/api/v1/reports/activity/population.csv`, `POST /api/v1/reports/activity/population/selected` |
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
@@ -233,6 +233,12 @@ the day. The day number is a display label. Queue selection and commands keep ea
 bind the exact run and section revision. `StartPlanWire` binds descriptor/config/input identity,
 accepted options, selected steps, and a plan token. A displayed preview does not certify these
 backend paths are connected to that preview.
+
+### Analytics
+
+`POST /api/v1/reports/activity/population/selected` accepts up to 16 KiB of same-origin loopback JSON.
+The body carries the report dates, snapshot token and optional browse selection. Search text stays out of request URLs, grouping keys and diagnostics.
+The client makes one attempt with a 10-second deadline.
 
 ### Daily records
 

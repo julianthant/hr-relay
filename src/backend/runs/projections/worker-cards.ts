@@ -66,6 +66,7 @@ function signInOf(view: WorkerMemberView, observed: WorkerChildBrowserObservatio
 }
 
 function stopReasonOf(exit: WorkerExitFact | undefined): NonNullable<WorkerCardWire["stopReason"]> {
+  if (exit?.forced) return "forced";
   if (exit?.outcome === "setup-refused") return "setup-refused";
   if (exit?.outcome !== "stopped" || exit.reason === "fault") return "crashed";
   return exit.reason === "shutdown" || exit.reason === "logout" ? "shutdown" : "operator";

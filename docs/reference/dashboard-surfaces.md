@@ -48,6 +48,7 @@ show Invalid navigation link with Open dashboard. Missing destinations show Dest
 The workspace rail contains the product heading, notification bell, search entry, and workflow
 rail. The bell opens notifications in a popover anchored to it; the rail keeps the workflow list. The main region has
 `id="dashboard-main-region"` and programmatic focus; Skip to content bypasses navigation.
+In a browser, hiding the sidebar frees its width. The controls sit above Queue or above the first workspace notice.
 In the Mac app `surfaces/shell/mac-window.tsx` puts the sidebar toggle, the bell, Back and Forward beside the window buttons at the
 top of the rail. Back and Forward step through the window's own history. Page headers stay in their pages. Settings shows
 only the window buttons, above its section list. Collapsing hides the whole sidebar there: `useSidebarPeek` floats it from the
@@ -109,8 +110,10 @@ destination. Missing destinations refuse with a message.
 
 Search shows run loading and paging only under All and Runs. Each filter shows failures for
 its own sources. All reports both run and spreadsheet failures when both reads fail. A failed
-read does not count as No matches. Enter on a filter selects it. In the search field, Enter
-opens the selected result. With no selection, the field has no active descendant.
+read does not count as No matches. Enter on a filter selects it and returns focus to the search field.
+A refused run also returns focus there. Escape clears a query first, then closes Search and restores
+focus to its opener. In the search field, Enter opens the selected result. A spreadsheet result opens that exact sheet after the Settings leave check.
+Keeping edits preserves the draft and Search selection. With no selection, the field has no active descendant.
 Enter or Space on Clear search clears the field and returns focus to it.
 
 The action panel provides sort, status filters, Start Run, and Dashboard date. The date picker
@@ -165,7 +168,7 @@ as Not reached. A parked write carries its separate confirmation state.
 The Queue displays selected workflow/day rows with title, status, outcome/warnings, timing,
 identity disclosure, and available actions. The row and its open button announce Needs Duo or
 Starting when the badge shows that state. The focus toolbar sorts and filters the same row
-population. In Options, the Status menu lists Interrupted under Needs you with its own count.
+population. In Options, the Status menu lists Interrupted under Failed with its own count.
 Focus mode and expanded wells are view coordinates; the queue has no bulk selection.
 A Queue row can carry up to three [workflow facts](workflow-model.md):
 
@@ -240,7 +243,7 @@ Lookup status filters admit a batch when one of its attempts matches and retain 
 selected-day cohort. The well labels its population as people on this day: the wire does not claim
 complete cross-day session membership. Group status and end time derive from current member facts;
 a missing terminal end stays duration unknown. A finished batch with done and cancelled members
-shows Done and counts only completed members in its count chip, such as "1 of 2 done". A member
+shows Done with "2 of 2 ended · 1 cancelled". A member
 with warnings still makes the finished batch count under "with warnings". Selection and well expansion
 use stable session keys.
 The focus toolbar adds no selection toggle. The batch footer keeps stable session identity and timing.
@@ -250,8 +253,10 @@ person selected it exposes no run action; it never chooses a representative or c
 Pause/Resume, Rerun and Delete use their existing dialogs and command paths when
 served. An ended run with a parked save keeps Rerun where available. A submission still in progress hides Rerun. Retry and Delete stay hidden in both cases.
 Delete on a run that links to another run's unresolved save is refused.
-Group by in Options sets the sections: Status, Run type, Started by or a fact marked groupable. Section headings count drawn
-rows; status-filter controls, calendar and Analytics retain their run-based populations. A status
+Group by in Options offers Status, Run type, Started by, a groupable fact or None. The Status menu,
+headings and sidebar count cards. A batch has one heading and counts once in All and once in every
+matching option, even when several members or attempts match. A button beside Options counts
+hidden cards waiting for a decision and opens Needs you or failed. Calendar and Analytics retain their run counts. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record
@@ -937,8 +942,8 @@ old rows until the answer and starts empty when Records opens from Settings or S
 search starts at the first page. An export sends the search text in its request body, never in the address. A pending download disables paging.
 Changing Records filters invalidates paging and downloads. Settings search leaves them intact. A failed read or
 a stale digest hides the previous results and disables exports until the operator reads again. A failed
-export keeps them. An unreadable run failure displays the short run ID and the workflow label
-when available, and offers Open Logs in place of Retry. Opening Records again reads it again.
+export keeps them. An unreadable run failure shows the short run ID and the workflow when available, with Open Logs.
+Retry shows loading without previous rows or an empty message. Export waits for current workflow choices. Opening Records again reads it again.
 Day and range downloads include every matching page and are disabled when the selection is empty.
 Workbook exports include all retained dates for the selected workflow, result and search, even from an
 empty day. Export is off when no records are retained at all. Exports require an installed dashboard and verify the attachment against the current
@@ -1125,6 +1130,8 @@ selection appear only after its authoritative read settles.
 `ActivityReport` uses the served report-calendar date and feeds `ActivityView` from the complete
 AP1 population. A harness may replace the report hook with `useActivityReport` to show sample values.
 Invalid ranges, loading, empty periods and read/refusal failures remain distinct.
+The date controls show one validation message. Search runs keeps typed text in page memory across
+Logs and Back. Navigation drops the search from incoming links and never writes it into history.
 
 The page provides period/range selection, status/workflow filtering, outcome/duration/volume/transaction/
 coverage/performance sections, and snapshot-bound browse. The server filters and sorts before
@@ -1359,7 +1366,9 @@ shutdown pauses after startup recovery. Pauses from older stores migrate as oper
 pauses. Parked or unknown writes keep their existing resolution flow.
 A Resume or Retry shows the queued-run worker warning instead of the confirmed toast when that
 result carries worker startup. While a workflow has unpaused queued runs and every one of its workers has stopped, a sticky warning names how the
-worker stopped and points to Retry in Sessions. When served membership shows the workflow has no
+worker stopped and points to Retry in Sessions. A forced Windows stop reads “was forced to stop” even when the process returned zero.
+It takes precedence over ordinary stops in the same workflow. A setup refusal appears separately.
+When served membership shows the workflow has no
 worker and a run other than a preview waits, the warning says so and points to Add workers in Sessions.
 This notice is how a Start learns its worker failed to start, since Start replies before startup; while
 that startup is still pending the worker card reads Starting and no notice shows. Queue rows serve `cancelledBy` for a cancelled run:
