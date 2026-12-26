@@ -79,7 +79,7 @@ export function mountSeededReads(app: DashboardApp, store: SeededStore, cleanups
     timeline: presentationTimeline, runReader: reader, canonical: { reader, database: history, descriptors: detailDescriptors }, trust: retainedSeededTrust(authority) });
   bindSeededRunRead(runDetail, store);
   const notifications = composeNotificationRoutes({ database: history, clock, lifecycle: reader, descriptors: notificationDescriptors,
-    assertCurrent: () => admission.assertProfileRuntime(), notificationReads,
+    notificationReads,
     notificationObserver: { status: () => ({ state: "stopped", pending: 0 }), healthDueAt: observerUnavailable, observe: observerUnavailable,
       observeSources: observerUnavailable, onStatusChange: observerUnavailable, stop: observerUnavailable },
     notificationTarget: createHistoryNotificationTarget(history, reader, notificationDescriptors),

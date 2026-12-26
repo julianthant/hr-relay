@@ -476,12 +476,12 @@ describe("recorded operation display data", () => {
 it("keeps model failures retryable across Queue, Run Detail sections and notifications", async () => {
   const code = "DASHBOARD_READ_MODEL_UNAVAILABLE";
   const paths = ["/api/v1/dashboard?day=2026-09-09", `/api/v1/runs/${UUID_5}/logs`, "/api/v1/notifications",
-    "/api/v1/notifications/collection?operation=read", `/api/v1/notifications/${UUID_5}/target`];
+    `/api/v1/notifications/${UUID_5}/target`];
   const { readModel, publish } = createReadModel(() => {});
   let failure: Error;
   const refuse = (): never => { throw failure; };
   const { app, projection } = await harness({ notifications: () => ({
-    snapshot: refuse, collection: refuse, target: refuse, status: () => ({ state: "ready", pending: 0 }),
+    snapshot: refuse, target: refuse, status: () => ({ state: "ready", pending: 0 }),
   }) });
   const queue = vi.spyOn(projection, "servedDashboardDay").mockImplementation(refuse);
   const section = vi.spyOn(runDetails, "readRunSectionBody").mockImplementation(refuse);

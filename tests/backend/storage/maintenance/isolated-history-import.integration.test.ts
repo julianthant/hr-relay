@@ -182,8 +182,7 @@ it("serves archived notices as read alongside actionable copy notices", async ()
     expect(local).not.toHaveProperty("readOnlyHistory");
   }
   const command = { requestedAt: now, requestedBy: LOCAL_OPERATOR_ACTOR_ID, source: "dashboard", family: "notification" };
-  const target = await client.notificationCollection?.("read");
-  expect(target).toEqual({ actorId: LOCAL_OPERATOR_ACTOR_ID, members: [{ notificationId: localId, expectedVersion: 1 }], matchingCount: 1 });
+  const target = { actorId: LOCAL_OPERATOR_ACTOR_ID, members: [{ notificationId: localId, expectedVersion: 1 }], matchingCount: 1 };
   const readAll = NotificationCommandRequestSchema.parse({ ...command, commandId: randomUUID(), type: "notification-read-all", target });
   const applied = await client.executeCommand(readAll);
   const receipt = { actorId: LOCAL_OPERATOR_ACTOR_ID, changes: [{ notificationId: localId, revision: 2 }] };

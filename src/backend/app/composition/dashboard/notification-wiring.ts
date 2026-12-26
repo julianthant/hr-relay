@@ -7,7 +7,6 @@ import { notificationReadsOnModel, openNotificationView, openPositionedNotificat
 import { notificationListProjection, notificationProjection, type ServedNotificationRecord } from "../../../runs/projections/notification-list.js";
 import { notificationSourceEventOf, notificationWireOf, NotificationWireSchema, type NotificationWire } from "../../../../models/dashboard/notification-wire.js";
 import { FingerprintSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../rules/identity/ids.js";
-import type { NotificationCollectionOperation } from "../../../../models/notifications/notifications.js";
 import { NotificationTriggerEventSchema, notificationStandingSources } from "../../../../rules/notifications/notification-triggers.js";
 import { createNotificationDisplayContext, notificationDisplayRunId, notificationPersonKey } from "../../../runs/queries/notification-display.js";
 import { createNotificationTargetQuery } from "../../../runs/queries/notifications.js";
@@ -37,8 +36,7 @@ export function composeNotificationReads(database: NotificationWiringInput["data
         .map<ServedNotificationRecord>(record => nativeIds.has(record.notificationId) ? record : { ...record, readOnlyHistory: true });
     }));
   };
-  return { list, collection: (actor: string, operation: NotificationCollectionOperation) =>
-    database.withAuthorityReadSnapshot(() => native.collection(actor, operation)) };
+  return { list };
 }
 
 export function createHistoryNotificationTarget(history: AuthorityDatabase, reader: Pick<RunRecordService, "read">, descriptors: { resolve(workflowId: string): unknown }) {
@@ -204,14 +202,14 @@ export const notificationDescriptors = { resolve: readableWorkflowDescriptor };
 type NotificationRoutes = NonNullable<Parameters<typeof createDashboardApp>[0]["notifications"]>;
 type NotificationListSource = NonNullable<Parameters<typeof composeShell>[0]["notificationList"]>;
 
-export function composeNotificationRoutes(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "assertCurrent" | "notificationObserver"> & {
+export function composeNotificationRoutes(input: NotificationWiringInput & Pick<DashboardRuntimeResources, "notificationObserver"> & {
   notificationTarget: ReturnType<typeof createNotificationTargetQuery>;
   notificationReads?: ReturnType<typeof composeNotificationReads>;
   readLanes?: Pick<DashboardReadLanes, "model">;
   reportListReadFailure?: () => void;
 }): NotificationRoutes & { streamList: NotificationListSource; pollList: () => Promise<void> | void } {
-  const { database, clock, assertCurrent, notificationObserver, notificationTarget, readLanes } = input;
-  const { list, collection } = input.notificationReads ?? composeNotificationReads(database);
+  const { database, clock, notificationObserver, notificationTarget, readLanes } = input;
+  const { list } = input.notificationReads ?? composeNotificationReads(database);
   const { project, position, retained, within } = createNotificationListProjector(input, list);
   const snapshot = (actor: string) => database.withAuthorityReadSnapshot(() => project(actor, clock.nowMs()));
   const model = readLanes?.model;
@@ -221,16 +219,10 @@ export function composeNotificationRoutes(input: NotificationWiringInput & Pick<
       const rows = project(actor, clock.nowMs());
       return respond(retained.has(actor) ? rows : undefined, () => rows);
     }),
-    collection: (actor, operation) => {
-      assertCurrent();
-      const value = collection(actor, operation);
-      assertCurrent();
-      return value;
-    },
     snapshot,
     target: (id, actor) => database.withAuthorityReadSnapshot(() => notificationTarget(id, actor)),
     status: notificationObserver.status,
-    ...(model === undefined ? {} : { lane: notificationReadsOnModel(model, assertCurrent) }),
+    ...(model === undefined ? {} : { lane: notificationReadsOnModel(model) }),
     ...notificationStream({
       snapshot, reportListReadFailure: input.reportListReadFailure,
       readLaneList: model === undefined ? undefined : signal => openPositionedNotificationList(model, signal),
