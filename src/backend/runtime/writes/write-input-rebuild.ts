@@ -149,13 +149,14 @@ export function rebuildScope(
 
   let recorded: AttemptHistory | undefined;
   const history = (original: OriginalAttempt) => recorded ??= readAttemptHistory(repositories, run, original);
-  const context = { repositories, descriptor, node, run, nodesById, input, intent, attempt, arm, history };
+  const asserted: string[] = [];
+  const context = { repositories, descriptor, node, run, nodesById, input, intent, attempt, arm, history, asserted };
   const outputs: Record<string, JsonValue> = {};
   for (const dependency of node.dependsOn) {
     const value = dependencyOutput(context, String(dependency), false);
     if (value !== undefined) outputs[String(dependency)] = value;
   }
-  return { input, outputs: Object.freeze(outputs), protectedInputBindings: retainedRunProtectedBindings(run) };
+  return { input, outputs: Object.freeze(outputs), ...(asserted.length ? { asserted } : {}), protectedInputBindings: retainedRunProtectedBindings(run) };
 }
 
 type OriginalAttempt = Extract<WriteIntentRecord, { status: "attempting" | "parked" }>;
@@ -166,6 +167,7 @@ interface RecordedPrerequisite {
 type AttemptHistory = ReadonlyMap<string, readonly RecordedPrerequisite[]>;
 
 interface RebuildContext {
+  asserted: string[];
   repositories: RebuildRepositories;
   descriptor: AnyWorkflowDescriptor;
   node: TransactionRuntimeNode;
@@ -298,6 +300,7 @@ function taskOutput(context: RebuildContext, dependency: Extract<RuntimeFlowNode
     throw new WriteCommitInputRebuildError("missing-evidence", `task-checkpoint:${id}`);
   }
   requireAttemptCheckpoint(context, checkpoint);
+  if (context.intent.taskId === "ucpath/create-termination" && checkpoint.assertion !== undefined && !conditionSource) context.asserted.push(id);
   if (!conditionSource && context.attempt === undefined) return JsonValueSchema.parse(checkpoint.output.value);
   const loaded = loadCheckpoint(checkpoint, {
     descriptorVersion: PositiveIntSchema.parse(descriptor.version), contractFingerprint: descriptor.contractFingerprint,

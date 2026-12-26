@@ -81,7 +81,7 @@ export const clearPendingNode = pendingTerminationEntries.transaction(SWEEP_NODE
 
 const filingJobNode = ucpathTransactionEntries.task("filing-job", UcpathReadJobSummary, {
   label: "Job on the termination date",
-  replay: "always-rerun",
+  replay: "checkpoint",
   when: { kind: "is-absent", of: { from: "node", nodeId: "employment", path: "positionNumber" } },
 });
 

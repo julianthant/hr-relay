@@ -138,6 +138,11 @@ export function createReferenceCheckWriteWorld() {
       assert.ok(settled);
       return settled;
     };
-    return { database, clock, stateRoot, start, execute, spreadsheet, ...reviewActions(prepared) };
+    const restart = async (run: RunRecord) => {
+      const { run: settled } = await execution.freshExecutor().execute(run, world.SIGNAL);
+      assert.ok(settled);
+      return settled;
+    };
+    return { database, clock, stateRoot, start, execute, restart, spreadsheet, ...reviewActions(prepared) };
   } };
 }
