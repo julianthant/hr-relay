@@ -23,7 +23,12 @@ function failedCard(label: string, person: string) {
   assert.ok(card.textContent?.includes(person));
   assert.ok(card.textContent?.includes(`${label} · No run was created`));
   assert.ok(card.querySelector('[data-queue-mark="failed"]'));
-  assert.ok(card.querySelector('button, a, [tabindex], [data-queue-open]') === null);
+  assert.equal(card.querySelector('button, a, [role="button"], [role="link"], [data-queue-open]'), null);
+  const title = card.querySelector<HTMLElement>('span[data-demo-row-title][tabindex="0"]');
+  assert.ok(title);
+  assert.equal(title.textContent, person);
+  assert.equal(title.getAttribute("data-hover-label"), person);
+  assert.equal(card.querySelectorAll("[tabindex]").length, 1);
   assert.equal(document.querySelector('[data-queue-band="failed"] span')?.textContent, "1");
 }
 
@@ -39,10 +44,10 @@ async function openStatuses() {
   });
 }
 
-function option(name: string) {
+function option(name: string, count = "1") {
   const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(node => node.querySelector(".flex-1")?.textContent === name);
   assert.ok(item, name);
-  assert.equal(item.querySelector(".queue-options-count")?.textContent, "1");
+  assert.equal(item.querySelector(".queue-options-count")?.textContent, count);
   return item;
 }
 
@@ -104,6 +109,10 @@ it("receives a refused Start in the open Queue and keeps Failed and Needs you co
     failedCard("Person Lookup", EXECUTOR_EID);
     await act(async () => { option("All").click(); });
   }
+  await act(async () => { option("Running", "0").click(); });
+  assert.equal(option("Running", "0").getAttribute("aria-checked"), "true");
+  assert.equal(queue()?.querySelector("[data-queue-body]"), null);
+  assert.equal(document.querySelector(".queue-decisions"), null);
   assert.deepEqual(relay.stored.startOutcomes(), [{ workflow: "person-lookup", state: "rejected", code: "RUN_START_FAILED" }]);
   assert.deepEqual(relay.stored.runs(), []);
   assert.equal(relay.stored.writeIntents(), 0);
