@@ -1,12 +1,17 @@
+import { composeCommandRequest } from "../../../src/dashboard/app/commands/command-dispatch.js";
+import { contactExample } from "../../../src/models/workflows/emergency-contact-member/contact-plan.js";
+import { example } from "../../../src/models/systems/ucpath/contact-contract.js";
+import { contactEffect, planEmergencyContact } from "../../../src/rules/ucpath/emergency-contact.js";
+import { seedUnknownContactWrite } from "../../support/helpers/backend/unknown-contact-write.js";
 import assert from "node:assert/strict";
 import { afterEach, it, vi } from "vitest";
 import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
-import { publicWriteCommand, resolveWriteCommandTarget } from "../../../src/backend/runs/commands/write-command-target.js";
-import { CommandRequestSchema } from "../../../src/rules/commands/commands.js";
+import { resolveWriteCommandTarget } from "../../../src/backend/runs/commands/write-command-target.js";
+import { CommandRequestSchema, SavedWriteAnswerRequestSchema } from "../../../src/rules/commands/commands.js";
 import { createDashboardClient } from "../../../src/dashboard/client/index.js";
 import { buildReceiptFailureSection } from "../../../src/backend/runs/queries/run-detail/receipts-failures.js";
 import { OcrReviewRecordSchema } from "../../../src/models/ocr/review-record.js";
-import { buildGateParkSection } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
+import { buildGateParkSection, resolveSavedWriteAnswer } from "../../../src/backend/runs/queries/run-detail/gate-park.js";
 import * as buildId from "../../../src/backend/runtime/build-id.js";
 import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import type { UcpathContactPageRow } from "../../../src/models/ui/ucpath-emergency-contact.js";
@@ -14,7 +19,7 @@ import { EmergencyContactMemberResultSchema } from "../../../src/models/workflow
 import { FingerprintSchema } from "../../../src/rules/identity/ids.js";
 import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
 import { contactSaveMember as compiled, createEmergencyContactSaveWorld } from "../../support/helpers/backend/emergency-contact-save-world.js";
-import { claimAnsweredRun, parkedSaveCommand, parkedSaveOf } from "../../support/helpers/backend/parked-save-answer.js";
+import { claimAnsweredRun, parkedSaveOf } from "../../support/helpers/backend/parked-save-answer.js";
 
 const world = createEmergencyContactSaveWorld();
 type SaveOptions = NonNullable<Parameters<typeof world.memberFixture>[0]>;
@@ -33,9 +38,18 @@ async function unclearSave(failure: "save-before" | "save-after", stepOmissions?
   return { f, options, runId, original: parkedSaveOf(f.database, runId).intent };
 }
 
-async function answerSave(f: Fixture, runId: string, choice: Parameters<typeof parkedSaveCommand>[3] = "Saved") {
-  const request = CommandRequestSchema.parse(parkedSaveCommand(f.database, f.clock, runId, choice));
-  const result = await dashboard(f).executeCommand(publicWriteCommand(request));
+async function answerSave(f: Fixture, runId: string, choice: "Saved" | "resolve-write-absent" | "fail-read-back" = "Saved") {
+  const client = dashboard(f);
+  const section = await client.runSection(runId, "parked-write");
+  assert.ok(section.section === "parked-write");
+  const parkedWrite = section.payload;
+  const action = parkedWrite.actions.find(candidate => candidate.kind === "command"
+    && (choice === "Saved" ? candidate.confirmsSaved === true : candidate.command === choice));
+  assert.ok(action?.kind === "command");
+  const command = composeCommandRequest(action, { runId, expectedVersion: action.expectedVersion },
+    { actorId: "local-operator", source: "run-detail", requestedAt: f.clock.now().toISOString(), parkedWrite });
+  assert.ok(command.state === "ready");
+  const result = await client.executeCommand(command.request);
   assert.equal(result.state, "applied");
   if (choice === "fail-read-back") {
     assert.deepEqual(claimAnsweredRun({ database: f.database, lifecycle: f.execution.lifecycle }, runId),
@@ -73,7 +87,11 @@ function dashboard(f: Fixture) {
       ensureReceipt: () => { throw new Error("Unexpected receipt request"); } } });
   return createDashboardClient({ baseUrl: "http://fixture.test", fetchImpl: async (input, init) => {
     if (typeof init?.body === "string") {
-      const request = CommandRequestSchema.parse(JSON.parse(init.body));
+      const body: unknown = JSON.parse(init.body);
+      const answer = SavedWriteAnswerRequestSchema.safeParse(body);
+      const resolved = answer.success ? resolveSavedWriteAnswer(detail, answer.data, undefined) : undefined;
+      assert.ok(resolved === undefined || resolved.state === "accepted");
+      const request = resolved?.request ?? CommandRequestSchema.parse(body);
       return Response.json(f.execution.kernel.execute(resolveWriteCommandTarget(request, database.authority)));
     }
     const path = new URL(String(input)).pathname.split("/");
@@ -192,6 +210,14 @@ it.each<{ change: (f: Fixture) => void; message: string }>([
   assert.equal((await parkedDecision(f, runId)).context, expected);
 });
 
+it("keeps a name-only formatting change unknown without blaming other contacts", async () => {
+  const { f, runId, original } = await unclearSave("save-after");
+  changeSavedContact(f, row => ({ name: row.name.toUpperCase() }));
+  await answerSave(f, runId);
+  expectStillParked(f, original, "inline-recovery-unknown");
+  assert.equal(parkedSaveOf(f.database, runId).intent.message, "Relay could not read the result in UCPath. Try again.");
+});
+
 async function approveAgain(f: Fixture, options: SaveOptions, name = "EXAMPLE   Contact", eid = "10000001") {
   const member = f.member(`${"b".repeat(64)}#emergency-contact#2`, 1);
   const fields = member.record.fields;
@@ -207,7 +233,7 @@ async function approveAgain(f: Fixture, options: SaveOptions, name = "EXAMPLE   
   return second.envelope.runId;
 }
 
-async function expectRefusal(f: Fixture, runId: string, earlier: ReturnType<typeof parkedSaveOf>["intent"]) {
+async function expectRefusal(f: Fixture, runId: string, earlier: Pick<ReturnType<typeof parkedSaveOf>["intent"], "runId" | "writeIntentId">) {
   const { failures, writeIntents, writeAttempts } = f.database.authority;
   const [failure] = failures.listByRun(runId);
   assert.equal(failure?.code, "EARLIER_SAVE_UNRESOLVED");
@@ -218,23 +244,26 @@ async function expectRefusal(f: Fixture, runId: string, earlier: ReturnType<type
   const section = await dashboard(f).runSection(runId, "failure");
   assert.ok(section.section === "failure" && section.payload.state === "available");
   assert.equal(section.payload.value.decision?.earlierRun?.runId, earlier.runId);
+  return section.payload.value.decision?.context;
 }
 
-it("links a corrected phone approval to the unclear save before another submit", async () => {
-  const { f, options, original } = await unclearSave("save-before");
-  await expectRefusal(f, await approveAgain(f, options), original);
-});
-
-it.each(["attempting", "parked"] as const)("refuses a different contact when the %s save has no plan", async priorWrite => {
-  const options: SaveOptions = { priorWrite };
-  const f = await world.memberFixture(options);
-  assert.ok(f.prior);
-  const next = await approveAgain(f, options, "Another Contact");
-  const [failure] = f.database.authority.failures.listByRun(next);
-  assert.equal(failure?.code, "EARLIER_SAVE_UNRESOLVED");
-  assert.equal(failure.earlierWriteIntentId, f.prior.writeIntentId);
-  assert.deepEqual(f.database.authority.writeIntents.listByRun(next), []);
-  assert.equal(f.persistence.submissions.length, 0);
+it.each(["attempting", "parked", "terminal"] as const)("refuses a different contact when the %s save has no plan", async status => {
+  const f = await world.memberFixture({ dryRun: true });
+  const input = { ...contactExample, contact: { ...contactExample.contact, name: "Another Contact" } };
+  const prior = seedUnknownContactWrite(f.database, { ...input, plan: planEmergencyContact(example.contacts, contactEffect(input)) },
+    f.clock.now().toISOString(), status !== "attempting");
+  assert.ok(prior.status === "attempting" || prior.status === "parked");
+  if (status === "terminal") {
+    const owner = f.database.authority.runs.get(prior.runId);
+    assert.ok(owner?.lifecycle.state === "parked-write");
+    const now = f.clock.now().toISOString();
+    assert.equal(f.database.authority.runs.transition({ runId: prior.runId, expectedVersion: owner.version, now,
+      lifecycle: { state: "terminal", outcome: "cancelled", endedAt: now } }).state, "applied");
+  }
+  const next = f.execution.start(compiled.descriptor, f.member(`${"b".repeat(64)}#emergency-contact#2`, 1), { dryRun: false });
+  await f.execution.execute(next, world.SIGNAL);
+  const context = await expectRefusal(f, next.envelope.runId, prior);
+  assert.equal(context, status === "terminal" ? "Ask support to check the earlier contact save" : "Open the earlier record to check whose contact Relay tried to save");
 });
 
 function expectSingleSave(f: Fixture, runId: string, total: number) {
@@ -271,5 +300,5 @@ it("keeps the contact blocked after Mark as failed ends the earlier run", async 
   await answerSave(f, runId, "fail-read-back");
   assert.equal(f.database.authority.runs.get(runId)?.lifecycle.state, "terminal");
   assert.equal(f.database.authority.writeIntents.get(original.writeIntentId)?.status, "parked");
-  await expectRefusal(f, await approveAgain(f, options), original);
+  assert.equal(await expectRefusal(f, await approveAgain(f, options), original), "Ask support to check the earlier contact save");
 });

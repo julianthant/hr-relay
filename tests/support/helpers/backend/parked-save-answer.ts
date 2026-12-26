@@ -20,17 +20,13 @@ export function answerParkedSave(
   runId: string,
   answer: ParkedSaveAnswer,
 ) {
-  return kernel.execute(parkedSaveCommand(database, clock, runId, answer));
-}
-
-export function parkedSaveCommand(database: AuthorityDatabase, clock: Clock, runId: string, answer: ParkedSaveAnswer) {
   const { run, intent } = parkedSaveOf(database, runId);
-  return { commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
+  return kernel.execute({ commandId: randomUUID(), requestedAt: clock.now().toISOString(), requestedBy: "local-operator",
     source: "dashboard", family: "run", type: answer === "Saved" ? "recheck-write" : answer,
     target: { runId, expectedVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation,
       writeAttemptId: intent.currentAttemptId, bindingProofDigest: intent.bindingProofDigest },
     payload: { occurrenceKeyDigest: intent.idempotencyKeyDigest, ...(answer === "Saved" ? { operatorConfirmedSaved: true } : {}) },
-  } as const;
+  });
 }
 
 export function claimAnsweredRun({ database, lifecycle }: { database: AuthorityDatabase; lifecycle: Pick<RunRecordService, "claimNext"> },

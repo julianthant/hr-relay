@@ -1,5 +1,11 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
+import { webcrypto } from "node:crypto";
+import { operatorOcrFields } from "../../../../../src/models/ocr/review.js";
+import { OcrOperatorPagesSchema } from "../../../../../src/models/ocr/review-record.js";
+import { systemClock } from "../../../../../src/rules/time/clock.js";
+import { sourceFixture, submittedPage } from "../../../../support/fixtures/ocr/source-pages.js";
+import { onbaseFilingFixture } from "../../../../support/helpers/backend/onbase-filing-fixture.js";
 import { act } from "react";
 import { afterEach, describe, it, vi } from "vitest";
 import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
@@ -288,5 +294,110 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.stored.parkedWrites(), parked);
     assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
     assert.deepEqual(relay.ucpath.transactions(), saved);
+  }, 180_000);
+});
+
+type ContactRelay = Awaited<ReturnType<typeof world.open>>;
+
+async function contactReview(relay: ContactRelay, runId: string, sourcePage: number, name: string, phone: string) {
+  const pages = OcrOperatorPagesSchema.parse([{ pageKind: "emergency-contact", sourcePage }]);
+  const command = async (type: string, expectedRevision: number, payload: unknown) => {
+    const result = await relay.client.executeCommand({ commandId: crypto.randomUUID(), requestedAt: systemClock.now().toISOString(),
+      requestedBy: "local-operator", source: "dashboard", family: "ocr-review", type, target: { runId, expectedRevision }, payload });
+    assert.equal(result.state, "applied", JSON.stringify(result));
+  };
+  await command("add-ocr-record", 1 + (sourcePage - 1) * 3, { pages });
+  const section = await relay.client.runSection(runId, "review");
+  assert.ok(section.section === "review" && section.payload.ocr);
+  const { revision } = section.payload.ocr;
+  const record = revision.records.at(-1);
+  assert.ok(record);
+  const [input] = sourceFixture().inputs;
+  assert.ok(input);
+  const sample = submittedPage(input, "Example, Manual");
+  assert.ok(sample.record);
+  const fields = operatorOcrFields(revision.seed, pages, { ...sample.record.answers,
+    "employee.employeeId": { state: "read", raw: "10800001", confidence: 1 },
+    "contact.name": { state: "read", raw: name, confidence: 1 },
+    "contact.cellPhone": { state: "read", raw: phone, confidence: 1 },
+  }, systemClock.now().toISOString());
+  await command("correct-ocr-record", revision.revision, { recordId: record.recordId, fields, assertedEid: "10800001",
+    contactAddress: { kind: "explicit", fields: { address1: "1 Example Street", address2: "Unit 2", city: "Example", state: "CA", postalCode: "90000", country: "United States" } } });
+  await command("restore-ocr-record", revision.revision + 1, { recordId: record.recordId });
+}
+
+async function approveContacts(relay: ContactRelay, name: string, phone = "2025550111", copies = 1) {
+  vi.stubGlobal("crypto", webcrypto);
+  await relay.client.readProfileSession();
+  const roster = await relay.importSpreadsheet({ name: crypto.randomUUID(), sheet: "People", fields: ["eid", "fullName"], rows: [["10800001", "Example, Manual"]] });
+  const { bytes } = await onbaseFilingFixture(copies);
+  const fileName = "Contacts.pdf";
+  const { artifact } = await relay.client.uploadOcrSource({ fileName, bytes });
+  const seen = new Set(relay.stored.reviews());
+  const parent = await relay.start("emergency-contact", { document: artifact, fileName, readingId: crypto.randomUUID(),
+    roster: null, reading: { kind: "subscription" }, extractWithOcr: false, onbaseFiling: "skip" }, { workbookReferences: [roster] });
+  const owner = await relay.waitFor(() => relay.stored.reviews().find(id => !seen.has(id)), "the new contact review");
+  await relay.waitingOnAnswer(owner);
+  for (let page = 1; page <= copies; page++) await contactReview(relay, owner, page, name, phone);
+  await relay.show(parent, "review");
+  await relay.press(() => document, /^Approve records$/u);
+  await relay.waitFor(() => relay.stored.gateAnswers(owner).find(answer => answer.gateId === "approve-records"), "the approval");
+  return parent;
+}
+
+async function linkedContactRefusal(relay: ContactRelay, status: string) {
+  const refusal = await relay.waitFor(() => relay.stored.contactRefusals()[0], "the linked contact refusal");
+  const saves = relay.stored.contacts();
+  assert.equal(saves.length, 1);
+  const [first] = saves;
+  assert.ok(first);
+  assert.equal(first.status, status);
+  assert.equal(first.attempts, 1);
+  assert.equal(refusal.earlier, first.id);
+  assert.equal(relay.contact.submissions().length, 1);
+  const section = await relay.client.runSection(refusal.runId, "failure");
+  assert.ok(section.section === "failure" && section.payload.state === "available");
+  assert.equal(section.payload.value.decision?.earlierRun?.runId, first.runId);
+}
+
+describe("Emergency Contact approvals", () => {
+  it("links a corrected phone approval to the unclear save before another submit", async () => {
+    const relay = await world.open();
+    relay.contact.loseResponse();
+    await approveContacts(relay, "Robin Example");
+    await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "parked"), "the first unclear save");
+    await approveContacts(relay, "ROBIN   Example", "2025550123");
+    await linkedContactRefusal(relay, "parked");
+  }, 180_000);
+
+  it("holds one Save after both workers stage canonically equivalent contact names", async () => {
+    const relay = await world.open();
+    relay.contact.race();
+    try {
+      await approveContacts(relay, "René Example");
+      await relay.waitFor(() => relay.contact.staged()[0], "the first worker to stage");
+      await approveContacts(relay, "RENE\u0301 Example", "2025550123");
+      await linkedContactRefusal(relay, "attempting");
+      assert.equal(relay.contact.staged().length, 2);
+    } finally {
+      relay.contact.release();
+    }
+    await relay.waitFor(() => relay.stored.contacts().find(row => row.status === "committed"), "the first Save to finish");
+    assert.equal(relay.contact.submissions().length, 1);
+  }, 180_000);
+
+  it("saves two different names for one employee once each", async () => {
+    const relay = await world.open();
+    await relay.ends(await approveContacts(relay, "René Example"), "done");
+    await relay.ends(await approveContacts(relay, "Jordan North"), "done");
+    assert.deepEqual(relay.stored.contacts().map(row => [row.status, row.attempts]), [["committed", 1], ["committed", 1]]);
+    assert.equal(relay.contact.submissions().length, 2);
+  }, 180_000);
+
+  it("saves a contact repeated on two pages of one approved form once", async () => {
+    const relay = await world.open();
+    await relay.ends(await approveContacts(relay, "Robin Example", "2025550111", 2), "done");
+    assert.deepEqual(relay.stored.contacts().map(row => [row.status, row.attempts]), [["committed", 1]]);
+    assert.equal(relay.contact.submissions().length, 1);
   }, 180_000);
 });
