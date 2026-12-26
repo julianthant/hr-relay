@@ -66,7 +66,7 @@ export function closeOnAnyKey(label: HTMLDivElement | null): (() => void) | unde
 
 export function isCutOff(element: Element | null): boolean {
   if (element === null) return false;
-  return [element, ...element.querySelectorAll("*")].some(part => part.clientWidth > 1
+  return [element, ...element.querySelectorAll("*")].some(part => part.hasAttribute("data-truncated") || part.clientWidth > 1
     && getComputedStyle(part).overflowX !== "visible"
     && (part.scrollWidth > part.clientWidth || part.scrollHeight > part.clientHeight + 1));
 }

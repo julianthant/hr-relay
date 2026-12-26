@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import {
   DropdownMenu, DropdownMenuContent, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger,
 } from "../../../../../../src/dashboard/ds/primitives/dropdown-menu.js";
-import { Button, Calendar } from "../../../../../../src/dashboard/ds/ui.js";
+import { Button, Calendar, ChoicePicker, Dialog, DialogBody, DialogContent, DialogTrigger, IconButton, Notice, Select } from "../../../../../../src/dashboard/ds/ui.js";
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { LinkedRunsButton } from "../../../../../../src/dashboard/surfaces/run-detail/linked-runs.js";
 import { SessionsView } from "../../../../../../src/dashboard/surfaces/sessions/sessions-view.js";
@@ -79,4 +79,21 @@ export function PopupClickProbe() {
       </DropdownMenuSub>
     </DropdownMenuContent>
   </DropdownMenu>;
+}
+
+export function LongOptions() {
+  const label = "OperationsAndAdministration".repeat(6);
+  const [pending, setPending] = useState(false);
+  const department = <Select aria-label="Department"><option value="staff">{label}</option><option value="all">All</option></Select>;
+  return <div className="mt-20 flex w-40 flex-col gap-3 p-2">
+    <Notice tone="success" title={`${label} added`} name={label} sticky />
+    {department}
+    <ChoicePicker label="Team" value="all" options={[{ label: "All", value: "all" }, { label, value: "staff" }]} onChange={() => undefined} />
+    <Dialog>
+      <DialogTrigger asChild><Button>Edit group</Button></DialogTrigger>
+      <DialogContent size="sm" title="Edit group"><DialogBody>{department}</DialogBody></DialogContent>
+    </Dialog>
+    <IconButton label={label} icon={<span aria-hidden>+</span>} />
+    <Button loading={pending} onClick={() => setPending(true)} className="self-start">Save</Button>
+  </div>;
 }

@@ -1,88 +1,38 @@
-import { Pause } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
 import { Tooltip } from "./primitives-core.js";
-import { ShadcnBadge } from "./shadcn-badge.js";
-import { dsClip, dsIcon, dsRadius, dsText } from "../theme/tokens.js";
-import { DS_STATUS, dsStatusAccessibleName, statusExplanation, type DsStatus, type DsStatusSpec } from "./status-model.js";
+import { dsClip, dsText } from "../theme/tokens.js";
+import { DS_STATUS, dsStatusAccessibleName, statusExplanation, type DsStatus } from "./status-model.js";
 
 export type DsStatusPillSize = "sm" | "md";
 
-const PILL_SIZE: Record<DsStatusPillSize, string> = {
-  sm: "h-[var(--ds-h-xs)] px-[var(--ds-space-snug)] gap-[var(--ds-space-tight)]",
-  md: "h-[var(--ds-h-sm)] px-[var(--ds-space-base)] gap-[var(--ds-space-snug)]",
-};
-
 const AGELESS_STATUSES: readonly DsStatus[] = ["verifiedDone", "doneWarnings", "waiting", "parked"];
 
-type PillPause = "requested" | "paused" | undefined;
+const PAUSE = {
+  paused: { status: "queued", label: "Paused", meaning: "Pause recorded. Resume to continue." },
+  requested: { status: "running", label: "Pausing", meaning: "Pause requested." },
+} as const;
 
-function pillSpec(status: DsStatus, pause: PillPause): DsStatusSpec {
-  if (pause === "paused") return { ...DS_STATUS.queued, label: "Paused", icon: Pause, meaning: "Pause recorded. Resume to continue." };
-  if (pause === "requested") return { ...DS_STATUS.running, label: "Pausing", meaning: "Pause requested." };
-  return DS_STATUS[status];
-}
-
-function pillExplanation(status: DsStatus, pause: PillPause, spec: DsStatusSpec): string | undefined {
-  return pause === undefined ? statusExplanation(status) : spec.meaning;
-}
-
-function pillTones(status: DsStatus, pause: PillPause, queue: boolean, spec: DsStatusSpec) {
-  const displayStatus = pause === "paused" ? "queued" : pause === "requested" ? "running" : status;
-  const compactAttention = queue && (displayStatus === "waiting" || displayStatus === "failed");
-  if (compactAttention) {
-    const waiting = status === "waiting";
-    const text = waiting ? "text-ui-info font-medium" : "text-ui-danger font-medium";
-    const chip = waiting
-      ? "bg-[var(--ds-queue-info-bg)] border-[color:var(--ds-queue-info-border)]"
-      : "bg-[var(--ds-queue-danger-bg)] border-[color:var(--ds-queue-danger-border)]";
-    return { compactAttention, chip, text, iconTone: text };
-  }
-  const queueRunning = queue && displayStatus === "running";
-  const text = queueRunning ? "text-ui-info" : spec.text;
-  return { compactAttention, chip: spec.chip, text, iconTone: queueRunning ? text : spec.iconTone };
-}
-
-export function StatusPill({
-  status,
-  age,
-  size = "md",
-  hideIcon,
-  label,
-  className,
-  presentation = "default",
-  pause,
-  meaning,
-}: {
+export function StatusPill({ status, age, size = "md", label, pause, meaning, dot }: {
   status: DsStatus;
-  pause?: "requested" | "paused";
+  pause?: keyof typeof PAUSE;
   age?: string;
   size?: DsStatusPillSize;
-  hideIcon?: boolean;
   label?: string;
-  className?: string;
-  presentation?: "default" | "queue";
   meaning?: string;
+  dot?: DsStatus;
 }) {
-  const spec = pillSpec(status, pause);
-  const Icon = spec.icon;
-  const tones = pillTones(status, pause, presentation === "queue", spec);
-  const showIcon = !hideIcon && (!spec.pillHideIcon || tones.compactAttention);
-  const showAge = Boolean(age) && !AGELESS_STATUSES.includes(status);
+  const paused = pause && PAUSE[pause];
+  const explanation = meaning ?? paused?.meaning ?? statusExplanation(status);
   return (
-    <Tooltip content={meaning ?? pillExplanation(status, pause, spec)} variant="wrap">
-      <ShadcnBadge
-        className={cn("inline-flex w-fit shrink-0 items-center border", dsClip.token, dsRadius.sm, dsText.meta, dsText.flush, PILL_SIZE[size], tones.chip, tones.text, className)}
-      >
-        {showIcon && <Icon aria-hidden className={cn(dsIcon.sm, "shrink-0", tones.iconTone, spec.spin && "animate-spin motion-reduce:animate-none")} />}
-        <span className={cn(dsClip.text, label === undefined && spec.labelDecoration)}>
-          {label ?? spec.label}
-        </span>
-        {showAge && (
-          <span className={cn(dsText.nums, "shrink-0 opacity-80")} aria-label={`for ${age}`}>
-            · {age}
-          </span>
+    <Tooltip content={explanation} variant="wrap">
+      <span className={cn("inline-flex shrink-0 items-center gap-2 text-ui-primary", dsClip.token, dsText.meta, dsText.flush,
+        size === "sm" ? "h-[var(--ds-h-xs)]" : "h-[var(--ds-h-sm)]")}>
+        <span aria-hidden className="ds-table-dot"><StatusDot status={paused?.status ?? dot ?? status} /></span>
+        <span className={dsClip.text}>{label ?? paused?.label ?? DS_STATUS[status].label}</span>
+        {age && !AGELESS_STATUSES.includes(status) && (
+          <span className={cn(dsText.nums, "shrink-0 text-ui-secondary")} aria-label={`for ${age}`}>· {age}</span>
         )}
-      </ShadcnBadge>
+      </span>
     </Tooltip>
   );
 }

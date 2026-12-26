@@ -13,15 +13,13 @@ import { DS_STATUS, DS_STATUS_ORDER } from "../../ds/primitives/status-model.js"
 import { Section } from "./section.js";
 import { QUEUE_SAMPLE } from "./specimens.js";
 
-/* ---------------------------------------------------------------- Status */
-
 export function StatusSection() {
   const showCancelling = new URLSearchParams(window.location.search).get("status") === "cancelling";
   return (
     <Section
       id="status"
-      title={showCancelling ? "Run statuses" : "The eight statuses"}
-      note="Four separating channels per status: hue, emphasis tier, icon and label. Review and Failed are the loudest solids. Done is solid green — word only. Cancelled is the same solid pill in gray. Yellow Done carries a △ count chip beside it."
+      title="Run statuses"
+      note="A dot and a label show the run state."
     >
       <div className="grid grid-cols-2 gap-[var(--ds-space-base)]">
         {DS_STATUS_ORDER.filter((status) => status !== "cancelling" || showCancelling).map((status) => (

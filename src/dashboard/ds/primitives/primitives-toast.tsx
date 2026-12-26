@@ -12,7 +12,11 @@ import { ToastContext, toastLine, type DsToast, type ToastContextValue } from ".
 type NamedToast = Pick<DsToast, "name">;
 
 export function ToastProvider({ children, hold = false }: { children: ReactNode; hold?: boolean }) {
-  const manager = useMemo(() => ToastPrimitive.createToastManager<NamedToast>(), []);
+  return <ToastPrimitive.Provider limit={3}><ToastActions hold={hold}>{children}</ToastActions><ToastViewport /></ToastPrimitive.Provider>;
+}
+
+function ToastActions({ children, hold }: { children: ReactNode; hold: boolean }) {
+  const { add, close } = ToastPrimitive.useToastManager<NamedToast>();
   const nextId = useRef(0);
   const byKey = useRef(new Map<string, string>());
   const value = useMemo<ToastContextValue>(() => ({
@@ -20,19 +24,17 @@ export function ToastProvider({ children, hold = false }: { children: ReactNode;
       const id = `toast-${++nextId.current}`;
       const key = input.key ?? input.title;
       const earlier = byKey.current.get(key);
-      if (earlier !== undefined) manager.close(earlier);
+      if (earlier !== undefined) close(earlier);
       byKey.current.set(key, id);
-      manager.add({ id, title: input.title, data: { name: input.name },
+      add({ id, title: input.title, data: { name: input.name },
         type: input.tone === "danger" ? "error" : input.tone,
         timeout: input.sticky || hold ? 0 : input.duration ?? (input.tone === "danger" ? 12000 : 3000),
       });
       return id;
     },
-    dismiss: id => manager.close(id),
-  }), [manager, hold]);
-  return <ToastContext.Provider value={value}><ToastPrimitive.Provider toastManager={manager} limit={3}>
-    {children}<ToastViewport />
-  </ToastPrimitive.Provider></ToastContext.Provider>;
+    dismiss: close,
+  }), [add, close, hold]);
+  return <ToastContext.Provider value={value}>{children}</ToastContext.Provider>;
 }
 
 export function Notice({ tone, title, name, sticky = false }: Pick<DsToast, "tone" | "title" | "description" | "name" | "sticky">) {
@@ -57,7 +59,9 @@ function ToastName({ name }: { name: string }) {
     while (end > 1 && range.getBoundingClientRect().width > room) range.setEnd(text, --end);
     setKept(end);
   }, [name]);
-  return <span ref={cut} className="min-w-0 overflow-hidden text-ellipsis">{kept < name.length ? `${name.slice(0, kept).trimEnd()}…` : name}</span>;
+  return <span ref={cut} data-truncated={kept < name.length || undefined} className="min-w-0 overflow-hidden text-ellipsis">
+    {kept < name.length ? `${name.slice(0, kept).trimEnd()}…` : name}
+  </span>;
 }
 
 function ToastSentence({ title, name }: Pick<DsToast, "title" | "name">) {
@@ -103,8 +107,13 @@ function ToastViewport() {
   return <BaseToastViewport ref={viewportRef} aria-label="Notifications" data-ds-toast-viewport="default" inert={inert || undefined}>
     {toasts.map(item => {
       const title = typeof item.title === "string" ? item.title : "";
-      return <Tooltip key={item.id} content={title} whenCut variant="wrap"><BaseToast toast={item} role={item.type === "error" ? "alert" : "status"} data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
-        onClick={() => close(item.id)} onKeyDown={event => { if (event.key === "Enter" || event.key === "Escape" || event.key === " ") close(item.id); }}
+      return <Tooltip key={item.id} content={title} whenCut variant="wrap"><BaseToast toast={item} role={item.type === "error" ? "alert" : "status"}
+        data-ds-toast-state="full" tabIndex={0} aria-label="Dismiss notification"
+        onClick={() => close(item.id)} onKeyDown={event => {
+          if (event.key !== "Enter" && event.key !== "Escape" && event.key !== " ") return;
+          event.preventDefault();
+          close(item.id);
+        }}
         className={cn(inert && "pointer-events-none")}>
         <BaseToastContent><BaseToastIcon type={item.type} />
           <ToastSentence title={title} name={item.data?.name} />

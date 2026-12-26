@@ -154,3 +154,51 @@ for (const viewport of DESKTOP_VIEWPORTS) {
     defineShortcutDialogTests();
   });
 }
+
+test("long options and hover labels stay inside the window without moving the trigger", async ({ mount, page }) => {
+  await page.setViewportSize({ width: 512, height: 720 });
+  await mount("probe/options/long");
+  await page.getByRole("combobox").hover();
+  await expect(page.getByRole("tooltip")).toHaveText("OperationsAndAdministration".repeat(6));
+  await page.mouse.move(0, 0);
+  for (const control of [page.getByRole("combobox"), page.getByRole("button", { name: "All Team" })]) {
+    const before = await control.boundingBox();
+    await control.press("Enter");
+    const menu = page.locator(".ds-menu-surface[data-open]");
+    const option = menu.getByText(/^OperationsAndAdministration/u);
+    await expect(menu).toBeVisible();
+    await expect(menu).toBeInViewport({ ratio: 1 });
+    expect(await menu.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await option.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+    expect(await control.boundingBox()).toEqual(before);
+    await page.keyboard.press("Escape");
+    await expect(control).toBeFocused();
+  }
+  await page.getByRole("button", { name: /^OperationsAndAdministration/u }).hover();
+  const label = page.locator(".ds-tooltip");
+  await expect(label).toBeVisible();
+  expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});
+
+test("a pending text action keeps its width and accessible name", async ({ mount, page }) => {
+  await mount("probe/options/long");
+  const save = page.getByRole("button", { name: "Save" });
+  const before = await save.boundingBox();
+  await save.press("Enter");
+  await expect(save).toBeDisabled();
+  await expect(save).toHaveAttribute("aria-busy", "true");
+  expect(await save.boundingBox()).toEqual(before);
+});
+
+test("a short dialog leaves room for the whole list of options", async ({ mount, page }) => {
+  await mount("probe/options/long");
+  await page.getByRole("button", { name: "Edit group" }).click();
+  const dialog = page.getByRole("dialog", { name: "Edit group" });
+  const trigger = dialog.getByRole("combobox");
+  const before = await dialog.boundingBox();
+  await trigger.press("Enter");
+  await expect(dialog.getByRole("option", { name: "All" })).toBeInViewport({ ratio: 1 });
+  expect(await dialog.boundingBox()).toEqual(before);
+  await page.keyboard.press("Escape");
+  await expect(trigger).toBeFocused();
+});

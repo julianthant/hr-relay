@@ -27,9 +27,7 @@ export const buttonVariants = cva(
     variants: {
       variant: {
         primary: PRIMARY,
-        brand: PRIMARY,
         secondary: SOFT,
-        muted: SOFT,
         outline: cn(
           "bg-transparent text-[color:var(--ds-fg)]",
           "border-[color:var(--ds-border)]",
@@ -48,11 +46,6 @@ export const buttonVariants = cva(
         link: cn(
           "bg-transparent border-transparent text-ui-info underline-offset-2",
           "hover:underline",
-        ),
-        dangerGhost: cn(
-          "bg-transparent text-[color:var(--ds-danger)]",
-          "border-[color:var(--ds-danger-border)]",
-          "hover:bg-[var(--ds-danger-quiet)]",
         ),
       },
       size: {
@@ -84,11 +77,6 @@ export const iconButtonVariants = cva(
     variants: {
       variant: {
         ghost: cn(
-          "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
-          "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
-          PRESS,
-        ),
-        input: cn(
           "bg-transparent border-transparent text-[color:var(--ds-fg-muted)]",
           "hover:bg-[var(--ds-surface-selected)] hover:text-[color:var(--ds-fg)]",
           PRESS,

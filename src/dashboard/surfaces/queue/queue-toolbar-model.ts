@@ -3,8 +3,8 @@ import type { BulkRunCommandOutcome } from "../../../rules/commands/commands.js"
 import type { ProposedStatus } from "../shared/status/status-model.js";
 import { BULK_RESULT_OUTCOMES, bulkResultCounts, type BulkBatchOutcome } from "../../app/commands/bulk-dispatch.js";
 
-export const OUTCOME_CHIP: Record<BulkRunCommandOutcome["outcome"] | "not-attempted", { readonly status: ProposedStatus; readonly label: string; readonly className?: string; readonly count: (n: number) => string }> = {
-  applied: { status: "verifiedDone", label: "Applied", className: "bg-[var(--ds-success-bg)] border-[color:var(--ds-success-border)] text-[color:var(--ds-success-fg)] font-normal", count: n => `${n} applied` },
+export const OUTCOME_CHIP: Record<BulkRunCommandOutcome["outcome"] | "not-attempted", { readonly status: ProposedStatus; readonly label: string; readonly count: (n: number) => string }> = {
+  applied: { status: "verifiedDone", label: "Applied", count: n => `${n} applied` },
   conflict: { status: "doneWarnings", label: "Conflict", count: n => `${n} ${n === 1 ? "conflict" : "conflicts"}` },
   refused: { status: "failed", label: "Refused", count: n => `${n} refused` },
   errored: { status: "failed", label: "Failed", count: n => `${n} failed` },

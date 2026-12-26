@@ -84,7 +84,7 @@ function press(event: MouseEvent<HTMLButtonElement>, props: FooterButtonProps): 
   const settled = onAction(action, target);
   if (toggle) settleToggle(settled, pressed, setFlip);
   else if (unconfirmedCommand(action)) settlePending(settled, pressed, setPressed);
-  if (toggle) row?.focus({ preventScroll: true });
+  if (toggle || (unconfirmedCommand(action) && document.activeElement === event.currentTarget)) row?.focus({ preventScroll: true });
 }
 
 export function FooterActionButton(props: FooterButtonProps) {

@@ -19,6 +19,13 @@ describe("Button and IconButton", () => {
     assert.match(md, /active:bg-/u);
   });
 
+  it("blocks a second press while an enabled icon action is loading", () => {
+    const out = html(createElement(IconButton, { label: "Add", icon: createElement("svg"), disabled: false, loading: true }));
+    assert.match(out, /<button[^>]* disabled=""/u);
+    assert.match(out, /aria-busy="true"/u);
+    assert.match(out, /aria-label="Add"/u);
+  });
+
   it("draws icon controls at 28px/8px and 24px/6px with a darker press tint", () => {
     const icon = createElement("svg");
     const md = html(createElement(IconButton, { label: "Close", icon }));

@@ -18,6 +18,8 @@ import { buttonVariants, iconButtonVariants } from "./primitives-button-variants
 import { dsIcon, dsLayer } from "../theme/tokens.js";
 import { closeOnAnyKey, isCutOff } from "./overlay-model.js";
 
+const spinner = <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />;
+
 const InTooltipProvider = createContext(false);
 
 export function TooltipProvider({ children }: { children?: ReactNode }) {
@@ -109,12 +111,11 @@ export const Button = forwardRef<HTMLButtonElement, DsButtonProps>(
         className={cn(buttonVariants({ variant, size, block }), className)}
         {...props}
       >
-        {loading ? (
-          <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />
+        {loading && !icon ? (
+          <><span className="absolute">{spinner}</span><span className="opacity-0">{children}</span></>
         ) : (
-          icon
+          <>{loading ? spinner : icon}{children}</>
         )}
-        {children}
         {iconAfter}
       </ShadcnButton>
     );
@@ -160,25 +161,20 @@ export const IconButton = forwardRef<HTMLButtonElement, DsIconButtonProps>(
     { className, variant, size, label, icon, loading, disabled, title, ...props },
     ref,
   ) {
-    const hint = title ?? label;
     const button = (
       <ShadcnButton
         ref={ref}
         type={props.type ?? "button"}
         aria-label={label}
         aria-busy={loading || undefined}
-        disabled={disabled ?? loading}
+        disabled={disabled || loading}
         className={cn(iconButtonVariants({ variant, size }), className)}
         {...props}
       >
-        {loading ? (
-          <Loader2 aria-hidden className={cn(dsIcon.md, "animate-spin motion-reduce:animate-none")} />
-        ) : (
-          icon
-        )}
+        {loading ? spinner : icon}
       </ShadcnButton>
     );
-    return <Tooltip content={hint}>{button}</Tooltip>;
+    return <Tooltip content={title ?? label}>{button}</Tooltip>;
   },
 );
 

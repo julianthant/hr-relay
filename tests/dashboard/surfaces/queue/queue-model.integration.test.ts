@@ -385,8 +385,12 @@ describe_m1("nondelegated Lookup batch presentation", () => {
     const button = (): HTMLButtonElement | null => document.querySelector<HTMLButtonElement>('[data-queue-row-actions] button[aria-label="Bump"]');
     const before = button(); assert_m1.ok(before);
     assert_m1.equal(before.disabled, false);
+    await act_m1(async () => before.focus());
     await act_m1(async () => before.click());
-    const pending = button(); assert_m1.ok(pending);
+    const pending = button();
+    assert_m1.ok(pending);
+    assert_m1.equal(pending.getAttribute("aria-busy"), "true");
+    assert_m1.ok(document.activeElement === pending.closest("[data-demo-row-id]")?.querySelector("[data-queue-open]"));
     assert_m1.equal(pending.disabled, true);
     assert_m1.ok(pending.querySelector(".animate-spin"));
     await act_m1(async () => pending.click());

@@ -66,7 +66,6 @@ export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(functi
           aria-pressed={reveal.visible}
           disabled={effectiveDisabled}
           onClick={reveal.toggle}
-          variant="input"
           size="xs"
           icon={shown.icon}
           className="ml-[var(--ds-space-tight)]"

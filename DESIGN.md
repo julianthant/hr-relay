@@ -287,12 +287,13 @@ One job has one part. Use it before drawing anything new.
 `DS_STATUS_ORDER` is the reading order. Status uses wording and shape as well as colour
 (`ds/primitives/primitives-status.tsx`; labels in `src/models/dashboard/status-vocabulary.ts`).
 
-Every mark has a light fill and no frame. The tier names the shape of the dot: `solid` is filled, `tinted` is a ring.
+Show a dot and a plain word, without a background or frame. A `solid` dot is filled and a `tinted` dot is a ring.
 
 | Key | Label | Tier |
 | --- | --- | --- |
 | `waiting` | Review | solid |
 | `failed` | Failed | solid |
+| `interrupted` | Interrupted | tinted |
 | `parked` | Write parked | tinted |
 | `doneWarnings` | Done | tinted |
 | `running` | Running | tinted |
@@ -301,7 +302,7 @@ Every mark has a light fill and no frame. The tier names the shape of the dot: `
 | `cancelled` | Cancelled | tinted |
 | `verifiedDone` | Done | solid |
 
-- A recorded pause draws the Queued pill with the label Paused; a requested pause draws Running
+- A recorded pause draws the Queued dot with the label Paused. A requested pause draws the Running dot
   with the label Pausing.
 - `StatusPill`'s `label` override is for non-status records only; never rename the status words.
 - `DS_ATTENTION_STATUSES` is `waiting` and `failed`. A displayed status confers no command
@@ -406,6 +407,9 @@ for the first 300ms (`SKELETON_WAIT_MS`, `ds/primitives/skeleton-wait-model.ts`)
 shows its data with no placeholder frame.
 
 ### Fields and choices
+
+- A menu fits its longest option up to the available width. Wrap long names inside the menu and
+  shorten the selected value with an ellipsis in the closed field.
 
 - Every search field is `SearchInput`: a 32px full-radius pill with a thin border, a 14px
   magnifier and 13px text. A caller sets only its width; the look lives in the `ds-search-field`

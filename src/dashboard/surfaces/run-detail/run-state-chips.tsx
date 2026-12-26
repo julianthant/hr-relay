@@ -29,7 +29,7 @@ export function RunStateChips({ row }: { row: QueueSurfaceWire }) {
   const status = dsStatusOf(row.status);
   return <>
     {row.dryRun && <DryRunMark />}
-    <StatusBadge status={status} pauseControl={row.pauseControl} interrupt={row.interrupt} cancelledBy={row.cancelledBy} presentation="queue"
+    <StatusBadge status={status} pauseControl={row.pauseControl} interrupt={row.interrupt} cancelledBy={row.cancelledBy}
       {...(isNeedsDuo(row) ? { label: NEEDS_DUO_LABEL, meaning: NEEDS_DUO_MEANING } : isStarting(row) ? { label: STARTING_LABEL } : heldResumeReason(row) !== undefined ? { meaning: heldResumeReason(row) } : {})} />
   </>;
 }
