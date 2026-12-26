@@ -249,7 +249,8 @@ describe.skipIf(process.platform !== "win32")("Windows desktop", () => {
   it("keeps an interrupted save parked across startup and Resume without another attempt", async () => {
     const world = createRunRecordServiceTestWorld();
     try {
-      const fixture = await world.interruptedFixture({ nativePaths: true });
+      const fixture = await world.interruptedFixture({ nativePaths: true, windowsSeed: true });
+      assert.equal(fixture.machine.readProfileRegistry().activeProfileId, fixture.admission.profileBinding.profileId);
       const { database, run, service } = fixture;
       const { runId } = run.envelope;
       const intent = await attemptingOwnedWrite({ database, fence: async input => database.authority.writeIntents.fenceAttempt(input) }, run);
