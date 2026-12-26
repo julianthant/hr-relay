@@ -1,5 +1,5 @@
 import type { InputRunSurface, TypedInputSurface } from "../../../models/workflow/ingress.js";
-import { previewRunInput } from "./run-start-input-preview.js";
+import { previewRecordInput } from "./run-start-input-preview.js";
 import { typedInputDefaults, typedInputText, typedControlAvailable, usDateText } from "./run-start-typed-draft.js";
 import { createErrorCatalogFailure, formatErrorCatalogFailure } from "../../../models/failures/error-catalog.js";
 import { canonicalJsonStringify, JsonValueSchema, type JsonObject, type JsonValue } from "../../../rules/validation/canonical-json.js";
@@ -74,7 +74,7 @@ export function plainRerunInputText(surface: InputRunSurface, source: RerunValue
   for (const rule of surface.parser.rules) {
     const value = input[rule.emit];
     if (typeof value !== "string") continue;
-    const preview = previewRunInput(surface, value);
+    const preview = previewRecordInput(surface, value);
     const submission = preview.submissions[0];
     if (preview.entries.length === 1 && preview.entries[0]?.sourceText === value
       && isJsonObject(submission) && submission[rule.emit] === value) return value;

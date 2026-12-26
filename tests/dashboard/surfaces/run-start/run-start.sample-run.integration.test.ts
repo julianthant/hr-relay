@@ -317,7 +317,7 @@ it("never prepares missing readiness in an unconfirmed environment", async () =>
   await dialog.press("Next");
   for (let wait = 0; wait < 6; wait += 1) await h.settle();
   assert.equal(dialog.disabled("Start run"), true);
-  assert.equal(h.buttons().some(button => h.buttonName(button) === "Check again"), false);
+  assert.equal(h.buttons().some(button => ["Check again", "Retry"].includes(h.buttonName(button))), false);
   assert.deepEqual(prepare.mock.calls, []);
 });
 

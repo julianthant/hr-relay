@@ -51,19 +51,25 @@ it("loads the review on Retry after the first read failed", async () => {
   assert.equal(h.commands.length, 0);
 });
 
-it("keeps the shown review and an unconfirmed edit on Retry, and sends nothing again", async () => {
+it("keeps the shown review and an unconfirmed edit on Check result after a failed refresh, and sends nothing again", async () => {
   const h = editorWorld(true, false);
   const host = await mountEditorHost(h, target => (root = createRoot(target)));
   await act(async () => changeInput(host, "contact.name", "Retained Edit"));
   await saveEdits();
   assert.ok(button(host, "Check result"));
   const reads = failingReads(h);
-  await act(async () => h.externalChange());
-  await vi.waitFor(() => assert.ok(button(host, "Retry")));
+  await act(async () => h.externalChange({ "contact.name": "Later Edit" }));
+  await vi.waitFor(() => assert.match(host.textContent ?? "", /Could not refresh review/u));
+  assert.ok(button(host, "Check result"));
   assert.equal(nameInput(host)?.value, "Retained Edit");
+  assert.equal(nameInput(host)?.disabled, true);
+  const before = reads.count;
   reads.failing = false;
-  await act(async () => button(host, "Retry").click());
+  await act(async () => button(host, "Check result").click());
   await saveEdits();
+  assert.ok(reads.count > before);
+  assert.ok(button(host, "Discard local changes"));
+  assert.ok(host.querySelector('button[aria-label="Retry"]') === null);
   assert.equal([...host.querySelectorAll("button")].some(candidate => candidate.textContent === "Retry"), false);
   assert.equal(nameInput(host)?.value, "Retained Edit");
   assert.equal(h.commands.length, 1);

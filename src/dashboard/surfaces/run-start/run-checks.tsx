@@ -1,6 +1,7 @@
 import { Check, CircleAlert, TriangleAlert } from "lucide-react";
 import type { ReactNode } from "react";
 import { Button, Spinner } from "../../ds/ui.js";
+import { RetryNotice } from "./run-launch-layout.js";
 import { dsIcon } from "../../ds/theme/tokens.js";
 import { RunList, RunListRow } from "../../ds/primitives/run-list.js";
 import { failedCheckSentence, type RunCheckRow, type RunChecksState } from "./run-checks-model.js";
@@ -78,22 +79,18 @@ function CheckResults({ rows, onFix, onRecheck }: ChecksActions & { rows: readon
 }
 
 function UnreadChecks({ message, onRecheck }: { message: string; onRecheck: ChecksActions["onRecheck"] }) {
-  return <div role="alert">
-    <RunListRow title={onRecheck === null ? message : message.replace(/ (?:Check|Try) again\.$/u, "")}>
-      {onRecheck !== null && <Button variant="secondary" size="sm" onClick={() => onRecheck()}>Check again</Button>}
-    </RunListRow>
-  </div>;
+  const sentence = onRecheck === null ? message : message.replace(/ (?:Check|Try) again\.$/u, "");
+  return <RetryNotice sentence={sentence.replace(/\.$/u, "")} onRetry={onRecheck === null ? undefined : () => onRecheck()} />;
 }
 
 export function RunChecksStage({ checks, onFix, onRecheck }: ChecksActions & { checks: RunChecksState }) {
   return <section aria-label="Checks" className="launch-section last:-mb-3">
     <div className="launch-section-head"><h3>Checks</h3></div>
     <div role="status" className="sr-only">{checksStatus(checks)}</div>
-    <RunList label="Check results" fullLines>
+    {checks.state === "unavailable" ? <UnreadChecks message={checks.message} onRecheck={onRecheck} /> : <RunList label="Check results" fullLines>
       {checks.state === "checking" && <PendingChecks />}
       {checks.state === "sample-read-only" && <RunListRow title="Not checked" dimmed />}
-      {checks.state === "unavailable" && <UnreadChecks message={checks.message} onRecheck={onRecheck} />}
       {checks.state === "ready" && <CheckResults rows={checks.rows} onFix={onFix} onRecheck={onRecheck} />}
-    </RunList>
+    </RunList>}
   </section>;
 }
