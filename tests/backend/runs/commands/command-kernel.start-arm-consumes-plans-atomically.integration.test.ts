@@ -313,7 +313,7 @@ describe("start arm consumes plans atomically", () => {
     assert.equal(result.state, "rejected");
     if (result.state === "rejected") {
       assert.equal(result.code, "policy-refused");
-      assert.match(result.message, /already has an active run/);
+      assert.equal(result.message, "Entry 2 is already running, so nothing started");
     }
 
     assert.equal(harness.database.authority.runSessions.listByWorkflow(plan.workflowId).length, 0);

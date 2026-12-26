@@ -1,31 +1,31 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import { QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
-import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { DAMAGED_ENDING,
+  QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
+import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
 import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
-import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
 import { retainedRunProtectedBindings } from "../../../../models/write-safety/protected-input.js";
 import { PositiveIntSchema } from "../../../../rules/identity/ids.js";
 import { interruptTransition, pendingInterruptOf } from "../../../../rules/runs/run-interrupt.js";
 import { panelKindOf } from "../../../../rules/runs/run-status.js";
 import { workflowDryRunSupport, type AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
-import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import { queueRowActions } from "../queue-row-actions.js";
-import { PROTECTED_DISPLAY_NAME_REASON, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
+import { PROTECTED_DISPLAY_NAME_REASON, privateRunTitle, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
   projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
+import { notStarting } from "./projection-row-startup.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
+  | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -36,7 +36,6 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
-const DAMAGED_ENDING = "Mark as failed record is damaged";
 const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
   ["approve-records", "Approve the records"],
   ["hire-review", "Review the hire"],
@@ -82,46 +81,6 @@ function liveMessage({ run }: QueueRowInput, { status, failure }: PreparedRow): 
   return { state: "present", value: projectFailureForOperator(failure, retainedRunProtectedBindings(run).length > 0).summary };
 }
 
-function missingLiveWorker(
-  authority: Pick<RowAuthority, "workerStartupPending">, workflowId: string,
-  active: readonly WorkerSlotRecord[], viewOf: (workerId: string) => WorkerMemberView | undefined,
-): QueueSurfaceWire["notStarting"] {
-  if (authority.workerStartupPending?.(workflowId) === true) return undefined;
-  for (const slot of active) {
-    const exit = viewOf(slot.workerId)?.exit;
-    if (exit?.outcome === "setup-refused" && exit.settlement === "settled") {
-      return { code: exit.failureCode, summary: operatorFailureSentence(exit.failureCode) };
-    }
-  }
-  const exited = active.some(slot => viewOf(slot.workerId)?.state === "exited");
-  return exited ? QUEUE_NOT_STARTING_NO_WORKER : undefined;
-}
-
-function notStarting(input: QueueRowInput, status: RowStatus): QueueSurfaceWire["notStarting"] {
-  if (status !== "queued") return undefined;
-  const { run, deps: { authority } } = input;
-  const workflowId = run.envelope.workflow;
-  const slots = authority.listWorkerSlots?.();
-  const views = authority.workerMembers?.();
-  if (slots === undefined || views === undefined) return undefined;
-  const active = slots.filter(slot => slot.workflow === workflowId && slot.retiredAt === null);
-  const viewOf = (workerId: string) => views.find(view => view.member.workerId === workerId);
-  const live = active.filter(slot => {
-    const view = viewOf(slot.workerId);
-    return view !== undefined && view.state !== "exited";
-  });
-  if (live.length === 0) return missingLiveWorker(authority, workflowId, active, viewOf);
-  const ordered = [...live].sort((left, right) => left.workerId < right.workerId ? -1 : left.workerId > right.workerId ? 1 : 0);
-  const refusals = ordered.flatMap(slot => {
-    const refusal = viewOf(slot.workerId)?.activity?.refusal;
-    return refusal === undefined ? [] : [refusal];
-  });
-  if (refusals.length !== ordered.length) return undefined;
-  const refusal = refusals[0];
-  if (refusal === undefined) return undefined;
-  return { code: refusal.code, summary: refusal.summary ?? operatorFailureSentence(refusal.code) };
-}
-
 function session({ run, deps }: QueueRowInput, operation: boolean): QueueSurfaceWire["session"] {
   if (run.sessionId === undefined) return { state: "absent", reason: "no session grouping was recorded for this run or its retry source" };
   const batch = deps.authority.getRunBatch(run.sessionId);
@@ -133,13 +92,12 @@ function session({ run, deps }: QueueRowInput, operation: boolean): QueueSurface
     presentation: { layout: sessionScoped && capabilities?.groupedBatchLayout === true && !operation && batch.groupInQueue ? "batch" : "items",
       groupInQueue: batch.groupInQueue, version: PositiveIntSchema.parse(batch.version), startedAt: batch.startedAt } };
 }
-
-function parentWire(read: QueueRowRead, run: RunRecord): QueueSurfaceWire["parent"] {
+function parentWire(read: QueueRowRead, run: RunRecord, resolve: QueueRowInput["deps"]["descriptors"]["resolve"]): QueueSurfaceWire["parent"] {
   const fact = read.parentFact(run);
   if (fact === null) return null;
   const parent = read.readRun(fact.runId), link = read.runLink(parent);
   const root = run.envelope.parent?.edgeId === "onbase-filing" ? parent.envelope.parent?.runId : undefined;
-  return { ...link, ...fact, title: read.title(parent, read.receipt(parent, link.status)),
+  return { ...link, ...fact, title: privateRunTitle(parent, resolve, id => read.findRun(id)) ?? read.title(parent, read.receipt(parent, link.status)),
     ...(root === undefined ? {} : { filing: { rootWorkflowId: read.readRun(root).envelope.workflow } }) };
 }
 
@@ -167,13 +125,17 @@ function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | unde
     ...(descriptor === undefined || pauseUnavailable || command === undefined ? {} : { command }) };
 }
 
+function blocksRetry(code: string | undefined) {
+  return code === "EARLIER_RUN_DELETED" || code === "EARLIER_HIRE_UNREADABLE" || code === "EARLIER_SAVE_UNREADABLE";
+}
+
 function failureFacts({ run, read, deps }: QueueRowInput) {
   const { lifecycle } = run;
   const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
     ? deps.authority.getFailure(lifecycle.failureId) : undefined;
   const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
   if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
-  return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED" };
+  return { failure, retryBlocked: earlier?.blocksRetry === true || blocksRetry(failure?.code) };
 }
 
 function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
@@ -209,7 +171,7 @@ function prepareRow(input: QueueRowInput) {
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
   return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
-    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(input, status) };
+    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(deps.authority, queued.workflow, status) };
 }
 
 type PreparedRow = ReturnType<typeof prepareRow>;
@@ -217,13 +179,16 @@ type PreparedRow = ReturnType<typeof prepareRow>;
 function rowIdentity({ run, read, deps, fold }: QueueRowInput, { descriptor, state }: PreparedRow) {
   const queued = run.envelope;
   const { admission } = state;
+  const resolve = (id: string) => deps.descriptors.resolve(id);
+  const logTitle = privateRunTitle(run, resolve, id => read.findRun(id));
   return {
     runId: queued.runId,
     itemId: queued.itemId,
     ...(descriptor === undefined ? { workflowId: UNAVAILABLE_WORKFLOW_ID, workflowUnavailable: true } : { workflowId: queued.workflow }),
     traceId: queued.traceId,
     attempt: queued.attempt,
-    parent: parentWire(read, run),
+    parent: parentWire(read, run, resolve),
+    ...(logTitle === undefined ? {} : { logTitle }),
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
     ...(deps.authority.startedByAssistant?.(queued.runId, fold === true ? "fold" : "served") !== true ? {} : { startedBy: { kind: "assistant" as const, readOnly: queued.dryRun || descriptorIsReadOnly(descriptor) } }),
     appVersion: run.appVersion === undefined ? { state: "absent", reason: "app build was not recorded at enqueue" } : { state: "present", value: run.appVersion },
@@ -300,11 +265,17 @@ function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, war
   }
 }
 
+function cancellationFields({ run, deps }: QueueRowInput, row: PreparedRow) {
+  if (row.status !== "cancelled") return {};
+  const needsAnswer = row.descriptor !== undefined && row.unresolvedWrite && deps.authority.needsSaveAnswer?.(run);
+  return { cancelledBy: cancelledBy(run), ...(needsAnswer ? { needsSaveAnswer: true } : {}) };
+}
+
 function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { run, read } = input;
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
-    && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
+    && ["failed", "retry-queued", "retrying", "review", "verification", "damaged", "cancelled"].includes(member.filing.state));
   const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
   return {
     title: read.title(run, receipt),
@@ -315,16 +286,14 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
-    ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
+    ...cancellationFields(input, row),
     liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
-    availableSections: [
-      "logs",
+    availableSections: ["logs",
       ...(reviewAvailable ? ["review"] : []),
-      "context-data",
-      "context-attempts",
+      "context-data", "context-attempts",
       ...(run.lifecycle.state === "terminal" && run.lifecycle.outcome === "failed" ? ["failure"] : []),
     ],
   };
@@ -343,7 +312,7 @@ function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean
   return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
 }
 
-function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, unresolvedWrite }: PreparedRow) {
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, recordMembers, unresolvedWrite }: PreparedRow) {
   const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
@@ -355,7 +324,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
-    damaged,
+    damaged, recordMembers,
     parkedWrite: run.lifecycle.state === "parked-write",
     unresolvedWrite,
     writeInFlight: hasWriteInFlight(input),
@@ -377,15 +346,14 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
   const row = prepareRow(input);
   const base = {
     ...rowIdentity(input, row),
-    ...rowExecution(input, row),
-    ...rowPresentation(input, row),
+    ...rowExecution(input, row), ...rowPresentation(input, row),
     actions: actionsOf(input, row),
     rowRevision: run.version,
   };
   const shape = run.envelope.shape;
   const value = row.operation ? {
     ...base,
-    surfaceKind: "operation",
+    surfaceKind: "operation", ...(row.descriptor?.presentation?.keepGroup ? { keepGroup: true } : {}),
     memberRunIds: row.memberChildIds,
     ...(row.recordMembers === undefined ? {} : { recordMembers: row.recordMembers }),
     memberRollup: { total: row.memberChildIds.length, terminal: row.terminalMembers.length, failed: row.failedTerminalMembers.length },

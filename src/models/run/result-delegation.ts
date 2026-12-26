@@ -5,11 +5,12 @@ import type { RunRecord } from "./record.js";
 import { RefreshedRunSettlementSchema } from "../../rules/workflow/dependencies.js";
 import { childRunOutcomeSchema } from "../workflow/graph.js";
 import { deriveSchemaHash } from "../validation/schema-bound-value.js";
+import { delegationPreview } from "../workflow/dry-run.js";
 
 import { RunResultRecordSchema, terminalEvidenceResult, type RunResultRecord } from "./result-record.js";
 import { ChildTerminalDependencySchema, DelegationTerminalDependencySchema } from "./terminal-dependencies.js";
 import { isRunPreviewSchemaHash, readRunPreviewResult } from "./result-preview.js";
-import type { DelegationTerminalEvidence, TerminalDependencyEvidence } from "./result.js";
+import type { DelegationTerminalEvidence, RunPreviewResult, TerminalDependencyEvidence } from "./result.js";
 
 function singleDelegationResult(evidence: Extract<TerminalDependencyEvidence, { state: "delegation-resolved" | "child-resolved" }>) {
   if (evidence.state === "child-resolved") return isRunPreviewSchemaHash(evidence.result.resultSchemaHash) ? undefined : RunResultRecordSchema.parse(evidence.result);
@@ -20,6 +21,16 @@ function singleDelegationResult(evidence: Extract<TerminalDependencyEvidence, { 
 export const DelegationPreviewOutputSchema = z.strictObject({
   state: z.literal("delegation-preview"), nodeId: NodeIdSchema, parentRunId: RunIdSchema, manifestId: DelegationManifestIdSchema,
 });
+
+type PreviewTarget = z.ZodType & { readonly [delegationPreview]?: (preview: RunPreviewResult, result: RunResultRecord) => boolean };
+
+export function delegationPreviewSatisfied(schema: PreviewTarget, children: DelegationTerminalEvidence["children"], previews: readonly (RunPreviewResult | undefined)[]): boolean {
+  const policy = schema[delegationPreview];
+  return policy === undefined || children.every(({ result }, index) => {
+    const preview = previews[index];
+    return preview !== undefined && policy(preview, result);
+  });
+}
 
 export function refreshedRunSettlement(run: RunRecord, result: RunResultRecord): z.infer<typeof RefreshedRunSettlementSchema> | undefined {
   if (run.delegationRefresh === undefined) return undefined;
@@ -76,7 +87,7 @@ export function completedDelegationChild(child: Child, manifest: DelegationTermi
   const preview = readRunPreviewResult(result);
   if (preview !== undefined) {
     if (!envelope.dryRun) throw new Error("delegation-preview-dry-run-required");
-    return { state: "previewed" as const, ...identity };
+    return { state: "previewed" as const, ...identity, preview };
   }
   if (result.resultSchemaHash !== manifest.resultSchemaHash) throw new Error("delegation-outcome-result-mismatch");
   const expectedHash = deriveSchemaHash(schema, "output");

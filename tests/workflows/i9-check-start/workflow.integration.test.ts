@@ -319,7 +319,7 @@ describe("I-9 Check Start omissions", () => {
     const deps = createOperatorRunDetail({ database, timeline: logs.timeline, stateRoot, projection, runReader: reader, canonical: { database, reader, descriptors } });
     const preview = buildRunLogsWhole(deps, runId, projection.runFold(runId), run).payload.dryRunPreview;
     assert.ok(preview?.state === "available");
-    expect(preview.stages.find(stage => stage.id === "save-workbook")).toMatchObject({ state: "skipped", detail: "required-evidence-unavailable" });
+    expect(preview.stages.find(stage => stage.id === "save-workbook")).toMatchObject({ state: "skipped", detail: "Required evidence unavailable" });
   });
 
   it.each([

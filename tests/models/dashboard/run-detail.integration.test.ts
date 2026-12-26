@@ -3,7 +3,7 @@ import { describe } from "vitest";
 import { it } from "vitest";
 import { timelineEventDuration } from "../../../src/models/dashboard/run-detail.js";
 import { ContextDataSectionSchema } from "../../../src/models/dashboard/run-detail.js";
-import { ObservedLogRowWireSchema } from "../../../src/models/dashboard/run-detail.js";
+import { NotePageSchema, ObservedLogRowWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { uuidOf } from "../../support/helpers/backend/dashboard-harness.js";
 import { RunDetailWireSchema } from "../../../src/models/dashboard/run-detail.js";
 import { instantOffsetOf } from "../../support/helpers/backend/dashboard-harness.js";
@@ -24,6 +24,27 @@ describe("a timeline event's own measured duration", () => {
 }
 
 {
+it("keeps archived notes and unread fields intact alongside a proposed date", () => {
+  const runId = uuidOf(1);
+  const at = "2026-09-22T17:00:00.000Z";
+  const note = { runId, noteId: uuidOf(3), sequence: 2, at, level: "info", message: "Checked" };
+  const archive = { runId, notes: [note], nextCursor: { state: "present", value: "pc:1" } };
+  assert.deepEqual(NotePageSchema.parse(archive), archive);
+  const field = { direction: "read", label: "Status" };
+  const observed = { kind: "observed", logId: uuidOf(2), sequence: 1, at, attempt: 1, traceId: "pl-100000-e1b8", spanPath: "pl-100000-e1b8/read#1.1",
+    producer: { nodeId: "read", step: "Read profile", taskId: "ucpath/read-oath-profile", system: "ucpath" },
+    points: [{ direction: "read", field: "status", values: [{ key: "status", state: "allowed", classification: "safe-diagnostic", transform: "allow", value: "Active" }] }],
+    displayFields: [{ ...field, value: "Active" }, { direction: "read", label: "Department", unread: true }] };
+  const rows = [observed, { kind: "note", logId: note.noteId, sequence: note.sequence, note }];
+  const page = { runId, rows, notes: [note], nextCursor: { state: "present", value: `lc:${"a".repeat(64)}:2` },
+    dryRunPreview: { state: "available", coverage: "full", stages: [{ id: "signature-save", label: "Save", state: "exercised", detail: "Not clicked",
+      proposedDate: { label: "Proposed oath date", value: "2026-08-14" } }] } };
+  assert.deepEqual(NotePageSchema.parse(page), page);
+  assert.equal(NotePageSchema.safeParse({ ...page, notes: [] }).success, false);
+  assert.equal(ObservedLogRowWireSchema.safeParse({ ...observed, displayFields: [{ ...field, unread: true, value: "Active" }] }).success, false);
+  assert.equal(ObservedLogRowWireSchema.safeParse({ ...observed, displayFields: [field] }).success, false);
+});
+
 it("accepts absent deleted observations and refuses valid populated observations", () => {
   const base = { runId: uuidOf(1), state: "deleted", entries: [] };
   assert.equal(ContextDataSectionSchema.safeParse(base).success, true);

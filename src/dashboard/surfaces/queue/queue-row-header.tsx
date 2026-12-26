@@ -27,8 +27,9 @@ function RowTitle({ row, derived }: { row: QueueRowProps; derived: RowDerived })
   const { title, solo } = derived;
   const renames = batch === undefined && solo === undefined && handlers.onRenameTitle !== undefined
     && surface.actions.some(action => action.kind === "command" && action.command === "rename");
-  const renamed = batch === undefined && solo === undefined ? queueRowTitleTooltip(surface) : undefined;
-  return <Tooltip content={renamed ?? title} whenCut={renamed === undefined} variant="wrap"><RenameableTitle
+  const tooltip = solo === undefined && batch === undefined ? queueRowTitleTooltip(surface)
+    : derived.damage === "" ? undefined : `${title} · ${derived.damage}`;
+  return <Tooltip content={tooltip ?? title} whenCut={tooltip === undefined} variant="wrap"><RenameableTitle
     data-demo-row-title
     name={title}
     {...(renames ? { onRename: (name: string) => handlers.onRenameTitle?.(surface.runId, name) } : {})}

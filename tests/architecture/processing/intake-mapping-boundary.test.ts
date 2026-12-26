@@ -17,14 +17,13 @@ function intakeSources(): ScannedFile[] {
     .map((absolute) => ({ path: repoRelative(absolute), source: readFileSync(absolute, "utf8") }));
 }
 
-/** The whole static rule set, as a pure function over sources. */
 export function intakeBoundaryViolations(files: readonly ScannedFile[]): string[] {
   const violations: string[] = [];
   for (const { path, source } of files) {
     const code = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
 
     if (/from\s+"node:/.test(code)) {
-      violations.push(`${path}: imports a Node built-in; the mapping grid is a browser surface`);
+      violations.push(`${path}: imports a Node built-in; mapping models must remain browser-safe`);
     }
     if (path.endsWith("/suggestions.ts")) {
       if (/confirmedAt/.test(code)) {
@@ -35,7 +34,7 @@ export function intakeBoundaryViolations(files: readonly ScannedFile[]): string[
       }
     }
     if (path !== BINDING_MINT && /ColumnBindingSchema\s*\.\s*parse/.test(code)) {
-      violations.push(`${path}: parses a ColumnBinding; confirmBinding in ${BINDING_MINT} is the only mint`);
+      violations.push(`${path}: parses a ColumnBinding; only ${BINDING_MINT} owns the binding schema`);
     }
   }
   return violations;
@@ -44,7 +43,7 @@ export function intakeBoundaryViolations(files: readonly ScannedFile[]): string[
 describe("ref data-intake-and-edit-data §7 intake mapping boundary", () => {
   it("scans a non-empty intake domain", () => {
     const files = intakeSources();
-    assert.equal(files.length >= 3, true, "expected mapping, projection and suggestions modules");
+    assert.equal(files.length >= 3, true, "expected mapping, projection and manifest modules");
     assert.deepEqual(intakeBoundaryViolations(files), []);
   });
 
@@ -77,7 +76,7 @@ describe("ref data-intake-and-edit-data §7 intake mapping boundary", () => {
         }]),
         [
           "src/backend/transports/http/routes/intake.ts: parses a ColumnBinding; "
-          + "confirmBinding in src/models/intake/mapping.ts is the only mint",
+          + "only src/models/intake/mapping.ts owns the binding schema",
         ],
       );
     });
@@ -88,7 +87,7 @@ describe("ref data-intake-and-edit-data §7 intake mapping boundary", () => {
           path: "src/models/intake/mapping.ts",
           source: 'import { createHash } from "node:crypto";',
         }]),
-        ["src/models/intake/mapping.ts: imports a Node built-in; the mapping grid is a browser surface"],
+        ["src/models/intake/mapping.ts: imports a Node built-in; mapping models must remain browser-safe"],
       );
     });
 

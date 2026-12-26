@@ -2,11 +2,10 @@
 
 The dashboard is a browser app for one local operator. `src/dashboard/app/main.tsx` imports the module graph in
 stages, yielding a task after each, so no single task evaluates it all. `app/boot.tsx` then mounts `DashboardApp`; `app/dashboard-screen.tsx` picks startup, setup recovery or the workspace and loads the sign-in and Duo setup screens after the first screen, and `app/loaded-app.tsx` composes the workspace, Queue, Logs, launcher, Settings,
-and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, Explorer, and intake.
+and Sessions from `app/workspace-model.ts`. `app/dashboard-takeovers.tsx` mounts Settings, Records, Analytics, and Explorer.
 The product workflow policy declares each configured source as `served` or `hidden` in
 [`config/dashboard-workflow-sources.json`](../../config/dashboard-workflow-sources.json).
-The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, storage, and the
-served intake workspace use the typed client. Retained backend
+The design harness supplies its own fixtures. Bootstrap, Settings, Preflight, and storage use the typed client. Retained backend
 capabilities do not imply that the corresponding product producer is mounted.
 
 ## Surface map
@@ -29,7 +28,6 @@ Paths under `app/`, `state/`, `surfaces/` and `kit/` are relative to `src/dashbo
 | ChatGPT account | `surfaces/settings/general/chatgpt-account.tsx` | `ChatGptAccountContext` with the served account port |
 | Spreadsheets | `surfaces/spreadsheets/design/sheets-v2.tsx` | Served library, revision-bound mapping saves and explicit setup of missing worksheet bindings through `state/spreadsheet-wiring-adapter.ts`; the mock library lives in `tests/support/fixtures/dashboard/spreadsheet-mock-model.ts` |
 | Records | `surfaces/spreadsheets/design/daily-records.tsx` | Read-only workflow records, search and exports through `client/queries/daily-records-queries.ts`; the search text stays in memory and never enters the route |
-| Intake | `surfaces/intake/intake.tsx` | Typed intake session and command client |
 | Analytics | `surfaces/activity/activity.tsx`, `surfaces/activity/activity-view.tsx` | AP1 population and selected browse through `state/activity-wiring-adapter.ts`; the harness supplies `useActivitySampleReport` |
 | Explorer | `surfaces/explorer/explorer.tsx`, `surfaces/explorer/explorer-spec-view.tsx` | The served review spec, options and source drawer |
 | Design-system specimen | `kit/main.tsx`, `kit/kit-page.tsx` | Real `ds/` primitives, no service data |
@@ -81,7 +79,7 @@ rather than picking a default.
 
 `app/workflow-sources.ts` parses `config/dashboard-workflow-sources.json`. Person Lookup,
 Search Smart HR Transactions, Separations, Onboarding, Work-Study, Emergency Contact, Oath Signature,
-OnBase Document Lookup and I-9 Check are
+Oath Upload, OnBase Document Lookup and I-9 Check are
 `served`. UCPath Check is `assistant-only`. OCR, I-9 Lookup, OnBase import and CRM Doc Download are
 `hidden`. Emergency Contact members start OnBase to file each
 person's page. The I-9 Check person child has no source entry. Workflow
@@ -127,7 +125,7 @@ or more apart from the browser's wall time, it reads the server instant again. A
 old instant and is tried again when the window next becomes visible or gets the focus.
 
 `app/navigation/url-state.ts` is the single public route owner. Top-level coordinates include
-`day`, `run`, `section`, `start`, `intake`, `explore`, `activity`, and `settings`. `view` serializes
+`day`, `run`, `section`, `start`, `explore`, `activity`, and `settings`. `view` serializes
 bounded `ViewRouteSchema` coordinates for filters, chosen workflow, selected run and Records, launcher
 stages, notification filters, Settings search, Explorer choices, and spreadsheet pages/disclosures.
 Search typing replaces history; selection, pages, and stages push history. A push names the
@@ -256,7 +254,11 @@ Delete on a run that links to another run's unresolved save is refused.
 Group by in Options offers Status, Run type, Started by, a groupable fact or None. The Status menu,
 headings and sidebar count cards. A batch has one heading and counts once in All and once in every
 matching option, even when several members or attempts match. A button beside Options counts
-hidden cards waiting for a decision and opens Needs you or failed. Calendar and Analytics retain their run counts. A status
+hidden cards waiting for a decision and opens Needs you or failed. Both include a cancelled run
+with an available workflow and one parked save that needs an answer. It stays under Cancelled
+during the check. A closed batch shows “Save unclear” once on its count line. Settling the save
+removes the card from the filter only if no other member or attempt matches.
+Calendar and Analytics retain their run counts. A status
 filter also lists a group when one of its record members has that status and still runs, waits or failed.
 
 An operation can carry record-member presentation separately from native member counts. Each record
@@ -416,7 +418,9 @@ Mark as failed is the last choice while the run is open and is never recommended
 `fail-read-back`, and its confirmation says that Relay cannot save the record again and names the system
 in which to finish it. It is not served while a worker holds the run or an answer is queued.
 If the recorded ending is damaged, the Queue lists the run under Needs you with “Mark as failed record is damaged”.
-The card offers no Cancel. Stop and a Cancel from an older card leave the run and its unresolved save in place.
+For an Emergency Contact filing, the contact row shows the same message and opens the filing in Logs.
+Neither the card nor the damaged filing offers Cancel. The filing also offers no Retry.
+Stop and a Cancel from an older card leave the run and its unresolved save in place.
 A failure after a write the run settled offers Mark as failed, which sends `annotate-failure`
 with the served resolution version and never runs, retries or files anything. Failure resolution
 commands accept no note; stored notes remain readable.
@@ -459,8 +463,7 @@ confirmed missing setup keep Start blocked and offer Check again. They do not of
 Sample readiness shows Not checked in Start and Rerun with no repair or Check again action. Both live and dry-run Start remain disabled.
 Rerun shows source outcomes and retains lineage while creating a
 new attempt. Input methods follow declared workflow capability: typed identifiers, saved workbook rows,
-PDF documents or parent-only delegation. Served spreadsheet intake uploads in the launcher before opening a
-real `intake` session route.
+PDF documents or parent-only delegation.
 
 `inputRun.workbookRows: {typeId, inputField}` declares saved-row selection in Input. The field must be
 emitted by the surface's parser. For new runs the launcher picks the current source for the spreadsheet and lists saved rows
@@ -729,7 +732,7 @@ An ambiguous or missing match supplies a follow-up question. The search reads on
 operator topics, public readiness error messages and served workflow facts. Every view has a local
 origin. Run Checks, Logs, Queue, Spreadsheets, Explorer and Analytics each have a closed screen
 identifier, and only those six identifiers travel with a send, including queued requests. Records,
-Intake, the Run dialog and "another view" are local names, and a send from them carries no screen
+The Run dialog and "another view" are local names, and a send from them carries no screen
 identifier. From a drawn modal Run dialog, the Open assistant shortcut
 sets the dialog aside while preserving its draft and stage, opens and focuses the Assistant, and
 restores the dialog and focus on Escape, Close, the shortcut or Back to run; starting or rerunning a different run while one is
@@ -744,24 +747,27 @@ match, the notice keeps the draft for a deliberate repeat, including after a run
 change. A chat read that shows the earlier message clears the unchanged draft and the notice, so the
 same text sent later is a new message. A Send pressed before that read is still the earlier message and
 sends nothing. Spreadsheets are saved to the library. Attached files upload
-when Send is pressed, never in the background. A file whose read fails with `NotFoundError` is left out, and the request carries
-`attachmentsLeftOut: true` without a name. Chromium gives the same error for a file in a folder that
-cannot be opened, so that file is left out too. A tile that shows a problem when Send is pressed
-is left out with the same mark and stays until the message is sent. Any other read failure or a
-refusal stops the send with one line. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
+when Send is pressed, never in the background. A missing file stops the send, including when an
+expired upload is read again. The draft stays in the composer, the tile says "File not found" and
+the toast says "Message not sent". Send stays off until the operator removes or replaces the file.
+The warning follows the file through queue changes and chat switches, even if the read fails
+while another chat is open. Other read failures and upload refusals also stop the send.
+A file refused before it became an attachment stays with the draft across chat switches.
+Unless the operator removes it, its tile stays until the message is sent and the request carries
+`attachmentsLeftOut: true` without a name. The mark is stored in the accepted turn. File reads, new PDF starts and replay ignore
 files from messages before the latest marked one. A message with attachments or the mark supersedes
 an open proposal and cannot approve, include skipped rows, confirm a worksheet check or retry a chain.
-A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies and its
-left-out files for the comparison above. A received earlier message releases them, so the next Send
-reads the files again. When the earlier message is absent or different, the same Send reads the
-left-out files again before its one new request. That request keeps the queue revision of the check, so
+A later Retry cannot reuse an approval from before that message. An unknown send keeps its uploaded copies for the comparison above.
+A received earlier message releases them. A new request keeps the queue revision of the check, so
 it is refused if the earlier message arrives in the meantime. A refusal for an unavailable copy releases them too, and the same Send uploads
 the files again once with a new request. The server still refuses a copy that
 another message holds.
-A refused or unknown send keeps the draft and its file list. A successful queued send clears the
-unchanged sent draft, even when the chat is reopened before the send finishes. Any later edit to
-the text or files is preserved, including text changed back to its original value. Other chats
-retain their own drafts.
+A refused or unknown send keeps the draft and its file list. Confirmation clears the sent files
+and only the refusals present at Send in the originating chat, even after a chat switch.
+It clears the text unless the operator edited it or changed the ordered attachment IDs, even if
+the operator then reversed the edit. Refusals, reads in progress and file status changes do not
+count as edits. Each text edit saves the same text for the controller and the message box.
+Clearing the box after confirmation leaves the controller prompt intact.
 The open chat is read when the server reports a change to it, when the panel opens and when the window
 returns. While a reply waits, it is also read two seconds after the last read, even when the panel is
 closed. A started run whose link is not served yet is read up to three times that way. An idle chat has
@@ -1031,7 +1037,7 @@ Dismissal ends that dialog's feedback and preserves the fields and submission st
 CSV/XLSX parsing and export run in real workers. Import chooses the header row and kept sheets/columns,
 then optionally binds retained columns to known fields. Unbound columns and roster tracker fields keep
 their original values. Duplicate fields per sheet refuse. Canonical value issues show the original worksheet
-row and column without blocking library import; workflow Intake still refuses invalid execution rows.
+row and column without blocking library import.
 Confirmation physically removes preamble and excluded sheets/columns instead of merely hiding them.
 Source headers, source column coordinates, header-row provenance, suggestion/manual basis, and stable
 row identities survive. Imported rows retain their original worksheet row through sorting,
@@ -1075,35 +1081,6 @@ lost or unreadable reply, an empty queue at that version cannot rule out admissi
 When Relay reopens the saved workbook, later mapping edits use the accepted version.
 A full dashboard reload ends custody of the in-memory draft. Queued workbook operations can
 outlast the dashboard session.
-
-## Intake workspace
-
-The served intake workspace opens only with a real `intakeSessionId`. The Run launcher uploads the
-file first; there is no empty-session sentinel page. The takeover header identifies the target workflow.
-`intake-client.ts` wraps the typed session queries and command operations.
-
-The workspace distinguishes proposed source-column suggestions from explicit confirmed bindings.
-It shows inspected sheets, header fingerprint, target fields, samples, validation, row rejections,
-corrections/exclusions, and the manifest/enqueue outcome. Selection and mapping bind the exact session
-revision. Suggested identity is not an operator decision. Validation and enqueue use canonical field
-IDs rather than labels or column positions; the review names each rejected field by its operator label.
-The outcome band states run blockers once.
-
-Commands are `inspect-intake`, `confirm-intake-mapping`, `correct-intake-row`, `exclude-intake-row`,
-`validate-intake`, and `enqueue-intake-manifest`. Each binds `intakeSessionId` and `expectedVersion`.
-The enqueue payload carries explicit `dryRun` and optional `reviewBinding`. Failed/refused/uncertain
-commands retain their distinct state and draft. **Check what happened** reads the retained
-command's receipt without resubmitting it. A receipt at the served revision still requires the
-requested effect in readback. A qualifying earlier receipt can settle against a newer session
-while preserving later edits. Incompatible evidence keeps editing and submission locked.
-The dashboard retains the highest verified session revision and any higher recorded conflict version
-under the same command authority, including across closes and reopens. A fresh read at or above both
-versions is required to unlock editing after reopening or reloading. At the same revision, durable
-session facts must agree. A matching read refreshes fetched details such as row samples and suggestions.
-A failed read keeps the last verified session available for reference and keeps command dispatch locked.
-See the [Intake receipt contract](data-intake-and-edit-data.md#52-commands-and-atomic-fan-out).
-A missing session reports its service error.
-Successful enqueue closes the takeover to the dashboard; navigation alone is not enqueue evidence.
 
 ## Analytics
 
@@ -1184,7 +1161,7 @@ The dashboard has no row context menus or mobile capture.
 A legacy Archive URL shows Archive page removed and a guarded Return to dashboard. Existing stored
 run data is not deleted by that notice.
 UI catalog requests show UI catalog removed. Phone/mobile Capture Mode has no route or bundle.
-Diagnostic screenshots, OCR source PDFs, and spreadsheet intake remain distinct supported surfaces.
+Diagnostic screenshots and OCR source PDFs remain distinct supported surfaces.
 
 `kit.html` is the design-system specimen. The production build leaves it out, so the dashboard does
 not load components that only the specimen uses. In a staging or development checkout, `npm run web`
@@ -1385,18 +1362,23 @@ the original targets and request identity. Interrupted runs open Rerun with unfi
 
 ### UCPath found transactions presentation
 
-The in-app found table displays transaction, person/EID, type, effective date, submission time,
-match quality, verified detail, list completeness, and authority. Submitted requires a selected
-exact row with verified detail and authoritative acquisition. Not submitted requires a complete authoritative list containing
-no exact or ambiguous match. Check again requests confirmation readback only; a typed transaction
-number supplies no proof. Pending decisions keep the original outcome unknown. The isolated
-`ucpath-found` fixture is synthetic; backend acquisition and resolution wiring are separate.
+Logs shows one question for an unclear termination save. The UCPath table sits above the
+answers and shows the transaction, person, employee ID, action, effective date, submission
+time, match and list quality. Only an exact match with verified detail from an authoritative
+list can fill the saved answer. A new check clears typed and picked numbers. A pick also
+clears when the match loses eligibility. A changed check or picked row cancels an open
+confirmation. Typed numbers survive refusal and changes to the available answers for the
+same save, attempt and check. Use T followed by at least six digits. The button
+reads Saved as followed by the number, or Saved when the full number fits only in the field.
+The answered card includes the number from the recorded answer when available.
+Choosing or typing a number supplies no proof. The same check and confirmation apply.
+A cancelled run with several unclear saves offers no answer.
 
 The served parked-termination section supplies the held check's retained registered-task findings
 through the canonical run-detail client. Logs attaches the existing table to that exact parked
 step. Missing reads remain unavailable, capped scans remain partial, and pending selector
 provenance keeps resolution authority false. Check again uses the confirmed idle-worker held
-check with its exact worker and write target; unavailable workers disable table commands. A typed
+check with its exact worker and write target; unavailable workers cannot run that check. A typed
 transaction number uses the existing exact-ID recheck and supplies only a read request. Retained
 evidence must match the original occurrence, descriptor, task implementation and closed recovery
 activity. When only the implementation changed, the table is unavailable and Mark as failed

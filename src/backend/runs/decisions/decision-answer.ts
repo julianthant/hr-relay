@@ -18,7 +18,8 @@ export function decisionAnswerer(commands: Pick<AuthorityRepositories["commands"
     if (command.requestedBy !== LOCAL_OPERATOR_ACTOR_ID) throw new Error(`DECISION_ANSWER_ACTOR_UNKNOWN: ${command.requestedBy}`);
     const name = operatorName(), person = name === undefined ? {} : { name };
     const evidence = command.type === "recheck-write" ? command.payload.assistantEvidence : undefined;
-    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: option.label, at,
+    const number = command.type === "recheck-write" && option.id === "saved" ? command.payload.transactionId : undefined;
+    return DecisionAnswerWireSchema.parse({ optionId: option.id, label: number === undefined ? option.label : `${option.label} · ${number}`, at,
       actor: command.source.startsWith("assistant") ? { kind: "assistant", onBehalfOf: person } : { kind: "person", ...person },
       ...(evidence === undefined ? {} : { evidence: { runId: evidence.runId, day: evidence.day } }) });
   };
@@ -36,7 +37,7 @@ function savedDecisionText(taskId: string, exact: boolean) {
   return {
     title: record === undefined ? "Did the write save?" : `Did the ${record.record} save in ${record.system}?`,
     option: { id: "saved", label: record === undefined ? "Saved" : `Saved in ${record.system}`,
-      hint: exact ? "The operator answered Saved. Relay verified the selected transaction number."
+      hint: exact ? "Relay verified the selected transaction number"
         : "Confirmed by the operator. Relay found one matching record but did not prove that this run made it.",
       send: { via: "command", family: "run", type: "recheck-write" } } as const,
   };

@@ -125,7 +125,6 @@ const CURRENT_COMMAND_FIXTURES: readonly unknown[] = Object.freeze([
   },
 ]);
 
-
 const EXPECTED_ACTIVE = {
   "ocr-review": ["correct-ocr-record", "discard-ocr-record", "restore-ocr-record", "add-ocr-record"],
   application: ["pause-all", "pause-all-and-quit"],
@@ -225,8 +224,6 @@ describe("control-command-single-path", () => {
       'export { applyAdministrative } from "./commands/command-application.js";',
       'import { pauseApplication } from "./commands/run-command-context.js";',
       'export { pauseApplication } from "./commands/run-command-context.js";',
-      'import { enqueueManifest } from "./commands/intake-enqueue.js";',
-      'export { enqueueManifest } from "./commands/intake-enqueue.js";',
     ]) {
       assert.throws(() => assertCommandExecutorImports([
         ...executorImports, ...scanCommandExecutorImports(foreignPath, mutant),
@@ -246,9 +243,9 @@ describe("control-command-single-path", () => {
       "src/backend/runs/commands/command-application.ts", "src/backend/runs/commands/command-arms.ts",
       "src/backend/runs/commands/command-assistant.ts", "src/backend/runs/commands/command-serialization.ts",
       "src/backend/runs/commands/command-refusal.ts", "src/backend/runs/commands/gate-command.ts",
-      "src/backend/runs/commands/gate-evidence.ts", "src/backend/runs/commands/intake-enqueue.ts",
+      "src/backend/runs/commands/gate-evidence.ts",
       "src/backend/runs/commands/start-workbooks.ts",
-      "src/backend/runs/commands/intake-commands.ts", "src/backend/runs/commands/notification-commands.ts",
+      "src/backend/runs/commands/notification-commands.ts",
       "src/backend/runs/commands/run-command-context.ts", RUN_LIFECYCLE_COMMANDS_PATH,
       "src/backend/runs/commands/write-resolution-command.ts"];
     for (const path of commandPaths) {

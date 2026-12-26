@@ -1,7 +1,7 @@
 import { platform } from "node:os";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 
-export type StorageMaintenanceOperation = "backup" | "restore" | "backup-retirement" | "schema-upgrade" | "layout-migration" | "account-deletion";
+export type StorageMaintenanceOperation = "backup" | "restore" | "backup-retirement" | "schema-upgrade" | "layout-migration" | "account-deletion" | "diagnostic-cleanup";
 
 export class StorageMaintenanceCustodyUnavailableError extends Error {
   readonly code = "STORAGE_MAINTENANCE_CUSTODY_UNAVAILABLE";

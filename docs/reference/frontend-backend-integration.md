@@ -120,7 +120,7 @@ The I-9 Check graph has no transaction node. Its dry run reads HR systems and st
 
 The mounted owners live under `src/dashboard/`. The following table preserves each producer's
 required data, transitions, and refusal boundaries. Bootstrap, served day support, Settings,
-Preflight, storage and Intake use typed clients. Fixtures provide data in the design harness.
+Preflight and storage use typed clients. Fixtures provide data in the design harness.
 
 | Surface | Mounted producer and seam | Required data and transition contract |
 | --- | --- | --- |
@@ -145,7 +145,10 @@ facts from the run state already loaded for the row.
 
 `QueueSurfaceWire.cardLine` is an optional short line of at most 42 characters.
 It covers failed runs, waiting runs, and cancelled runs with an unclear save.
-A cancelled run carries “Save unclear” until the save is resolved.
+A cancelled run carries “Save unclear” until the save is resolved. The Queue row carries
+`needsSaveAnswer: true` for an available workflow with one eligible parked save, from cancellation
+through any answer check until settlement. An inconclusive check leaves the flag in place. The Status
+menu and hidden decision count use this flag across the whole day, independently of the card text.
 A cancelled group member with an unresolved save carries `statusLabel` “Save unclear” and keeps
 status `cancelled`. A cancelled filing with an unresolved save is served as `verification`.
 A failed run carries its failure's short title.
@@ -216,7 +219,6 @@ for a workflow. Malformed JSON never selects general readiness.
 | Explorer | `queries/explorer-queries.ts` | `explorer.ts`: read-only `GET /api/v1/explorer` |
 | Assistant | `queries/assistant-queries.ts` | `assistant.ts` under `/api/v1/assistant`. Reads models, model preference, history, conversations and activity. Posts respond, queued turns, history operations and conversation attachments. |
 | Spreadsheets | `queries/workbook-library-queries.ts` | `workbooks.ts` serves the catalogue, compatibility, list and current content under `/api/v1/workbooks`, plus import, Clone, Save, mapping and library actions. |
-| Intake | `queries/intake-queries.ts` | `intake.ts`: `GET /api/v1/intake/:sessionId` and `/commands/:commandId` under the session path |
 | Commands | `commands/shared-commands.ts`, `resource-client.ts` (`workerCommandResult`, `startCommandResult`), `queries/detail-queries.ts` (`resumeCommandResult`) | `commands.ts`: `POST /api/v1/commands`, `/api/v1/commands/bulk`; read-only `GET /api/v1/worker-commands/:commandId`, `GET /api/v1/start-commands/:commandId` and `GET /api/v1/run-commands/:commandId/resume-result` |
 | Day events | `subscriptions/subscription.ts`, `subscriptions/day-stream-session.ts`, `subscriptions/day-stream-envelopes.ts`, `subscriptions/month-counts.ts`, `subscriptions/day-stream-prestart.ts` | `shell.ts`: `GET /events/v1?topics=dashboard-day:<day>[,run:<runId>]&deferMonthCounts=true` |
 

@@ -1,12 +1,10 @@
 import type { DashboardReadLanes } from "../../../storage/sqlite/dashboard-read-host.js";
 import type { LogWriter } from "../../../storage/events/log-writer.js";
-import { createIntakeParser } from "../../../processing/spreadsheet/intake-parser.js";
 import type { WorkflowDescriptorResolver } from "../../../runs/commands/run-command-context.js";
 import { runContinuationPort } from "../../../runs/lifecycle/run-record-service.js";
 import { createWriteResolutionExecutor } from "../../../runtime/writes/write-recovery.js";
 import { createContentAddressedArtifactWriter } from "../../../storage/artifacts/content-addressed-artifact-writer.js";
 import { createServerVerifiedArtifactReader } from "../../../storage/artifacts/server-verified-artifact-reader.js";
-import { INTAKE_PROJECTIONS } from "../../registries/workflow-registry.js";
 import type { createOperatorProjection } from "./queue.js";
 import { cancelledAnswerAudit } from "../../../runs/commands/command-kernel.js";
 import { createOperatorRunDetail, detailDescriptors, runDetailLane } from "./run-detail.js";
@@ -37,15 +35,10 @@ export function prepareWriteSafety(input: Pick<DashboardRuntimeResources, "admis
 export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admission" | "database" | "lifecycle" | "stateRoot"> & {
   history: AuthorityDatabase; reader: RunRecordService; projection: ReturnType<typeof createOperatorProjection>;
   workerMembers: () => readonly WorkerMemberView[]; operatorName: () => string | undefined;
-  artifacts: ReturnType<typeof createContentAddressedArtifactWriter>; artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
+  artifactReader: ReturnType<typeof createServerVerifiedArtifactReader>;
   readLanes?: DashboardReadLanes; waitForRunLogs?: LogWriter["waitForRunLogs"];
   timeline?: RunDetailQueryDeps["timeline"] }) {
-  const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifacts, artifactReader } = input;
-  const intakeParser = createIntakeParser({ artifacts });
-  const intakeProjections = {
-    resolve: (workflowId: string) => INTAKE_PROJECTIONS[workflowId],
-  };
-
+  const { admission, database, lifecycle, stateRoot, projection, workerMembers, operatorName, artifactReader } = input;
   const trustReads = createTrustReadDependencies({ database, artifactReader, reader: lifecycle });
   const { history, reader } = input;
   const historicalReads = history === database ? trustReads : createTrustReadDependencies({ database: history, artifactReader, reader });
@@ -68,5 +61,5 @@ export function composeWriteSafety(input: Pick<DashboardRuntimeResources, "admis
   });
   if (input.readLanes !== undefined) bindRunDetailReadLane(runDetailDeps, input.readLanes, runDetailLane, input.waitForRunLogs);
 
-  return { intakeParser, intakeProjections, trustReads, runDetailDeps };
+  return { trustReads, runDetailDeps };
 }

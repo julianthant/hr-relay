@@ -31,9 +31,6 @@ function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
         const next = routeForStartedRun(routeRef.current);
         setRoute({ ...next, view: { ...next.view, workflow: workflowId } });
       })}
-      onOpenIntake={(workflowId, intake) => {
-        if (workflow.activate(workflowId)) setRoute({ ...route, intake, view: { ...route.view, workflow: workflowId } });
-      }}
     /></Suspense></RunAssistantContext.Provider>
   </PanelBoundary>;
 }

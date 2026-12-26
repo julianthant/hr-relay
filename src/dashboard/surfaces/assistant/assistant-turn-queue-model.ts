@@ -13,8 +13,6 @@ type Revisions = Readonly<{ conversation?: number; queue?: number }>;
 
 export class AssistantTurnDeliveryUnknown extends Error { constructor() { super(ASSISTANT_UNKNOWN_NOTICE); } }
 
-export class AssistantFilesRecalled extends Error {}
-
 const progressOf = ({ chain, sessions, proposals, turnQueue }: AssistantM1ConversationWire) =>
   JSON.stringify([chain, sessions, proposals, turnQueue?.steerId]);
 
@@ -74,7 +72,7 @@ async function readBackChange(operation: AssistantTurnOperation, reading: Promis
 
 export type CheckedQueue = { revision?: number | undefined };
 type SendContext = Readonly<{ revision: number | undefined; spreadsheets: readonly string[]; worksheet?: AssistantWorksheetScope | undefined;
-  attachmentsLeftOut?: true | undefined; filesRecalled?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void }>;
+  attachmentsLeftOut?: true | undefined; checked?: CheckedQueue; atPress?: Unresolved | undefined; onReceived?: () => void }>;
 
 type EnqueueContent = Omit<Enqueue['request'], 'conversationId' | 'expectedRevision' | 'messageId'>;
 
@@ -113,7 +111,7 @@ function forget({ pending, origins }: QueueTracking, messageId: string): void {
 function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: Change, served: ServedQueue) {
   const { pending, origins, unresolved } = tracking;
   return async (message: string, approvalMode: ApprovalMode, attachments: string[],
-    { revision, spreadsheets, worksheet, attachmentsLeftOut, filesRecalled, checked = {}, atPress, onReceived }: SendContext
+    { revision, spreadsheets, worksheet, attachmentsLeftOut, checked = {}, atPress, onReceived }: SendContext
       = { revision: served.displayedRevision(), spreadsheets: [] }): Promise<void> => {
     const { screen, subjectRef, origin } = ctx;
     const request = { message, approvalMode, ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }), ...(attachments.length === 0 ? {} : { attachments }),
@@ -123,7 +121,6 @@ function createEnqueue(ctx: ControllerContext, tracking: QueueTracking, change: 
     const key = JSON.stringify([message, attachments, spreadsheets, scope]);
     if (atPress?.receivedKey === key) throw alreadyReceived();
     if (previous !== undefined) checked.revision = await resolveUnresolved(tracking, previous, key, served);
-    if (filesRecalled) throw new AssistantFilesRecalled();
     const submitted = newEnqueue(ctx, request, { conversation: revision, queue: checked.revision });
     const { messageId } = submitted.request;
     unresolved.current = { operation: submitted, key };

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { shownRepeatWarning } from "../../../../src/dashboard/surfaces/run-start/run-dialog-state.js";
 import type { RunDialogEvent, RunDialogState } from "../../../../src/dashboard/surfaces/run-start/run-dialog-model.js";
-import { StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
+import { CommandResultSchema, StartCommandRequestSchema } from "../../../../src/rules/commands/commands.js";
 import {
   FP, OLD, HASH, kinds, DIGEST, WORKFLOW, PLAN_A, PLAN_B, plan, REQUEST, EXPIRY_REQUEST, command, RERUN_PLAN_SOURCE,
   REPEAT, WARNING, ANSWER, applied, feedback, authorityText, at, rerunReady, shownA, startEvent, submitting, moved,
@@ -44,6 +44,16 @@ describe("planning", () => {
 });
 
 describe("start and the outcome", () => {
+  it("keeps the blocking entry when confirmation loses a race and drops the consumed plan", () => {
+    const activity = submitting({ plannedCount: 2 });
+    const reply = CommandResultSchema.parse({ state: "rejected", code: "policy-refused", activeEntry: 2,
+      commandId: activity.command.commandId, message: "Private.pdf" });
+    const result = moved(at({ stage: "Start", shown: shownA, activity }), { type: "submit-settled", request: 7,
+      view: { view: "rejected", feedback, code: "policy-refused" }, reply });
+    assert.deepEqual(result.next.problem, { activeEntry: 2 });
+    assert.equal(result.next.shown, undefined);
+  });
+
   it("start with a replaced authority sets the problem and prepares nothing", () => {
     const prepared: string[] = [];
     const result = moved(at({ stage: "Start", shown: shownA }), startEvent({}, "replaced", prepared));

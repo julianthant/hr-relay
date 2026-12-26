@@ -47,7 +47,7 @@ export const logDecisionExamples = [
             {
               "id": "check-again",
               "label": "Check again",
-              "hint": "Reads Smart HR Transactions again; files nothing.",
+              "hint": "Files nothing",
               "send": {
                 "via": "action",
                 "actionKey": "check-parked-write"
@@ -56,7 +56,7 @@ export const logDecisionExamples = [
             {
               "id": "saved",
               "label": "Saved in UCPath",
-              "hint": "Relay checks this number, then the run continues.",
+              "hint": "Relay verifies this number first",
               "send": {
                 "via": "action",
                 "actionKey": "recheck-write"
@@ -66,7 +66,7 @@ export const logDecisionExamples = [
                 "kind": "text",
                 "label": "Transaction number",
                 "placeholder": "T00000000",
-                "pattern": "^T\\d+$"
+                "pattern": "^T\\d{6,}$"
               }
             },
             {

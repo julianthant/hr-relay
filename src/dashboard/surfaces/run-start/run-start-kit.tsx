@@ -24,12 +24,6 @@ export interface RunReferenceSheet {
 
 type CheckControls = { readonly sheets: readonly CheckSheet[] } & CheckCallbacks;
 
-function referenceDescription(reference: RunReferenceSheet | undefined): string {
-  const fields = reference?.requiredFields ?? [];
-  if (fields.length < 2) return "";
-  return `Choose a worksheet with ${fields.slice(0, -1).join(", ")} and ${fields.at(-1)}.`;
-}
-
 function missingFields({ requiredFields }: RunReferenceSheet): string {
   return requiredFields.length === 1 ? `No worksheet has ${requiredFields[0]}` : "No worksheet has all required fields";
 }
@@ -39,7 +33,7 @@ function referenceOptionsOf(reference: RunReferenceSheet | undefined): PickerOpt
   return reference.sheets.map((sheet): PickerOption => {
     const disabled = sheet.worksheets.length === 0;
     return { libraryId: sheet.libraryId, name: sheet.name, pinned: sheet.pinned === true, disabled,
-      ...(disabled ? { description: missingFields(reference) } : {}) };
+      ...(disabled ? { description: missingFields(reference), tooltip: [sheet.name, reference.requiredFields.join(", ")].join(" · ") } : {}) };
   });
 }
 
@@ -77,16 +71,15 @@ export function RunSpreadsheets({ reference, check, busy: reading, locked = fals
   useNewestWorksheetPick(reference);
   const title = "References";
   const optional = reference === undefined;
-  const description = referenceDescription(reference);
   if (catalogError) {
     return <div className="flex min-w-0 flex-col gap-3">
-      <RunSection title={title} description={description} optional={optional}>
+      <RunSection title={title} optional={optional}>
         <RetryNotice sentence="Could not load spreadsheets" onRetry={locked ? undefined : onRefresh} />
       </RunSection>
     </div>;
   }
   return <div className="flex min-w-0 flex-col gap-3">
-    <SpreadsheetSection title={title} description={description} optional={optional}
+    <SpreadsheetSection title={title} optional={optional}
       picker={inspectWorksheets ? null : <ReferencePicker reference={reference} check={check} chosen={chosen} busy={busy} />}>
       {rowsShown(reference, chosen, check) && <>
       {reference !== undefined && chosen && <ChosenReferenceRow reference={reference} name={chosen.name} reading={reading} locked={locked} inspectWorksheets={inspectWorksheets} />}

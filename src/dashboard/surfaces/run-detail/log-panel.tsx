@@ -106,7 +106,7 @@ function PanelHead({ title, header, searching, onSearching, tools }: PanelHeadPr
       <span role="status" className="text-caption text-ui-muted">{COPY_STATUS[tools.copyState]}</span>
       <LogSearch tools={tools} onOpenChange={onSearching} />
     </>}
-    <LogActionsMenu title={title} tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} rerun={rerun} records={records} />
+    <LogActionsMenu tools={tools && exportsBlocked ? { ...tools, canCopy: false } : tools} rerun={rerun} records={records} />
   </LogHeader>;
 }
 

@@ -5,7 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach,beforeEach,describe,it,vi } from 'vitest';
 import { TooltipProvider } from '../../../../../src/dashboard/ds/ui.js';
+import { queueStoryRow } from "../../../../support/fixtures/dashboard/queue-row-story-surfaces.js";
+import { MemberRunControls } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-member-controls.js";
 import { LogSample } from '../../../../../src/dashboard/surfaces/run-detail/logs/log-sample.js';
+import { exampleDecision } from '../../../../support/fixtures/dashboard/run-panel-story-fixtures.js';
 import { initialMockDraft,type MockRun } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-mock-model.js';
 import { mockQueueSurface } from '../../../../support/fixtures/dashboard/workflow-mocks/workflow-queue-model.js';
 import { QueueSurfaceWireSchema } from "../../../../../src/models/dashboard/projection.js";
@@ -38,12 +41,13 @@ function assertFoundTransactions(container: HTMLElement): void {
   assert.equal(container.querySelectorAll('[aria-label="UCPath found transactions"]').length, 1);
   assert.match(table.textContent ?? '', /T123456/); assert.match(table.textContent ?? '', /11\/01\/26 1:02:03\.123456PM/);
   assert.match(table.textContent ?? '', /Could not verify the list/);
-  for (const label of ['Submitted', 'Not submitted']) {
-    const button: HTMLButtonElement | undefined = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === label);
-    assert.ok(button?.disabled);
-  }
-  const check = [...table.querySelectorAll('button')].find(candidate => candidate.textContent === 'Check again');
-  assert.ok(check); assert.equal(check.disabled, false);
+  const card = table.closest('form');
+  assert.ok(card);
+  assert.equal(card.getAttribute('aria-label'), 'Did the termination save in UCPath?');
+  assert.equal(container.querySelectorAll('form').length, 1);
+  assert.equal(table.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled, true);
+  assert.equal(card.querySelector<HTMLButtonElement>('button[type="submit"]')?.disabled, true);
+  assert.equal(card.querySelector<HTMLButtonElement>('button[aria-label="Saved in UCPath Answer"]')?.disabled, false);
 }
 
 function assertPreviewPlacement({ container, markup, previewState }: { container: HTMLElement; markup: string; previewState: PreviewState }): void {
@@ -111,6 +115,17 @@ describe('compact run headers', () => {
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
   });
+  it.each([
+    ["oath-upload", "Oath Upload", "Reed.pdf"], ["oath-signature", "Oath Signature 2", "10000001"], ["ocr", "OCR", "Reed.pdf"],
+  ])("keeps the %s subject out of the Logs heading", (workflowId, workflowLabel, title) => {
+    useRunWiring.mockReturnValue({ state: "loading" });
+    const run: MockRun = { id: "header-fixture", workflowId: "person-lookup", title, subject: title, draft: initialMockDraft("person-lookup"), approved: true, seeded: true };
+    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, "2026-08-03T16:10:00.000Z"), workflowId, title, logTitle: workflowLabel });
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel } }));
+    assert.equal(host.querySelector("h2")?.textContent, workflowLabel);
+  });
+
   it('shows a refusal that retrying cannot fix as one sentence with no Retry', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
@@ -223,12 +238,12 @@ describe('compact run headers', () => {
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };
     const row = mockQueueSurface(run, '2026-08-03T16:10:00.000Z');
     useRunWiring.mockReturnValue({ state: 'loaded', snapshot: { detail: { header: { title: 'Retained run' }, availableSections: ['logs'] },
-      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onUcpathDecision: vi.fn(),
+      logs: { dryRunPreview: previewOf(previewState) }, unavailableEvidence: [] }, onDecision: vi.fn(),
       projection: { steps: [{ id: 'parked-submit', time: '13:02:03', title: 'Write parked',
-      entries: [{ kind: 'note', id: 'parked-note', time: '13:02:03', message: 'Uncertain' }] },
+      entries: [{ kind: 'decision', id: 'parked-submit', time: '13:02:03', decision: { ...exampleDecision('parked'), screenshots: undefined } }] },
       { id: 'retained-tail', time: '13:02:04', title: 'Additional retained step',
         entries: [{ kind: 'note', id: 'tail-note', time: '13:02:04', message: 'Retained' }] }], timeline: [],
-      ucpathFindings: { stepId: 'parked-submit', attemptLabel: 'Attempt 1', presentation: { state: 'found', complete: true, authoritative: false,
+      ucpathFindings: { stepId: 'parked-submit', presentation: { state: 'found', complete: true, authoritative: false,
         rows: [{ transactionNumber: 'T123456', person: 'Fixture, Jordan', employeeId: '10800000', transactionType: 'Terminatn',
           effectiveDate: '11/01/2026', submittedAt: '11/01/26 1:02:03.123456PM', detailVerified: true, match: 'exact' }] } } } });
     const markup = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
@@ -267,7 +282,10 @@ describe('compact run headers', () => {
     const dryRunPreview = DryRunPreviewWireSchema.parse({ state: 'available', coverage: 'full', stages: [
       { id: 'ucpath-save', label: 'Save contacts', state: 'exercised', detail: 'Already in UCPath; the form was not staged.' },
       { id: 'onbase-import', label: 'File in OnBase', state: 'exercised', detail: 'Already filed in OnBase; the import was not staged.' },
-      { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true }] });
+      { id: 'submit', label: 'Submit', state: 'exercised', detail: 'Submit was not clicked.', submitNotClicked: true },
+      { id: 'unused', label: 'Unused', state: 'skipped', detail: 'Another path was selected' },
+      { id: 'manual', label: 'Manual', state: 'skipped', detail: 'Done outside Relay' },
+      { id: 'later', label: 'Later', state: 'unavailable', detail: 'Needs a result from a live run' }] });
     useRunWiring.mockReturnValue(loadedWithoutSteps({ header: { title: 'Retained run' }, availableSections: ['logs'] }, { dryRunPreview }));
     const container = document.createElement('div');
     container.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel: 'Person lookup' } }));
@@ -275,6 +293,40 @@ describe('compact run headers', () => {
     assert.match(text, /Already in UCPath; the form was not staged\.Done/);
     assert.match(text, /Already filed in OnBase; the import was not staged\.Done/);
     assert.match(text, /Not clicked/);
-    assert.match(text, /3 of 3 steps exercised/);
+    assert.match(text, /3 exercised · 2 skipped · 1 unavailable/);
   });
 });
+
+it.each([["oath-signature", "Oath Signature 2", "10000001"], ["ocr", "OCR", "Reed.pdf"]])(
+  "names running %s controls safely on hover and for assistive technology with and without a rename", async (workflowId, workflowLabel, title) => {
+    vi.useFakeTimers();
+    const host = document.createElement("div");
+    document.body.append(host);
+    const root = createRoot(host);
+    try {
+      const base = queueStoryRow("running", 72);
+      const pause = { key: "pause", kind: "command", command: "pause", expectedVersion: base.rowRevision,
+        label: "Pause", intent: "neutral", icon: "pause", placement: ["footer"] };
+      for (const displayName of [base.displayName, { state: "present", value: "Private rename" }]) {
+        const row = queueStoryRow("running", 72, { workflowId, title, logTitle: workflowLabel, displayName,
+          parent: queueParentFixture(queueStoryRow("running", 71).runId), actions: [pause, ...base.actions] });
+        await act(async () => root.render(createElement(TooltipProvider, null, createElement(MemberRunControls, { selection: { row, workflowLabel } }))));
+        for (const verb of ["Pause", "Stop"]) {
+          const label = `${verb} ${workflowLabel}`;
+          const button = host.querySelector(`button[aria-label="${label}"]`);
+          assert.ok(button);
+          const event = new MouseEvent("pointermove", { bubbles: true });
+          Object.defineProperty(event, "pointerType", { value: "mouse" });
+          await act(async () => { button.dispatchEvent(event); });
+          await act(async () => { await vi.advanceTimersByTimeAsync(520); });
+          assert.equal(document.querySelector('[role="tooltip"]')?.textContent, label);
+          await act(async () => { button.dispatchEvent(new MouseEvent("pointerout", { bubbles: true, relatedTarget: document.body })); });
+          await act(async () => { await vi.advanceTimersByTimeAsync(520); });
+        }
+      }
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.useRealTimers();
+    }
+  });

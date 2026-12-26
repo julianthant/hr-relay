@@ -14,8 +14,6 @@ export function useTakeoverCloseFocus(takeover: ReturnType<typeof activeTakeover
   const previousTakeover = useRef(takeover);
   const pendingTakeoverCloseFocusId = useRef<DashboardTakeoverCloseFocusTargetId | undefined>(undefined);
 
-  /** Intake replaces the toolbar that opened it, so its
- * door exists only AFTER the close route commits. */
   useEffect(() => {
     const targetId = pendingTakeoverCloseFocusId.current;
     const returnedToQueue = previousTakeover.current !== "none" && takeover === "none";

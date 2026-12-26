@@ -26,7 +26,7 @@ CommandRequestSchema as CommandRequestSchema_m0
 } from "../../../../src/rules/commands/commands.js";
 import { deriveItemId as deriveItemId_m0 } from "../../../../src/rules/identity/identifiers.js";
 import { manualClock as manualClock_m0 } from "../../../../src/rules/time/clock.js";
-import { NO_INTAKE_PROJECTIONS as NO_INTAKE_PROJECTIONS_m0,UNSTORED_CONFIG_IDENTITY as UNSTORED_CONFIG_IDENTITY_m0,UNWIRED_INTAKE_PARSER as UNWIRED_INTAKE_PARSER_m0 } from "../../../support/fixtures/intake-kernel-seams.js";
+import { UNSTORED_CONFIG_IDENTITY as UNSTORED_CONFIG_IDENTITY_m0 } from "../../../support/fixtures/intake-kernel-seams.js";
 import { seedSyntheticRuntimeConfig as seedSyntheticRuntimeConfig_m0 } from "../../../support/fixtures/operator-command-fixtures.js";
 import {
 HASH_A as HASH_A_m0,
@@ -46,9 +46,7 @@ composeStopWorkerCommand as composeStopWorkerCommand_m1
 } from "../../../../src/dashboard/app/commands/command-dispatch.js";
 import { CommandRequestSchema as CommandRequestSchema_m1 } from "../../../../src/rules/commands/commands.js";
 
-
 {
-
 
 const cleanup: (() => void | Promise<void>)[] = [];
 
@@ -89,8 +87,7 @@ async function createHarness(): Promise<{
     appVersion: "0.1.0",
 
     configIdentity: UNSTORED_CONFIG_IDENTITY_m0,
-    intakeParser: UNWIRED_INTAKE_PARSER_m0,
-    intakeProjections: NO_INTAKE_PROJECTIONS_m0,
+
     authority: {
       withAuthorityTransaction: (work) => database.withAuthorityTransaction(work),
     },
@@ -165,7 +162,6 @@ afterEach_m0(_afterEachFixture0);
     assert_m0.equal(result.state, "conflict");
     if (result.state !== "conflict") return;
     assert_m0.equal(result.currentVersion, 2);
-
 
     const settlement = settleCommandResult_m0(result);
     assert_m0.equal(settlement.kind, "refused");
@@ -317,7 +313,6 @@ afterEach_m0(_afterEachFixture0);
     const result1 = harness.kernel.execute(request1);
     assert_m0.equal(result1.state, "applied");
 
-
     const composedReplay = composeCommandRequest_m0(action, target, {
       actorId: LOCAL_OPERATOR_ACTOR_ID,
       source: "queue",
@@ -371,7 +366,6 @@ it_m0("composes Delete with the served target, version, and command identity", (
 }
 
 {
-
 
 const ACTOR = { actorId: "local-operator", source: "session-panel" } as const;
 

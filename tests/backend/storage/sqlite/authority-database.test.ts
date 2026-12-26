@@ -27,8 +27,12 @@ it.each(["unbound-source", "source-bound", "conflicting IDs", "conflicting sizes
   try {
     const writer = createContentAddressedArtifactWriter({ admission });
     const bytes = Buffer.from("synthetic contact page 1");
-    const shared = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, "ordinary"); shared.publish();
-    const unrelated = await writer.stageDiagnostic(Buffer.from("unreferenced OCR stage"), { mediaType: "image/png" }, "ordinary"); unrelated.publish();
+    const shared = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, "ordinary");
+    shared.publish();
+    shared.release();
+    const unrelated = await writer.stageDiagnostic(Buffer.from("unreferenced OCR stage"), { mediaType: "image/png" }, "ordinary");
+    unrelated.publish();
+    unrelated.release();
     const input = OcrPageInputSchema.parse({ ...sourceFixture(1).inputs[0], image: shared.ref });
     const reading = donePage(input).output;
     const database = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, { clock, credentials: boundProfileCredentials(admission) });
@@ -101,8 +105,10 @@ it("uses the existing stopped upgrade maintenance door without changing authorit
     assert.deepEqual(noWork, { output: `storage upgrade: already-upgraded (v${CURRENT_AUTHORITY_SCHEMA_VERSION} → v${CURRENT_AUTHORITY_SCHEMA_VERSION})
 credentials: unchanged`, exitCode: 0 });
     const writer = createContentAddressedArtifactWriter({ admission });
-    const ordinary = await writer.stageDiagnostic(Buffer.from("ordinary pending"), { mediaType: "application/json" }, "ordinary"); ordinary.publish();
-    const pinned = await writer.stageDiagnostic(Buffer.from("protected pending"), { mediaType: "application/json" }, "pinned"); pinned.publish();
+    const ordinary = await writer.stageDiagnostic(Buffer.from("ordinary pending"), { mediaType: "application/json" }, "ordinary");
+    ordinary.publish();
+    const pinned = await writer.stageDiagnostic(Buffer.from("protected pending"), { mediaType: "application/json" }, "pinned");
+    pinned.publish();
     const before = readdirSync(artifactRoot).sort();
     const databasePath = join(stateRoot, "state.db"), databaseBytes = readFileSync(databasePath);
     const inspection = AuthorityDatabase.stopped.inspectExistingReadOnly(admission, databasePath);
@@ -113,6 +119,11 @@ credentials: unchanged`, exitCode: 0 });
     try { await assert.rejects(upgradeStorage(profileBrowserClosure, admission, input, { clock, restore: live }), /offline-maintenance-already-consumed/u);
       assert.deepEqual(readdirSync(artifactRoot).sort(), before); }
     finally { live.release(); }
+    await assert.rejects(withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, input,
+      { clock, restore: operation })), /diagnostic-stage-writers-active/u);
+    assert.deepEqual(readdirSync(artifactRoot).sort(), before);
+    ordinary.release();
+    pinned.release();
     const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission, input, { clock, restore: operation }));
     assert.deepEqual(report.diagnostics, { reclaimedStages: 1, retainedStages: 1, capacityWarning: true });
     assert.equal(existsSync(join(artifactRoot, `${ordinary.ref.sha256}.artifact`)), false);

@@ -9,6 +9,7 @@
   "ocr": "hidden",
   "emergency-contact": "served",
   "oath-signature": "served",
+  "oath-upload": "served",
   "onbase": "hidden",
   "onbase-lookup": "served",
   "i9-check-start": "served",

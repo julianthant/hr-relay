@@ -105,7 +105,6 @@
       },
       "supportsDryRun": true
     },
-    "spreadsheetIntake": false,
     "requiredWorkbookFields": [],
     "workbookCheck": {
       "id": "reference-check",

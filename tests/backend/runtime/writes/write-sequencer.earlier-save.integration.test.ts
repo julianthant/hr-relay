@@ -183,6 +183,16 @@ it.each([
   assert.deepEqual(h.database.authority.writeIntents.listByRun(run.envelope.runId), []);
 });
 
+it.each([true, false])("links the same key under another item before staging, preview %s", async dryRun => {
+  const key = hire("06/12/2026");
+  const { h, keyed } = await datedWrite(key);
+  const id = fence(h, key);
+  const queued = RunRecordSchema.parse(writeFixtureQueuedRun({ itemId: randomUUID(), dryRun }));
+  const { run, claim } = claimRunning(h.database, h.clock, queued);
+  await assert.rejects((dryRun ? h.executeDryRun : h.execute)(keyed(contextFor(run, claim, undefined, dryRun))), refused(id));
+  assert.deepEqual(h.world.events, []);
+});
+
 it("blocks a changed item through two Reruns", async () => {
   const { h, keyed } = await datedWrite(hire("06/12/2026"));
   const id = fence(h, hire("06/11/2026"));

@@ -32,7 +32,9 @@ export const GateDecisionArmSchema = z.strictObject({
 });
 
 export const GateResolutionPolicySchema = z.union([
-  z.strictObject({ source: z.literal("operator") }),
+  z.strictObject({ source: z.literal("operator"), reviewedRows: z.strictObject({
+    nodeId: NodeIdSchema, rowsPath: EvidenceLeafPathSchema, idPath: EvidenceLeafPathSchema, answerPath: EvidenceLeafPathSchema,
+  }).optional() }),
   z.strictObject({ source: z.literal("workbook-reference"), boundInputPath: EvidenceLeafPathSchema,
     inputCondition: z.strictObject({ path: EvidenceLeafPathSchema, equals: z.string().min(1) }) }),
   z.strictObject({ source: z.literal("workbook-reference"), boundNodeId: NodeIdSchema, boundOutputPath: EvidenceLeafPathSchema }),

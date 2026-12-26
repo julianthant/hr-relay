@@ -5,13 +5,14 @@ import type { Clock } from "../../../../rules/time/clock.js";
 import { canonicalJsonStringify } from "../../../../rules/validation/canonical-json.js";
 import type { RuntimeAdmission } from "../../admission/admission.js";
 import type { OfflineMaintenanceOperation } from "../../admission/lifetime-lock.js";
-import { fileIdentityObservation, sameDirectory, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
+import { fileIdentityObservation, type DirectoryIdentity } from "../../configuration/credential-safe-file.js";
 import { fileStatus } from "../../file-identity.js";
 import { assertLogoutResourcesClosed } from "../../maintenance/profile-custody.js";
 import type { ProfileBrowserClosure } from "../../maintenance/profile-inventory.js";
 import { privatePathRejects } from "../../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../../source-closure.js";
 import type { AuthorityDatabase } from "../authority-database.js";
+import { assertSettledLogoutSource } from "../database-identity.js";
 import { inspectNativeAuthority } from "../authority-inspection.js";
 import { CURRENT_AUTHORITY_SCHEMA_VERSION } from "../migrations.js";
 import { withReadonlyAuthoritySnapshot } from "../readonly-authority-snapshot.js";
@@ -71,9 +72,7 @@ export function assertPendingLogoutCompletion(
   state: LogoutCustody["completion"], closed: boolean, admission: RuntimeAdmission, operation: LogoutOperation,
 ): void {
   if (!closed || state?.admission !== admission || canonicalJsonStringify(state.operation) !== canonicalJsonStringify(operation)) throw new Error("profile-logout-native-completion-required");
-  const file = fileStatus(state.path);
-  if (!file.isFile() || (file.nlink !== 1 && file.nlink !== 1n) || privatePathRejects(state.path, file, "owner")
-    || !sameDirectory({ device: file.dev, inode: file.ino }, operation.source.database)) throw new Error("profile-logout-completion-source-changed");
+  assertSettledLogoutSource(state.path, operation);
   const observed = withReadonlyAuthoritySnapshot(state.path, native => inspectNativeAuthority(native, CURRENT_AUTHORITY_SCHEMA_VERSION));
   if (observed.installationId !== state.binding.installationId || observed.profileId !== state.binding.profileId
     || observed.authorityContentFingerprint !== operation.settlement?.after) throw new Error("profile-logout-completion-source-changed");
@@ -90,6 +89,7 @@ async function completePendingLogout(
       const { probeStoppedProfileBrowsersClosed, enumerateProfileCredentialMembership } = await import("../../maintenance/profile-inventory.js");
       assertLogoutResourcesClosed(readInventory(admission));
       await probeStoppedProfileBrowsersClosed(admission, clock, profileBrowserClosure);
+      await admission.stopped.reclaimBeforeInventory();
       const facts = readInventory(admission);
       assertLogoutResourcesClosed(facts);
       const settings = facts.settingsAuthority.state === "never-initialized" ? initialSettingsFileRecord().settings

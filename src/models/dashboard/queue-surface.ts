@@ -21,6 +21,7 @@ export const QueueBaseFields = {
   runId: RunIdSchema,
   itemId: ItemIdSchema,
   workflowId: WorkflowIdSchema,
+  logTitle: z.string().min(1).optional(),
   workflowUnavailable: z.literal(true).optional(),
   traceId: TraceIdSchema,
   attempt: z.number().int().positive(),
@@ -72,6 +73,7 @@ export const QueueBaseFields = {
     z.strictObject({ state: z.literal("present"), kind: z.literal("duo"), system: BrowserSystemIdSchema, since: IsoInstantSchema }),
     z.strictObject({ state: z.literal("absent") }),
   ]),
+  needsSaveAnswer: z.literal(true).optional(),
   cancelledBy: z.enum(["operator", "logout", "stale-queue", "sign-in-hold"]).optional(),
   outcome: QueueBusinessOutcomeSchema.optional(),
   liveMessage: z.discriminatedUnion("state", [
@@ -167,6 +169,7 @@ const operation = z.strictObject({
   ...baseFields,
   surfaceKind: z.literal("operation"),
   memberRunIds: z.array(RunIdSchema),
+  keepGroup: z.literal(true).optional(),
   recordMembers: QueueRecordMembersSchema.optional(),
   memberRollup: z.strictObject({
     total: z.number().int().nonnegative(),

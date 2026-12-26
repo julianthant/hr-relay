@@ -1,4 +1,6 @@
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
+import { CatalogedError } from "../../../../models/failures/cataloged-error.js";
+import { UNREVIEWED_TRANSACTION } from "../../../../models/task/competing-write.js";
 import type { AnyCommitTaskContract } from "../../../../models/task/task-contract.js";
 import { hasProtectedTransactionInput } from "../../../../models/write-safety/protected-input.js";
 import type { TaskId } from "../../../../rules/identity/ids.js";
@@ -6,7 +8,7 @@ import { idempotencyKeyDigestReference } from "../../../../rules/redaction/redac
 import { WriteSafetyAuthorityError, type WriteIntentRecord } from "../../../../rules/write-safety/write-safety.js";
 import { TaskError } from "../../../../workflow-kit/errors.js";
 import { rethrowIfOwnerLost } from "../../../runs/lifecycle/run-record-service.js";
-import type { WriteSequencerContext } from "../../execution/run-execution-write.js";
+import { readEarlierSave, type WriteSequencerContext } from "../../execution/run-execution-write.js";
 import { executeIdempotencyProbe, type ProbeReadDeps, type RuntimeProbeVerdict } from "../idempotency-probe.js";
 import type { createTransactionTaskSteps, ProbeRole } from "./transaction-task-steps.js";
 import { authorityReason, requireMatchingProof } from "./write-failure.js";
@@ -64,6 +66,16 @@ async function runLiveProbe(
   return verdict;
 }
 
+export function isUnreviewedTransaction(verdict: RuntimeProbeVerdict): boolean {
+  return verdict.state === "unknown" && verdict.reason === UNREVIEWED_TRANSACTION;
+}
+
+export function indeterminateProbeError(verdict: RuntimeProbeVerdict, refusal: WriteSafetyAuthorityError): Error {
+  return isUnreviewedTransaction(verdict)
+    ? new CatalogedError("TRANSACTION_NOT_REVIEWED", { disposition: "refused", retryable: false, wireText: "catalog" }, refusal.message, { cause: refusal })
+    : refusal;
+}
+
 async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, input: PrewriteProbeInput) {
   const { context, commitContract, keyDigest, businessKeyDigest } = input;
   let verdict: RuntimeProbeVerdict;
@@ -82,7 +94,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
     const detail = verdict.state === "ambiguous"
       ? `found ${String(verdict.matches)} matches`
       : "is indeterminate";
-    throw new WriteSafetyAuthorityError(
+    throw indeterminateProbeError(verdict, new WriteSafetyAuthorityError(
       `pre-write probe for ${commitContract.id} ${idempotencyKeyDigestReference(keyDigest, hasProtectedTransactionInput(context.run))} ${detail}; `
       + "refusing to fence or click — "
       + "verify in the target system, then retry",
@@ -91,7 +103,7 @@ async function readPrewriteProbe(deps: ProbeReadDeps, services: ProbeServices, i
         "probe",
         verdict,
       ),
-    );
+    ));
   }
   if (verdict.state === "absent" && verdict.evidence.idempotencyKeyDigest !== businessKeyDigest) {
     throw new WriteSafetyAuthorityError(
@@ -108,7 +120,8 @@ export function parseMatchingProof(
   raw: unknown,
   intent?: WriteIntentRecord,
 ) {
-  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  const decode = () => input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  const proof = intent === undefined ? decode() : readEarlierSave(input.commitContract.id, decode, intent.writeIntentId);
   requireMatchingProof(input, proof, intent);
   return proof;
 }
@@ -119,7 +132,9 @@ export function proofFromPresentProbe(
   intent: WriteIntentRecord,
 ) {
   const raw: unknown = Reflect.apply(input.commitContract.writeSafety.completion.proofFromPresentProbe, undefined, [verdict]);
-  return parseMatchingProof(input, raw, intent);
+  const proof = input.commitContract.writeSafety.completion.proofSchema.parse(raw);
+  requireMatchingProof(input, proof, intent);
+  return proof;
 }
 
 async function requireCurrentPresence(deps: ProbeReadDeps, services: ProbeServices, input: RetainedProbeInput) {

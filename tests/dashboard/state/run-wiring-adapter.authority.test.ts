@@ -159,7 +159,8 @@ describe("a panel that arrives before its day admits", () => {
     h.day = { state: "loading" }; await h.render(selected);
     assert.equal(h.state?.state, "loaded", "the matching panel is shown");
     assert.equal(h.state?.onDecision, undefined); assert.equal(h.state?.onChildRetry, undefined);
-    assert.equal(h.state?.onBatchMemberRetry, undefined); assert.equal(h.state?.onUcpathDecision, undefined);
+    assert.equal(h.state?.onBatchMemberRetry, undefined);
+    assert.equal(Object.hasOwn(h.state ?? {}, "onUcpathDecision"), false);
     const approve = gate.decision?.options[0]; assert.ok(approve);
     await act(async () => kept(gate.gateRef, approve, {}));
     assert.equal(confirmations.length, 0, "a kept handler opens no confirmation"); assert.equal(sent.length, 0);

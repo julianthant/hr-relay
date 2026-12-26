@@ -5,7 +5,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { TooltipProvider } from '../../../../src/dashboard/ds/ui.js';
 import { useAssistantController } from '../../../../src/dashboard/surfaces/assistant/assistant-controller-model.js';
-import { AssistantFilesRecalled, AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
+import { AssistantTurnDeliveryUnknown } from '../../../../src/dashboard/surfaces/assistant/assistant-turn-queue-model.js';
+import { createDashboardClient } from '../../../../src/dashboard/client/index.js';
+import { createSpreadsheetWiringAdapter } from '../../../../src/dashboard/state/spreadsheet-wiring-adapter.js';
+import { createHubAssistantSession } from '../../../../src/dashboard/surfaces/shell/hub-assistant-model.js';
 import { AssistantPanel } from '../../../../src/dashboard/surfaces/shell/assistant-panel.js';
 import type { AssistantFile } from '../../../../src/dashboard/surfaces/shell/assistant-panel-model.js';
 import type { AssistantStageResult } from '../../../../src/models/dashboard/assistant.js';
@@ -17,9 +20,10 @@ Reflect.set(globalThis, 'IS_REACT_ACT_ENVIRONMENT', true);
 
 const ACTIVE = '5b7f1f0e-6a3c-4a55-9a0e-0c1f6f1f2a10';
 const NOT_SENT = { tone: 'warning', title: 'Message not sent' };
-const conversationPort = { initial: () => ({ id: 'chat', title: 'New chat', files: [] }) };
+const row = { messageId: '10000000-0000-4000-8000-000000000001', message: 'Earlier question', attachments: [] };
+const adapter = createSpreadsheetWiringAdapter(createDashboardClient({ baseUrl: 'http://localhost', fetchImpl: () => { throw Error('Unused'); } }));
 const client = resultClient({ async assistantRespond(): Promise<ScriptedReply> { throw new Error('unexpected direct send'); } });
-const unexpected = async () => { throw new Error('unexpected queue change'); };
+
 const ready = (name: string): AssistantFile => ({ id: name, name, status: 'Attached', stage: { state: 'ready', source: new File(['%PDF-1.4'], name) } });
 const staged = (name: string): AssistantStageResult => ({ state: 'staged',
   attachment: { id: crypto.randomUUID(), mediaType: 'application/pdf', name, byteLength: 8, expiresAt: '2099-01-01T00:00:00.000Z' } });
@@ -41,29 +45,39 @@ async function mountPanel(upload: (name: string) => Promise<AssistantStageResult
   const stopTurn = vi.fn(async () => undefined);
   const uploaded: string[] = [];
   const queued = vi.fn<Enqueue>(enqueue);
-  const draft = { read: () => ({ text: 'Check these', files }), retain() {} };
-  function Harness() {
+  const chat = createHubAssistantSession('chat', adapter);
+  const other = createHubAssistantSession('other', adapter);
+  chat.draft.retain({ text: 'Check these', files });
+  const change = vi.fn(async (): Promise<void> => { throw new Error('unexpected queue change'); });
+  function Harness({ away }: { away: boolean }) {
+    const session = away ? other : chat;
+    const { draft, conversationPort } = session;
     const served = useAssistantController(client, 'profile', { shellMounted: false, toast });
-    return createElement(AssistantPanel, { conversationPort, draft, served: {
-      ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: [] } },
+    return createElement(AssistantPanel, { conversationPort, draft, onAttachFile: file => file ? session.attach(file) : Promise.resolve(null), served: {
+      ...served, canCompose: true, accountAvailable: true, onAction() {}, state: { ...served.state, turnQueue: { revision: 1, activeId, items: activeId ? [row] : [] } },
       stageAttachment: ({ name }) => {
         uploaded.push(name);
         return upload(name);
       },
-      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue: queued, editQueued: unexpected, steerQueued: unexpected, removeQueued: unexpected, stopTurn },
+      queue: { displayedRevision: () => 0, unresolved: () => undefined, enqueue: queued, editQueued: change, steerQueued: change, removeQueued: change, stopTurn },
     } });
   }
   const host = document.body.appendChild(document.createElement('div'));
   const mounted = createRoot(host);
   root = mounted;
-  await act(async () => mounted.render(createElement(TooltipProvider, null, createElement(Harness))));
+  const show = (away: boolean) => act(async () => mounted.render(createElement(TooltipProvider, null, createElement(Harness, { key: String(away), away }))));
+  await show(false);
   const button = (label: string) => {
     const found = host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
     assert.ok(found, label);
     return found;
   };
   const press = (label: string) => act(async () => { button(label).click(); });
-  return { host, button, press, toast, stopTurn, uploaded, queued };
+  return { host, button, press, toast, stopTurn, uploaded, queued, show, change };
+}
+
+function fileStatus(removeButton: HTMLButtonElement) {
+  return removeButton.closest('.hub-file')?.querySelector('[role="status"]')?.textContent;
 }
 
 const type = (host: HTMLElement, text: string) => act(async () => {
@@ -153,42 +167,61 @@ it('uploads expired copies again only once for one Send', async () => {
   expect(panel.host.querySelector('.hub-file')).toBeNull();
 });
 
-it.each([
-  { name: 'left-out files are read again', stop: () => new AssistantFilesRecalled() },
-  { name: 'expired copies upload again', stop: () => expired },
-])('keeps the queue revision of the check when $name', async ({ stop }) => {
+it('keeps the queue revision of the check when expired copies upload again', async () => {
   const seen: (number | undefined)[] = [];
   const panel = await mountPanel(async name => staged(name), async (_message, _mode, _attachments, context) => {
     seen.push(context?.checked?.revision);
     if (seen.length > 1) return;
     assert.ok(context?.checked);
     context.checked.revision = 7;
-    throw stop();
+    throw expired;
   });
   await panel.press('Send message');
   await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
   expect(seen).toEqual([undefined, 7]);
 });
 
-it('leaves an expired file out when it is gone by the second upload', async () => {
-  let refuse = true;
-  const [first, second] = [ready('a.pdf'), ready('b.pdf')];
+it.each([
+  { state: 'first', active: null, expire: false },
+  { state: 'queued', active: ACTIVE, expire: false },
+  { state: 'expired', active: null, expire: true },
+])('keeps a $state message until the missing file is removed', async ({ active, expire }) => {
+  const first = ready('a.pdf'), second = ready('b.pdf');
   assert.ok(second.stage?.state === 'ready');
   const read = vi.spyOn(second.stage.source, 'arrayBuffer');
-  const panel = await mountPanel(async name => staged(name), async () => {
+  const disappear = () => read.mockRejectedValue(new DOMException('Unavailable', 'NotFoundError'));
+  if (!expire) disappear();
+  let refuse = expire;
+  const survivor = staged('a.pdf');
+  assert.ok(survivor.state === 'staged');
+  const panel = await mountPanel(async name => name === 'a.pdf' && !refuse ? survivor : staged(name), async () => {
     if (!refuse) return;
     refuse = false;
-    read.mockRejectedValue(new DOMException('The file could not be found.', 'NotFoundError'));
+    disappear();
     throw expired;
-  }, null, [first, second]);
+  }, active, [first, second]);
   await panel.press('Send message');
-  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(2));
-  expect(panel.uploaded).toEqual(['a.pdf', 'b.pdf', 'a.pdf']);
-  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual([[2, undefined], [1, true]]);
+  await vi.waitFor(() => expect(panel.toast.mock.calls).toEqual([[NOT_SENT]]));
+  expect(panel.uploaded).toEqual(expire ? ['a.pdf', 'b.pdf', 'a.pdf'] : ['a.pdf']);
+  expect(panel.queued.mock.calls.map(([, , ids, context]) => [ids.length, context?.attachmentsLeftOut])).toEqual(expire ? [[2, undefined]] : []);
   expect(panel.host.querySelector('.hub-transcript [role="alert"]')).toBeNull();
   expect(panel.host.querySelector('.hub-chat-notice')).toBeNull();
-  expect(panel.toast).not.toHaveBeenCalled();
+  expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(2);
+  expect(fileStatus(panel.button('Remove attachment b.pdf'))).toBe('File not found');
+  await type(panel.host, 'Check again');
+  expect(panel.button('Send message').disabled).toBe(true);
+  await panel.press('Remove attachment b.pdf');
+  expect(panel.button('Send message').disabled).toBe(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(expire ? 2 : 1));
+  const last = panel.queued.mock.calls.at(-1);
+  expect(last?.[0]).toBe('Check again');
+  expect(last?.[2]).toHaveLength(1);
+  expect(last?.[2]).toEqual([survivor.attachment.id]);
+  expect(last?.[3]?.attachmentsLeftOut).toBeUndefined();
   expect(panel.host.querySelector('.hub-file')).toBeNull();
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
 });
 
 it('does not send again when the delivery is unknown', async () => {
@@ -261,4 +294,165 @@ it('says that a reply is stopping until it ends, and takes that back when Stop f
   expect(line()).toBe('Preparing a reply…');
   await panel.press('Stop reply');
   expect(line()).toBe('Stopping…');
+});
+
+it.each(['Steer', 'Remove', 'Edit', 'switch chats', 'fail while away'])('keeps a missing attachment through %s', async action => {
+  const file = ready('report.pdf');
+  assert.ok(file.stage?.state === 'ready');
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
+  const panel = await mountPanel(stagedUpload, async () => undefined, ACTIVE, [file]);
+  await panel.press('Send message');
+  const late = action === 'fail while away';
+  if (late) await panel.show(true);
+  await act(async () => { read.reject(new DOMException('Unavailable', 'NotFoundError')); });
+  expect(panel.toast.mock.calls).toEqual([[late ? { ...NOT_SENT, title: 'Message not sent, open the chat to retry' } : NOT_SENT]]);
+  if (late || action === 'switch chats') {
+    if (!late) await panel.show(true);
+    expect(panel.host.querySelector('.hub-file')).toBeNull();
+    expect(panel.host.querySelector('textarea')?.value).toBe('');
+    await panel.show(false);
+  } else {
+    panel.change.mockResolvedValueOnce(undefined);
+    await panel.press(action);
+    if (action === 'Edit') {
+      await type(panel.host, 'Edited question');
+      await panel.press('Save message');
+    }
+    expect(panel.change).toHaveBeenCalledTimes(1);
+  }
+  expect(fileStatus(panel.button('Remove attachment report.pdf'))).toBe('File not found');
+  expect(panel.button('Send message').disabled).toBe(true);
+  expect(panel.host.querySelector('textarea')?.value).toBe('Check these');
+  expect(panel.queued).not.toHaveBeenCalled();
+  await panel.press('Remove attachment report.pdf');
+  expect(panel.button('Send message').disabled).toBe(false);
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.queued.mock.calls[0]?.[0]).toBe('Check these');
+  expect(panel.queued.mock.calls[0]?.[3]?.attachmentsLeftOut).toBeUndefined();
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+});
+
+async function stagedUpload(name: string) {
+  return staged(name);
+}
+
+async function pick(host: HTMLElement, name: string, source = new File(['sample'], name)) {
+  const input = host.querySelector<HTMLInputElement>('input[type="file"]');
+  assert.ok(input);
+  Object.defineProperty(input, 'files', { configurable: true, value: [source] });
+  await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+}
+
+it('ignores a late missing file after a same-name replacement', async () => {
+  const file = ready('report.pdf');
+  assert.ok(file.stage?.state === 'ready');
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, [file]);
+  await panel.press('Send message');
+  await panel.show(true);
+  await panel.show(false);
+  await panel.press('Remove attachment report.pdf');
+  await pick(panel.host, 'report.pdf');
+  await act(async () => { read.reject(new DOMException('Unavailable', 'NotFoundError')); });
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(1);
+  expect(panel.host.textContent).not.toContain('File not found');
+  expect(panel.button('Send message').disabled).toBe(false);
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+  expect(panel.queued.mock.calls[0]?.[2]).toHaveLength(1);
+});
+
+it.each([false, true])('keeps a refused pick with yes across chats until sent or removed (remove %s)', async remove => {
+  const panel = await mountPanel(stagedUpload, async () => undefined, null, []);
+  await type(panel.host, 'yes');
+  await pick(panel.host, 'sample.zip');
+  await panel.show(true);
+  expect(panel.host.querySelector('.hub-file')).toBeNull();
+  await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('yes');
+  expect(panel.host.querySelector('.hub-file [role="status"]')?.textContent).toBe('Type not supported');
+  if (remove) await panel.press('Remove attachment sample.zip');
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.queued.mock.calls[0]?.[0]).toBe('yes');
+  expect(panel.queued.mock.calls[0]?.[3]?.attachmentsLeftOut).toBe(remove ? undefined : true);
+  await panel.show(true);
+  await panel.show(false);
+  expect(panel.host.querySelector('.hub-file')).toBeNull();
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+});
+
+it.each(['first', 'queued', 'edited back'])('settles a held PDF read with a later refused ZIP (%s)', async mode => {
+  const file = ready('report.pdf');
+  assert.ok(file.stage?.state === 'ready');
+  const read = Promise.withResolvers<ArrayBuffer>();
+  vi.spyOn(file.stage.source, 'arrayBuffer').mockReturnValue(read.promise);
+  const panel = await mountPanel(stagedUpload, async () => undefined, mode === 'queued' ? ACTIVE : null, [file]);
+  await panel.press('Send message');
+  await pick(panel.host, 'later.zip');
+  expect(panel.queued).not.toHaveBeenCalled();
+  if (mode === 'edited back') {
+    await type(panel.host, 'Next question');
+    await type(panel.host, 'Check these');
+  }
+  await act(async () => { read.resolve(new ArrayBuffer(8)); });
+  expect(panel.host.querySelector('textarea')?.value).toBe(mode === 'edited back' ? 'Check these' : '');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(1);
+  expect(panel.button('Remove attachment later.zip').closest('.hub-file')?.textContent).toContain('Type not supported');
+  if (mode === 'first') await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  expect(panel.queued.mock.calls[0]?.[3]?.attachmentsLeftOut).toBeUndefined();
+});
+
+it.each(['receipt', 'closed chat', 'reopened chat'])('clears only the submitted files and refusals on confirmation (%s)', async mode => {
+  const gate = Promise.withResolvers<void>();
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, [ready('report.pdf')]);
+  await pick(panel.host, 'first.zip');
+  await panel.press('Send message');
+  await vi.waitFor(() => expect(panel.queued).toHaveBeenCalledTimes(1));
+  const context = panel.queued.mock.calls[0]?.[3];
+  expect(context?.attachmentsLeftOut).toBe(true);
+  if (mode === 'receipt') await act(async () => { gate.reject(new AssistantTurnDeliveryUnknown()); });
+  if (mode === 'reopened chat') {
+    await panel.show(true);
+    await panel.show(false);
+  }
+  await pick(panel.host, 'later.zip');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(3);
+  if (mode === 'closed chat') await panel.show(true);
+  await act(async () => {
+    if (mode === 'receipt') context?.onReceived?.();
+    else gate.resolve();
+  });
+  if (mode === 'closed chat') await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+  expect(panel.host.querySelectorAll('.hub-file')).toHaveLength(1);
+  expect(panel.button('Remove attachment later.zip').closest('.hub-file')?.textContent).toContain('Type not supported');
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+});
+
+it('keeps a later file reading across confirmation and a chat switch', async () => {
+  const gate = Promise.withResolvers<void>();
+  const panel = await mountPanel(stagedUpload, () => gate.promise, null, []);
+  await panel.press('Send message');
+  expect(panel.queued).toHaveBeenCalledTimes(1);
+  const read = Promise.withResolvers<ArrayBuffer>();
+  const source = new File(['sample'], 'later.pdf');
+  vi.spyOn(source, 'arrayBuffer').mockReturnValue(read.promise);
+  await pick(panel.host, source.name, source);
+  await panel.show(true);
+  await act(async () => { gate.resolve(); });
+  await panel.show(false);
+  expect(panel.host.querySelector('textarea')?.value).toBe('');
+  expect(panel.host.querySelector('.hub-file[aria-busy="true"]')?.textContent).toContain(source.name);
+  await type(panel.host, 'Next question');
+  expect(panel.button('Send message').disabled).toBe(true);
+  await act(async () => { read.reject(new Error('Preview unavailable')); });
+  expect(panel.button('Remove attachment later.pdf').disabled).toBe(false);
+  expect(panel.button('Send message').disabled).toBe(false);
+  expect(panel.queued).toHaveBeenCalledTimes(1);
 });

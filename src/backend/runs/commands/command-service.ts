@@ -53,7 +53,6 @@ export interface DashboardCommandService {
 
 export { deriveBulkChildCommandId } from "../../../rules/commands/command-groups.js";
 
-
 const SPANLESS_RUN_TYPES = new Set([
   "pause", "resume", "rename", "bump", "cancel", "delete",
   "recheck-write", "resolve-write-absent", "fail-read-back",
@@ -67,7 +66,7 @@ const CAPACITY_AFTER_COMMIT = {
   "recover-run": "none",
   "resolve-gate": "publish",
   "resolve-workbook-reference-row": "publish",
-  "enqueue-intake-manifest": "publish",
+  "enqueue-intake-manifest": "none",
   "recheck-write": "publish",
   "resolve-write-absent": "publish",
   "fail-read-back": "publish",
@@ -160,7 +159,6 @@ function executeOne(context: CommandContext, input: unknown, parentCommandId?: s
 
 function needsAuthorityRefresh(request: CommandRequest) {
   return request.family === "start" || request.family === "gate"
-    || (request.family === "intake" && request.type === "enqueue-intake-manifest")
     || (request.family === "run" && (request.type === "retry" || request.type === "resolve-workbook-reference-row"));
 }
 
@@ -279,7 +277,6 @@ function executeChildren(context: CommandContext, request: BulkRunCommandRequest
   }
   return { results, queued, workflowOfRun };
 }
-
 
 type BulkChildren = ReturnType<typeof executeChildren>;
 

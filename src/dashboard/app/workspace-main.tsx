@@ -24,7 +24,7 @@ function WorkspaceNotices({ workspace: { route, takeover, boot, application, day
     {takeover !== "settings" && state !== "failed" && problem && <div className="fixed left-1/2 top-2 z-50 -translate-x-1/2 rounded-lg bg-background">
       <FailureNotice form="row" sentence={problem} />
     </div>}
-    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.intake, route.explore])} storage={boot.storage} />
+    <StorageNotice key={JSON.stringify([takeover, route.settings, route.run, route.explore])} storage={boot.storage} />
     {application.quitting && <Notice sticky tone="info" title="Relay quits after runs pause" />}
     <ConnectionNotices frozenIso={boot.serverClock.now} streamDown={dayView.streamDown} dayFailed={dayView.failed} lifecycleFailed={application.lifecycleFailed} />
     {day.state === "loaded" && stoppedWorkerToasts(day.value, workflow.labelOf)

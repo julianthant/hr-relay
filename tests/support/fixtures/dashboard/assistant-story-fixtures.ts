@@ -51,14 +51,15 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
   const respond = async (): Promise<ScriptedReply> => {
     if (reply === "never") return never();
     if (reply === "lost") throw new TypeError("Failed to fetch");
-    if (typeof reply === "object") return { state: "no-reply", reason: reply.refused };
+    if (typeof reply === "object") return { state: "no-reply", reason: reply.refused, recorded: true };
     return { state: "answered", parts: REPLIES[reply] };
   };
   return {
     assistantRespond: async input => scriptedEnvelope(input, reply === "full-access-dry-run" && input.approvalMode !== "full-access"
       ? { state: "no-reply", reason: "ASSISTANT_PROPOSAL_REFUSED" } : await respond()),
     assistantStageAttachment: async (_chat, file): Promise<AssistantStageResult> => {
-      return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf", name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
+      return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf",
+        name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
     },
   };
 }

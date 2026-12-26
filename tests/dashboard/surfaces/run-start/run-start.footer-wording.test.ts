@@ -16,7 +16,7 @@ const SERVED = parseWorkflows(FIXTURE_START_PICKER_BOOTSTRAP.workflows).map((ent
   return { workflowId: String(entry.id), label: entry.label, categoryId: entry.categoryId, role: entry.role, icon: entry.icon,
     enqueue: start.enqueue, version: start.version, steps: start.steps,
     inputRun: start.inputRun === undefined ? { state: "absent", reason: START_DOOR_ABSENCE["no-typed-input"] } : { state: "present", surface: start.inputRun },
-    spreadsheetIntake: start.spreadsheetIntake, requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference };
+    requiredWorkbookFields: start.requiredWorkbookFields, workbookReference: start.workbookReference };
 });
 const STARTABLE = SERVED.filter(flow => flow.inputRun.state === "present" && flow.inputRun.surface.assistantOnly !== true);
 

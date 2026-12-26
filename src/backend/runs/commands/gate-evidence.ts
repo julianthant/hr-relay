@@ -163,8 +163,21 @@ function workbookEvidence(policy: NonNullable<ReturnType<typeof findGateDecision
   return policy.source === "workbook-reference" && "boundNodeId" in policy ? boundOutput : boundInput;
 }
 
+function verifyReviewedRows(request: GateRequest, scope: EvidenceScope, policy: NonNullable<ReturnType<typeof findGateDecision>>["resolution"]) {
+  if (policy.source !== "operator" || policy.reviewedRows === undefined) return;
+  const { nodeId, rowsPath, idPath, answerPath } = policy.reviewedRows;
+  const rows = valueAtPath(scope.checkpoints.get(nodeId)?.record.output.value, rowsPath);
+  const answer = valueAtPath(request.payload.result.value, answerPath);
+  const ids = answer === undefined ? [] : answer;
+  if (!Array.isArray(rows) || !Array.isArray(ids) || ids.length !== rows.length || new Set(ids).size !== ids.length
+    || rows.some((row, index) => typeof ids[index] !== "string" || valueAtPath(row, idPath) !== ids[index])) {
+    reject(request, "invalid-state", "The answer must include exactly the rows shown in this review, in order.");
+  }
+}
+
 export function verifyGateEvidenceCurrent({ request, descriptor, gate, run }: EvidenceContext, scope: EvidenceScope, now: string) {
   const declaration = findGateDecision(descriptor.id, request.target.gateId);
+  if (declaration !== undefined) verifyReviewedRows(request, scope, declaration.resolution);
   if (declaration?.boundEvidencePath !== undefined) {
     const submitted = valueAtPath(request.payload.result.value, declaration.boundEvidencePath);
     const policy = declaration.resolution;
