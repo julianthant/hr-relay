@@ -232,13 +232,13 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
       const writer = scenario === "prior writer" ? open(f.path, "r+") : undefined;
       let held = false;
       const publish = windowsPaths.publishWindowsPrivateFile;
-      let simultaneous = false;
+      let simultaneous = 0;
       const publication = vi.spyOn(windowsPaths, "publishWindowsPrivateFile").mockImplementation((stage, target) => {
-        if (target.endsWith(".manifest.json.pending")) {
+        if (target.endsWith(".manifest.json.pending") || target.endsWith(".manifest.json")) {
           for (const name of ["state.db", "state.db-wal", "timeline.db", "dashboard.db"]) {
             assert.throws(() => nativeFs.closeSync(open(join(f.stateRoot, name), "r+")), { code: "EBUSY" });
           }
-          simultaneous = true;
+          simultaneous++;
         }
         publish(stage, target);
       });
@@ -272,7 +272,7 @@ describe.skipIf(process.platform !== "win32")("actual Windows maintenance custod
         assert.equal(lstatSync(journal).size, 0);
         nativeFs.unlinkSync(journal);
       }
-      assert.equal(simultaneous, scenario === "copy");
+      assert.equal(simultaneous, scenario === "copy" ? 2 : 0);
       assert.equal(held, scenario === "copy" || scenario === "new journal");
       assert.deepEqual(databaseFiles(f.stateRoot), before);
       const names = existsSync(directory) ? readdirSync(directory) : [];

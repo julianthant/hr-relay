@@ -109,7 +109,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     publishWindowsPrivateFile(stage, path);
     moved = id;
   };
-  if (!basename(path).endsWith(".manifest.json.pending")) throw new Error("windows-backup-stage-changed");
+  if (!/\.manifest\.json(?:\.pending)?$/u.test(path)) throw new Error("windows-backup-stage-changed");
   const hold = (name: string) => {
     const source = scope.sources.get(join(scope.root, name));
     if (!source) throw new Error("windows-backup-source-unproved");
@@ -174,7 +174,7 @@ function deferManifest(path: string, target: string, attempt: ReturnType<typeof 
   scope.complete = () => {
     scope.held();
     const expected = check(path);
-    publishWindowsPrivateFile(path, target);
+    publishBackupFile(path, target, check);
     scope.published = true;
     if (backupIdentity(target) !== expected) throw new Error("windows-backup-publication-changed");
     fsyncPath(dirname(target));

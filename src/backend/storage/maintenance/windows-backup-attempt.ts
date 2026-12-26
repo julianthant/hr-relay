@@ -111,10 +111,19 @@ function interrupted(names: string[]) {
       const outside = !name.endsWith(".attempt") && !name.endsWith(".logs.tmp");
       attempts.set(stage, outside || attempts.get(stage) === true);
     }
-    const member = /^((?:authority-g\d+-\d{17}-)([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db|manifest\.json\.pending))?$/u.exec(name);
+    const member = /^(authority-g\d+-\d{17}-([a-f0-9-]{36})\.shutdown\.sqlite)(?:\.(?:timeline\.db|dashboard\.db|manifest\.json\.pending))?$/u.exec(name);
     if (member && !present.has(member[1] + ".manifest.json") && !present.has(member[1] + ".manifest.json.retiring")) attempts.set(member[2], true);
   }
   return attempts;
+}
+
+function reportAttempt(prefix: string, failures: unknown[]) {
+  try { writePrivateStage(prefix + ".reported", Buffer.alloc(0)); }
+  catch (error) {
+    if (hasUnprovedSourceClosure(error)) throw error;
+    failures.push(error);
+  }
+  process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
 }
 
 export function recoverWindowsAttempts(directory: string, held: () => void) {
@@ -134,12 +143,7 @@ export function recoverWindowsAttempts(directory: string, held: () => void) {
       if (hasUnprovedSourceClosure(error)) throw error;
       held();
       if (names.includes(".authority-" + token + ".reported")) continue;
-      try { writePrivateStage(prefix + ".reported", Buffer.alloc(0)); }
-      catch (warning) {
-        if (hasUnprovedSourceClosure(warning)) throw warning;
-        failures.push(warning);
-      }
-      process.stderr.write("[dashboard] An unfinished backup file could not be identified. Relay left it in place.\n");
+      reportAttempt(prefix, failures);
     }
   }
   if (failures.length) throw new AggregateError(failures, "windows-backup-warning-failed");

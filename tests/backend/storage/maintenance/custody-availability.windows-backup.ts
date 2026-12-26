@@ -68,26 +68,28 @@ export async function checkInterruptedBackup(f: Profile, id: string, scenario: "
   if (scenario === "torn") writePrivateStage(broken + ".attempt", Buffer.from("{"));
   if (scenario !== "move") writePrivateStage(broken + ".sqlite.tmp", Buffer.from("keep"));
   const warnings = vi.spyOn(process.stderr, "write");
+  const restart = async () => {
+    const lifetime = await RuntimeLifetimeLock.acquire(0);
+    try {
+      await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
+      assert.deepEqual(manifests(), previous);
+      assert.deepEqual(readFileSync(join(directory, previous[0])), bytes);
+      assert.equal(existsSync(join(directory, stage)), scenario === "move");
+      if (scenario === "move") {
+        assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
+        await initializeDashboard(f.workspace, () => lifetime, async () => ({ primaryDisplay: null }));
+        assert.equal(readPendingShutdownBackup(f.workspace), undefined);
+        assert.equal(manifests().length, 2);
+        assert.equal(manifests().includes(stage.slice(0, -".pending".length)), false);
+        return;
+      }
+      assert.equal(readFileSync(broken + ".sqlite.tmp", "utf8"), "keep");
+      assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("An unfinished backup file could not be identified.")).length, 1);
+    } finally { await lifetime.close(); }
+  };
   try {
-    for (let start = 0; start < 2; start++) {
-      const lifetime = await RuntimeLifetimeLock.acquire(0);
-      try {
-        await initializeRegisteredPersonStores(f.workspace, lifetime, { primaryDisplay: null }, clock);
-        assert.deepEqual(manifests(), previous);
-        assert.deepEqual(readFileSync(join(directory, previous[0])), bytes);
-        assert.equal(existsSync(join(directory, stage)), scenario === "move");
-        if (scenario === "move") {
-          assert.deepEqual(readPendingShutdownBackup(f.workspace), new Set([id]));
-          await initializeDashboard(f.workspace, () => lifetime, async () => ({ primaryDisplay: null }));
-          assert.equal(readPendingShutdownBackup(f.workspace), undefined);
-          assert.equal(manifests().length, 2);
-          assert.equal(manifests().includes(stage.slice(0, -".pending".length)), false);
-          return;
-        }
-        assert.equal(readFileSync(broken + ".sqlite.tmp", "utf8"), "keep");
-        assert.equal(warnings.mock.calls.filter(([message]) => String(message).includes("An unfinished backup file could not be identified.")).length, 1);
-      } finally { await lifetime.close(); }
-    }
+    await restart();
+    if (scenario !== "move") await restart();
   } finally { warnings.mockRestore(); }
 }
 
