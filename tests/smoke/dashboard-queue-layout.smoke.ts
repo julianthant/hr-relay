@@ -40,6 +40,29 @@ for (const viewport of VIEWPORTS) {
   });
 }
 
+test("hovering, focusing and selecting a run move no other row", async ({ dashboard, page }) => {
+  await dashboard.open();
+  const rows = dashboard.queue.locator('[role="group"]:has(> [data-queue-open])');
+  const places = () => dashboard.queue.locator("[data-queue-scroll]").evaluate(list => {
+    const top = list.getBoundingClientRect().top - list.scrollTop;
+    return [...list.querySelectorAll("[data-queue-band], [data-queue-body]")].map(line => {
+      const box = line.getBoundingClientRect();
+      return [Math.round(box.top - top), Math.round(box.height)];
+    });
+  });
+  await expect(rows.first()).toBeVisible();
+  const before = await places();
+  for (const row of (await rows.all()).slice(0, 4)) {
+    await row.hover();
+    expect(await places()).toEqual(before);
+    await row.locator("[data-queue-open]").press("Enter");
+    await expect(row).toHaveAttribute("data-selected", "");
+    expect(await places()).toEqual(before);
+  }
+  await page.mouse.move(0, 0);
+  expect(await places()).toEqual(before);
+});
+
 type Shot = (name: string) => Promise<unknown>;
 
 async function checkDate(page: Page, menu: Locator, shot: Shot) {
@@ -74,13 +97,20 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(page.getByRole("complementary", { name: "Workspace" }).getByRole("button", { name: "Log out" })).toHaveCount(0);
 
   await checkDate(page, menu, shot);
-  for (const [name, label, frame] of [[/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
+  for (const [name, label, frame] of [[/^Group by/, "Group by", "options-group"], [/^Sort by/, "Sort by", "options-sort"], [/^Status/, "Filter by status", "options-status"]] as const) {
     if (await menu.count() === 0) { await options.focus(); await page.keyboard.press("Enter"); }
     await menu.getByRole("menuitem", { name }).focus();
     await page.keyboard.press("ArrowRight");
     await expect(page.getByRole("menu", { name: label })).toBeVisible();
     await shot(frame);
     if (frame === "options-status") await expect(page.getByRole("menuitemcheckbox", { name: /^Waiting on you/ })).toBeVisible();
+    if (frame === "options-group") {
+      await expect(page.getByRole("menu", { name: label }).getByRole("menuitemradio")).toHaveText(["None", "Status", "Run type", "Started by"]);
+      await page.keyboard.press("End");
+      await page.keyboard.press("Enter");
+      await expect(page.locator('[data-queue-band^="value:"]').first()).toHaveText(/^(Assistant|You)\d+$/u);
+      await shot("grouped-by-started-by");
+    }
     if (frame === "options-sort") await page.getByRole("menu", { name: label }).getByRole("menuitemradio", { name: "Oldest first" }).click();
     await page.keyboard.press("Escape");
     await expect(page.getByRole("menu", { name: label })).toHaveCount(0);
@@ -90,7 +120,7 @@ async function checkOptions(page: Page, shot: Shot) {
   await expect(menu).toHaveCount(0);
   await expect(options).toBeFocused();
 
-  await expect(options).toHaveAccessibleName("Options, 1 changed");
+  await expect(options).toHaveAccessibleName("Options, 2 changed");
   await shot("options-badge");
 
   await options.press("Enter");

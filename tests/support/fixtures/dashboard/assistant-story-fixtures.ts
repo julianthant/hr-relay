@@ -2,17 +2,15 @@ import type { AssistantQueries } from "../../../../src/dashboard/client/index.js
 import type { HubChat, HubChatsPort } from "../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import type { ChatGptAccountPort, ChatGptAccountSnapshot } from "../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
 import type { z } from "zod";
-import type { AssistantFailureCode, AssistantInlineSchema, AssistantStageResult } from "../../../../src/models/dashboard/assistant.js";
+import type { AssistantFailureCode, AssistantInlineSchema, AssistantProposalFact, AssistantStageResult } from "../../../../src/models/dashboard/assistant.js";
 import { scriptedEnvelope, type AssistantReplyPartInput as AssistantReplyPart, type ScriptedReply } from "../../helpers/dashboard/assistant-served-client.js";
 
 export const ASSISTANT_STORY_PROMPT = "Look up Avery Sample in Person Lookup.";
 
 export type AssistantReplyScript = "answer" | "answer-long" | "proposal" | "proposal-many" | "answered-yes" | "spreadsheet-edit" | "settings-edit" | "undo-edit" | "full-access-dry-run" | "never" | "lost" | { readonly refused: AssistantFailureCode };
-export type AssistantStageScript = "staged" | "lost" | { readonly refused: AssistantFailureCode };
 
 export interface AssistantStoryClientOptions {
   readonly reply?: AssistantReplyScript;
-  readonly stage?: AssistantStageScript;
 }
 
 const ID = "00000000-0000-4000-8000-0000000000c1";
@@ -22,14 +20,20 @@ const say = (...runs: AssistantInline[]): AssistantReplyPart => ({ kind: "text",
 const value = (text: string): AssistantInline => ({ kind: "value", value: text });
 const ANSWER: AssistantReplyPart[] = [say(value("Avery Sample"), plain(" is in UCPath as an active employee.")),
   { kind: "bullets", items: [[plain("Employee ID "), value("10101010")], [plain("Department: "), { kind: "bold", text: "Housing" }]] }];
-const LONG: AssistantReplyPart[] = [...ANSWER, say(plain("Each of these records was read from the live UCPath page. ".repeat(6).trim()))];
+const LONG: AssistantReplyPart[] = [...ANSWER,
+  say(plain("Avery works full time as a Residence Hall Coordinator. The appointment started 07/01/2026 and has no end date. Morgan Vega is the supervisor.")),
+  say(plain("The address and the emergency contact were last changed on 09/14/2026. No transaction is pending.")),
+  say(plain("Dining also has an Avery Samson. The birth date differs, so I left that record out."))];
+export const PROPOSAL_FACTS: AssistantProposalFact[] = [{ label: "Saves", value: "Nothing", line: "Reads data and saves nothing." },
+  { label: "Browser", value: "Hidden", line: "Runs in a hidden browser, screenshots on." }, { label: "Screenshots", value: "On", line: "Runs in a hidden browser, screenshots on." }];
 const proposal = (rows: AssistantInline[][]): AssistantReplyPart[] => [say({ kind: "bold", text: "Start Person Lookup" }),
   { kind: "bullets", items: rows }, say(plain("Runs in a hidden browser, screenshots on.")), say(plain("Reads data and saves nothing.")),
-  say(plain(rows.length === 1 ? "Reply yes to start this read-only run, or tell me what to change." : `Reply yes to start all ${String(rows.length)} read-only runs, or tell me which to skip or change.`))];
+  say(plain(rows.length === 1 ? "Reply yes to start, or tell me what to change." : `Reply yes to start all ${String(rows.length)}, or tell me which to skip or change.`))];
 const person = (name: string, employeeId: string): AssistantInline[] => [value(name), plain(" · EID "), value(employeeId)];
-const ANSWERED_YES: AssistantReplyPart[] = [say(plain("Started Person Lookup for "), value("Sample, Avery"), plain(".")),
-  { kind: "session", runId: ID, label: "Checking UCPath…", meta: "Person Lookup · Sample, Avery" },
-  { kind: "answered", attribution: { kind: "assistant", requestedBy: "local-operator", profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } }, at: "2026-11-26T09:31:00.000Z" }];
+const ANSWERED_YES: AssistantReplyPart[] = [
+  { kind: "answered", at: "2026-11-26T09:31:00.000Z", attribution: { kind: "assistant", requestedBy: "local-operator",
+    profileId: ID, conversationId: ID, acceptedMessageId: ID, binding: { kind: "proposal", proposalId: ID, rowId: ID } } },
+  { kind: "session", runId: ID, label: "Sample, Avery", meta: "Person Lookup" }];
 const edit = (label: string, previous: string, next: string): AssistantReplyPart => ({ kind: "text", editId: ID,
   runs: [plain(label), { kind: "value", previous, value: next }, plain(".")] });
 const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: AssistantFailureCode }>, readonly AssistantReplyPart[]>> = {
@@ -37,13 +41,13 @@ const REPLIES: Readonly<Record<Exclude<AssistantReplyScript, "never" | "lost" | 
   "settings-edit": [edit("Changed Headless browser to ", "On", "Off")],
   "undo-edit": [edit("Changed Separations tracker, worksheet 1, row 2, column 1 back: ", "04/24/2031", "04/23/2031")],
   answer: ANSWER, "answer-long": LONG, proposal: proposal([person("Sample, Avery", "10101010")]),
-  "proposal-many": proposal([person("Sample, Avery", "10101010"), person("Vega, Morgan", "20202020"), person("Rivera, Alex", "30303030")]), "answered-yes": ANSWERED_YES,
-  "full-access-dry-run": [say(plain("Started the Separations dry run.")), { kind: "session", runId: ID, label: "Separations dry run", meta: "queued" }],
+  "proposal-many": proposal([person("Sample, Avery", "10101010"), ...Array.from({ length: 19 }, (_, index) => person(`Vega, Person ${String(index + 1)}`, String(20202020 + index)))]), "answered-yes": ANSWERED_YES,
+  "full-access-dry-run": [{ kind: "session", runId: ID, label: "Rivera, Alex", meta: "Separations" }],
 };
 const never = <Value,>(): Promise<Value> => new Promise<Value>(() => undefined);
 
 export function assistantStoryClient(options: AssistantStoryClientOptions = {}): AssistantQueries {
-  const { reply = "answer", stage = "staged" } = options;
+  const { reply = "answer" } = options;
   const respond = async (): Promise<ScriptedReply> => {
     if (reply === "never") return never();
     if (reply === "lost") throw new TypeError("Failed to fetch");
@@ -54,8 +58,6 @@ export function assistantStoryClient(options: AssistantStoryClientOptions = {}):
     assistantRespond: async input => scriptedEnvelope(input, reply === "full-access-dry-run" && input.approvalMode !== "full-access"
       ? { state: "no-reply", reason: "ASSISTANT_PROPOSAL_REFUSED" } : await respond()),
     assistantStageAttachment: async (_chat, file): Promise<AssistantStageResult> => {
-      if (stage === "lost") throw new TypeError("Failed to fetch");
-      if (typeof stage === "object") return { state: "refused", code: stage.refused };
       return { state: "staged", attachment: { id: "00000000-0000-4000-8000-0000000000a1", mediaType: "application/pdf", name: file.name, byteLength: file.bytes.byteLength, expiresAt: "2099-01-01T00:00:00.000Z" } };
     },
   };

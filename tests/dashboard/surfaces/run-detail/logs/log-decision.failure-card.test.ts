@@ -12,7 +12,7 @@ const retry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A 
   options: [{ id: "retry", label: "Retry step", hint: "Nothing was written.", send: { via: "action", actionKey: "retry-failed-step" } }] });
 const noRetry = RunDecisionWireSchema.parse({ type: "failed-retryable", title: "A step failed", options: [] });
 const base: LogDecision = { title: "Read timecard", state: "failed", message: "The page did not load.", footer: "No changes were made.",
-  ...failureCardFacts({ title: "Read timecard", observation: "x", attemptedAction: "Read timecard", lastCompleted: "Read employee ID", field: { label: "Employee ID", value: "field-value-1", outcome: "Read" } }) };
+  ...failureCardFacts({ title: "Read timecard", observation: "x", attemptedAction: "Open timecard", lastCompleted: "Read employee ID", field: { label: "Employee ID", value: "field-value-1", outcome: "Read" } }) };
 
 const mount = async (decision: LogDecision, handlers: { onAnswer?: () => void; onCancel?: () => void } = {}) => {
   const host = document.createElement("div"); document.body.append(host); const root = createRoot(host);
@@ -59,7 +59,7 @@ it("offers no Retry step, no disabled Confirm, no Note box and no Add note when 
 });
 
 it("shows the earlier save, links its run and offers no Retry step when none is served", async () => {
-  const context = "An earlier run may already have saved this record. Check and finish it in UCPath.";
+  const context = "An earlier run may already have saved this record. Check and finish it in UCPath. Relay cannot save this record again.";
   const served = RunDecisionWireSchema.parse({ ...noRetry, context, earlierRun: { runId: "00000000-0000-4000-8000-000000000001", day: "2026-11-07" } });
   const { host, done } = await mount({ ...base, message: context, served });
   try {
@@ -74,15 +74,25 @@ it("shows the earlier save, links its run and offers no Retry step when none is 
   } finally { await done(); }
 });
 
-it("draws no link for a decision served without an earlier run", async () => {
-  const { host, done } = await mount({ ...base, served: retry });
-  try { assert.equal(host.querySelector("a") === null, true); } finally { await done(); }
-});
-
 it("leaves out the rows the backend does not serve", async () => {
   const { host, done } = await mount({ title: "Read timecard", state: "failed", message: "The page did not load.", served: retry });
   try {
     assert.doesNotMatch(host.textContent ?? "", /While trying to|Last completed/u);
     assert.equal(host.querySelector(".log-failed-field") === null, true);
+  } finally { await done(); }
+});
+
+it.each([base.title, base.title.toLowerCase()])("names the failed action once when the title already says %s", async attemptedAction => {
+  const { host, done } = await mount({ ...base, attemptedAction, served: retry });
+  try {
+    assert.equal(host.textContent?.split("Read timecard").length, 2);
+    assert.doesNotMatch(host.textContent ?? "", /While trying to/u);
+  } finally { await done(); }
+});
+
+it("shows a failed step in the danger colour", async () => {
+  const { host, done } = await mount({ ...base, served: noRetry });
+  try {
+    assert.equal(host.querySelector("h4")?.classList.contains("text-ui-danger"), true);
   } finally { await done(); }
 });

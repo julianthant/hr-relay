@@ -25,7 +25,7 @@ async function mount(over: Partial<AccountPage>, credentialsReady?: boolean) {
     details: async () => ({ state: "changed", account: values }),
     ...over };
   const render = (access: "installed" | "sample" | "unavailable") => act(async () => root?.render(createElement(DashboardAccessContext, { value: access },
-    createElement(ToastProvider, { children: createElement(AccountSettings, { page, credentialsReady, ucpath: null, deleteAccount: null }) }))));
+    createElement(ToastProvider, { children: createElement(AccountSettings, { page, saveProblem: { report() {}, clear() {} }, credentialsReady, ucpath: null, deleteAccount: null }) }))));
   await render("installed");
   return render;
 }
@@ -58,6 +58,27 @@ describe("Settings > Account Security group", () => {
     assert.ok(button("Edit timekeeper initials"));
   });
 
+  it.each([
+    { fields: "saved", saved: true, line: undefined },
+    { fields: "missing", saved: false, line: "Save your UCSD username and password first." },
+  ])("shows Not set up beside Set up Duo with $fields UCSD fields", async ({ saved, line }) => {
+    await mount({ duoNotSetUp: true }, saved);
+    const row = duoRow();
+    assert.ok(row);
+    assert.equal(row.querySelector(".ds-field-description")?.textContent, line);
+    assert.equal(row.querySelector(".ds-result-row-value")?.textContent, "Not set upSet up Duo");
+    assert.deepEqual([...row.querySelectorAll("a, button")].map(control => control.textContent), ["Set up Duo"]);
+    assert.equal(row.querySelector("button")?.disabled, !saved);
+  });
+
+  it("shows why Duo setup did not open in place of Not set up", async () => {
+    const reason = "Duo setup is still open for this profile. Finish or cancel it.";
+    await mount({ duoNotSetUp: true, onDuoSetup: async () => reason }, true);
+    await act(async () => duoRow()?.querySelector("button")?.click());
+    assert.equal(duoRow()?.querySelector('[role="alert"]')?.textContent, reason);
+    assert.equal(duoRow()?.querySelector(".ds-result-row-value")?.textContent, `${reason}Set up Duo`);
+  });
+
   it("holds first Duo setup in sample or unavailable access and ignores an earlier Begin", async () => {
     const pending = Promise.withResolvers<void>();
     const begin = vi.fn(async (present?: () => boolean) => {
@@ -82,11 +103,11 @@ describe("Settings > Account Security group", () => {
     assert.doesNotMatch(text(), /Stale setup result/u);
   });
 
-  it("offers Set up again as an icon with no status text", async () => {
+  it("reads Set up beside the Set up again icon", async () => {
     await mount({});
-    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(duoRow()?.textContent, "DuoSet up");
     assert.equal(button("Set up again")?.textContent, "");
-    assert.equal(button("Set up again")?.getAttribute("title"), "Set up again");
+    assert.equal(button("Set up again")?.getAttribute("data-hover-label"), "Set up again");
   });
 
   it("runs the served re-enrolment from Set up again", async () => {
@@ -96,11 +117,11 @@ describe("Settings > Account Security group", () => {
     assert.deepEqual(calls, ["setup"]);
   });
 
-  it("shows a refusal as a failure with the backend's text and leaves the row as it was", async () => {
+  it("shows a refusal as a failure with the backend's reason and leaves the row as it was", async () => {
     await mount({ onDuoSetup: async () => "Duo setup is still open for this profile. Finish or cancel it." });
     await act(async () => { button("Set up again")?.click(); });
-    assert.match(text(), /Duo setup not opened/u);
     assert.match(text(), /Duo setup is still open for this profile/u);
+    assert.doesNotMatch(text(), /Finish or cancel it/u);
     assert.ok(button("Set up again"));
   });
 
@@ -125,7 +146,32 @@ describe("Settings > Account Security group", () => {
     await act(async () => { settle({ state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" }); });
     assert.ok(button("Remove Relay Work Key"));
     assert.match(text(), /Security key not removed/u);
-    assert.match(text(), /Duo credentials could not be read or saved safely/u);
+  });
+
+  it("keeps an unclear key change on the page instead of a toast", async () => {
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key] }), change: async () => ({ state: "refused", code: "DUO_CREDENTIAL_UNCERTAIN" }) } });
+    await confirmRemoval();
+    assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+    assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+  });
+
+  it("keeps the row of an unproven change to one key while a change to another key is proven", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const other = { ...key, id: "b".repeat(64), name: "Spare Key" };
+    await mount({ duoKeys: { read: async () => ({ revision: 1, keys: [key, other] }), change: async change => {
+      if (change.keyId === key.id) throw new Error("reply lost");
+      return { state: "changed", snapshot: { revision: 2, keys: [key] } };
+    } } });
+    try {
+      await confirmRemoval();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+      assert.equal(document.querySelector('[data-slot="toast"]') === null, true);
+      await confirmRemoval("Spare Key");
+      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      assert.match(text(), /Security key removed/u);
+      assert.match(text(), /Duo change not confirmed; leave this profile as is/u);
+    } finally { vi.useRealTimers(); }
   });
 
   it("sends a second change after the first, expecting the revision the first left", async () => {
@@ -148,7 +194,9 @@ describe("Settings > Account Security group", () => {
     await mount({});
     for (const label of ["Rename Relay Work Key", "Remove Relay Work Key"]) {
       const action = document.querySelector(`button[aria-label="${label}"]`);
-      assert.ok(action); assert.equal(action.textContent, ""); assert.equal(action.getAttribute("title"), label);
+      assert.ok(action);
+      assert.equal(action.textContent, "");
+      assert.equal(action.getAttribute("data-hover-label"), label);
     }
     assert.match(document.body.textContent ?? "", /Added /u);
     assert.doesNotMatch(document.body.textContent ?? "", /Last used|Duo name unrecorded/u);
@@ -205,7 +253,7 @@ describe("Settings > Account Security group", () => {
     assert.ok(confirm);
     await act(async () => { confirm.click(); });
     assert.equal(change.mock.calls.length, 1);
-    assert.equal(duoRow()?.textContent, "Duo");
+    assert.equal(duoRow()?.textContent, "DuoNot set up");
     assert.ok(button("Set up"));
     assert.doesNotMatch(text(), /Relay Work Key/u);
   });

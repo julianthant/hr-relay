@@ -7,7 +7,6 @@ import {
 import { assistantToolEgress } from "../assistant-tool-egress.js";
 import type { LeafOrigin, RedactionSurface, SurfaceLeafOrigin } from "./surface-contract.js";
 
-/** A reply part's free-text leaves, inline and in bullets: model text, the HR values it quotes and the chip's subject; ids are served keys. */
 const ASSISTANT_INLINE_LEAF_ORIGINS: readonly (readonly [string, LeafOrigin])[] = [
   ["text", "external-text"], ["label", "external-text"], ["value", "captured-hr-value"], ["previous", "captured-hr-value"],
   ["target.query.q", "external-text"], ["target.query.facets.subject", "captured-hr-value"], ["target.libraryId", "repository-authored"],
@@ -32,7 +31,6 @@ export const assistantCatalog: {
     { id: "wire/assistant-activity", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantActivityWireSchema },
     { id: "wire/assistant-conversation", egress: "operator-loopback", module: "src/models/dashboard/assistant.ts", schema: AssistantM1ConversationWireSchema },
     { id: "egress/assistant-user-message", egress: "process-egress", module: "src/backend/assistant/service.ts", schema: z.strictObject({ content: z.string() }) },
-    // Replayed rows: operator turns replay as user messages (above); answers and the fixed proposal and decision captions replay as assistant messages.
     { id: "egress/assistant-replay", egress: "process-egress", module: "src/backend/assistant/service.ts", schema: z.strictObject({ answer: z.string(), caption: z.string() }) },
     ...assistantToolEgress().surfaces,
   ],
@@ -72,8 +70,12 @@ export const assistantCatalog: {
     { surface: "wire/assistant-conversation", path: "chain.parts[].meta", origin: "repository-authored" },
     { surface: "wire/assistant-conversation", path: "chain.parts[].runs[].text", origin: "repository-authored" },
     { surface: "wire/assistant-conversation", path: "chain.parts[].steps[].runs[].text", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "proposals[].plan.ask", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "proposals[].plan.steps[].label", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "proposals[].plan.steps[].facts[].label", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "proposals[].plan.steps[].facts[].value", origin: "external-text" },
+    { surface: "wire/assistant-conversation", path: "proposals[].plan.steps[].facts[].line", origin: "external-text" },
     { surface: "wire/assistant-conversation", path: "sessions[].label", origin: "captured-hr-value" },
-    { surface: "wire/assistant-conversation", path: "sessions[].meta", origin: "repository-authored" },
-    { surface: "wire/assistant-conversation", path: "sessions[].stop.descriptor", origin: "repository-authored" },
+    { surface: "wire/assistant-conversation", path: "sessions[].workflow", origin: "repository-authored" },
   ],
 };

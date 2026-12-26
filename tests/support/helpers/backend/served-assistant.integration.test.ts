@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { it } from "vitest";
 import { StorageHealthConcernSchema } from "../../../../src/rules/notifications/notification-triggers.js";
-import { runCloseInterleavings, type HoldDependency } from "../interleaving-harness.js";
+import { walkFinishSteps, type HoldDependency } from "../interleaving-harness.js";
 import { notificationFirstPasses } from "../dashboard/notification-first-passes.js";
 import { startServedAssistant, withServedAssistant, type ServedAssistantFixture } from "./served-assistant.js";
 
@@ -24,34 +24,15 @@ function seedFreshHealth({ database }: ServedAssistantFixture["context"], clock:
 
 it.each(Object.entries(phases))("finishes the served assistant fixture at every %s await", async (phase, steps) => {
   const originalFetch = globalThis.fetch;
-  await runCloseInterleavings(wrap => {
-    const observed: string[] = [];
-    const hold: HoldDependency = (name, dependency) => {
-      if (!steps.includes(name)) return dependency;
-      observed.push(name);
-      return wrap(name, dependency);
-    };
-    let fixture: ServedAssistantFixture | undefined;
-    let finish: (() => Promise<void>) | undefined;
-    const heldAtFinish: string[] = [];
-    return {
-      async open() {
-        finish = startServedAssistant({ hold, beforeDashboard: phase === "readiness" ? undefined : seedFreshHealth,
-          body: async opened => { fixture = opened; } });
-        await finish();
-        assert.deepEqual(observed, steps);
-      },
-      async close() {
-        assert.ok(finish);
-        await finish();
-        assert.ok(fixture, "fixture body must settle before finish");
-        if (existsSync(fixture.profile.workspace)) heldAtFinish.push("profile workspace");
-        if (globalThis.fetch !== originalFetch) heldAtFinish.push("fetch probe");
-      },
-      stillHeld: () => heldAtFinish,
-      dispose: () => finish?.(),
-    };
-  });
+  let fixture: ServedAssistantFixture | undefined;
+  await walkFinishSteps(steps, hold => startServedAssistant({
+    hold,
+    beforeDashboard: phase === "readiness" ? undefined : seedFreshHealth,
+    body: async opened => { fixture = opened; },
+  }));
+  assert.ok(fixture, "fixture body must settle before finish");
+  assert.equal(existsSync(fixture.profile.workspace), false, "profile workspace still held");
+  assert.equal(globalThis.fetch, originalFetch, "fetch probe still held");
   await withServedAssistant(async () => {});
 }, 75_000);
 

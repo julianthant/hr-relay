@@ -30,7 +30,7 @@ export interface CrossCheckPorts {
   clock: Clock;
 }
 
-function separationsCrossCheckIntent(text: string) {
+export function separationsCrossCheckIntent(text: string) {
   const match = /^(?:please\s+)?(?:check|compare)\s+(?:the\s+)?(.+?)\s+(?:against|with)\s+UCPath\b\s*(.*?)\s*[.!?]?$/iu.exec(text.trim());
   if (match === null) return undefined;
   const choices = match[2].replace(/[.!?]$/u, "").trim();
@@ -55,7 +55,7 @@ function collectRows(snapshot: ReturnType<Capture>, index: number, readAt: strin
     const eid = EidSchema.safeParse(typeof employeeId === "number" ? String(employeeId) : typeof employeeId === "string" ? employeeId.trim() : undefined);
     const name = typeof values?.fullName === "string" ? values.fullName.trim() : "";
     const date = dateCell(values?.separationDate, readAt);
-    if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I couldn't check ${location} because it needs a valid EID, name and termination date.`);
+    if (!eid.success || name.length === 0 || date === undefined) return crossCheckNotice(`I could not check ${location} because it needs a valid EID, name and termination date.`);
     const row = { position: location, fields: { eid: eid.data, name, date: date.date }, dateKey: date.dateKey };
     const prior = byEid.get(row.fields.eid);
     if (prior === undefined) byEid.set(row.fields.eid, [row]);
@@ -107,7 +107,7 @@ export function readCrossCheckRows(ports: CrossCheckPorts, selected: WorkbookLib
       if (error !== undefined) return error;
     }
   } catch (error) {
-    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't read the selected Separations tracker and its required columns.");
+    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I could not read the selected Separations tracker and its required columns.");
     throw error;
   }
   if (rows > ROW_LIMIT) return crossCheckNotice(`This tracker has ${String(rows)} rows and a cross-check can check up to ${String(ROW_LIMIT)}.`);
@@ -137,14 +137,9 @@ export function prepareSeparationsCrossCheck(ports: CrossCheckPorts | undefined,
       if (!batch.success || batch.data.entries[0] !== workbookRef || start === undefined) throw new AssistantToolRefusal("ASSISTANT_PROPOSAL_REFUSED");
       const rows = readCrossCheckRows(ports, workbook, intent.choices);
       if ("parts" in rows) return rows;
-      let completed = 0;
-      turn.progress(() => ({ messageId: turn.accepted.messageId, completed, total: rows.length, stopping: stopped(), label: "Cross-check · Separations tracker" }));
-      try {
-        const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped,
-          assertOwner: turn.assertOwner, progress: count => { completed = count; },
-          start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
-        return renderSeparationsCrossCheck(result, rows.length);
-      } finally { turn.progress(undefined); }
+      const result = await runSeparationsCrossCheck({ rows, runs: ports.runs, signal, operatorStopped: stopped, assertOwner: turn.assertOwner,
+        start: entries => start(turn.accepted, { workflowId: "ucpath-check", entries }, { approvalMode: "ask", signal, assertCurrent: turn.assertCurrent }) });
+      return renderSeparationsCrossCheck(result, rows.length);
     },
   };
 }

@@ -1,0 +1,204 @@
+// @vitest-environment jsdom
+import assert from "node:assert/strict";
+import { act } from "react";
+import { afterEach, describe, it } from "vitest";
+import { UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON } from "../../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { buttonsIn, createRunJourneyWorld } from "../../../../support/helpers/dashboard/run-journey-world.js";
+import { separationsDescriptor } from "../../../../support/helpers/registered-workflows.js";
+import { COMPOSITION_DOCUMENT, COMPOSITION_EID, COMPOSITION_RECEIPT } from "../../../../support/helpers/separations-composition-data.js";
+import type { LostSubmit } from "../../../../support/helpers/separations-journey-ucpath.js";
+import { KRONOS_DONE_BY_HAND } from "../../../../support/helpers/separations-session-drivers.js";
+
+const TITLE = "Did the termination save in UCPath?";
+const FILED_ONCE = [UCPATH_SMART_HR_DELETE_SELECTED_BUTTON, UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON].map(String);
+const world = createRunJourneyWorld();
+afterEach(world.cleanup, 60_000);
+
+const saveCard = () => document.querySelector<HTMLFormElement>(`[data-decision-state="parked"] form[aria-label="${TITLE}"]`);
+const answeredSave = () => document.querySelector<HTMLElement>('[data-decision-state="resolved"][data-answered="done"]');
+const confirmDialog = () => document.querySelector<HTMLElement>('[role="alertdialog"], [role="dialog"]');
+const confirmButton = () => buttonsIn(saveCard() ?? document.createElement("div")).find(button => button.textContent === "Confirm");
+
+async function runWithLostSubmit(lost: LostSubmit) {
+  const relay = await world.open();
+  relay.ucpath.loseNextSubmit(lost);
+  const runId = await relay.start(separationsDescriptor.id, { documentNumber: COMPOSITION_DOCUMENT }, {
+    stepOmissions: [KRONOS_DONE_BY_HAND],
+    selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
+  });
+  await relay.waitingOnAnswer(runId, "parked-write");
+  await relay.show(runId);
+  await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
+  assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+  const { facts } = await relay.queueRow(runId);
+  assert.deepEqual(facts, { state: "present", value: [{ label: "EID", value: COMPOSITION_EID }] }, "the dates typed for the Kronos step done by hand are not shown as proven");
+  return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
+}
+
+describe("a termination whose Submit did not confirm", () => {
+  it("shows a damaged Mark as failed record under Needs you without offering Cancel or filing again", async () => {
+    const relay = await runWithLostSubmit("not-landed");
+    const parked = relay.stored.parkedWrites();
+    const writes = relay.stored.writes();
+    assert.equal(parked.length, 1);
+    const attempts = relay.stored.writeAttempts();
+    const markFailed = () => relay.markFailed(relay.runId);
+    await act(async () => relay.damageQueuedEnding(parked[0].writeIntentId, markFailed));
+    const card = () => document.querySelector(`[data-demo-row-id="${relay.runId}"]`);
+    const damage = "Mark as failed record is damaged";
+    await relay.waitFor(() => card()?.textContent?.includes(damage) || undefined, "the damaged ending on the Queue card");
+    const logs = () => document.querySelector('[aria-label="Selected run logs"]');
+    await relay.press(logs, /^More actions$/u);
+    const menu = await relay.waitFor(() => document.querySelector('[role="menu"]'), "the run menu");
+    assert.match(menu.textContent ?? "", /Copy logs/u);
+    assert.doesNotMatch(menu.textContent ?? "", /Cancel/u);
+    await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })); });
+    const options = document.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
+    assert.ok(options);
+    await act(async () => { options.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+    const status = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Status"));
+    assert.ok(status);
+    await act(async () => {
+      status.focus();
+      status.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+    });
+    const needsYou = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent?.startsWith("Needs you or failed"));
+    assert.ok(needsYou);
+    await act(async () => { needsYou.click(); });
+    assert.equal(needsYou.getAttribute("aria-checked"), "true");
+    const row = card();
+    assert.ok(row);
+    assert.ok(row.textContent?.includes(damage));
+    assert.equal(document.querySelector('[data-queue-band="attention"]')?.textContent, "Needs you1");
+    assert.equal(buttonsIn(row).some(button => /Cancel/u.test(button.getAttribute("aria-label") ?? button.textContent)), false);
+    assert.deepEqual(relay.stored.runs(), [{ runId: relay.runId, state: "queued", outcome: null }]);
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    assert.deepEqual(relay.stored.writes(), writes);
+    assert.deepEqual(relay.stored.writeAttempts(), attempts);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), []);
+  }, 180_000);
+
+  it("asks for the transaction number, then finishes the run without filing again", async () => {
+    const relay = await runWithLostSubmit("landed");
+    const text = saveCard()?.textContent ?? "";
+    assert.match(text, /Submit did not confirm\. Check Smart HR Transactions/u);
+    assert.match(text, /Answer/u);
+    assert.doesNotMatch(text, /Write intent|Next step/u);
+    assert.deepEqual(buttonsIn(saveCard() ?? document.createElement("div")).map(button => button.textContent), ["Saved in UCPath", "Confirm", "Cancel run"], "Cancel leaves the save question open");
+    assert.equal(confirmButton()?.disabled, true);
+    await relay.type(saveCard, "Transaction number", "SIM-042");
+    assert.equal(confirmButton()?.disabled, true, "a value that is not a transaction number cannot be sent");
+    await act(async () => { saveCard()?.requestSubmit(); });
+    assert.ok(confirmDialog() === null, "Enter sends nothing while Confirm is disabled");
+    await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    await act(async () => { saveCard()?.requestSubmit(); });
+    await relay.waitFor(confirmDialog, "the saved answer to be confirmed");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 }, "nothing changes before the operator confirms");
+    await relay.press(confirmDialog, /^It saved$/u);
+    await relay.ends(relay.runId, "done");
+    assert.match((await relay.waitFor(answeredSave, "the answered save question")).textContent ?? "", /Saved in UCPath/u);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+    assert.deepEqual(relay.stored.writes().map(write => [write.status, write.tries]), [["committed", 1], ["committed", 1], ["committed", 1]]);
+  }, 180_000);
+
+  it("files once more after the operator says it did not save", async () => {
+    const relay = await runWithLostSubmit("not-landed");
+    assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Not saved, file it again"),
+      ["Check again", "Saved in UCPath", "Not saved, file it again", "Mark as failed"]);
+    assert.ok(saveCard()?.querySelector("input") === null, "Not saved asks for no transaction number");
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the absence to be confirmed");
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE, "nothing is filed before the operator confirms");
+    await relay.press(confirmDialog, /^It is not there$/u);
+    await relay.ends(relay.runId, "done");
+    assert.deepEqual(relay.ucpath.clicks(), [...FILED_ONCE, String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)]);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
+  }, 180_000);
+
+  it.each(["landed", "not-landed"] as const)("answers a %s save after Cancel without resuming or submitting", async lost => {
+    const relay = await runWithLostSubmit(lost);
+    const parked = relay.stored.parkedWrites();
+    await relay.press(saveCard, /^Cancel run$/u);
+    await relay.ends(relay.runId, "cancelled");
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    await relay.show(relay.runId);
+    await relay.waitFor(saveCard, "the unanswered save on the cancelled run");
+    assert.match(document.body.textContent ?? "", /Run cancelled/u);
+    assert.match(document.body.textContent ?? "", /Save unclear/u);
+    if (lost === "landed") {
+      await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    } else {
+      assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Not saved"), ["Check again", "Saved in UCPath", "Not saved"]);
+    }
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the answer to be confirmed");
+    await relay.press(confirmDialog, lost === "landed" ? /^It saved$/u : /^It is not there$/u);
+    const status = lost === "landed" ? "committed" : "retryable";
+    await relay.waitFor(() => relay.termination()?.status === status ? status : undefined, "the original attempt to settle");
+    await relay.ends(relay.runId, "cancelled");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status, tries: 1 });
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.equal(relay.stored.runs().length, 1);
+    await relay.show(relay.runId);
+    await relay.waitFor(() => document.body.textContent?.includes("Run cancelled") || undefined, "the cancelled run after settlement");
+    const recorded = await relay.waitFor(answeredSave, "the recorded answer in Logs");
+    assert.match(recorded.textContent ?? "", lost === "landed" ? /Saved in UCPath/u : /Not saved/u);
+    assert.ok(saveCard() === null);
+  }, 180_000);
+
+  it.each(["landed", "not-landed"] as const)("stops Rerun before Delete or Submit when the failed run’s save was %s", async lost => {
+    const relay = await runWithLostSubmit(lost);
+    const saved = lost === "landed" ? [COMPOSITION_RECEIPT] : [];
+    await relay.choose(saveCard, /^Saved in UCPath$/u, "Mark as failed");
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.waitFor(confirmDialog, "the failure to be confirmed");
+    assert.match(confirmDialog()?.textContent ?? "", /Relay cannot save this record again/u);
+    await relay.press(confirmDialog, /^Mark as failed$/u);
+    await relay.ends(relay.runId, "failed");
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+
+    const actions = () => document.querySelector<HTMLElement>('[role="group"][aria-label="Run actions"]');
+    await relay.waitFor(() => saveCard() === null ? actions() : undefined, "the ended run");
+    const menu = await relay.waitFor(() => document.querySelector<HTMLButtonElement>('[aria-label="Selected run logs"] button[aria-label="More actions"]'), "More actions");
+    await act(async () => { menu.click(); });
+    const rerun = await relay.waitFor(() => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent === "Rerun"), "Rerun");
+    assert.ok(actions()?.querySelector('button[aria-label="Retry"]') === null);
+    const parked = relay.stored.parkedWrites();
+    await act(async () => { rerun.click(); });
+    if (lost === "landed") {
+      const sweep = await relay.waitFor(() => [...document.querySelectorAll<HTMLInputElement>('input[role="switch"]')]
+        .find(input => input.closest("label")?.textContent === "Include Check pending termination"), "the pending termination switch");
+      assert.equal(sweep.checked, false);
+      await act(async () => { sweep.click(); });
+      assert.equal(sweep.checked, true);
+    }
+    await relay.press(confirmDialog, /^Next$/u);
+    assert.equal(relay.stored.runs().length, 1);
+    await relay.press(confirmDialog, /^Start (?:live )?run$/u);
+    if (lost === "landed") {
+      await relay.waitFor(() => document.querySelector('[aria-label="Repeat transaction warning"]'), "the repeat warning");
+      assert.equal(relay.stored.runs().length, 1);
+      await relay.press(confirmDialog, /^Start (?:live )?run again$/u);
+    }
+    await relay.waitFor(() => [...document.querySelectorAll('[role="dialog"]')].some(node => node.textContent?.includes("Rerun")) ? undefined : true,
+      "the Rerun dialog to close");
+    const next = await relay.waitFor(() => relay.stored.runs().find(run => run.runId !== relay.runId), "the new run");
+    await relay.ends(next.runId, "failed");
+    assert.deepEqual(relay.stored.failures().filter(row => row.runId === next.runId).map(row => row.code), ["EARLIER_SAVE_UNRESOLVED"]);
+    if (lost === "landed") assert.equal(relay.stored.failures().find(row => row.runId === next.runId)?.nodeId, "clear-pending");
+    await relay.press(() => document.querySelector(`[data-demo-row-id="${next.runId}"]`), /^Delete run$/u);
+    await relay.press(confirmDialog, /^Delete run$/u);
+    const refusal = await relay.waitFor(() => [...document.querySelectorAll('[role="alert"]')]
+      .find(alert => alert.textContent?.startsWith("Could not delete")), "the refused deletion");
+    assert.equal(refusal.textContent, "Could not delete: A save linked to this run is still unresolved. Resolve that save first");
+    assert.ok(relay.stored.runs().some(run => run.runId === next.runId));
+    assert.deepEqual(relay.stored.parkedWrites(), parked);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), saved);
+  }, 180_000);
+});

@@ -5,6 +5,7 @@ import type { AssistantFileStage } from "../../../../../../src/dashboard/surface
 import type { ChatListView } from "../../../../../../src/dashboard/surfaces/shell/hub-shell-model.js";
 import { ASSISTANT_FAILURES } from "../../../../../../src/models/dashboard/assistant.js";
 import { ASSISTANT_STORY_CHATS, ASSISTANT_STORY_PROMPT, type AssistantReplyScript } from "../../../../fixtures/dashboard/assistant-story-fixtures.js";
+import { inertDashboardClient } from "../../../../fixtures/dashboard/shell-story-fixtures.js";
 import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import type { ComposerMenu } from "../../../../../../src/dashboard/surfaces/shell/composer-model.js";
@@ -50,38 +51,45 @@ const PLAN = {
 const TURN = {
   idle: scene("A new chat waiting for a request"),
   waiting: after("A reply being prepared", { client: { reply: "never" } }, 'text="Preparing a reply…"'),
-  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable."'),
+  failed: after("A reply that never arrived", { client: { reply: "lost" } }, 'text="Reply unavailable"'),
 
 } satisfies Record<Exclude<AssistantTurn["state"], "cancelled" | "unknown">, Story>;
 const QUEUE = {
+  many: scene("Long queued messages", { ...approvalProps, modelChoices: true, queue: "many" }, { ready: ".hub-queue li:nth-child(5)" }),
+  steering: scene("A message waiting for the current tool", { ...approvalProps, modelChoices: true, queue: "steering" }, { ready: 'button[aria-label="Steer"]:disabled' }),
+  conflict: scene("A waiting message changed in another window", { ...approvalProps, queue: "conflict" }, {
+    play: then(press("Edit"), async page => { await page.locator("textarea").fill("Show the latest requests."); }, press("Remove")),
+    ready: ".hub-composer-wrap .hub-chat-notice",
+  }),
+  editing: scene("Editing a queued message", { ...approvalProps, modelChoices: true, queue: "queued" }, { play: press("Edit"), ready: 'button[aria-label="Save message"]' }),
   waiting: scene("An editable composer while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "waiting" }, { ready: 'button[aria-label="Stop reply"]' }),
   queued: scene("A follow-up queued while a reply is prepared", { ...approvalProps, modelChoices: true, queue: "queued" }, { ready: '[data-assistant-queued]' }),
-} satisfies Record<NonNullable<AssistantHostProps["queue"]>, Story>;
+} satisfies Record<NonNullable<AssistantHostProps["queue"]> | "editing", Story>;
 
 const reply = (script: AssistantReplyScript): AssistantHostProps => ({ client: { reply: script } });
 const edit = (title: string, script: "spreadsheet-edit" | "settings-edit" | "undo-edit", message: string): Story =>
   scene(title, { ...reply(script), modelChoices: true, modelPreference: { slug: "gpt-6.1-sol", effort: "medium" } }, { ready: 'text="Edit applied"', play: page => sendMessage(page, message) });
 const REPLY = {
   answer: after("A short answer", {}, 'text="10101010"'),
-  "answer-long": after("A long answer", reply("answer-long"), 'text=/Each of these records/'),
-  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text="Reply yes to start this read-only run, or tell me what to change."'),
-  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/Reply yes to start all 3 read-only runs/'),
+  "answer-long": after("A long answer", reply("answer-long"), 'text=/works full time as a Residence Hall Coordinator/'),
+  proposal: after("A proposal waiting on a typed yes", reply("proposal"), 'text=/for 1 .*\\? Reply yes to start\\.$/'),
+  "proposal-many": after("Several rows proposed", reply("proposal-many"), 'text=/for 20 people\\? Reply yes to start\\.$/'),
   "spreadsheet-edit": edit("A spreadsheet edit", "spreadsheet-edit", "Rename the spreadsheet to Summer tracker."),
   "settings-edit": edit("A settings edit", "settings-edit", "Turn headless browser mode off."),
   "undo-edit": edit("A spreadsheet edit undone", "undo-edit", "Undo the tracker change."),
-  "answered-yes": after("A typed yes that started a session", reply("answered-yes"), '.reply-session'),
+  "answered-yes": after("A typed yes that started a run", reply("answered-yes"), '.reply-list'),
   "full-access-dry-run": scene("A dry run started with Full access", { ...approvalProps, ...reply("full-access-dry-run") },
-    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-session' }),
+    { play: then(pickFullAccess, async page => { await page.getByRole("textbox", { name: "Message Relay" }).fill("Start a Separations dry run."); }, press("Send message")), ready: '.reply-list' }),
 } satisfies Record<Exclude<AssistantReplyScript, "never" | "lost" | { readonly refused: unknown }>, Story>;
 
 const REFUSAL = {
-  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, `text=${JSON.stringify(ASSISTANT_FAILURES.ASSISTANT_PLAN_DISABLED)}`),
-  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, `text=${JSON.stringify(ASSISTANT_FAILURES.CHATGPT_RATE_LIMITED)}`),
+  "plan-off": after("A reply refused because the plan is off", { client: { reply: { refused: "ASSISTANT_PLAN_DISABLED" } } }, 'text="Your ChatGPT plan cannot be used here"'),
+  "rate-limited": after("A reply refused for too many requests", { client: { reply: { refused: "CHATGPT_RATE_LIMITED" } } }, 'text="ChatGPT is limiting requests"'),
 };
 
 const HISTORY = {
   loading: scene("History being read", { loading: true }, { ready: '[aria-label="Loading chat"]', slowFetch: { region: '[aria-label="Loading chat"]' } }),
-  failed: scene("History that could not be read", { historyNotice: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }, { ready: 'text="Couldn\'t load chat history."' }),
+  failed: scene("History that could not be read", { historyNotice: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNAVAILABLE }, { ready: 'text="Could not load chat history"' }),
   notice: scene("A note about the saved chat", { historyNotice: ASSISTANT_FAILURES.ASSISTANT_HISTORY_UNSAVED }, { ready: 'role=status' }),
   ready: scene("A chat with nothing said yet", {}, { ready: 'text="How can I help?"' }),
 } satisfies Record<AssistantHistoryState, Story>;
@@ -91,21 +99,50 @@ const attach = (name: string, mediaType: string) => async (page: Page): Promise<
 };
 const attached = (title: string, file: Parameters<typeof attach>, ready: string, props: AssistantHostProps = {}): Story => scene(title, props, { play: attach(...file), ready });
 const ATTACHMENT = {
-  staged: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-attachment[data-stage="staged"]'),
-  failed: attached("A file the server would not take", ["notes.pdf", "application/pdf"], '.hub-attachment[data-stage="failed"]', { client: { stage: { refused: "ASSISTANT_ATTACHMENT_UNAVAILABLE" } } }),
-  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-attachment[data-stage="spreadsheet"]'),
-  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], ".hub-composer-error"),
+  ready: attached("A file ready to send", ["notes.pdf", "application/pdf"], '.hub-file:not([aria-busy])'),
+  spreadsheet: attached("A spreadsheet kept off the assistant", ["people.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"], '.hub-file:not([aria-busy])'),
+  unsupported: attached("A file the assistant cannot read", ["notes.zip", "application/zip"], 'text="Type not supported"'),
 } satisfies Record<AssistantFileStage["state"] | "unsupported", Story>;
 
 const chatList = (title: string, chats: Parameters<typeof ChatListHost>[0]["chats"], ready: string, ...more: readonly ((page: Page) => Promise<void>)[]): Story =>
   ({ title, render: () => <ChatListHost chats={chats} />, slowFetch: { region: "#hub-shell-assistant" }, play: then(press("History"), ...more), ready });
+const editChat = (action: "Rename" | "Delete") => async (page: Page) => {
+  const row = page.locator(".hub-chat-row").first();
+  await row.hover();
+  await row.getByRole("button", { name: new RegExp(`^${action} chat `, "u") }).click();
+};
 const CHATS = {
+  rename: chatList("Rename a chat", ASSISTANT_STORY_CHATS, '[aria-label="Chat title"]', editChat("Rename")),
+  blank: chatList("A blank chat title", ASSISTANT_STORY_CHATS, '[role="dialog"] button[type="submit"]:disabled', editChat("Rename"), async page => {
+    await page.getByLabel("Chat title").fill("");
+  }),
+  delete: chatList("Delete a chat", ASSISTANT_STORY_CHATS, 'text="Delete chat?"', editChat("Delete")),
+  failed: { title: "Saved chats unavailable", render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS}
+    client={{ ...inertDashboardClient(), assistantModelPreference: async () => { throw new Error("Unavailable"); } }} />,
+    play: press("History"), ready: 'text="Could not load chats"' },
   listed: chatList("Saved chats in each group", ASSISTANT_STORY_CHATS, ".hub-chat-row"),
   empty: chatList("No saved chats", [], 'text="No chats yet"'),
-  "no-match": chatList("A search that matches no chat", ASSISTANT_STORY_CHATS, 'text="No matching chats."', async page => { await page.getByLabel("Search chats").fill("zzzz"); }),
+  "no-match": chatList("A search that matches no chat", ASSISTANT_STORY_CHATS, 'text="No matching chats"', async page => { await page.getByLabel("Search chats").fill("zzzz"); }),
   "read-only": { title: "Saved chats in a sample", render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS} readOnly />, slowFetch: { region: "#hub-shell-assistant" },
     play: then(press("History"), async page => { await page.locator(".hub-chat-open").first().focus(); }), ready: ".hub-chat-row .hub-icon:disabled" },
-} satisfies Record<ChatListView | "read-only", Story>;
+} satisfies Record<ChatListView | "read-only" | "rename" | "blank" | "delete" | "failed", Story>;
+
+const activity = (title: string, ready: string, read: NonNullable<ReturnType<typeof inertDashboardClient>["assistantActivity"]>, search = false): Story => ({
+  title, ready, slowFetch: { region: "#hub-shell-assistant" },
+  render: () => <ChatListHost chats={ASSISTANT_STORY_CHATS} client={{ ...inertDashboardClient(), assistantActivity: read }} />,
+  play: then(press("History"), async page => {
+    await page.getByText("Activity", { exact: true }).click();
+    if (search) await page.getByLabel("Search activity").fill("zzz");
+  }),
+});
+const activityList = async () => ({ day: "2026-11-16", rows: [{ id: "00000000-0000-4000-8000-000000000001", label: "Renamed a spreadsheet", at: "2026-11-16T14:00:00.000Z" }] });
+const ACTIVITY = {
+  loading: activity("Reading activity", '[aria-label="Loading activity"]', () => new Promise(() => undefined)),
+  failed: activity("Activity unavailable", 'text="Could not load activity"', async () => { throw new Error("Unavailable"); }),
+  empty: activity("No activity", 'text="No activity today"', async () => ({ day: "2026-11-16", rows: [] })),
+  listed: activity("One activity", 'text="Renamed a spreadsheet"', activityList),
+  "no-match": activity("No matching activity", 'text="No matching activity"', activityList, true),
+};
 
 const MENU = {
   model: scene("Served model choices in the composer", { account: CONNECTED, modelPreference: { slug: "gpt-6.1-sol", effort: "medium" }, modelChoices: true },
@@ -119,13 +156,8 @@ const APPROVAL = {
 
 const AUDIT_FIXES = "#532";
 const BREAK_SETS = {
-
-  COMPOSER: ["no-dead-disabled-control", "primary-button-accent"],
-  MODEL_COMPOSER: ["named-and-focusable", "primary-button-accent"],
-
-  COMPOSER_FOCUS: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent"],
-
-  COMPOSER_FOCUS_SKELETON: ["named-and-focusable", "no-dead-disabled-control", "primary-button-accent", "skeleton-only-while-fetching"],
+  COMPOSER: ["no-dead-disabled-control"],
+  COMPOSER_ACCENT: ["no-dead-disabled-control", "primary-button-accent"],
 } as const;
 
 const KNOWN_BREAKS = {
@@ -137,35 +169,30 @@ const KNOWN_BREAKS = {
   "plan/disabled": BREAK_SETS.COMPOSER,
   "account/signing-in": BREAK_SETS.COMPOSER,
   "plan/limit-reached": BREAK_SETS.COMPOSER,
-  "account/connected": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/failed": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/spreadsheet": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/staged": BREAK_SETS.COMPOSER_FOCUS,
-  "attachment/unsupported": BREAK_SETS.COMPOSER_FOCUS,
-  "approval/off": ["named-and-focusable", "primary-button-accent"],
-  "approval/on": ["named-and-focusable", "primary-button-accent"],
-  "history/failed": BREAK_SETS.COMPOSER_FOCUS,
-  "history/notice": BREAK_SETS.COMPOSER_FOCUS,
-  "history/ready": BREAK_SETS.COMPOSER_FOCUS,
-  "menu/model": BREAK_SETS.MODEL_COMPOSER,
-  "plan/enabled": BREAK_SETS.COMPOSER_FOCUS,
-  "refusal/plan-off": BREAK_SETS.COMPOSER_FOCUS,
-  "refusal/rate-limited": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/answer": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/answer-long": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/proposal": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/proposal-many": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/answered-yes": BREAK_SETS.COMPOSER_FOCUS,
-  "reply/spreadsheet-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/settings-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/undo-edit": BREAK_SETS.MODEL_COMPOSER,
-  "reply/full-access-dry-run": ["named-and-focusable", "primary-button-accent"],
-  "turn/failed": BREAK_SETS.COMPOSER_FOCUS,
-  "turn/idle": BREAK_SETS.COMPOSER_FOCUS,
-  "turn/waiting": BREAK_SETS.COMPOSER,
-  "history/loading": BREAK_SETS.COMPOSER_FOCUS_SKELETON,
+  "account/connected": BREAK_SETS.COMPOSER,
+  "attachment/ready": BREAK_SETS.COMPOSER,
+  "attachment/spreadsheet": BREAK_SETS.COMPOSER,
+  "attachment/unsupported": BREAK_SETS.COMPOSER,
+  "approval/off": ["named-and-focusable"],
+  "approval/on": ["named-and-focusable"],
+  "history/failed": BREAK_SETS.COMPOSER,
+  "history/notice": BREAK_SETS.COMPOSER,
+  "history/ready": BREAK_SETS.COMPOSER,
+  "plan/enabled": BREAK_SETS.COMPOSER,
+  "refusal/plan-off": BREAK_SETS.COMPOSER,
+  "refusal/rate-limited": BREAK_SETS.COMPOSER,
+  "reply/answer": BREAK_SETS.COMPOSER,
+  "reply/answer-long": BREAK_SETS.COMPOSER,
+  "reply/proposal": BREAK_SETS.COMPOSER,
+  "reply/proposal-many": BREAK_SETS.COMPOSER,
+  "reply/answered-yes": BREAK_SETS.COMPOSER,
+  "turn/failed": BREAK_SETS.COMPOSER_ACCENT,
+  "turn/idle": BREAK_SETS.COMPOSER,
+  "turn/waiting": BREAK_SETS.COMPOSER_ACCENT,
+  "history/loading": [...BREAK_SETS.COMPOSER, "skeleton-only-while-fetching"],
 } as const;
 
 export const ASSISTANT_STORIES = withKnownBreaks(
-  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, queue: QUEUE, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY, chats: CHATS, menu: MENU, approval: APPROVAL }),
+  defineSurface("assistant", { account: ACCOUNT, plan: PLAN, turn: TURN, queue: QUEUE, reply: REPLY, refusal: REFUSAL, attachment: ATTACHMENT, history: HISTORY,
+    chats: CHATS, activity: ACTIVITY, menu: MENU, approval: APPROVAL }),
   "assistant", AUDIT_FIXES, KNOWN_BREAKS);

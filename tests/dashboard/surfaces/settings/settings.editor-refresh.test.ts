@@ -140,7 +140,7 @@ for (const section of ["general", "performance"]) for (const mode of ["failed", 
     } as unknown as DashboardClient;
     const dom = await mountSettingsPage(client, section);
     if (mode === "hung") await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
-    const failure = [...dom.querySelectorAll('[role="alert"]')].find(alert => alert.textContent?.includes("Couldn't load settings."));
+    const failure = [...dom.querySelectorAll('[role="alert"]')].find(alert => alert.textContent?.includes("Could not load settings"));
     assert.ok(failure);
     assert.ok([...failure.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.doesNotMatch(failure.textContent ?? "", /private fixture error/);
@@ -267,7 +267,7 @@ it.each(["empty", "saved"] as const)("uses fresh credential facts for first Duo 
   const duo = () => dom.querySelector('[data-settings-path="security.duo"]');
   const setup = () => duo()?.querySelector("button");
   const missing = /Save your UCSD username and password first\./u;
-  assert.match(dom.textContent ?? "", /Credentials unavailable/u);
+  assert.match(dom.textContent ?? "", /Could not load credentials/u);
   assert.doesNotMatch(duo()?.textContent ?? "", missing);
   assert.equal(setup()?.disabled, true);
   await act(async () => overlayButton("Retry").click());

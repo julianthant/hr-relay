@@ -1,14 +1,18 @@
 import assert from "node:assert/strict";
 import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach,describe,it,vi } from "vitest";
-import { BRANCH_BINDING_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { BRANCH_BINDING_ENV, DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV } from "../../../src/models/config/secrets.js";
+import { WORKER_EXIT_OBSERVATION_TIMEOUT_MS, WORKER_GRACEFUL_STOP_TIMEOUT_MS, WORKER_SIGTERM_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool.js";
+import { WORKER_EXIT_SETTLEMENT_TIMEOUT_MS } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { initGitCheckout } from "../../support/helpers/checkout-git.js";
 
 const viteRoot = fileURLToPath(new URL("../../../node_modules/vite", import.meta.url));
+const FRONTEND_LAUNCH = "../../../scripts/dev/frontend-launch.js";
 const mocks = vi.hoisted(() => ({ spawn: vi.fn<(command: string, args: readonly string[], options: SpawnOptions) => Child>() }));
 vi.mock("node:child_process", async importOriginal => ({
   ...await importOriginal<typeof import("node:child_process")>(), spawn: mocks.spawn,
@@ -33,7 +37,7 @@ class Child extends EventEmitter {
   close(code = 0): void { this.exitCode = code; this.emit("exit", code, null); this.emit("close", code, null); }
 }
 
-async function launch(checkout?: string) {
+async function launch(checkout?: string, args: readonly string[] = [], frontendOwnerFile?: string) {
   vi.resetModules();
   const children: Child[] = [];
   mocks.spawn.mockReset().mockImplementation(() => {
@@ -44,15 +48,122 @@ async function launch(checkout?: string) {
   const signals = new EventEmitter();
   const output: string[] = [];
   const module = await import("../../../scripts/dev/dashboard.js");
-  const options = checkout === undefined ? {} : module.launchOptionsFromArguments([], checkout);
+  const options = checkout === undefined ? {} : module.launchOptionsFromArguments(args, checkout);
   assert.ok(!("scenario" in options));
-  const done = module.runDevDashboard({ ...options, signals, writeError: message => output.push(message) });
+  const done = module.runDevDashboard({ ...options, signals, frontendOwnerFile, writeError: message => output.push(message) });
   return { children, signals, output, done };
+}
+
+async function launchWindow() {
+  const checkout = initGitCheckout("development");
+  vi.doMock(FRONTEND_LAUNCH, async original => ({
+    ...await original<typeof import("../../../scripts/dev/frontend-launch.js")>(),
+    windowLaunch: (_root: string, { profile }: { profile: string }) => ({ command: "electron-program", args: [`window-of-${profile}`] }),
+  }));
+  try { return await launch(checkout, ["--window"]); }
+  finally {
+    vi.doUnmock(FRONTEND_LAUNCH);
+    rmSync(checkout, { recursive: true, force: true });
+  }
 }
 
 afterEach(() => { vi.useRealTimers(); });
 
 describe("dashboard launcher", () => {
+  it.each(["flat", "converted"])("records a forced stop only in a converted disposable workspace (%s)", async layout => {
+    const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
+    vi.resetModules();
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "relay-disposable-")));
+    const data = join(root, ".tracker", "data");
+    mkdirSync(data, { recursive: true });
+    mkdirSync(join(root, ".tracker", "control"));
+    writeFileSync(join(root, ".tracker", "control", "installation.json"), "{}");
+    if (layout === "flat") writeFileSync(join(data, "state.db"), "");
+    vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
+      ...await original<object>(), applicationDataWorkspace: () => layout === "flat" ? root : join(root, "installed"),
+    }));
+    try {
+      const dashboard = await import("../../../scripts/dev/dashboard.js");
+      await import("../../../src/backend/app/config/runtime-isolation.js");
+      vi.stubEnv(DISPOSABLE_PROFILE_WORKSPACE_ENV, root);
+      const signals = new EventEmitter();
+      const child = new Child();
+      mocks.spawn.mockReturnValueOnce(child);
+      vi.useFakeTimers();
+      const done = dashboard.runDevDashboard({ signals, mode: "backend", profile: "development" });
+      signals.emit("SIGTERM");
+      vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+      assert.equal(await done, 1);
+      assert.deepEqual(child.kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
+      assert.deepEqual(readdirSync(data), layout === "flat" ? ["state.db"] : ["stop-incomplete"]);
+    } finally {
+      vi.unstubAllEnvs();
+      vi.doUnmock("../../../src/backend/app/config/runtime-isolation.js");
+      vi.resetModules();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("ends both live children if the stop notice cannot load", async () => {
+    vi.useFakeTimers();
+    const { LAUNCHER_STOP_MS } = await import("../../../src/backend/app/bootstrap/stop-limit.js");
+    vi.doMock("../../../src/backend/storage/maintenance/fixed-layout.js", () => { throw new Error("unavailable"); });
+    try {
+      const { children, signals, done, output } = await launch();
+      children[0].emit("message", { type: "hrauto-dashboard-ready" });
+      signals.emit("SIGTERM");
+      vi.advanceTimersByTime(LAUNCHER_STOP_MS);
+      assert.equal(await done, 1);
+      assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGTERM"], ["SIGKILL"]], [["SIGTERM"], ["SIGKILL"]]]);
+      assert.ok(output.includes("Relay could not save the stop notice.\n"));
+    } finally {
+      vi.doUnmock("../../../src/backend/storage/maintenance/fixed-layout.js");
+      vi.resetModules();
+    }
+  });
+
+  it("bounds a hung stop once, ends only live children and records the forced backend stop", async () => {
+    vi.useFakeTimers();
+    const { SHUTDOWN_BACKUP_WAIT_MS } = await import("../../../src/backend/app/bootstrap/secure-env-bootstrap.js");
+    const directory = realpathSync(mkdtempSync(join(tmpdir(), "relay-stop-")));
+    const workspace = join(directory, "workspace");
+    mkdirSync(join(workspace, ".tracker", "control"), { recursive: true, mode: 0o700 });
+    mkdirSync(join(workspace, ".tracker", "data"), { mode: 0o700 });
+    writeFileSync(join(workspace, ".tracker", "control", "installation.json"), "{}");
+    vi.doMock("../../../src/backend/app/config/runtime-isolation.js", async original => ({
+      ...await original<object>(), applicationDataWorkspace: () => workspace,
+    }));
+    const owner = join(directory, "owner");
+    try {
+      const { children, signals, done } = await launch(undefined, [], owner);
+      children[0].emit("message", { type: "hrauto-dashboard-ready" });
+      signals.emit("SIGTERM");
+      children[1].close();
+      const drain = WORKER_GRACEFUL_STOP_TIMEOUT_MS + WORKER_SIGTERM_TIMEOUT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS + WORKER_EXIT_SETTLEMENT_TIMEOUT_MS;
+      await vi.advanceTimersByTimeAsync(drain + SHUTDOWN_BACKUP_WAIT_MS + WORKER_EXIT_OBSERVATION_TIMEOUT_MS - 1);
+      signals.emit("SIGINT");
+      assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"]]);
+      await vi.advanceTimersByTimeAsync(1);
+      await done;
+      assert.deepEqual(children[0].kill.mock.calls, [["SIGTERM"], ["SIGKILL"]]);
+      assert.deepEqual(children[1].kill.mock.calls, [["SIGTERM"]]);
+      assert.equal(await done, 1);
+      assert.equal(signals.listenerCount("SIGTERM"), 0);
+      children[0].close();
+      assert.deepEqual(readdirSync(directory), ["workspace"]);
+      assert.deepEqual(readdirSync(join(workspace, ".tracker", "data")), ["stop-incomplete"]);
+      const next = await launch(undefined, [], owner);
+      next.signals.emit("SIGTERM");
+      next.children[0].close(124);
+      assert.equal(await next.done, 124);
+      assert.equal(vi.getTimerCount(), 0);
+      assert.deepEqual(readdirSync(directory), ["workspace"]);
+    } finally {
+      vi.doUnmock("../../../src/backend/app/config/runtime-isolation.js");
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("starts the frontend only after its owned backend sends readiness, without npm wrappers", async () => {
     const { children, signals, done } = await launch();
     assert.equal(children.length, 1, "Vite must wait for BFF readiness");
@@ -80,6 +191,38 @@ describe("dashboard launcher", () => {
       children.forEach(child => child.close());
       assert.equal(await done, 0);
     } finally { rmSync(checkout, { recursive: true, force: true }); }
+  });
+
+  it("opens the window beside the services and stops both services when it closes", async () => {
+    const { children, done } = await launchWindow();
+    assert.equal(children.length, 1, "the window waits for the backend");
+    children[0].emit("message", { type: "hrauto-dashboard-ready" });
+    assert.deepEqual(mocks.spawn.mock.calls[2].slice(0, 2), ["electron-program", ["window-of-development"]]);
+    assert.deepEqual(mocks.spawn.mock.calls[2][2].stdio, ["inherit", "inherit", "inherit", "ipc"], "the window sees its launcher end");
+    children[2].close();
+    assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGTERM"]], [["SIGTERM"]], []]);
+    children[0].close();
+    children[1].close();
+    assert.equal(await done, 0);
+  });
+
+  it("stops the window with the services on Ctrl+C", async () => {
+    const { children, signals, done } = await launchWindow();
+    children[0].emit("message", { type: "hrauto-dashboard-ready" });
+    signals.emit("SIGINT");
+    assert.deepEqual(children.map(child => child.kill.mock.calls), [[["SIGINT"]], [["SIGINT"]], [["SIGINT"]]]);
+    children.forEach(child => child.close());
+    assert.equal(await done, 0);
+  });
+
+  it.each(["--backend-only", "--web-only"])("rejects a window with %s", async mode => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--window", mode]), /requires the combined dashboard/u);
+  });
+
+  it("rejects a window of another ref", async () => {
+    const { launchOptionsFromArguments } = await import("../../../scripts/dev/dashboard.js");
+    assert.throws(() => launchOptionsFromArguments(["--window", "--seeded", "--ref", "HEAD"]), /opens this checkout only/u);
   });
 
   it("passes the same registered branch to both children", async () => {

@@ -1,12 +1,31 @@
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
+import { focusOpened } from "../../../lib/opened-focus.js";
 import { ReviewEscape } from "./review-escape.js";
 import type { RecordReviewCard } from "./review-record-model.js";
 
 const HEADING = "[data-ocr-review-heading]";
+const CONTROL = "input:not([disabled]):not([type=hidden]), textarea:not([disabled]), button:not([disabled])";
 
-function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, preventScroll = false): void {
-  const card = [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
-  card?.querySelector<HTMLElement>(selector)?.focus({ preventScroll });
+function reviewCard(body: HTMLElement | null, id: string | undefined): HTMLElement | undefined {
+  return [...body?.querySelectorAll<HTMLElement>("[data-review-record-id]") ?? []].find(node => node.dataset.reviewRecordId === id);
+}
+
+export function focusFirstProblem(card: HTMLElement | null | undefined, problem = "[data-review-problem]"): void {
+  const field = card?.querySelector<HTMLElement>(problem);
+  const target = field?.querySelector<HTMLElement>(CONTROL) ?? field ?? card?.querySelector<HTMLElement>(HEADING);
+  target?.focus();
+}
+
+function focusRecord(body: HTMLElement | null, id: string | undefined, selector: string, keepScroll = false): void {
+  const card = reviewCard(body, id);
+  const target = card?.querySelector<HTMLElement>(selector);
+  focusOpened(target);
+  if (body !== null && card !== undefined && target && !keepScroll) body.scrollTop = card.offsetTop;
+}
+
+function focusBlocker(body: HTMLElement | null, { record, approvalError }: RecordReviewCard): void {
+  focusRecord(body, record.id, HEADING);
+  if (record.unconfirmed === undefined && approvalError === undefined) focusFirstProblem(reviewCard(body, record.id), '[data-review-problem="Needs review"]');
 }
 
 export function refocusRecord(review: HTMLElement | null, id: string | undefined): void {
@@ -16,7 +35,7 @@ export function refocusRecord(review: HTMLElement | null, id: string | undefined
 export function useHeadingFocusOnSwap() {
   const held = useRef(false);
   return useCallback((content: HTMLElement | null) => {
-    if (held.current) content?.querySelector<HTMLElement>(HEADING)?.focus({ preventScroll: true });
+    if (held.current) focusOpened(content?.querySelector<HTMLElement>(HEADING));
     return () => { held.current = content?.contains(document.activeElement) === true; };
   }, []);
 }
@@ -56,6 +75,10 @@ export function useReviewFocus(runId: string, cards: readonly RecordReviewCard[]
     body, fullscreen,
     setFullscreen: setFullscreenId,
     trackFocus: (id: string) => { focusId.current = id; },
+    openProblem: (id: string) => {
+      const card = cards.find(candidate => candidate.record.id === id);
+      if (card !== undefined) focusBlocker(body.current, card);
+    },
     refocus: () => refocusRecord(body.current, focusId.current),
   };
 }

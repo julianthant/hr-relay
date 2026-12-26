@@ -267,9 +267,21 @@ describe("Not saved on a save behind an earlier save", () => {
       assert.equal(clicks(), 3);
     });
 
-  it("refuses Stop while the save waits, and while no worker holds the answered run", async () => {
+  it("ends the run while the save waits unanswered and keeps the hold, intent, attempt and clicks", async () => {
+    const { h, clicks, parked, stop } = await parkedSecondSave();
+    const { intent } = parked();
+    const attempt = h.database.authority.writeAttempts.get(intent.currentAttemptId);
+    assert.ok(attempt);
+    stop();
+    const ended = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(ended?.lifecycle.state === "terminal" && ended.lifecycle.outcome === "cancelled");
+    assert.deepEqual(h.database.authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(h.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+    assert.equal(clicks(), 2);
+  });
+
+  it("refuses Stop after Not saved while no worker holds the answered run", async () => {
     const { assertStopRefused, answerNotSaved, clicks } = await parkedSecondSave();
-    assertStopRefused();
     answerNotSaved();
     assertStopRefused();
     assert.equal(clicks(), 2);

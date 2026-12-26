@@ -37,7 +37,7 @@ export interface AssistantSessionPorts {
   readonly runs: Pick<RunRecordService, "read">;
   submit(command: CommandRequest, attribution: z.infer<typeof AssistantCommandAttributionSchema>): Promise<CommandResult>;
   browserMode(): "headless" | "headed";
-  fullAccessAllowed(): boolean;
+  readonly fullAccessRevision: () => number | undefined;
   current(): { readonly profileId: string; readonly epoch: number };
   readonly clock: Clock;
   readonly actorId: string;
@@ -53,6 +53,7 @@ type SessionOptions = Readonly<{
 type SessionStart = SessionOptions & {
   acceptedTurn: AssistantAcceptedTurn;
   request: Readonly<{ workflowId: string; entries: readonly string[] }>;
+  fullAccessHeld: () => boolean;
 };
 type Active = Map<string, () => void>;
 
@@ -68,30 +69,56 @@ function sessionWorkflow(ports: AssistantSessionPorts, { acceptedTurn, request, 
   const turn = AssistantAcceptedTurnSchema.parse(acceptedTurn), current = ports.current();
   if (turn.profileId !== current.profileId || turn.epoch !== current.epoch) throw new AssistantAuthorizationError("assistant-session-owner-stale", "ASSISTANT_BINDING_STALE");
   if (request.entries.length === 0 || request.entries.length > ASSISTANT_START_ROWS_MAX) throw sessionRefusal();
-  if (approvalMode === "full-access" && !ports.fullAccessAllowed()) throw sessionRefusal();
   const descriptor = ports.descriptors.resolve(request.workflowId);
   if (descriptor === undefined || !ports.served(descriptor.id) || descriptor.workbookReference !== undefined) throw sessionRefusal();
   const dryRun = sessionMode(descriptor, approvalMode);
   return { turn, descriptor, dryRun };
 }
 
-function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
-  const { request, assertCurrent } = args;
-  const { turn, descriptor, dryRun } = sessionWorkflow(ports, args);
-  const stillAllowed = () => { assertCurrent(); if (dryRun && !ports.fullAccessAllowed()) throw sessionRefusal(); };
+function sessionSubmissions(descriptor: AnyWorkflowDescriptor, entries: readonly string[]) {
   const parser = descriptor.surfaces.inputRun?.parser;
-  const submissions = request.entries.map(entry => {
-    const [parsed, ...rest] = parser === undefined ? [] : parseInputRunText(parser, entry);
-    if (parsed === undefined || rest.length > 0) throw sessionRefusal();
-    return JsonValueSchema.parse(toRawSubmission(parsed));
+  if (!parser) throw sessionRefusal();
+  return entries.map(entry => {
+    let parsed;
+    try { parsed = parseInputRunText(parser, entry); }
+    catch (error) {
+      if (error instanceof Error && error.constructor === Error) throw sessionRefusal();
+      throw error;
+    }
+    if (parsed.length !== 1 || !parsed[0]) throw sessionRefusal();
+    return JsonValueSchema.parse(toRawSubmission(parsed[0]));
   });
+}
+
+export function sessionComparison(descriptors: AssistantSessionPorts["descriptors"]) {
+  return (request: SessionStart["request"]) => {
+    const descriptor = descriptors.resolve(request.workflowId);
+    if (!descriptor) return request;
+    try { return { workflowId: descriptor.id, submissions: sessionSubmissions(descriptor, request.entries) }; }
+    catch (error) {
+      if (error instanceof AssistantToolRefusal && error.code === "ASSISTANT_PROPOSAL_REFUSED") return request;
+      throw error;
+    }
+  };
+}
+
+function sessionPlan(ports: AssistantSessionPorts, args: SessionStart) {
+  const { request, assertCurrent, fullAccessHeld } = args;
+  const { turn, descriptor, dryRun } = sessionWorkflow(ports, args);
+  const stillAllowed = () => {
+    assertCurrent();
+    if (dryRun && !fullAccessHeld()) throw sessionRefusal();
+  };
+  stillAllowed();
+  const submissions = sessionSubmissions(descriptor, request.entries);
   const plan = { workflowId: descriptor.id, submissions, dryRun, browserMode: ports.browserMode(), captureBrowserScreenshots: true };
   return { turn, descriptor, dryRun, stillAllowed, submissions, plan };
 }
 
 function claimSession(ports: AssistantSessionPorts, prepared: ReturnType<typeof sessionPlan>, args: SessionStart) {
   const { turn, descriptor, dryRun, stillAllowed, submissions, plan } = prepared;
-  const { approvalMode, chainStep } = args;
+  const { chainStep } = args;
+  const approvalMode = args.fullAccessHeld() ? args.approvalMode : "ask";
   stillAllowed();
   const planned = ports.plans.plan(plan);
   if (planned.workflowId !== descriptor.id || planned.dryRun !== dryRun || planned.planned.length !== submissions.length || planned.refused.length > 0
@@ -136,11 +163,31 @@ async function startSession(ports: AssistantSessionPorts, active: Active, args: 
   return runIds.map(runId => requireTrustRun(ports.runs, runId));
 }
 
-export function createAssistantSessionAuthorization(ports: AssistantSessionPorts) {
-  const active = new Map<string, () => void>();
+function fullAccessGrant({ fullAccessRevision }: AssistantSessionPorts): () => boolean {
+  let granted = fullAccessRevision();
+  return () => {
+    const current = fullAccessRevision();
+    granted = granted === undefined || current === undefined || current - granted > 1 ? undefined : current;
+    return granted !== undefined;
+  };
+}
+
+function turnSessions(ports: AssistantSessionPorts, active: Active, approvalMode: AssistantApprovalMode) {
+  const fullAccessHeld = approvalMode === "full-access" ? fullAccessGrant(ports) : () => false;
   return Object.freeze({
+    fullAccessHeld,
+    compare: sessionComparison(ports.descriptors),
     start: (acceptedTurn: AssistantAcceptedTurn, request: SessionStart["request"], options: SessionOptions) =>
-      startSession(ports, active, { ...options, acceptedTurn, request }),
+      startSession(ports, active, { ...options, acceptedTurn, request, fullAccessHeld }),
+  });
+}
+
+export function createAssistantSessionAuthorization(ports: AssistantSessionPorts) {
+  const active: Active = new Map();
+  return Object.freeze({
+    forTurn: (approvalMode: AssistantApprovalMode) => turnSessions(ports, active, approvalMode),
+    start: (acceptedTurn: AssistantAcceptedTurn, request: SessionStart["request"], options: SessionOptions) =>
+      turnSessions(ports, active, options.approvalMode).start(acceptedTurn, request, options),
     assertEffect(commandId: string, command?: CommandRequest): void {
       const entry = ports.claims.byCommand(commandId);
       if (entry === undefined) return;

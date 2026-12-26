@@ -20,12 +20,25 @@ window.
 
 - The backend needs Node 26, which is newer than the Node inside Electron, so it runs beside the
   shell as a separate process.
+- On a Mac the window has no separate title bar. The window buttons sit at the top of the
+  sidebar, and the empty parts along the top of the window drag it. Collapse the sidebar to hide it
+  completely. Move the pointer to the left edge of the window to see it again, or select the
+  workflow name above the queue to change workflow.
 - The window is sandboxed, with context isolation on and Node integration off. It is the same
   dashboard, loaded from the local backend.
 - The shell holds a single-instance lock, so a second launch exits immediately.
 - Quitting warns me when a run is in progress. If I go ahead, the shell asks the backend to stop
   and waits for its stop receipt; an active run stops after its current step.
 - A running Relay keeps using the build it started from.
+
+## The window during development
+
+`npm run app` opens a staging, development or branch checkout in the same window. It starts the
+services that `npm run dashboard` starts, with the same profile and live reload, and adds
+[`electron/dev-window.ts`](../../electron/dev-window.ts), which only shows them. Closing the window
+asks the same question about a run in progress, then stops the services. Each copy keeps its own
+window data, apart from the installed app's. The shell in `electron/main.ts` refuses to start from
+a checkout without a selected copy, so a checkout never opens production data.
 
 ## Updates on the Mac
 

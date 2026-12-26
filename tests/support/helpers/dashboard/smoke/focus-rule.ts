@@ -10,13 +10,22 @@ interface FocusProbeControl {
   readonly composite: boolean;
   readonly radios: string | null;
 }
-type FocusStop = { readonly index: string | null; readonly nowhere: boolean; readonly ring: boolean; readonly element: string; readonly tabStops: number };
+interface FocusStop {
+  readonly index: string | null;
+  readonly nowhere: boolean;
+  readonly guard: boolean;
+  readonly ring: boolean;
+  readonly element: string;
+  readonly tabStops: number;
+}
+const FOCUS_GUARD_LIMIT_MS = 1_000;
 
 function focusTools() {
   const stoodInFor = (element: Element): readonly Element[] => {
     const box = element.getBoundingClientRect();
     const overlay = element instanceof HTMLInputElement && getComputedStyle(element).opacity === "0";
-    const field = element.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea") ? element.closest('[data-slot="search-field-group"], .ds-secret-input') : null;
+    const typed = element.matches("input:not([type=checkbox], [type=radio], [type=range]), textarea");
+    const field = typed ? element.closest('[data-slot="search-field-group"], [data-slot="input-group"], .ds-secret-input') : null;
     if (field !== null) return [element, field];
     if (!(element instanceof HTMLInputElement) || box.width > 1 && box.height > 1 && !overlay) return [element];
     return [...element.labels ?? []].flatMap(label => [label, ...label.querySelectorAll("*")]).filter(part => part !== element);
@@ -74,14 +83,15 @@ function tagControls({ stoodInFor, look, delegatesFocus }: ReturnType<typeof foc
 function readFocus({ look }: ReturnType<typeof focusTools>, indexToFocus?: string): FocusStop {
   if (indexToFocus !== undefined) document.querySelector<HTMLElement>(`[data-state-rule-control="${indexToFocus}"]`)?.focus();
   const active = document.activeElement;
-  if (active === null) return { index: null, nowhere: true, ring: false, element: "(none)", tabStops: 1 };
+  if (active === null) return { index: null, nowhere: true, guard: false, ring: false, element: "(none)", tabStops: 1 };
   const segmented: Readonly<Record<string, number>> = { date: 4, month: 3, week: 3, time: 6, "datetime-local": 9 };
   const index = active.getAttribute("data-state-rule-control");
   const attributes = ["id", "role", "tabindex", "aria-label"].flatMap(name => {
     const value = active.getAttribute(name);
     return value === null ? [] : [` ${name}=${JSON.stringify(value)}`];
   });
-  return { index, nowhere: active === document.body, ring: index !== null && look(active) !== active.getAttribute("data-state-rule-look"),
+  return { index, nowhere: active === document.body, guard: active.hasAttribute("data-radix-focus-guard"),
+    ring: index !== null && look(active) !== active.getAttribute("data-state-rule-look"),
     element: `<${active.localName}${attributes.join("")}>`,
     tabStops: active instanceof HTMLInputElement ? segmented[active.type] ?? 1 : 1 };
 }
@@ -114,12 +124,18 @@ function segmentSteps() {
   };
 }
 
+function focusLeftGuard(page: Page): Promise<boolean> {
+  return page.waitForFunction(() => document.activeElement?.hasAttribute("data-radix-focus-guard") !== true, undefined, { timeout: FOCUS_GUARD_LIMIT_MS })
+    .then(() => true, () => false);
+}
+
 async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: readonly FocusProbeControl[], read: ReadFocus) {
   const rings = new Map<string, boolean>();
   const tabStops = new Set<string>();
   const byIndex = new Map(controls.map(control => [control.index, control]));
   const members = controls.filter(control => control.composite).length;
   let wrapped = false;
+  let guardsStay = false;
   let lastTabIndex: number | undefined;
   const insideField = segmentSteps();
   const droppedFocus = (tabIndex: number) => wrapped && tabStops.size === 0 && lastTabIndex !== undefined && tabIndex > lastTabIndex;
@@ -132,6 +148,7 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
     await page.keyboard.press("Tab");
     const stop = await read();
     const control = record(stop);
+    if (stop.guard && !guardsStay) guardsStay = !await focusLeftGuard(page);
     if (insideField(stop)) {
       presses -= 1;
       continue;

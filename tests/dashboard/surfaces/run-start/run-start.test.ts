@@ -220,7 +220,7 @@ describe("keeps optional steps and removes only the per-start destination", () =
     assert.ok(!dialog.text().includes("CRM Dates"), "Steps show only once Customize steps is on");
     assert.ok(!dialog.text().includes("Destination"));
     assert.ok(!dialog.text().includes("Test instance"));
-    assert.ok(dialog.text().includes("Runs before bulk batches."));
+    assert.doesNotMatch(dialog.text(), /Runs before bulk batches|Choose optional steps/u);
     assert.equal(document.querySelectorAll('input[type="radio"][name^="Browser mode-"]').length, 2);
     assert.doesNotMatch(dialog.text(), /Active policy|Workflow version|Fixed by the selected workflow/u);
     const selectedWorkflow = document.body.querySelector('nav[aria-label="Workflow"] button[aria-current="page"]');
@@ -286,13 +286,14 @@ describe("browser presentation is an immutable Run Options choice", () => {
   });
 });
 
-describe("a terminal refusal closes and invalidates the plan", () => {
+describe("a terminal refusal keeps the dialog and invalidates the plan", () => {
   afterEach(cleanup);
-  it("closes with the typed draft intact and no terminal panel", async () => {
+  it("stays open with the typed draft intact and no terminal panel", async () => {
     const dialog = await reachResult();
-    assert.equal(closed.at(-1), false);
-    assert.equal(dialog.stage(), "Input");
+    assert.deepEqual(closed, []);
     assert.equal(planIsDrawn(), false);
+    await dialog.press("1 Input");
+    assert.equal(dialog.stage(), "Input");
     assert.equal(dialog.typedInput().value, TYPED);
     assert.equal(window.sessionStorage.length, 0);
     assert.equal(dialog.text().includes("The start plan moved under this form"), false);

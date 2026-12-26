@@ -1,155 +1,66 @@
-import { Button as HeroButton } from "@heroui/react";
-import { type HTMLAttributes, type ReactNode, type TdHTMLAttributes, type ThHTMLAttributes } from "react";
-import { ArrowDown, ArrowUp, ChevronsUpDown } from "lucide-react";
+import type { HTMLAttributes, ReactNode, TdHTMLAttributes, ThHTMLAttributes } from "react";
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { cn } from "../../lib/class-names.js";
-import { ShadcnTable, ShadcnTableBody, ShadcnTableCell, ShadcnTableHead, ShadcnTableHeader, ShadcnTableRow } from "./shadcn-table.js";
-import { dsFocus, dsIcon, dsLayer, dsMotion, dsText } from "../theme/tokens.js";
+import { dsFocus, dsMotion } from "../theme/tokens.js";
 
-export function Table({
-  label,
-  layout = "auto",
-  rowCount,
-  className,
-  children,
-}: {
+export type DsTableKind = "list" | "compare";
+export type DsTablePlace = "page" | "panel" | "card";
+
+export function Table({ label, kind = "list", on = "card", density = "normal", layout = "auto", opens, rowCount, className, children }: {
   label: string;
+  kind?: DsTableKind;
+  on?: DsTablePlace;
+  density?: "normal" | "tight";
   layout?: "auto" | "fixed";
+  opens?: boolean;
   rowCount?: number;
   className?: string;
   children: ReactNode;
 }) {
-  return (
-    <ShadcnTable
-      aria-label={label}
-      aria-rowcount={rowCount}
-      className={cn(
-        "w-full border-separate border-spacing-0 text-left",
-        layout === "fixed" && "table-fixed",
-        dsText.body,
-        className,
-      )}
-    >
-      {children}
-    </ShadcnTable>
-  );
+  const table = <table aria-label={label} aria-rowcount={rowCount} data-kind={kind} data-on={on} data-density={density} data-opens={opens || undefined}
+    className={cn("ds-table", layout === "fixed" && "table-fixed", className)}>{children}</table>;
+  return kind === "compare" ? <div className="ds-table-fit">{table}</div> : table;
 }
 
 export function THead({ className, children }: { className?: string; children: ReactNode }) {
-  return (
-    <ShadcnTableHeader className={cn("sticky top-0", dsLayer.sticky, "bg-[var(--ds-surface-2)]", className)}>
-      {children}
-    </ShadcnTableHeader>
-  );
+  return <thead className={cn("ds-table-header", className)}>{children}</thead>;
 }
 
 export function TBody({ className, children }: { className?: string; children: ReactNode }) {
-  return <ShadcnTableBody className={className}>{children}</ShadcnTableBody>;
+  return <tbody className={cn("ds-table-body", className)}>{children}</tbody>;
 }
 
-export function TR({
-  selected,
-  interactive,
-  className,
-  children,
-  ...props
-}: {
+export function TR({ selected, interactive, open, className, children, ...props }: {
   selected?: boolean;
   interactive?: boolean;
-  className?: string;
-  children: ReactNode;
+  open?: boolean;
 } & HTMLAttributes<HTMLTableRowElement>) {
-  return (
-    <ShadcnTableRow
-      aria-selected={selected}
-      className={cn(
-        "h-[var(--ds-h-row)]",
-        dsMotion.base,
-        interactive && "cursor-pointer hover:bg-[var(--ds-surface-2)]",
-        selected && "bg-[var(--ds-surface-selected)]",
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </ShadcnTableRow>
-  );
+  return <tr aria-selected={selected} data-selected={selected || undefined} data-interactive={interactive || undefined} data-open={open || undefined}
+    className={cn("ds-table-row", dsMotion.fast, className)} {...props}>{children}</tr>;
 }
 
 export type DsSortDirection = "ascending" | "descending" | "none";
 
-export function TH({
-  align = "left",
-  sort,
-  onSort,
-  className,
-  children,
-  ...props
-}: ThHTMLAttributes<HTMLTableCellElement> & {
-  align?: "left" | "right" | "center";
+export function TH({ align = "left", sort, onSort, className, children, ...props }: ThHTMLAttributes<HTMLTableCellElement> & {
+  align?: "left" | "right";
   sort?: DsSortDirection;
   onSort?: () => void;
 }) {
-  const SortIcon = sort === "ascending" ? ArrowUp : sort === "descending" ? ArrowDown : ChevronsUpDown;
-  return (
-    <ShadcnTableHead
-      scope="col"
-      aria-sort={sort}
-      className={cn(
-        "border-b border-[color:var(--ds-border)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)]",
-        dsText.caps,
-        "text-[color:var(--ds-fg-muted)]",
-        align === "right" && "text-right",
-        align === "center" && "text-center",
-        className,
-      )}
-      {...props}
-    >
-      {onSort ? (
-        <HeroButton
-          type="button"
-          variant="ghost"
-          onClick={onSort}
-          className={cn(
-            "inline-flex h-auto w-auto min-w-0 cursor-pointer items-center gap-[var(--ds-space-tight)] whitespace-nowrap border-0 bg-transparent p-0 shadow-none",
-            dsFocus,
-            dsMotion.fast,
-            "hover:text-[color:var(--ds-fg)]",
-            "active:translate-y-px",
-          )}
-        >
-          {children}
-          <SortIcon aria-hidden className={cn(dsIcon.sm, sort === "none" && "opacity-40")} />
-        </HeroButton>
-      ) : (
-        children
-      )}
-    </ShadcnTableHead>
-  );
+  const SortIcon = sort === "ascending" ? ArrowUp : ArrowDown;
+  return <th scope="col" aria-sort={sort} data-align={align} className={cn("ds-table-cell", className)} {...props}>
+    {onSort ? <button type="button" onClick={onSort} className={cn("ds-table-sort", dsFocus, dsMotion.fast)}>{children}<SortIcon aria-hidden /></button> : children}
+  </th>;
 }
 
-export function TD({
-  align = "left",
-  numeric,
-  className,
-  children,
-  ...props
-}: TdHTMLAttributes<HTMLTableCellElement> & {
-  align?: "left" | "right" | "center";
-  numeric?: boolean;
+const isMissing = (value: ReactNode): boolean => value === undefined || value === null || value === "";
+
+export function TableValue({ children }: { children?: ReactNode }) {
+  return isMissing(children) ? <span className="ds-table-missing"><span aria-hidden>—</span><span className="sr-only">No value</span></span> : children;
+}
+
+export function TD({ align = "left", tone, className, children, ...props }: TdHTMLAttributes<HTMLTableCellElement> & {
+  align?: "left" | "right";
+  tone?: "quiet" | "attention";
 }) {
-  return (
-    <ShadcnTableCell
-      className={cn(
-        "border-b border-[color:var(--ds-border-subtle)] px-[var(--ds-space-base)] py-[var(--ds-space-snug)]",
-        "text-[color:var(--ds-fg-secondary)]",
-        align === "right" && "text-right",
-        align === "center" && "text-center",
-        numeric && dsText.nums,
-        className,
-      )}
-      {...props}
-    >
-      {children}
-    </ShadcnTableCell>
-  );
+  return <td data-align={align} data-tone={tone} className={cn("ds-table-cell", className)} {...props}><TableValue>{children}</TableValue></td>;
 }

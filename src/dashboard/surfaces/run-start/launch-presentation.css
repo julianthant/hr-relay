@@ -26,15 +26,12 @@
 div.launch-dialog[data-size="lg"][data-band] > header { @apply border-b border-ui-stroke bg-ui-panel; }
 div.launch-dialog[data-size="lg"][data-band] > header > div { @apply gap-0; }
 div.launch-dialog[data-size="lg"][data-band] > header p { @apply text-ui-secondary; }
-/* The footer is the body's surface under a hairline, like the bell panel's status line. Its 12px top padding is the design system's; the 32px row sits on it with 12px below, so the buttons are centred. */
 div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start border-t border-ui-stroke bg-ui-panel; }
 .launch-dialog > footer > span { @apply flex h-8 items-center; }
-/* A refusal line beside the buttons leaves the summary little room: it takes a second line instead of being cut. */
 .launch-dialog > footer > span:first-child { @apply whitespace-normal; }
 .launch-dialog > footer > span:first-child,
 .launch-dialog > footer > span:first-child span:not(.text-ui-danger) { @apply font-ui text-[12px] leading-4 text-ui-muted; }
 
-/* The stage buttons' own 8px inset lands their markers on the content's 20px edge. */
 .launch-design .launch-stagebar {
   @apply flex h-12 shrink-0 items-center gap-1 border-b border-ui-stroke px-3;
 }
@@ -48,26 +45,20 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-design .launch-stage-marker[data-current] { @apply border-transparent bg-ui-info text-ui-canvas; }
 .launch-design .launch-stage-marker[data-completed] { @apply text-ui-positive; }
 .launch-design .launch-content { @apply flex flex-col gap-3; }
-/* One rhythm for every page: 24px between sections, 12px from a heading to its card, 2px from a heading to its grey line. */
-/* The body keeps the design system's 12px top; the sections add 8px above and 12px below. */
 .launch-dialog .launch-sections { @apply flex min-w-0 flex-col gap-6 pt-2 pb-3; }
 .launch-dialog .launch-section { @apply flex min-w-0 flex-col gap-3; }
 .launch-dialog .launch-section-head { @apply flex flex-col gap-0.5; }
 .launch-dialog .launch-section-head > div { @apply flex items-baseline justify-between gap-3; }
 .launch-dialog .launch-section-head :is(h3, h4) { @apply m-0 text-[14px] font-medium leading-5 text-ui-primary; }
 .launch-dialog .launch-section-head > div > span { @apply text-[13px] text-ui-muted; }
-.launch-dialog .launch-section-head > p { @apply m-0 text-[13px] leading-4 text-ui-secondary; }
 .launch-dialog .launch-content > section { @apply gap-1; }
-/* The Input form: sections (PDF documents, References, ...) sit one section gap apart, wider than the gaps inside a section. */
 .launch-dialog .launch-form-sections { gap: var(--ds-space-body-section-gap); }
-/* Cards fill the content width and never shrink: the scope's own width cap left them short, and an overflow-hidden card shrank behind the footer. */
 .launch-dialog .launch-content .ds-body-scope { max-width: none; flex-shrink: 0; }
 .launch-dialog .launch-content > * { flex-shrink: 0; }
 .launch-dialog .launch-content > section > h3 { @apply m-0 text-control font-medium; }
 .launch-dialog .launch-content [data-slot="input"] { @apply bg-ui-field; }
 .launch-dialog .launch-content textarea { @apply h-24 min-h-24 bg-ui-field px-2 py-2; }
 
-/* The earlier result is quiet text beside the switch, in one column so every row's switch lines up. */
 .launch-design .launch-step-status { @apply h-5 min-w-20 justify-end rounded-none border-0 bg-transparent px-0 py-0 text-[13px] font-normal; }
 .launch-design .launch-step-status[data-status="completed"] { @apply text-ui-positive; }
 .launch-design .launch-step-status[data-status="failed"] { @apply text-ui-danger; }
@@ -80,10 +71,6 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .ds-choice-picker { @apply gap-2; }
 .launch-dialog .ds-choice-picker > button { @apply font-normal; }
 
-
-
-
-
 .launch-dialog .launch-picker { @apply w-48 pb-5; background: var(--ds-surface-1); }
 .launch-dialog .launch-picker-search { @apply shrink-0 p-3; }
 .launch-dialog .launch-picker .workflow-rail { @apply p-2 pt-0; }
@@ -92,5 +79,3 @@ div.launch-dialog[data-size="lg"][data-band] > footer { @apply items-start borde
 .launch-dialog .launch-picker .workflow-rail button { @apply h-8 rounded-lg pl-[30px] font-normal; }
 
 .required-capture-row { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-space-loose); padding: var(--ds-space-cozy) var(--ds-space-loose); }
-
-.launch-dialog section[aria-label="Repeat transaction warning"] > :first-child { border-radius: var(--ds-row-radius); }

@@ -153,7 +153,7 @@ function memberTarget(harness: ControlHarness, workerId: string = WORKER_1) {
 }
 
 function launchCommands(harness: ControlHarness) {
-  const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority,
+  const capacity = createRunWorkerCapacity({ kernel: harness.kernel, authority: harness.database.authority, clock: harness.clock,
     nextRosterSize: harness.workers.nextRosterSize, ensureRunning: harness.workers.ensureRunning,
     own: harness.workers.own, reportDetachedFailure: error => { harness.detachedStartupFailures.push(error); },
     startupPendingChanged: () => { harness.startupPending.push(capacity.startupPending(WORKFLOW)); } });

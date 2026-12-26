@@ -4,9 +4,7 @@ import assert from "node:assert/strict";
 import { act,createElement } from "react";
 import { createRoot,type Root } from "react-dom/client";
 import type { DashboardClient } from "../../../../src/dashboard/client/index.js";
-import { runStartRefusalToast } from "../../../../src/dashboard/app/commands/command-result.js";
 import { ToastProvider } from "../../../../src/dashboard/ds/ui.js";
-import { useToasts } from "../../../../src/dashboard/ds/primitives/toast-model.js";
 import { DashboardClientProvider } from "../../../../src/dashboard/state/client-context.js";
 import { useRunLaunch } from "../../../../src/dashboard/surfaces/run-start/run-launch-model.js";
 import { RunLaunchHost } from "../../../../src/dashboard/surfaces/run-start/run-launch.js";
@@ -81,16 +79,15 @@ export function createMountedRerunWorld(profileFixture?: NonNullable<Parameters<
   }
   type Harness = Awaited<ReturnType<typeof setup>>;
   const { text, button, press, pressOnce, reachChecks, checkbox, field, fill } = rerunControls();
-  async function mount(h: Harness, source: RunRecord | undefined, client: DashboardClient = h.client) {
+  async function mount(h: Harness, source: RunRecord | undefined, client: DashboardClient = h.client, inOneClick = false) {
     const workflows = [h.workflow]; const sourceRef = source === undefined ? undefined : { runId: source.envelope.runId, expectedVersion: source.version };
     function Launcher({ actorId, requestKey, nowIso, bound }: { actorId: string; requestKey: number; nowIso: string; bound: boolean }) {
-      const { toast } = useToasts();
       const controller = useRunLaunch(false, "launch-main");
+      const launch = () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef, undefined, inOneClick);
       return createElement("main", { id: "launch-main", tabIndex: -1 },
-        createElement("button", { onClick: () => sourceRef === undefined ? controller.openStart() : controller.openRerun(sourceRef) }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
-        bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, feedback: outcome => {
-          if (outcome.kind === "refused" || outcome.kind === "conflict") toast(runStartRefusalToast(outcome.feedback.text));
-        }, children: createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
+        createElement("button", { onClick: launch }, sourceRef === undefined ? "Run workflow" : "Rerun source"),
+        bound ? createElement(FixtureCommandBinding, { actorId, requestKey, nowIso, children: createElement(RunLaunchHost, {
+          controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)), panelWorkflowId: h.descriptor.id, actorId,
           onOpenIntake: () => { throw new Error("unexpected intake"); } }) }) : createElement(RunLaunchHost, { controller, catalog: buildWorkflowCatalog(workflows, servedFixtureSources(workflows)),
           panelWorkflowId: h.descriptor.id, actorId,
           onOpenIntake: () => { throw new Error("unexpected intake"); } }));

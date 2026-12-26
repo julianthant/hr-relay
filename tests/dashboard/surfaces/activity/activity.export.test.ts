@@ -12,8 +12,8 @@ import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js"
 import { createActivityReportFixtures } from "../../../support/helpers/dashboard/activity-report-fixtures.js";
 
 it.each([
-  ["unknown failure", new Error("Synthetic export refusal"), "Couldn't export the report.Try again."],
-  ["stale selection", new DashboardClientError({ kind: "http", status: 409, code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text }), ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text],
+  ["unknown failure", new Error("Synthetic export refusal"), "Could not export report"],
+  ["stale selection", new DashboardClientError({ kind: "http", status: 409, code: "ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH", message: ERROR_CATALOG.ACTIVITY_SNAPSHOT_STALE_OR_SELECTION_MISMATCH.text }), "The Analytics selection is out of date"],
 ] as const)("keeps CSV pending until its exact snapshot settles and preserves %s recovery", async (_name, refusal, expectedMessage) => {
   vi.useFakeTimers();
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);

@@ -8,7 +8,6 @@ import { EmptyState, Spinner, Table, TBody, TD, TH, THead, TR, Well } from "../.
 import { dsIcon } from "../../ds/theme/tokens.js";
 import * as launchDraft from "./run-launch-draft-model.js";
 import * as launchOptions from "./run-launch-draft-options.js";
-import type { LaunchFinalCommand } from "./run-launch-recovery.js";
 import { RetryNotice } from "./run-launch-layout.js";
 import { RunSpreadsheets } from "./run-start-kit.js";
 import { TypedInput } from "./run-start-typed-input.js";
@@ -31,7 +30,6 @@ export type RunStartInputView = {
   preview: RunInputPreview;
   busy: boolean;
   sending: boolean;
-  recovery: LaunchFinalCommand | null;
   spreadsheets: ReturnType<typeof useRunStartSpreadsheets>;
   savedRows: ReturnType<typeof useRunStartWorkbookRows>;
 };
@@ -43,14 +41,14 @@ function WorksheetRows({ rows, preview, worksheetName }: { rows: readonly Workbo
   const runCount = workbookRowsRunCount(rows, preview), skipped = rows.length - runCount;
   return <>
     <p role="status">{`${runCount} ${runCount === 1 ? "person" : "people"} from ${worksheetName}${skipped > 0 ? `, ${skipped} skipped` : ""}`}</p>
-    <Table label="Saved spreadsheet rows"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
+    <Table label="Saved spreadsheet rows" on="panel" density="tight"><THead><TR><TH>Source row</TH><TH>Lookup key</TH></TR></THead><TBody>{rows.map(choice => <TR key={JSON.stringify([choice.sheetId, choice.rowId])}>
       <TD>{choice.sourceLabel}</TD>
       <TD className="break-all">{workbookRowLookupText(choice, preview)}</TD></TR>)}</TBody></Table>
   </>;
 }
 
-function ReferenceLoading({ description }: { description?: string }) {
-  return <RunList title="References" description={description}>
+function ReferenceLoading({ optional }: { optional?: boolean }) {
+  return <RunList title="References" optional={optional}>
     <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading reference data" /></div>
   </RunList>;
 }
@@ -110,7 +108,7 @@ function ReferenceControls({ scope, types, withCheck }: { scope: InputScope; typ
   const check = withCheck && workbookCheck !== undefined ? checkControls(scope) : undefined;
   if (types.length === 0) {
     if (check === undefined) return null;
-    if (library.catalogLoading) return <ReferenceLoading description="Optional." />;
+    if (library.catalogLoading) return <ReferenceLoading optional />;
     return <RunSpreadsheets check={check} {...libraryProps(scope)} />;
   }
   if (library.catalogLoading) return <ReferenceLoading />;
@@ -132,12 +130,14 @@ function SavedRowsInput({ scope, typeId }: { scope: InputScope; typeId: string }
       .map(source => source.sheetName)
       .join(", ");
   return <>
-    <ReferenceControls scope={scope} types={optional ? [] : [typeId]} withCheck />
-    {optional && Object.keys(scope.view.draft.checkPicks).length > 1 && <FailureNotice sentence="Choose worksheets from one spreadsheet to start saved rows." />}
+    <div className="flex min-w-0 flex-col gap-2">
+      <ReferenceControls scope={scope} types={optional ? [] : [typeId]} withCheck />
+      {workbookRows.state === "error" && <FailureNotice form="row" sentence={rowsFailureSentence(rowLibrary?.name, workbookRows.error)}
+        action={{ label: "Retry", disabled: sending, onClick: refreshLibrary(scope.view) }} />}
+    </div>
+    {optional && Object.keys(scope.view.draft.checkPicks).length > 1 && <FailureNotice form="row" sentence="Choose worksheets from one spreadsheet to start saved rows." />}
     {library.catalogRefreshing && <p role="status">Refreshing reference data. Rows are paused.</p>}
     {workbookRows.state === "loading" && <div className="flex min-h-[var(--ds-row-h-1)] items-center justify-center"><Spinner label="Loading saved rows" /></div>}
-    {workbookRows.state === "error" && <FailureNotice sentence={rowsFailureSentence(rowLibrary?.name, workbookRows.error)}
-      action={{ label: "Refresh reference data", disabled: sending, onClick: refreshLibrary(scope.view) }} />}
     {workbookRows.state === "ready" && rowChoices.length === 0 && <EmptyState title="No saved data rows" description="This spreadsheet has only headers." />}
     <WorksheetRows rows={rowChoices} preview={preview} worksheetName={worksheetName} />
   </>;
@@ -174,13 +174,13 @@ export function RunStartInput({ view, update, referencesOnly = false }: { view: 
   const { spreadsheets: { compatibilityMissing, requiredTypes, workbookCheck }, savedRows: { rowCapability }, inputRun } = view;
   const optionalRows = inputRun.state === "present" && inputRun.surface.workbookRows !== undefined && inputRun.surface.workbookRows.typeId === workbookCheck?.id;
   const locked = referencesOnly || view.sending;
-  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets can't be checked." onRetry={locked ? undefined : refreshLibrary(view)} />;
+  if (compatibilityMissing) return <RetryNotice sentence="Spreadsheets cannot be checked" onRetry={locked ? undefined : refreshLibrary(view)} />;
   const scope: InputScope = { view, update, referencesOnly, locked };
   if (referencesOnly) return <ReferenceControls scope={scope} types={requiredTypes} withCheck={false} />;
   return (
     <section aria-label="Input" className="launch-form-sections flex min-h-0 flex-1 flex-col">
       <InputSource scope={scope} />
-      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">To launch from a worksheet, leave the input empty and choose a spreadsheet.</p>}
+      {optionalRows && rowCapability === undefined && <p className="text-caption text-ui-muted">Or choose a spreadsheet</p>}
       <ReferenceControls scope={scope} types={requiredTypes.filter(typeId => typeId !== rowCapability?.typeId)} withCheck={rowCapability === undefined} />
     </section>
   );

@@ -7,6 +7,7 @@ import {
   planStepOmissions,
   stepManualFieldFitsLeaf,
   stepOmissionFactsSchema,
+  typedStepFactsSchema,
   UsDateFactSchema,
   StepOmissionsSchema,
   type StepOmissionGraphView,
@@ -55,6 +56,20 @@ describe("manual field kinds", () => {
     assert.equal(schema.safeParse({ oathDate: "2026-02-30" }).success, false);
     assert.equal(schema.safeParse({ oathDate: "02/29/2028" }).success, false);
     assert.deepEqual(schema.parse({ oathDate: "2028-02-29" }), { oathDate: "2028-02-29" });
+  });
+
+  it.each([
+    ["us-date", "08/03/0020", "01/01/1000"],
+    ["iso-date", "0020-08-03", "1000-01-01"],
+  ] as const)("refuses a typed %s with a year below 1000 and still reads the stored one", (kind, short, first) => {
+    const form = { fields: [{ key: "day", label: "Day", kind }] };
+    assert.equal(typedStepFactsSchema(form).safeParse({ day: short }).success, false);
+    assert.deepEqual(typedStepFactsSchema(form).parse({ day: first }), { day: first });
+    assert.deepEqual(stepOmissionFactsSchema(form).parse({ day: short }), { day: short });
+    const view = { ...GRAPH, stepOmissions: [{ ...GRAPH.stepOmissions[0], step: "reading", form }] };
+    const plan = planStepOmissions(view, [{ step: "reading", facts: { day: short } }]);
+    assert.deepEqual(plan.refusals, []);
+    assert.deepEqual(plan.asserted.get("read")?.facts, { day: short });
   });
 });
 

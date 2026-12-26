@@ -4,6 +4,7 @@ import type { ChatGptAccountSnapshot } from "../../../../../../src/dashboard/sur
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import type { EditableSettingsState, SettingsSaveState } from "../../../../../../src/dashboard/surfaces/settings/settings-model.js";
 import type { SettingsSectionResolution } from "../../../../../../src/dashboard/surfaces/settings/settings-model.js";
+import type { AssistantAccessView } from "../../../../../../src/models/dashboard/chatgpt-account.js";
 import type { EditableSettingsWire } from "../../../../../../src/models/dashboard/settings-editor.js";
 import { settingsStoryServer, type SettingsStoryServerOptions } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
@@ -15,7 +16,7 @@ type CredentialStore = EditableSettingsWire["protectedSettings"]["state"];
 type PlanUsage = Extract<ChatGptAccountSnapshot, { state: "connected" }>["planUsage"];
 type SearchState = "results" | "none" | "reading" | "unavailable";
 type DialogName = "edit-timekeeper-name" | "edit-timekeeper-name-refused"
-  | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-refused";
+  | "edit-credential" | "disconnect-chatgpt" | "delete-account" | "discard-changes" | "edit-shortcut" | "edit-shortcut-two-keys" | "edit-shortcut-refused";
 
 type AccountAction = "timekeeper-name-not-saved" | "duo-not-opened" | "duo-key-removed" | "duo-key-not-removed";
 type Notice = "sample" | "read-only-failed-read" | "environment-loading" | "restart-required" | "opened-for-check" | "setting-unavailable";
@@ -54,7 +55,7 @@ const type = (label: string, value: string) => async (page: Page): Promise<void>
 
 const LOAD = {
   loading: scene("Settings reading, nothing back yet", { server: { read: "never" }, story: { slowFetch: { region: ".settings-content" } } }),
-  failed: scene("Settings could not be read", { server: { read: "fail" }, story: { ready: 'text="Couldn\'t load settings."' } }),
+  failed: scene("Settings could not be read", { server: { read: "fail" }, story: { ready: 'text="Could not load settings"' } }),
   loaded: scene("General, every setting read", { play: loaded }),
 } satisfies Record<EditableSettingsState["state"], Story>;
 
@@ -117,36 +118,69 @@ const SAVE = {
 type SaveCombo = "replayed" | "restart-required";
 const SAVE_COMBO = {
   replayed: saveStory("A save that was already saved", { save: "replayed" }, 'text=/Already saved /'),
-  "restart-required": saveStory("A save that needs a restart", { save: "restart" }, 'text=/Restart to use them/'),
+  "restart-required": saveStory("A save that needs a restart", { save: "restart" }, 'text=/restart to use them/'),
 } satisfies Record<SaveCombo, Story>;
 
 const chatGpt = (title: string, snapshot: ChatGptAccountSnapshot, ready: string): Story => scene(title, { host: { chatGpt: snapshot }, story: { ready } });
 const CHATGPT = {
   loading: scene("ChatGPT account being read", { host: { chatGpt: { state: "loading" } }, story: { ready: '[aria-label="Loading ChatGPT account"]', slowFetch: { region: '[aria-label="Loading ChatGPT account"]' } } }),
-  "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'text="Not connected"'),
+  "signed-out": chatGpt("ChatGPT not connected", { state: "signed-out" }, 'role=button[name="Connect"]'),
   expired: chatGpt("ChatGPT sign-in expired", { state: "expired" }, 'text="Session expired"'),
-  "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Your sign-in attempt expired. Sign in to try again."'),
-  "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser", { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish signing in to ChatGPT in your browser."'),
+  "sign-in-expired": chatGpt("ChatGPT sign-in attempt timed out", { state: "sign-in-expired" }, 'text="Sign-in expired"'),
+  "signing-in": chatGpt("Waiting for ChatGPT sign-in in the browser",
+    { state: "signing-in", attemptId: "attempt", expiresAt: "2026-09-13T12:10:00.000Z", authorizationUrl: "https://auth.openai.com/oauth/authorize?attempt" }, 'text="Finish in your browser"'),
   unavailable: chatGpt("ChatGPT sign-in unavailable", { state: "unavailable", message: "ChatGPT sign-in is unavailable.", account: { state: "expired" } }, 'text="ChatGPT unavailable"'),
-  connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="Jordan Lee"'),
-  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy", { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Reconnect not allowed on this copy"'),
+  connected: chatGpt("ChatGPT connected", { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, 'text="jordan.lee@example.com"'),
+  "renewal-refused": chatGpt("ChatGPT reconnect refused on this copy",
+    { state: "unavailable", code: "CHATGPT_RENEWAL_REFUSED", message: "ChatGPT reconnect is not allowed on this copy.", account: { state: "expired" } }, 'text="Session expired"'),
 } satisfies Record<ChatGptAccountSnapshot["state"] | "renewal-refused", Story>;
+
+const connection = (title: string, assistantAccess: AssistantAccessView, ready: string, play?: Scene["play"]): Story => scene(title, {
+  host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" }, assistantAccess },
+  ...(play === undefined ? {} : { play }),
+  story: { ready },
+});
+const KEY_FILE_REFUSED: AssistantAccessView = { mode: "api-key", apiKeyAvailable: false, apiKeyProblem: "CHATGPT_KEY_FILE_REFUSED" };
+const CONNECTION = {
+  subscription: connection("Assistant on the subscription", { mode: "subscription", apiKeyAvailable: true }, 'input[value="subscription"]:checked'),
+  "api-key": connection("Assistant on the API key", { mode: "api-key", apiKeyAvailable: true }, 'input[value="api-key"]:checked'),
+  unconfirmed: connection("A connection choice Relay could not confirm", { mode: "subscription", apiKeyAvailable: true }, 'text="Could not confirm the change"',
+    async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-entry": connection("Assistant waiting for an API key", { mode: "subscription", apiKeyAvailable: false }, 'input[type="password"]',
+    async page => { await page.getByText("API key", { exact: true }).click(); }),
+  "key-refused": connection("An API key that did not work", { mode: "subscription", apiKeyAvailable: false }, 'text="This key did not work"', async page => {
+    await page.getByText("API key", { exact: true }).click();
+    await page.locator('input[type="password"]').fill("synthetic-story-key");
+    await page.getByRole("button", { name: "Save API key", exact: true }).click();
+  }),
+  "key-edit": connection("Replacing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'input[type="password"]:focus',
+    async page => { await page.getByRole("button", { name: "Edit API key", exact: true }).click(); }),
+  "key-removal": connection("Removing the saved API key", { mode: "api-key", apiKeyAvailable: true }, 'text="Remove API key?"',
+    async page => { await page.getByRole("button", { name: "Remove API key", exact: true }).click(); }),
+  "key-file-refused": connection("A saved key file Relay cannot use", KEY_FILE_REFUSED, 'text="Relay cannot use the key file or its folder; remove the key"'),
+  "key-file-unused": connection("A key file Relay cannot use while on the subscription", { ...KEY_FILE_REFUSED, mode: "subscription" },
+    'text="Relay cannot use the API key file or its folder"'),
+  "key-not-removed": connection("An API key Relay could not remove", KEY_FILE_REFUSED, 'text=/Could not remove the key/', async page => {
+    await page.getByRole("button", { name: "Remove API key", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+  }),
+} satisfies Record<AssistantAccessView["mode"] | "unconfirmed" | "key-entry" | "key-refused" | "key-edit" | "key-removal" | "key-file-refused" | "key-file-unused" | "key-not-removed", Story>;
 
 const plan = (title: string, planUsage: PlanUsage, ready: string): Story => chatGpt(title, { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage }, ready);
 const PLAN = {
-  enabled: plan("ChatGPT connected with plan access", "enabled", 'text="Manage usage"'),
-  disabled: plan("ChatGPT connected without plan access", "disabled", 'text="ChatGPT plan access not enabled"'),
+  enabled: plan("ChatGPT connected with plan access", "enabled", 'role=link[name="Manage usage"]'),
+  disabled: plan("ChatGPT connected without plan access", "disabled", 'text="No plan access"'),
   "limit-reached": plan("ChatGPT connected at its usage limit", "limit-reached", 'text="Usage limit reached"'),
 } satisfies Record<PlanUsage, Story>;
 
 const deleting = (title: string, deleteAccount: DeleteAccountPresentation, ready: string): Story =>
   scene(title, { section: "account", host: { deleteAccount }, story: { ready } });
 const DELETE = {
-  unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'text="Not available right now."'),
-  ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button:has-text("Erase Relay data")'),
+  unavailable: deleting("Erase Relay data not available", { state: "unavailable" }, 'button[aria-label="Erase Relay data"]:disabled'),
+  ready: deleting("Erase Relay data ready", { state: "ready", onConfirm: () => undefined }, 'button[aria-label="Erase Relay data"]:enabled'),
   deleting: deleting("Erasing Relay data", { state: "deleting" }, 'text="Erasing Relay data…"'),
-  refused: deleting("Account deletion refused", { state: "refused", message: "Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay couldn’t finish or confirm the account deletion. Reload Relay to check the workspace."'),
-  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay couldn’t confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay couldn’t confirm data erasure. Reload Relay to check the workspace."'),
+  refused: deleting("Account deletion refused", { state: "refused", message: "Relay could not finish or confirm the account deletion. Reload Relay to check the workspace." }, 'text="Relay could not finish or confirm the account deletion. Reload Relay to check the workspace."'),
+  uncertain: deleting("Account deletion not confirmed", { state: "uncertain", message: "Relay could not confirm data erasure. Reload Relay to check the workspace." }, 'text="Relay could not confirm data erasure. Reload Relay to check the workspace."'),
 } satisfies Record<DeleteAccountPresentation["state"], Story>;
 
 const find = (query: string): ((page: Page) => Promise<void>) => then(type("Search settings", query), async page => { await page.getByRole("heading", { name: "Settings", exact: true }).click(); });
@@ -170,13 +204,17 @@ const DIALOG = {
   "disconnect-chatgpt": scene("Asked to disconnect ChatGPT", { host: { chatGpt: { state: "connected", name: "Jordan Lee", email: "jordan.lee@example.com", planUsage: "enabled" } }, play: click("Disconnect"), story: { ready: 'text="Disconnect ChatGPT?"' } }),
   "delete-account": onAccount("Asked to delete the account", click("Erase Relay data"), 'role=dialog[name="Erase Relay data"]', { host: { deleteAccount: { state: "ready", onConfirm: () => undefined } } }),
   "discard-changes": scene("Asked to discard unsaved changes", { server: { save: "never" }, play: then(chooseWindow, click("Close settings")), story: { ready: 'text="Discard changes?"' } }),
-  "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click(/^Edit .* shortcut 1$/u, false), story: { ready: 'text="Edit shortcut"' } }),
-  "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard", play: then(click(/^Edit .* shortcut 1$/u, false), async page => { await page.getByLabel("Shortcut keys").press("r"); }, click("Save")), story: { ready: 'text="Edit shortcut"' } }),
+  "edit-shortcut": scene("Editing a keyboard shortcut", { section: "keyboard", play: click("Edit Search shortcut"), story: { ready: 'role=dialog[name="Edit Search shortcut"]' } }),
+  "edit-shortcut-two-keys": scene("Editing a command with two keys, the second one removed", { section: "keyboard", play: then(click("Edit Next run shortcut"), click("Remove Next run shortcut 2")),
+    story: { ready: 'role=dialog[name="Edit Next run shortcut"]' } }),
+  "edit-shortcut-refused": scene("A shortcut the page refused", { section: "keyboard",
+    play: then(click("Edit Next run shortcut"), async page => { await page.getByLabel("Next run shortcut 1", { exact: true }).press("r"); }, click("Save")),
+    story: { ready: 'text="This shortcut is already assigned to another action."' } }),
 } satisfies Record<DialogName, Story>;
 
 const ACTION = {
   "timekeeper-name-not-saved": onAccount("A name change whose answer was lost", then(click("Edit timekeeper name"), type("Timekeeper name", "Jordan Q Lee"), click("Save")), 'text="Timekeeper name not saved"', { host: { account: { details: { state: "refused", code: "PROFILE_DETAILS_CHANGE_UNKNOWN" } } } }),
-  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Duo setup not opened/', { host: { account: { duo: "Couldn't open Duo setup." } } }),
+  "duo-not-opened": onAccount("Duo setup could not be opened", click("Set up again"), 'text=/Could not open Duo setup/', { host: { account: { duo: "Could not open Duo setup" } } }),
   "duo-key-removed": onAccount("A security key removed", then(click("Remove Work security key"), click("Remove")), 'text="Security key removed"'),
   "duo-key-not-removed": onAccount("A security key removal that was refused", then(click("Remove Work security key"), click("Remove")), 'text="Security key not removed"', { host: { account: { duoChange: { state: "refused", code: "DUO_CREDENTIAL_UNAVAILABLE" } } } }),
 } satisfies Record<AccountAction, Story>;
@@ -203,9 +241,9 @@ const DUO_KEYS = {
 } satisfies Record<DuoKeysStory, Story>;
 
 const NOTICE = {
-  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Read-only"]' } }),
+  sample: scene("Account in a sample", { host: { access: "sample" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "read-only-failed-read": scene("General unreadable while the environment is unavailable", { host: { access: "unavailable" }, server: { read: "fail" },
-    story: { ready: "#settings-access-notice" } }),
+    story: { ready: 'text="Could not load settings"' } }),
   "environment-loading": scene("Account while the environment is still being read", { host: { access: "loading" }, section: "account", story: { ready: '[aria-label="Edit timekeeper name"]' } }),
   "restart-required": scene("Restart notice over General", { server: { runtime: "restart-required" }, story: { ready: 'text=/Restart Relay to apply saved settings/' } }),
   "opened-for-check": scene("Opened from a Run dialog's Fix button", { host: { backToRun: true, searchTarget: "protected.ucpathPassword" }, section: "account", story: { ready: 'text=/change the highlighted setting/' } }),
@@ -220,12 +258,13 @@ const PERMISSION = {
 } satisfies Record<"off" | "on", Story>;
 
 const CREDENTIAL_RECOVERY = {
-  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Credentials unavailable; reopen Settings to try again."' } }),
+  "read-failed": scene("Credentials that could not be read", { section: "credentials", server: { read: "fail" }, story: { ready: 'text="Could not load credentials"' } }),
 } satisfies Record<"read-failed", Story>;
 
 export const SETTINGS_STORIES = defineSurface("settings", {
   load: LOAD, section: SECTION, resolution: RESOLUTION, runtime: RUNTIME, credentials: CREDENTIALS, "credential-recovery": CREDENTIAL_RECOVERY, "credential-combo": CREDENTIAL_COMBO,
-  refresh: REFRESH, save: SAVE, "save-combo": SAVE_COMBO, chatgpt: CHATGPT, plan: PLAN, delete: DELETE, search: SEARCH, dialog: DIALOG, action: ACTION, "duo-keys": DUO_KEYS, notice: NOTICE,
+  refresh: REFRESH, save: SAVE, "save-combo": SAVE_COMBO, chatgpt: CHATGPT, connection: CONNECTION,
+  plan: PLAN, delete: DELETE, search: SEARCH, dialog: DIALOG, action: ACTION, "duo-keys": DUO_KEYS, notice: NOTICE,
   permission: PERMISSION,
 });
 

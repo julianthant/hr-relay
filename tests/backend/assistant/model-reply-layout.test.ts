@@ -91,9 +91,9 @@ it.each(COPIES)("starts the mark at the part of Relay after model text that copi
   };
   const said = reply(text), copied = settle(said), messageId = settle([...said, say(bold(LABEL)), say(plain("Reply yes to start this run."))]);
   const messages = storage.history.conversation(chat, T)?.messages ?? assert.fail();
-  const rendered = [{ messageId, label: LABEL, chain: false, saveDecision: false, lifecycle: { state: "open" as const } }];
+  const rendered = [{ messageId, steps: [{ label: LABEL, dryRun: false }], chain: false, saveDecision: false, rowCount: 1, lifecycle: { state: "open" as const } }];
   assert.ok(messages.some(message => message.id === copied));
-  assert.deepEqual(assistantProposalMarks(rendered, messages), [{ messageId, from: said.length, state: "open" }]);
+  assert.deepEqual(assistantProposalMarks(rendered, messages), [{ messageId, from: said.length, plan: { steps: [{ label: LABEL, dryRun: false, at: said.length }] }, state: "open" }]);
   const lost = rendered.map(proposal => ({ ...proposal, lifecycle: { state: "answered" as const, answerMessageId: chat } }));
   assert.throws(() => assistantProposalMarks(lost, messages), /assistant-proposal-answer-missing/u);
   storage.database.close();

@@ -145,7 +145,7 @@ export function dashboardCommands(ctx: Ready, deferred: Deferred) {
   const ready = { ...ctx, ...application };
   const { applicationLifecycle, publishSettingsChanged } = application;
   const kernel = commandKernel(ready, deferred);
-  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
+  const startWorkerCapacity = createRunWorkerCapacity({ kernel, authority: database.authority, clock: ctx.clock, nextRosterSize: workers.nextRosterSize, ensureRunning: workers.ensureRunning,
     own: workers.own, reportDetachedFailure: reportSupervisorFault, startupPendingChanged: () => { projection.reconcileWorkerAuthority(); } });
   ctx.workerState.startupPending = startWorkerCapacity.startupPending;
   const commands = createDashboardCommandService({

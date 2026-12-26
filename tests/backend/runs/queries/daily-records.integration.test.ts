@@ -180,13 +180,13 @@ it("checks the digest before exporting a populated workbook from an empty day", 
     });
     expect(reader.readExport?.(request)).toEqual(expect.arrayContaining([expect.objectContaining({ day: "2026-07-31", workflowLabel: "Person Lookup" })]));
     for (const scope of ["day", "range"] as const) {
-      expect(() => reader.readExport?.({ ...request, scope })).toThrow("No retained daily records match this selection.");
+      expect(() => reader.readExport?.({ ...request, scope })).toThrow("No retained daily records match this selection");
     }
     expect(() => reader.readExport?.({ ...request, selection: { ...request.selection, selectionDigest: FingerprintSchema.parse("a".repeat(64)) } }))
       .toThrow(DashboardSnapshotOvertakenError);
     const emptyQuery = { ...query, workflow: WorkflowIdSchema.parse("separations") };
     const empty = DailyRecordsWireSchema.parse(reader.read(emptyQuery));
     expect(() => reader.readExport?.({ ...request, selection: { ...emptyQuery, selectionDigest: empty.selectionDigest } }))
-      .toThrow("No retained daily records match this selection.");
+      .toThrow("No retained daily records match this selection");
   } finally { await f.dispose(); }
 });

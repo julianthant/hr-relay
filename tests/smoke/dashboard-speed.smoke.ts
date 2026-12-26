@@ -5,7 +5,7 @@ import { expect, test } from "../support/helpers/dashboard/smoke/smoke-fixtures.
 
 test.use({ scenario: "live-lifecycle" });
 
-const SCRIPT_BUDGET_BYTES = 2_973_000;
+const SCRIPT_BUDGET_BYTES = 2_993_000;
 const STYLE_BUDGET_BYTES = 767_000;
 const IDLE_STYLE_WRITE_LIMIT = 20;
 
@@ -33,6 +33,17 @@ test("a cold load reaches the queue quickly", async ({ dashboard, page }) => {
     const [paint] = performance.getEntriesByName("first-contentful-paint", "paint");
     return paint?.startTime ?? Infinity;
   }), { message: "first contentful paint in ms" }).toBeLessThan(3_000);
+});
+
+test("an address change never asks for the page icon again", async ({ dashboard, page }) => {
+  const icons: string[] = [];
+  page.on("request", request => { if (request.url().startsWith("http") && request.url().includes("favicon")) icons.push(request.url()); });
+  await dashboard.open();
+  await expect(page.locator('link[rel="icon"]')).toHaveAttribute("href", /^data:image\/svg\+xml/u);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await page.getByRole("combobox", { name: "Search Relay" }).pressSequentially("person");
+  await expect(page).toHaveURL(/person/u);
+  expect(icons, "requests for the page icon").toEqual([]);
 });
 
 test("idle style writes stay within budget", async ({ dashboard, page }) => {

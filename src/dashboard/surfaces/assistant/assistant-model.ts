@@ -1,7 +1,7 @@
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
 import { ASSISTANT_FAILURES, ASSISTANT_MODEL_COMMAND } from '../../../models/dashboard/assistant.js';
 import type {
-  AssistantApprovalMode, AssistantFailureCode, AssistantM1ConversationWire, AssistantReplyPart,
+  AssistantApprovalMode, AssistantFailureCode, AssistantReplyPart,
   AssistantScreen, AssistantSessionView, AssistantTurnQueue, AssistantWorksheetScope,
 } from '../../../models/dashboard/assistant.js';
 import type { AssistantOrigin } from './assistant-origin-model.js';
@@ -26,6 +26,7 @@ export interface AssistantMessage {
   readonly id: string;
   readonly role: 'operator' | 'assistant';
   readonly text: string;
+  readonly at?: string;
   readonly parts?: readonly AssistantReplyPart[];
   readonly proposal?: ReplyProposal;
   readonly sources?: readonly AssistantSource[];
@@ -38,7 +39,7 @@ export type AssistantTurn =
   | { readonly state: 'idle' }
   | { readonly state: 'waiting' | 'failed' | 'cancelled' | 'unknown'; readonly requestId: number; readonly prompt: string; readonly staged?: readonly string[]; readonly approvalMode?: AssistantApprovalMode;
       readonly messageId?: string; readonly screen?: AssistantScreen; readonly subjectRef?: string; readonly origin?: AssistantOrigin;
-      readonly worksheet?: AssistantWorksheetScope };
+      readonly worksheet?: AssistantWorksheetScope; readonly attachmentsLeftOut?: true };
 
 export interface AssistantState {
   readonly draft: string;
@@ -48,22 +49,16 @@ export interface AssistantState {
   readonly restored?: boolean;
   readonly sessions?: readonly AssistantSessionView[];
   readonly turnQueue?: AssistantTurnQueue;
-  readonly queuedOrigins?: Readonly<Record<string, AssistantOrigin>>;
-  readonly crossCheck?: AssistantM1ConversationWire["crossCheck"];
 }
 
 export type AssistantAction =
   | { readonly type: 'edit'; readonly value: string }
   | { readonly type: 'send'; readonly attachments?: readonly { readonly id: string; readonly name: string }[]; readonly staged?: readonly string[];
       readonly messageId?: string; readonly approvalMode?: AssistantApprovalMode; readonly screen?: AssistantScreen;
-      readonly subjectRef?: string; readonly origin?: AssistantOrigin; readonly worksheet?: AssistantWorksheetScope }
+      readonly subjectRef?: string; readonly origin?: AssistantOrigin; readonly worksheet?: AssistantWorksheetScope; readonly attachmentsLeftOut?: true }
   | { readonly type: 'retry' | 'cancel' | 'new-chat' }
   | { readonly type: 'settle'; readonly requestId: number; readonly message: AssistantMessage }
   | { readonly type: 'fail' | 'uncertain'; readonly requestId: number };
-
-export function sessionRunIds(state: AssistantState): string {
-  return state.messages.flatMap(message => message.parts?.flatMap(part => part.kind === 'session' ? [part.runId] : []) ?? []).join(',');
-}
 
 function awaitsReply(turn: AssistantTurn, requestId: number): turn is Exclude<AssistantTurn, { state: 'idle' }> {
   return turn.state === 'waiting' && turn.requestId === requestId;
@@ -76,11 +71,14 @@ function retryTurn(state: AssistantState): AssistantState {
   return { ...state, sequence: requestId, turn: { ...turn, state: 'waiting', requestId } };
 }
 
+const sentInput = ({ worksheet, attachmentsLeftOut }: Extract<AssistantAction, { type: 'send' }>) =>
+  ({ ...(worksheet === undefined ? {} : { worksheet }), ...(attachmentsLeftOut && { attachmentsLeftOut }) });
+
 function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type: 'send' }>): AssistantState {
   const turn = state.turn;
   if (!state.draft.trim() || turn.state === 'waiting' || turn.state === 'unknown') return state;
   const requestId = state.sequence + 1;
-  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin, worksheet } = action;
+  const { attachments, staged, messageId, approvalMode, screen, subjectRef, origin } = action;
   return {
     ...state, sequence: requestId,
     messages: [...state.messages, {
@@ -92,7 +90,7 @@ function sendTurn(state: AssistantState, action: Extract<AssistantAction, { type
       state: 'waiting', requestId, prompt: state.draft, ...(staged?.length ? { staged } : {}),
       ...(messageId === undefined ? {} : { messageId }), ...(approvalMode === undefined ? {} : { approvalMode }),
       ...(screen === undefined ? {} : { screen }), ...(subjectRef === undefined ? {} : { subjectRef }),
-      ...(origin === undefined ? {} : { origin }), ...(worksheet === undefined ? {} : { worksheet }),
+      ...(origin === undefined ? {} : { origin }), ...sentInput(action),
     },
   };
 }

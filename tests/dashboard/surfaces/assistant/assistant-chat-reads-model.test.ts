@@ -1,0 +1,172 @@
+// @vitest-environment jsdom
+import { randomUUID } from 'node:crypto';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { createRowStore } from '../../../../src/dashboard/client/index.js';
+import { createChatReads, createListReads } from '../../../../src/dashboard/surfaces/assistant/assistant-chat-reads-model.js';
+import type { AssistantState } from '../../../../src/dashboard/surfaces/assistant/assistant-model.js';
+import { AssistantSessionViewSchema } from '../../../../src/models/dashboard/assistant.js';
+import { RunIdSchema } from '../../../../src/rules/identity/ids.js';
+
+const chatId = randomUUID();
+const firstServer = randomUUID();
+const idle: AssistantState['turnQueue'] = { revision: 1, activeId: null, items: [] };
+const waiting: AssistantState['turnQueue'] = { revision: 2, activeId: randomUUID(), items: [] };
+let visibility: DocumentVisibilityState;
+let stop: (() => void) | undefined;
+
+function world() {
+  const listeners = new Set<() => void>();
+  let state: AssistantState = { draft: '', messages: [], sequence: 0, turn: { state: 'idle' }, turnQueue: idle };
+  const rows = createRowStore();
+  const chats = new Map<string, number>();
+  const read = vi.fn<(signal: AbortSignal) => Promise<unknown>>(async () => ({}));
+  const start = createChatReads({ chatId, snapshot: () => state, read, timer: run => setTimeout(run, 2000),
+    subscribe: listener => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    } });
+  const publish = (next: Partial<AssistantState>) => {
+    state = { ...state, ...next };
+    for (const listener of listeners) listener();
+  };
+  return {
+    read,
+    publish,
+    open: (open: boolean) => { stop = start(open, rows); },
+    follow: (open: boolean) => { stop = createListReads({ read, timer: run => setTimeout(run, 2000) })(open, rows); },
+    row: (change: number, id = chatId, serverId = firstServer) => {
+      chats.set(id, change);
+      const changed = [...chats].map(([key, at]) => ({ id: key, change: at }));
+      rows.apply([{ model: 'assistant', key: 'chats', value: { state: 'available', value: { serverId, change, chats: changed } } }]);
+    },
+    queue: (turnQueue: AssistantState['turnQueue']) => { publish({ turnQueue }); },
+  };
+}
+const pass = (ms: number) => vi.advanceTimersByTimeAsync(ms);
+const show = (next: DocumentVisibilityState) => {
+  visibility = next;
+  document.dispatchEvent(new Event('visibilitychange'));
+};
+
+beforeEach(() => {
+  visibility = 'visible';
+  vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => visibility);
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  stop?.();
+  stop = undefined;
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+it('reads work started in another window with the panel closed, and keeps no timer in an idle chat', async () => {
+  const chat = world();
+  chat.open(false);
+  chat.row(1);
+  await pass(0);
+  chat.read.mockClear();
+  chat.row(2, randomUUID());
+  await pass(10_000);
+  expect(chat.read).not.toHaveBeenCalled();
+  chat.row(3);
+  await pass(10_000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it.each(['silent', 'lost'])('reads a waiting reply every 2 seconds on a %s stream until the reply ends', async stream => {
+  const chat = world();
+  if (stream === 'silent') chat.row(1);
+  chat.open(false);
+  await pass(0);
+  chat.read.mockClear();
+  chat.queue(waiting);
+  await pass(1999);
+  expect(chat.read).not.toHaveBeenCalled();
+  await pass(4001);
+  expect(chat.read).toHaveBeenCalledTimes(3);
+  chat.queue(idle);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads a started run until its link is served, then keeps no timer', async () => {
+  const chat = world();
+  const runId = RunIdSchema.parse(randomUUID());
+  chat.open(false);
+  chat.publish({ messages: [{ id: 'reply', role: 'assistant', text: '', parts: [{ kind: 'session', runId, label: 'Sample, Avery', meta: 'Person Lookup' }] }] });
+  await pass(2000);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  chat.publish({ sessions: [AssistantSessionViewSchema.parse({ runId, label: 'Sample, Avery', workflow: 'Person Lookup', target: { kind: 'run', runId, day: '2026-01-05', section: 'logs' } })] });
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('never holds two reads at once and reads again when the chat changed meanwhile', async () => {
+  const chat = world();
+  const first = Promise.withResolvers<unknown>();
+  chat.read.mockReturnValueOnce(first.promise);
+  chat.queue(waiting);
+  chat.open(true);
+  chat.row(1);
+  chat.row(2);
+  await pass(10_000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+  first.resolve({});
+  await pass(0);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+});
+
+it('holds a change that arrives while the window is hidden and reads it once on return', async () => {
+  const chat = world();
+  chat.open(false);
+  show('hidden');
+  chat.row(1);
+  chat.row(2);
+  await pass(10_000);
+  expect(chat.read).not.toHaveBeenCalled();
+  show('visible');
+  await pass(10_000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+});
+
+it('tries a failed read of a change again until it succeeds', async () => {
+  const chat = world();
+  chat.read.mockRejectedValueOnce(new Error('offline'));
+  chat.open(false);
+  chat.row(1);
+  await pass(2000);
+  expect(chat.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});
+
+it('reads the open chat again after a server restart, although its number is the same', async () => {
+  const chat = world();
+  chat.open(false);
+  chat.row(1);
+  await pass(0);
+  chat.read.mockClear();
+  chat.row(1);
+  await pass(10_000);
+  expect(chat.read).not.toHaveBeenCalled();
+  chat.row(1, chatId, randomUUID());
+  await pass(10_000);
+  expect(chat.read).toHaveBeenCalledTimes(1);
+});
+
+it('reads the chat list once for a change to any chat, holds it while hidden, and keeps no timer', async () => {
+  const list = world();
+  list.follow(false);
+  await pass(60_000);
+  expect(list.read).not.toHaveBeenCalled();
+  list.row(1, randomUUID());
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(1);
+  show('hidden');
+  list.row(2, randomUUID());
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(1);
+  show('visible');
+  await pass(60_000);
+  expect(list.read).toHaveBeenCalledTimes(2);
+  expect(vi.getTimerCount()).toBe(0);
+});

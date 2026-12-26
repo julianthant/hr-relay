@@ -613,6 +613,7 @@ can release the parked attempt. Standalone recovery and held-only diagnostic che
 existing read behavior; required probe capture awaits truthful action-note scope and retained-run
 activity authority on those paths. Transaction Screenshot actions persist inside the required
 capture boundary, before settlement; other action notes drain after callback settlement. Captures retain the node, run attempt, physical browser session, and boundary.
+Each transaction Screenshot action names its transaction step: `prepare` in a dry run, `commit` in a live run. Logs refuses a required capture that names no step.
 
 The worker persists screenshots through `RunBrowserScreenshotCapture` as restricted diagnostic
 attachments. Logs joins each Screenshot action to its verified artifact reference.

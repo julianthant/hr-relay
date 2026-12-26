@@ -1,16 +1,17 @@
 import { useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { History, Pencil, Plus, Trash2, X } from "lucide-react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, Input, SearchInput, SegmentedChoice } from "../../ds/ui.js";
+import { History, MessageSquare, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, EmptyState, FailureNotice, Input, SearchInput, SegmentedChoice, Tooltip } from "../../ds/ui.js";
 import { useDashboardClient, useDashboardReadOnlyReason } from "../../state/client-context-model.js";
 import { AssistantServedActivity } from "./assistant-thread.js";
-import { chatAge, chatListView } from "./hub-shell-model.js";
+import { shortAge } from "../notifications/notifications-view-model.js";
+import { chatListView } from "./hub-shell-model.js";
 import type { ChatEditor, ChatModel, EditChat, HistoryFilter } from "./hub-shell-body-model.js";
 import type { HubShellProps } from "./hub-shell.js";
 
 const HISTORY_TABS = [{ value: "chats", label: "Chats" }, { value: "activity", label: "Activity" }] as const;
 
 const iconAction = (label: string, glyph: ReactNode, onClick: () => void, disabled = false) =>
-  <button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} title={label} onClick={onClick}>{glyph}</button>;
+  <Tooltip content={label}><button disabled={disabled} tabIndex={0} className="hub-icon" type="button" aria-label={label} onClick={onClick}>{glyph}</button></Tooltip>;
 
 function moveChatFocus(event: ReactKeyboardEvent<HTMLDivElement>): void {
   if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key) || event.target instanceof HTMLInputElement) return;
@@ -28,14 +29,14 @@ function chatRow({ id, title, minutes }: ChatModel["chats"][number], current: bo
       event.preventDefault();
       edit("delete", id);
     }
-  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{chatAge(minutes)}{current && " · Current"}</small></button>
+  }}><button tabIndex={0} className="hub-chat-open" type="button" aria-current={current ? "true" : undefined} onClick={onOpen}><strong>{title}</strong><small>{shortAge(minutes)}{current && " · Current"}</small></button>
     {iconAction(`Rename chat ${title}`, <Pencil aria-hidden />, () => edit?.("rename", id), edit === undefined)}{iconAction(`Delete chat ${title}`, <Trash2 aria-hidden />, () => edit?.("delete", id), edit === undefined)}</div>;
 }
 
 function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined, onLeave: () => void) {
   const chatList = chatListView(model.chats, query);
-  if (chatList === "empty") return <div className="hub-empty"><strong>No chats yet</strong>{edit === undefined ? undefined : "Start a new chat to ask Relay for help."}</div>;
-  if (chatList === "no-match") return <div className="hub-empty">No matching chats.</div>;
+  if (chatList === "empty") return <EmptyState icon={<MessageSquare aria-hidden />} title="No chats yet" />;
+  if (chatList === "no-match") return <EmptyState icon={<Search aria-hidden />} title="No matching chats" />;
   return (["Today", "Yesterday", "Earlier"] as const).map(group => {
     const rows = model.chats.filter(chat => chat.group === group && chat.title.toLowerCase().includes(query.toLowerCase()));
     return rows.length > 0 && <section className="hub-chat-group" key={group}><h3>{group}</h3>{rows.map(chat => chatRow(chat, chat.id === model.currentId, () => {
@@ -48,22 +49,28 @@ function chatGroups(model: ChatModel, query: string, edit: EditChat | undefined,
 type ChatHistoryProps = {
   heading: RefObject<HTMLDivElement | null>; filter: HistoryFilter; model: ChatModel; edit: EditChat;
   onBack: () => void; onNewChat: () => void; onClose: () => void; onLeave: () => void; onOpenTarget: HubShellProps["onOpenTarget"];
+  reads: Readonly<{ failed: boolean; onRetry: () => void }>;
 };
 
-export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], model, edit, onBack, onNewChat, onClose, onLeave, onOpenTarget }: ChatHistoryProps) {
+export function ChatHistory({ heading, filter: [tab, setTab, query, setQuery], model, edit, onBack, onNewChat, onClose, onLeave, onOpenTarget, reads }: ChatHistoryProps) {
+  const [activityFailed, setActivityFailed] = useState(false);
   const client = useDashboardClient();
   const reason = useDashboardReadOnlyReason();
+  const searchable = tab === "chats" ? !reads.failed : !activityFailed;
   const placeholder = tab === "chats" ? "Search chats" : "Search activity";
   return <><header className="hub-slot-header"><div className="hub-slot-title" ref={heading} tabIndex={-1}><span>History</span></div><div className="hub-header-actions">
     {iconAction("History", <History aria-hidden />, onBack)}{iconAction("New chat", <Plus aria-hidden />, onNewChat, reason !== undefined)}{iconAction("Close assistant", <X aria-hidden />, onClose)}
   </div></header>
-  <div className="hub-history"><div className="hub-history-bar"><SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />
+  <div className="hub-history"><div className="hub-history-bar">
+    {searchable && <SearchInput aria-label={placeholder} placeholder={placeholder} value={query} onChange={event => setQuery(event.target.value)} />}
     <SegmentedChoice hideLabel label="History" value={tab} options={HISTORY_TABS} onChange={setTab} /></div>
-    {tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
-      {model.error && <p role="alert" className="hub-caption">{model.error}</p>}
+    {tab === "chats" && reads.failed ? <FailureNotice empty className="h-auto flex-1" sentence="Could not load chats" action={{ label: "Retry", onClick: reads.onRetry }} />
+      : tab === "chats" ? <div className="hub-transcript hub-chat-list" onKeyDown={moveChatFocus}>
+      {model.error && <FailureNotice form="row" className="mb-3" sentence={model.error} />}
       {chatGroups(model, query, reason === undefined ? edit : undefined, onLeave)}
-    </div> : <div className="hub-transcript">
-      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} /> : <EmptyState title="No activity today" />}
+    </div> : <div className="hub-transcript flex flex-col">
+      {client.assistantActivity ? <AssistantServedActivity query={query} read={signal => client.assistantActivity!(signal)} onOpen={onOpenTarget} onFailed={setActivityFailed} />
+        : <EmptyState icon={<History aria-hidden />} title="No activity today" />}
     </div>}
   </div></>;
 }
@@ -89,16 +96,19 @@ export function EditChatDialog({ editor: [editing, setEditing, title, setTitle, 
       if (saved) onSaved(id, rename);
     });
   };
-  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"} description={rename ? "Keep it short and recognizable" : `Delete “${title}”? This cannot be undone.`}
+  return <Dialog open={writable && editing !== undefined} onOpenChange={open => { if (!open) close(); }}><DialogContent size="sm" title={rename ? "Rename chat" : "Delete chat?"}
+    description={rename ? undefined : <span className="[overflow-wrap:anywhere]">“{title}” cannot be restored</span>}
     onCloseAutoFocus={event => {
       event.preventDefault();
       restoreEditFocus(returnFocus.current);
     }}>
-    <form className="flex min-h-0 flex-col" onSubmit={event => {
+    <form className="contents" onSubmit={event => {
       event.preventDefault();
       submit();
     }}>
-      {rename && <DialogBody><Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} /></DialogBody>}
+      {rename && <DialogBody>
+        <Input aria-label="Chat title" autoComplete="off" maxLength={200} value={title} onFocus={event => event.target.select()} onChange={event => setTitle(event.target.value)} />
+      </DialogBody>}
       <DialogFooter><Button variant="secondary" type="button" onClick={close}>Cancel</Button>
         <Button variant={editing && !rename ? "danger" : "primary"} type="submit" aria-busy={saving || undefined} disabled={saving || rename && !title.trim()}>
           {rename ? "Save" : "Delete"}</Button></DialogFooter>

@@ -1,3 +1,6 @@
+import { searchPartitionDay } from "../../../../models/dashboard/search-calendar.js";
+import { hasUnreadableEnding } from "../../../storage/sqlite/write-answer-authority.js";
+import { earlierSaveBlocksRetry, earlierSaveOf } from "../../../runs/queries/run-detail/failure-retry.js";
 import { aggregateMemberRetryAvailable, batchMemberRetryAvailable, resumeAwaitsRetriedMembers } from "../../../runs/queries/run-retry.js";
 import type { WorkerMemberView } from "../../../runtime/workers/worker-pool.js";
 import type { RunRecordService } from "../../../runs/lifecycle/run-record-service.js";
@@ -11,7 +14,8 @@ import { queryAssistantUsage } from "../../../assistant/usage-counts.js";
 
 type ProjectionInput = Parameters<typeof createRunQueueProjection>[0];
 type ProjectionAuthority = ProjectionInput["authority"];
-export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run => run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
+export const queueDaySnapshotRun: NonNullable<ProjectionAuthority["requiresDaySnapshot"]> = run =>
+  run.envelope.workflow === "ocr" || run.envelope.continuation !== undefined || run.envelope.parent !== undefined;
 function assistantRunLookup(database: AuthorityDatabase) {
   const commandsHint = database.changes.trackAuthorityTables(["commands"], "poll-hint");
   const validateCommands = database.changes.trackAuthorityTables(["commands"]);
@@ -26,11 +30,35 @@ function assistantRunLookup(database: AuthorityDatabase) {
   };
 }
 
-function writeFacts(database: AuthorityDatabase): Pick<ProjectionAuthority, "writeInFlight" | "writeUnresolved"> {
+function writeFacts(input: Parameters<typeof operatorAuthority>[0]): Pick<ProjectionAuthority,
+  "unreadableEnding" | "writeInFlight" | "writeUnresolved" | "requiresDaySnapshot" | "earlierSave" | "batchMemberRetryAvailable" | "aggregateMemberRetryAvailable"> {
+  const { database, descriptors } = input;
   return {
+    unreadableEnding: run => hasUnreadableEnding(database.authority, run),
     writeInFlight: runId => database.authority.writeIntents.listByRun(runId).some(intent => intent.status === "attempting"),
     writeUnresolved: runId => hasUnresolvedWrite(database.authority.writeIntents.listByRun(runId)),
+    requiresDaySnapshot: queueDaySnapshotRun,
+    earlierSave: failure => {
+      const earlier = earlierSaveOf(input, failure);
+      return { runId: earlier?.run?.runId, blocksRetry: earlierSaveBlocksRetry(earlier) };
+    },
+    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
+    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
   };
+}
+
+function failedStarts(database: AuthorityDatabase, day: string) {
+  return database.authority.commands.listStarts("refused").flatMap(request => {
+    if (searchPartitionDay(new Date(request.requestedAt)) !== day) return [];
+    const { workflowId, startPlanId } = request.target;
+    const plan = database.authority.startPlans.get(startPlanId);
+    const labels = workflowQueueCapabilities(workflowId)?.failedStartPeople;
+    const people = plan?.workflowId === workflowId && plan.plannedBy === request.requestedBy ? plan.planned.flatMap(person => {
+      if (!labels || person.input.protectedBindings?.length) return [person.title];
+      return labels(person.input.value);
+    }) : [];
+    return [{ commandId: request.commandId, workflowId, status: "failed" as const, people }];
+  });
 }
 
 export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase; reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot">;
@@ -41,11 +69,9 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
   const assistantStarted = assistantRunLookup(database);
   const workerTablesKey = database.changes.trackAuthorityTables(["run_batches", "worker_pools"], "poll-hint");
   return {
-    batchMemberRetryAvailable: run => batchMemberRetryAvailable(database.authority, run, descriptors.resolve(run.envelope.workflow), workflowQueueCapabilities(run.envelope.workflow)),
-    aggregateMemberRetryAvailable: run => aggregateMemberRetryAvailable(database.authority, input.reader, run, id => descriptors.resolve(id)),
     resumeAwaitsRetriedMembers: runId => resumeAwaitsRetriedMembers(database.authority, runId),
+    failedStarts: day => failedStarts(database, day),
     queueParents: envelopes => database.authority.dependencies.parents(envelopes),
-    requiresDaySnapshot: queueDaySnapshotRun,
     recordMembers: (run, children) => database.withAuthorityReadSnapshot(() => readQueueRecordMembers({ repositories: database.authority, reader: input.reader },
       run, children, id => descriptors.resolve(id))),
     reviewAvailable: runId => database.withAuthorityReadSnapshot(() => {
@@ -71,7 +97,7 @@ export function operatorAuthority(input: Readonly<{ database: AuthorityDatabase;
     listRunBatches: () => database.authority.runSessions.list(),
     getRunBatch: (id) => database.authority.runSessions.get(id),
     getFailure: (failureId) => database.authority.failures.get(failureId),
-    ...writeFacts(database),
+    ...writeFacts(input),
     changeKey, workerTablesKey,
     checkDaySources: (day, previous) => database.dashboard.checkQueueDaySources(day, previous),
     nextDuoLeaseExpiry: nowMs => database.custody.nextDuoLeaseExpiry(nowMs),

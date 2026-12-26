@@ -24,7 +24,7 @@ export function Checkbox({
           "border-[color:var(--ds-control-border)] bg-[var(--ds-surface-2)]",
           "data-[state=checked]:border-transparent data-[state=checked]:bg-[var(--ds-accent)]",
           "data-[state=indeterminate]:border-transparent data-[state=indeterminate]:bg-[var(--ds-accent)]",
-          "disabled:cursor-not-allowed disabled:opacity-50",
+          "disabled:opacity-50",
           dsRadius.xs,
           dsFocus,
           dsMotion.fast,
@@ -84,7 +84,7 @@ export function RadioGroup<T extends string>({
           isDisabled={option.disabled}
           className={cn(
             "ds-radio-option group m-0 flex min-w-0 cursor-pointer items-start gap-[var(--ds-space-base)]",
-            option.disabled && "cursor-not-allowed opacity-50",
+            option.disabled && "opacity-50",
           )}
         >
           <HeroRadio.Control
@@ -133,7 +133,7 @@ export function Switch({
   className?: string;
 }) {
   return (
-    <HeroSwitch name={name} isSelected={checked} onChange={onCheckedChange} isDisabled={disabled} className={cn("ds-switch-row relative flex items-start gap-[var(--ds-space-base)] [&_span:has(>input)]:!absolute [&_span:has(>input)]:!z-10 [&_span:has(>input)]:!inset-0 [&_span:has(>input)]:!m-0 [&_span:has(>input)]:!h-full [&_span:has(>input)]:!w-full [&_span:has(>input)]:![clip:auto] [&_span:has(>input)]:![clip-path:none] [&_span:has(>input)]:!overflow-visible [&_input]:!absolute [&_input]:!inset-0 [&_input]:!m-0 [&_input]:!h-full [&_input]:!w-full [&_input]:!cursor-pointer [&_input]:!opacity-0", className)}>
+    <HeroSwitch name={name} isSelected={checked} onChange={onCheckedChange} isDisabled={disabled} className={cn("ds-switch-row relative flex items-start gap-[var(--ds-space-base)] [&_span:has(>input)]:!absolute [&_span:has(>input)]:!z-10 [&_span:has(>input)]:!inset-0 [&_span:has(>input)]:!m-0 [&_span:has(>input)]:!h-full [&_span:has(>input)]:!w-full [&_span:has(>input)]:![clip:auto] [&_span:has(>input)]:![clip-path:none] [&_span:has(>input)]:!overflow-visible [&_input]:!absolute [&_input]:!inset-0 [&_input]:!m-0 [&_input]:!h-full [&_input]:!w-full [&_input]:!opacity-0", className)}>
       <HeroSwitch.Content className="ds-switch-content flex min-w-0 flex-1 flex-row-reverse items-center justify-between">
         <HeroSwitch.Control onClick={event => {
           event.preventDefault();

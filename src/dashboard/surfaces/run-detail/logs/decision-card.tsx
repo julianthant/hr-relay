@@ -1,8 +1,9 @@
 import type { FormEvent, ReactNode } from "react";
-import { Ban, Check, CircleHelp, RotateCcw, X } from "lucide-react";
-import { Badge, Button, Panel, ChoicePicker } from "../../../ds/ui.js";
+import { Ban, Check, RotateCcw, X } from "lucide-react";
+import { Button, ChoicePicker } from "../../../ds/ui.js";
 import { dsFocus } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
+import { QuestionCard } from "../../shared/steps/page-card.js";
 
 type DecisionAnswered = Readonly<{ outcome: string; kind: "done" | "retry" | "rejected" | "cancelled"; time: string; by?: string; evidenceHref?: string }>;
 export type DecisionChoiceOption = Readonly<{ value: string; label: string; hint?: string }>;
@@ -26,41 +27,28 @@ const answeredLine = (answered: DecisionAnswered) => <p className={cn("m-0 flex 
 </p>;
 
 type DecisionCardProps = {
-  title: string; context?: string; state?: string;
+  title: string; heading?: string; context?: string; failed?: boolean;
   confirm?: Readonly<{ label?: string; disabled?: boolean; none?: boolean; extra?: ReactNode }>;
-  answered?: DecisionAnswered; preview?: boolean; inline?: boolean;
+  answered?: DecisionAnswered; preview?: boolean;
   onConfirm?: () => void; onCancel?: () => void; children?: ReactNode;
 };
 
-export function DecisionCard({ title, context, state, confirm = {}, answered, preview, inline, onConfirm, onCancel, children }: DecisionCardProps) {
+export function DecisionCard({ title, heading = title, context, failed, confirm = {}, answered, preview, onConfirm, onCancel, children }: DecisionCardProps) {
   const { label = "Confirm", disabled = false, none, extra } = confirm;
-  const actions = answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap gap-2">
-    {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
-    {extra}
-    {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
-  </div>;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!preview && !answered && !disabled) onConfirm?.();
   };
-  if (inline) return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
-    {children}
-    <p className="m-0 flex items-center gap-2.5 text-body">
-      <CircleHelp aria-hidden className="size-3.5 shrink-0 text-ui-muted" />
-      <span><span className="font-medium">{title}</span>{context && <span className="text-ui-secondary"> {context}</span>}</span>
-    </p>
-    {actions}
-  </form>;
-  return <Panel variant="card" className="gap-3 p-4">
-    <form aria-label={title} tabIndex={-1} onSubmit={submit} className="flex flex-col gap-3 rounded-lg focus:outline-2 focus:outline-offset-2 focus:outline-ui-info">
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-2"><h4 className={cn("m-0 text-heading", state === "failed" && "text-ui-danger")}>{title}</h4>{state === "held" && <Badge tone="warning">Held</Badge>}</div>
-        {context && <p className="m-0 text-body text-ui-secondary">{context}</p>}
-      </div>
+  return <form aria-label={title} tabIndex={-1} onSubmit={submit} className="rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info">
+    <QuestionCard title={heading} failed={failed} context={context}>
       {children}
-      {actions}
-    </form>
-  </Panel>;
+      {answered ? answeredLine(answered) : !preview && <div className="flex flex-wrap items-start gap-2">
+        {!none && <Button type="submit" variant="primary" disabled={disabled}>{label}</Button>}
+        {onCancel && <Button type="button" variant="secondary" onClick={onCancel}>Cancel run</Button>}
+        {extra}
+      </div>}
+    </QuestionCard>
+  </form>;
 }
 
 export function DecisionChoice({ label, options, value, onChange, disabled }: {

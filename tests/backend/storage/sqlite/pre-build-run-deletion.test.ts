@@ -11,6 +11,7 @@ import { prepareNativeRunDeletion } from "../../../../src/backend/storage/sqlite
 import { deletePreBuildRuns, requireSettledPreBuildRun, settlePreBuildRun } from "../../../../src/backend/storage/sqlite/pre-build-run-deletion.js";
 import { predecessorRunRecordFromRow, runRecordColumns } from "../../../../src/backend/storage/sqlite/run-record-row.js";
 import { createSettingsActivationRepositories } from "../../../../src/backend/storage/sqlite/settings-activation.js";
+import { predecessorTimelineEventFromRow, timelineEventFromRow } from "../../../../src/backend/storage/sqlite/timeline-repository.js";
 import { TimelineEventRecordSchema } from "../../../../src/models/events/timeline.js";
 import { RunDeleteInputSchema } from "../../../../src/models/run/deleted-run.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
@@ -213,6 +214,9 @@ it("deletes a predecessor run while the timeline still holds a debug row, then m
       payload: { kind: "debug", event: { category: "http", phase: "settled", correlationId: "pre-build", build: "test", pid: 1 } } });
     database.prepare("INSERT INTO timeline_events(cursor,id,kind,occurred_at,recorded_at,retention_date,retention_class,payload_json) VALUES(1,?,'debug',?,?,?,'ordinary',?)")
       .run(debug.eventId, NOW, NOW, debug.retentionDate, canonicalJsonStringify(debug));
+    const stored = database.prepare("SELECT * FROM timeline_events").get();
+    assert.equal(predecessorTimelineEventFromRow(stored).eventId, debug.eventId);
+    assert.throws(() => timelineEventFromRow(stored), /timeline-record-invalid/u);
     assert.equal(inspectNativeAuthority(database, SHAPE_VERSION).schemaVersion, SHAPE_VERSION);
     database.exec("BEGIN EXCLUSIVE");
     requireSettledPreBuildRun(database, RUN_ID, NOW, owner(database));
@@ -222,6 +226,7 @@ it("deletes a predecessor run while the timeline still holds a debug row, then m
     database.exec("COMMIT");
     assert.equal(inspectNormalAuthority(database).schemaVersion, CURRENT_AUTHORITY_SCHEMA_VERSION);
     assert.equal(database.prepare("SELECT count(*) AS count FROM runs").get()?.count, 0);
+    assert.equal(database.prepare("SELECT count(*) AS count FROM deleted_runs WHERE run_id=?").get(RUN_ID)?.count, 1);
     assert.deepEqual(database.prepare("SELECT name FROM sqlite_schema WHERE type='table' AND name IN ('timeline_events','debug_events')").all(), []);
     assert.equal(database.prepare("SELECT count(*) AS count FROM run_evidence WHERE id=?").get(debug.eventId)?.count, 0);
   } finally { database.close(); }

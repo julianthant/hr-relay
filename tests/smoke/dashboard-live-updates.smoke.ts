@@ -50,7 +50,7 @@ test("notification published: the inbox takes the row from the stream with no re
   expect(seen).toEqual([]);
 });
 
-test("notification row: hovering shows the read toggle and moves nothing", async ({ dashboard, page, seeded }) => {
+test("notification row: hovering puts Erase in the time's place and moves nothing", async ({ dashboard, page, seeded }) => {
   await dashboard.open();
   const before = await unreadCount(page);
   await seeded.drive.publishNotification();
@@ -61,20 +61,21 @@ test("notification row: hovering shows the read toggle and moves nothing", async
   const boxes = () => row.evaluate(node => [node, ...node.querySelectorAll(".notice-title, .notice-age, .notice-detail")].map(part => {
     const box = part.getBoundingClientRect(); return [box.x, box.y, box.width, box.height];
   }));
-  const toggle = row.getByRole("button", { name: /^Mark as (read|unread)$/u });
-  const remove = row.getByRole("button", { name: "Clear notification" });
+  const remove = row.getByRole("button", { name: "Erase" });
   await page.mouse.move(0, 0);
-  await expect(toggle).toHaveCSS("opacity", "0");
-  await expect(remove).toHaveCSS("opacity", "1");
+  await expect(remove).toHaveCSS("opacity", "0");
+  await expect(row.locator(".notice-age")).toBeVisible();
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "1");
   const resting = await boxes();
   await row.hover();
-  await expect(toggle).toHaveCSS("opacity", "1");
+  await expect(remove).toHaveCSS("opacity", "1");
+  await expect(row.locator(".notice-age")).toHaveCSS("opacity", "0");
   expect(await boxes()).toEqual(resting);
   const [title, age] = await Promise.all([row.locator(".notice-title").boundingBox(), row.locator(".notice-age").boundingBox()]);
   expect(title !== null && age !== null && title.x + title.width <= age.x).toBe(true);
 });
 
-test("notification row: Tab reaches the visible clear control and Enter clears it through the served command", async ({ dashboard, page, seeded }) => {
+test("notification row: Tab reaches the clear control and Enter clears it through the served command", async ({ dashboard, page, seeded }) => {
   await dashboard.open();
   const unreadBefore = await unreadCount(page);
   await seeded.drive.publishNotification();
@@ -86,20 +87,27 @@ test("notification row: Tab reaches the visible clear control and Enter clears i
   const count = await rows.count();
   const row = rows.first();
   await row.locator("button.notice-main").focus();
+  await page.keyboard.press("ArrowRight");
+  const people = row.locator(".notice-person");
+  await expect(people).toHaveCount(2);
+  const person = people.first();
+  await person.locator("button.notice-main").focus();
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  const clear = row.getByRole("button", { name: "Clear notification" });
+  const clear = person.getByRole("button", { name: "Erase" });
   await expect(clear).toBeFocused();
   await expect(clear).toHaveCSS("opacity", "1");
   const listedIds = async () => (await (await page.request.get(new URL("/api/v1/notifications", page.url()).href)).json() as { notificationId: string }[]).map(entry => entry.notificationId);
   const before = await listedIds();
-  const cleared = await row.getAttribute("data-id");
+  const cleared = await person.getAttribute("data-key");
+  expect(before).toContain(cleared);
   expect(before.length, "a sibling notice is listed beside the one cleared").toBeGreaterThan(1);
   const served = page.waitForResponse(response => new URL(response.url()).pathname === "/api/v1/commands" && response.request().method() === "POST" && response.request().postData()?.includes("notification-clear") === true);
   await page.keyboard.press("Enter");
   expect(await (await served).json()).toMatchObject({ state: "applied" });
-  await expect(rows).toHaveCount(count - 1);
+  await expect(people).toHaveCount(0);
+  await expect(rows).toHaveCount(count);
   const after = await listedIds();
+  expect(after).toContain(await row.getAttribute("data-id"));
   expect(after).not.toContain(cleared);
   expect(after.length).toBe(before.length - 1);
   expect(after.every(id => before.includes(id))).toBe(true);

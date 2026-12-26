@@ -1,20 +1,22 @@
-import { assistantSetupCommand } from '../assistant/assistant-model.js';
+import { ASSISTANT_UNKNOWN_NOTICE, assistantSetupCommand } from '../assistant/assistant-model.js';
 import type { useAssistantController } from "../assistant/assistant-controller-model.js";
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useTranscript } from './assistant-scroll-model.js';
 import { importSpreadsheetInWorker } from '../spreadsheets/spreadsheet-import-client.js';
 import type { EditableWorkbook } from '../../../rules/spreadsheets/workbook-io.js';
 import type { ComposerValue } from './composer-model.js';
-import { ASSISTANT_ATTACHMENT_TYPES, ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantAttachmentMediaType } from '../../../models/dashboard/assistant.js';
+import { filePreview, type FilePreview, type FileProblem } from './assistant-file-model.js';
+import {
+  attachedSources, attachedStage, checkAttachmentType, enqueueUpload, leftOutMark, releaseUploads, uploadFiles,
+  type AssistantSendQueue, type AssistantUpload, type SendPress,
+} from './assistant-upload-model.js';
+import { failureSentence, reportSend, sendNotices, type SendProgress } from './assistant-send-report.js';
+import { ASSISTANT_ATTACHMENTS_PER_SEND, ASSISTANT_FAILURES, type AssistantDataTarget } from '../../../models/dashboard/assistant.js';
 
-export type AssistantFileStage = { readonly state: 'staged' } | { readonly state: 'failed'; readonly message: string } | { readonly state: 'spreadsheet' };
-export interface AssistantFile { readonly id: string; readonly name: string; readonly status: 'Attached' | 'Updated' | 'Generated'; readonly workbook?: EditableWorkbook; readonly stage?: AssistantFileStage }
-const SPREADSHEET_NAME = /\.(xlsx?|csv|tsv)$/i;
-function attachmentType(name: string): { mediaType: AssistantAttachmentMediaType; maxBytes: number } | undefined {
-  const extension = /\.([^.]+)$/u.exec(name)?.[1]?.toLowerCase();
-  for (const [mediaType, type] of Object.entries(ASSISTANT_ATTACHMENT_TYPES) as [AssistantAttachmentMediaType, typeof ASSISTANT_ATTACHMENT_TYPES[AssistantAttachmentMediaType]][])
-    if (extension !== undefined && (type.extensions as readonly string[]).includes(extension)) return { mediaType, maxBytes: type.maxBytes };
-  return undefined;
-}
+export type AssistantFileStage = { readonly state: 'ready'; readonly source: File } | { readonly state: 'spreadsheet' };
+export interface AssistantFile {
+  readonly id: string; readonly name: string; readonly status: 'Attached' | 'Updated' | 'Generated'; readonly workbook?: EditableWorkbook; readonly stage?: AssistantFileStage;
+  readonly preview?: FilePreview | undefined }
 export interface AssistantConversation { readonly id: string; readonly title: string; readonly files: readonly AssistantFile[] }
 export interface AssistantConversationPort {
   initial(): AssistantConversation;
@@ -33,96 +35,133 @@ const SETUP_TEXT_ONLY = 'Assistant setup commands accept text only. Remove attac
 
 function attachmentRefusal(value: Pick<ComposerValue, 'text' | 'files'>): string | undefined {
   if (assistantSetupCommand(value.text) !== undefined && value.files.length > 0) return SETUP_TEXT_ONLY;
-  if (value.files.some(file => file.stage?.state === 'failed')) return 'An attachment did not upload. Retry or remove it before sending.';
-  if (value.files.filter(file => file.stage?.state === 'staged').length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
+  if (attachedSources(value.files).length > ASSISTANT_ATTACHMENTS_PER_SEND) return `Attach at most ${ASSISTANT_ATTACHMENTS_PER_SEND} files to one message.`;
   return undefined;
 }
 
-function checkAttachmentType(file: File | undefined): void {
-  if (file === undefined || SPREADSHEET_NAME.test(file.name)) return;
-  const type = attachmentType(file.name);
-  if (type === undefined) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_UNSUPPORTED);
-  if (file.size > type.maxBytes) throw new Error(ASSISTANT_FAILURES.ASSISTANT_ATTACHMENT_TOO_LARGE);
+export type UnsentFile = FileProblem & { readonly id: string };
+type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts;
+  isCurrent: () => boolean; progress: SendProgress; onReceived: () => void }>;
+
+async function sendQueued(queue: AssistantSendQueue, { value, served, isCurrent, progress, onReceived }: SendRound, first: AssistantUpload, press: SendPress): Promise<AssistantUpload> {
+  const tracking = { ...press, checked: {}, onReceived };
+  let upload = first;
+  let expired: Error | undefined;
+  for (;;) {
+    const outcome = await enqueueUpload(queue, value, upload, tracking);
+    if (outcome.state === 'queued') return upload;
+    if (expired !== undefined) throw expired;
+    if (outcome.state === 'expired') expired = outcome.cause;
+    progress.requested = false;
+    upload = await uploadFiles(value.files, served);
+    if (!isCurrent()) return upload;
+    progress.requested = true;
+  }
 }
 
-async function stageAttachment(file: File, attached: AssistantFile, served: Served): Promise<AssistantFile> {
-  if (SPREADSHEET_NAME.test(file.name)) return { ...attached, stage: { state: 'spreadsheet' } };
-  try {
-    const result = await served.stageAttachment({ name: file.name, mediaType: attachmentType(file.name)!.mediaType, bytes: new Uint8Array(await file.arrayBuffer()) });
-    return result.state === 'staged' ? { ...attached, id: result.attachment.id, stage: { state: 'staged' } }
-      : { ...attached, stage: { state: 'failed', message: ASSISTANT_FAILURES[result.code] } };
-  } catch { return { ...attached, stage: { state: 'failed', message: 'Could not attach the file. Try again.' } }; }
-}
-
-type SendRound = Readonly<{ value: ComposerValue; conversation: AssistantConversation; served: Served; ports: AssistantPorts; isCurrent: () => boolean; onDispatched: () => void }>;
-
-async function sendWork({ value, conversation, served, ports, isCurrent, onDispatched }: SendRound): Promise<AssistantConversation> {
-  const revision = served.queue?.displayedRevision();
-  const attachments = value.files.map(file => ({ id: file.id, name: file.name }));
-  const next = { ...conversation, files: [...conversation.files, ...value.files] };
+async function sendWork(round: SendRound): Promise<AssistantConversation> {
+  const { value, conversation, served, ports, isCurrent, progress } = round;
+  const press = { revision: served.queue?.displayedRevision(), atPress: served.queue?.unresolved() };
+  const upload = await uploadFiles(value.files, served);
+  const next = ({ sent }: AssistantUpload) => ({ ...conversation, files: [...conversation.files, ...sent] });
   for (const file of value.files) if (file.workbook) await ports.onRegisterSpreadsheet?.(file);
-  if (!isCurrent()) return next;
-  const staged = value.files.filter(file => file.stage?.state === 'staged').map(file => file.id);
+  if (!isCurrent()) return next(upload);
+  progress.requested = true;
   if (served.queue !== undefined && assistantSetupCommand(value.text) === undefined) {
-    const spreadsheets = value.files.filter(file => file.workbook !== undefined).map(file => file.id);
-    await served.queue.enqueue(value.text, value.approvalMode, staged, { revision, spreadsheets, worksheet: value.worksheet });
-    onDispatched();
-    return next;
+    const queued = await sendQueued(served.queue, round, upload, press);
+    progress.dispatched = progress.requested;
+    return next(queued);
   }
   if (served.state.turnQueue?.activeId != null || (served.state.turnQueue?.items.length ?? 0) > 0) throw new Error(ASSISTANT_FAILURES.ASSISTANT_CONVERSATION_BUSY);
   served.onAction({ type: 'edit', value: value.text });
-  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments, staged, ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }) });
-  onDispatched();
-  return next;
+  served.onAction({ type: 'send', approvalMode: value.approvalMode, attachments: upload.sent.map(({ id, name }) => ({ id, name })), staged: upload.staged,
+    ...(value.worksheet === undefined ? {} : { worksheet: value.worksheet }), ...leftOutMark(upload, value) });
+  releaseUploads(value.files);
+  progress.dispatched = true;
+  return next(upload);
 }
 
-export function useAssistantPanel({ conversationPort, ports, served }: { served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts }) {
+async function runStop(stop: () => Promise<void>, generation: { readonly current: number }, report: (sentence: string) => void): Promise<void> {
+  const identity = generation.current;
+  try { await stop(); }
+  catch (cause) { if (identity === generation.current) report(failureSentence(cause)); }
+}
+
+function usePanelWork(conversationPort: AssistantConversationPort) {
   const [conversation, setConversation] = useState(() => conversationPort.initial());
   useEffect(() => { conversationPort.retain?.(conversation); }, [conversationPort, conversation]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const transcript = useRef<HTMLDivElement>(null);
-  const [showLatest, setShowLatest] = useState(false);
+  const [unsentFile, setUnsentFile] = useState<UnsentFile>();
   const generation = useRef(0);
   const pending = useRef(false);
-  const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
   useEffect(() => () => { generation.current += 1; }, []);
-  async function perform(work: () => Promise<AssistantConversation>): Promise<boolean> {
+  async function perform(work: () => Promise<AssistantConversation>, onFailed?: (cause: unknown) => void): Promise<boolean> {
     if (pending.current) return false;
     pending.current = true; setBusy(true); setError(null);
+    setUnsentFile(undefined);
     const identity = generation.current;
     let committed = false;
     try { const next = await work(); if (identity !== generation.current) return false; setConversation(next); committed = true; }
-    catch (cause) { if (identity === generation.current) setError(cause instanceof Error ? cause.message : 'The assistant action failed. Try again.'); }
+    catch (cause) { if (onFailed) onFailed(cause); else if (identity === generation.current) setError(failureSentence(cause)); }
     finally { pending.current = false; if (identity === generation.current) setBusy(false); }
     return committed;
   }
+  return { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform };
+}
+
+type OpenTarget = (target: AssistantDataTarget) => void;
+
+function useSteadyOpen(onOpenTarget: OpenTarget | undefined): OpenTarget {
+  const latest = useRef(onOpenTarget);
+  latest.current = onOpenTarget;
+  return useCallback(target => latest.current?.(target), []);
+}
+
+export function useAssistantPanel({ conversationPort, ports, served, onOpenTarget }: {
+  served: Served; conversationPort: AssistantConversationPort; ports: AssistantPorts; onOpenTarget?: OpenTarget | undefined;
+}) {
+  const onOpen = useSteadyOpen(onOpenTarget);
+  const { conversation, error, setError, busy, unsentFile, setUnsentFile, generation, perform } = usePanelWork(conversationPort);
+  const scrolling = useTranscript();
+  const [stoppingId, setStoppingId] = useState<string>();
+  const currentAuthority = useRef(served.authorityKey); currentAuthority.current = served.authorityKey;
+  const { notSent, notSentClosed } = sendNotices(served.toast, setError);
   function refuseAttachments(value: Pick<ComposerValue, 'text' | 'files'>) {
     const refusal = attachmentRefusal(value);
-    if (refusal !== undefined) setError(refusal);
+    if (refusal !== undefined) notSent(refusal);
     return refusal !== undefined;
   }
   async function attachFile(file?: File): Promise<AssistantFile | null> {
-    if (assistantSetupCommand(served.state.draft) !== undefined) {
-      setError(SETUP_TEXT_ONLY);
-      return null;
-    }
+    if (assistantSetupCommand(served.state.draft) !== undefined) throw new Error(SETUP_TEXT_ONLY);
     checkAttachmentType(file);
     const attached = await ports.onAttachFile?.(file) ?? null;
-    return attached === null || file === undefined ? attached : stageAttachment(file, attached, served);
+    return attached === null || file === undefined ? attached : { ...attached, stage: attachedStage(file), preview: await filePreview(file) };
   }
-  async function send(value: ComposerValue) {
+  async function send(value: ComposerValue, onReceived?: () => void) {
     if (refuseAttachments(value)) return false;
     const identity = generation.current, authority = currentAuthority.current;
-    let dispatched = false;
-    const isCurrent = () => identity === generation.current && authority === currentAuthority.current;
-    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, onDispatched: () => { dispatched = true; } }));
-    return dispatched;
+    const progress = { requested: false, dispatched: false };
+    const isShown = () => identity === generation.current;
+    const isCurrent = () => isShown() && authority === currentAuthority.current;
+    const received = () => {
+      releaseUploads(value.files);
+      if (isShown()) setError(shown => shown === ASSISTANT_UNKNOWN_NOTICE ? null : shown);
+      onReceived?.();
+    };
+    const failures: unknown[] = [];
+    await perform(() => sendWork({ value, conversation, served, ports, isCurrent, progress, onReceived: received }), cause => { failures.push(cause); });
+    reportSend({ failure: failures[0], progress, shown: isShown(), current: isCurrent() }, { notSent, notSentClosed, setError, setUnsentFile });
+    return progress.dispatched;
   }
   const changeQueue = (work: () => Promise<void>) => perform(async () => { await work(); return conversation; });
-  function latest() { const element = transcript.current; if (element) element.scrollTop = element.scrollHeight; setShowLatest(false); }
-  return { conversation, error, busy, refuseAttachments, attachFile, transcript, showLatest, latest, send, changeQueue,
-    onScroll: () => { const el = transcript.current; if (el) setShowLatest(el.scrollHeight - el.clientHeight - el.scrollTop >= 48); },
-    newChat: () => { generation.current += 1; setConversation({ id: crypto.randomUUID(), title: 'New chat', files: [] }); },
+  return { conversation, error, busy, onOpen, unsentFile, stoppingId, refuseAttachments, attachFile, ...scrolling, send, changeQueue,
+    stopTurn: (activeId: string, stop: () => Promise<void>) => {
+      setStoppingId(activeId);
+      return runStop(stop, generation, sentence => {
+        setStoppingId(undefined);
+        setError(sentence);
+      });
+    },
   };
 }

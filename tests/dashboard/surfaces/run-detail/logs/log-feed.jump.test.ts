@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import { act, createElement, useImperativeHandle } from "react";
 import { createRoot } from "react-dom/client";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { DecisionAnswerWireSchema } from "../../../../../src/models/dashboard/run-decision.js";
 import { LogFeed, type LogTools } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed.js";
 import type { LogStep } from "../../../../../src/dashboard/surfaces/run-detail/logs/log-feed-model.js";
-import { RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
+import { INTERRUPTED_STEPS, RUN_DECISIONS } from "../../../../support/fixtures/dashboard/run-panel-story-fixtures.js";
 
 const list = vi.hoisted(() => ({
   heightChanged: undefined as ((height: number) => void) | undefined,
@@ -25,6 +25,7 @@ vi.mock("react-virtuoso", () => ({ Virtuoso: (props: {
   list.initialTop = props.initialScrollTop;
   return null;
 } }));
+beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -38,7 +39,7 @@ it("opens a long log at its pending decision, behind explicit destinations and a
   const decision = (index: number, value: typeof review) => {
     steps[index] = { ...steps[index], entries: [{ kind: "decision", id: String(index), time: "09:00", decision: value }] };
   };
-  decision(201, review);
+  steps.push(INTERRUPTED_STEPS.at(-1)!);
   const answered = DecisionAnswerWireSchema.parse({ optionId: "approve-write", label: "File the termination", at: "2026-09-26T09:00:00.000Z", actor: { kind: "person", name: "Alex" } });
   decision(202, { ...review, answered });
   decision(203, RUN_DECISIONS.refused);
@@ -46,9 +47,14 @@ it("opens a long log at its pending decision, behind explicit destinations and a
   try {
     await act(async () => root.render(createElement(LogFeed, { steps })));
     await act(async () => list.heightChanged?.(5000));
+    expect(list.scrollToIndex).toHaveBeenLastCalledWith({ index: 205, align: "start" });
+    list.scrollToIndex.mockClear();
+    decision(201, review);
+    await act(async () => root.render(createElement(LogFeed, { key: "pending", steps: [...steps] })));
+    await act(async () => list.heightChanged?.(5000));
     expect(list.scrollToIndex).toHaveBeenLastCalledWith({ index: 201, align: "start" });
     decision(204, review);
-    await act(async () => root.render(createElement(LogFeed, { steps: [...steps] })));
+    await act(async () => root.render(createElement(LogFeed, { key: "pending", steps: [...steps] })));
     await act(async () => list.heightChanged?.(5000));
     expect(list.scrollToIndex).toHaveBeenCalledTimes(1);
     await act(async () => root.render(createElement(LogFeed, { key: "link", steps, initialStepId: "8" })));

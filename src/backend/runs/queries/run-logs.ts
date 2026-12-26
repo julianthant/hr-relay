@@ -16,12 +16,11 @@ import { serveRunProjection, type ServedRunProjection } from "../projections/ser
 import { dryRunPreviewForLogs } from "./run-logs-dry-run.js";
 import { readStoredCommittedNotes, readStoredLogSpans, readStoredRunTimeline, readStoredRunWorkflow, readStoredStepNoteMatches, type StoredRunWorkflow, type StoredStepNoteSource } from "./stored-run-read.js";
 
-import { logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
-import { logRowOf, observedFieldsForLogs, unreadReadFields } from "./run-log-rows.js";
+import { LOGS_PAGE_SIZE, logIdAt, logIdOf, logSnapshotsFor, type RunNoteScanCache } from "./run-log-snapshots.js";
+import { logRowOf, observationRowOf, observedFieldsForLogs, unreadReadFields, type ObservedOperatorField } from "./run-log-rows.js";
 export { createRunNoteScanCache, type RunNoteScanCache } from "./run-log-snapshots.js";
 export { projectObservedOperatorFields } from "./run-log-rows.js";
 
-const LOGS_PAGE_SIZE = 200;
 type RunLogsSection = Extract<RunDetailSectionResponse, { section: "logs" }>;
 type RunAtRestNote = Readonly<{
   runId: string;
@@ -39,10 +38,12 @@ type RunAtRestNote = Readonly<{
 type RunLogProducer = Readonly<{ nodeId: string; step: string; taskId: string; system?: string;
   operatorFields?: RunDetailDataOriginView["operatorFields"]; presentationUnavailable?: true }>;
 
+export type ObservationScan = Readonly<{ kind: "observed"; line: TimelineLine; event: Extract<SpanEventWire, { t: "data.observed" }>;
+  producer: RunLogProducer }>;
+
 export type RunLogScanEntry =
   | Readonly<{ kind: "note"; line: TimelineLine; note: RunAtRestNote }>
-  | Readonly<{ kind: "observed"; line: TimelineLine; event: Extract<SpanEventWire, { t: "data.observed" }>;
-      producer: RunLogProducer; historical?: boolean }>
+  | ObservationScan & Readonly<{ fields: readonly ObservedOperatorField[] }>
   | Readonly<{ kind: "transaction-fenced"; line: TimelineLine; event: Extract<SpanEventWire, { t: "transaction.fenced" }>; producer: RunLogProducer }>;
 
 export type RunNoteScanEntry = RunLogScanEntry;
@@ -171,8 +172,9 @@ function logLinesForRun(
       assertScopedSpanWorkflow(event, line);
       assertRunLogIdentity("span", event, line, { runId, authority });
       const producer = producerOf(descriptor, event, line, historical);
-      const entry = { kind: "observed" as const, line, event: retainedObservation(event), producer, historical };
-      if (observedFieldsForLogs(entry).length > 0) matches.push(entry);
+      const entry: ObservationScan = { kind: "observed", line, event: retainedObservation(event), producer };
+      const fields = observedFieldsForLogs(entry, historical);
+      if (fields.length > 0) matches.push({ ...entry, fields });
       continue;
     }
     assertScopedSpanWorkflow(event, line);
@@ -199,20 +201,15 @@ export function runDataObservationsForRun(
   if (descriptor === undefined) return [];
   deps.projection.runFold(runId);
   const historical = hasRunDescriptorDrift(authority, descriptor);
-  const observed: RunLogScanEntry[] = [];
+  const observed: ObservationScan[] = [];
   for (const { line, event } of readStoredLogSpans(deps, authority, workflow)) {
     if (event.t !== "data.observed") continue;
     assertScopedSpanWorkflow(event, line);
     assertRunLogIdentity("span", event, line, { runId, authority });
     observed.push({ kind: "observed", line, event: retainedObservation(event), producer: producerOf(descriptor, event, line, historical) });
   }
-  observed.sort((left, right) => logInstantOf(left).localeCompare(logInstantOf(right)));
-  return observed.map((entry, sequence) => ObservedLogRowWireSchema.parse(logRowOf(entry, sequence)));
-}
-
-function logInstantOf(entry: RunLogScanEntry): string {
-  if (entry.kind === "note") return entry.note.ts;
-  return entry.kind === "observed" ? entry.event.observedAt : entry.event.ts;
+  observed.sort((left, right) => left.event.observedAt.localeCompare(right.event.observedAt));
+  return observed.map((entry, sequence) => ObservedLogRowWireSchema.parse(observationRowOf(entry, sequence)));
 }
 
 export function searchRunStepNotes(authority: RunRecord, workflow: StoredRunWorkflow, query: string, source: StoredStepNoteSource) {
@@ -239,12 +236,13 @@ export function buildRunLogsSection(
   const snapshots = logSnapshotsFor(deps, noteScanCache);
   if (cursorInput === undefined) {
     const snapshot = snapshots.start(runId, () => logLinesForRun(deps, authority, runId));
-    return logsPage({ deps, runId, authority, row }, snapshot, 0, LOGS_PAGE_SIZE);
+    return { section: "logs", payload: NotePageSchema.parse(logsPage({ deps, runId, authority, row }, snapshot, 0, LOGS_PAGE_SIZE)) };
   }
   const cursor = LogPageCursorSchema.parse(cursorInput);
   const [, snapshotId, offsetText] = cursor.split(":");
   if (snapshotId === undefined || offsetText === undefined) throw new Error(`log cursor ${cursor} is incomplete`);
-  return logsPage({ deps, runId, authority, row }, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
+  const page = logsPage({ deps, runId, authority, row }, snapshots.resume(runId, snapshotId), Number(offsetText), LOGS_PAGE_SIZE);
+  return { section: "logs", payload: NotePageSchema.parse(page) };
 }
 
 export function buildRunLogsWhole(
@@ -254,34 +252,42 @@ export function buildRunLogsWhole(
   authority: RunRecord,
 ): { section: "logs"; payload: ServedRunProjection<RunLogsSection["payload"]> } {
   const entries = logLinesForRun(deps, authority, runId);
-  const { payload } = logsPage({ deps, runId, authority, row }, { id: "whole", entries }, 0, entries.length);
-  return { section: "logs", payload: serveRunProjection(NotePageSchema, payload, authority, id => deps.authority.getRun(id)) };
+  const page = logsPage({ deps, runId, authority, row }, { id: "whole", entries }, 0, entries.length);
+  return { section: "logs", payload: serveRunProjection(NotePageSchema, page, authority, id => deps.authority.getRun(id)) };
 }
+
+type Snapshot = ReturnType<RunNoteScanCache["resume"]>;
+const snapshotFields = new WeakMap<Snapshot, {
+  version: number;
+  eventCount: number | undefined;
+  unread: ReturnType<typeof unreadReadFields>;
+  dryRunPreview: ReturnType<typeof dryRunPreviewForLogs>;
+}>();
 
 function logsPage(
   { deps, runId, authority, row }: { deps: RunDetailQueryDeps; runId: string; authority: RunRecord; row: RunFoldRecord | undefined },
-  snapshot: ReturnType<RunNoteScanCache["resume"]>,
+  snapshot: Snapshot,
   offset: number,
   size: number,
-): RunLogsSection {
+) {
   const all = snapshot.entries;
-  const page = all.slice(offset, offset + size);
-  const unread = unreadReadFields(deps, authority, all);
-  const rows = page.map((entry, index) => LogRowWireSchema.parse(logRowOf(
-    entry,
-    offset + index,
-    { authority, operatorOnly: true, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] },
-  )));
+  const { dryRun } = authority.envelope;
+  let fields = snapshotFields.get(snapshot);
+  if (fields === undefined || fields.version !== authority.version || fields.eventCount !== row?.eventCount) {
+    fields = { version: authority.version, eventCount: row?.eventCount,
+      unread: unreadReadFields(deps, authority, all), dryRunPreview: dryRun ? dryRunPreviewForLogs(deps, authority, row) : undefined };
+    snapshotFields.set(snapshot, fields);
+  }
+  const { unread, dryRunPreview } = fields;
+  const rows = all.slice(offset, offset + size).map((entry, index) => logRowOf(entry, offset + index,
+    { dryRun, unreadLabels: unread?.logId === logIdOf(entry) ? unread.labels : [] }));
   return {
-    section: "logs",
-    payload: NotePageSchema.parse({
-      runId,
-      ...(authority.envelope.dryRun ? { dryRunPreview: dryRunPreviewForLogs(deps, authority, row) } : {}),
-      rows,
-      notes: rows.flatMap((row) => row.kind === "note" ? [row.note] : []),
-      nextCursor: offset + size < all.length
-        ? { state: "present", value: `lc:${snapshot.id}:${String(offset + size)}` }
-        : { state: "absent", reason: "end-of-page" },
-    }),
+    runId,
+    ...(dryRun ? { dryRunPreview } : {}),
+    rows,
+    notes: rows.flatMap((row) => row.kind === "note" ? [row.note] : []),
+    nextCursor: offset + size < all.length
+      ? { state: "present", value: `lc:${snapshot.id}:${String(offset + size)}` }
+      : { state: "absent", reason: "end-of-page" },
   };
 }

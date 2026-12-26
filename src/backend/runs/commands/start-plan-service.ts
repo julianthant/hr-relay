@@ -109,7 +109,6 @@ function planSubmissions(deps: StartPlanServiceDeps, descriptor: AnyWorkflowDesc
       ...(ingress.workbookReferences === undefined ? {} : { workbookReferences: ingress.workbookReferences }),
       ...(protectedSubmissionBindings === undefined ? {} : { protectedSubmissionBindings }),
       ...(source === undefined ? {} : source.interruptedRun === undefined ? { retainedInputs: [source.input] } : { interruptedRun: source.interruptedRun }),
-      ...(source?.supersedeRunId === undefined ? {} : { supersedeRunId: source.supersedeRunId }),
       submissions: submissions.map(submission =>
         applyStartStepSelection(descriptor, submission, ingress.selectedStepKeys, stepOmissions)),
       ...(ingress.requestedInstance === undefined ? {} : { requestedInstance: ingress.requestedInstance }),

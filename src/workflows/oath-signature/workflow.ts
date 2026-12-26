@@ -20,7 +20,10 @@ export const oathSignatureWorkflow = defineWorkflow({
   identity: { matchKey: input => input.signatureDate === undefined ? `${input.emplId}:crm-witness` : `${input.emplId}:${input.signatureDate}` },
   presentation: { title: input => input.emplId, subtitle: () => "Oath Signature date" },
   surfaces: { inputRun: { placeholder: "Separate Employee IDs with semicolons", parser: OATH_SIGNATURE_INPUT_PARSER, typedInput: OATH_SIGNATURE_TYPED_INPUT } },
-  details: [{ key: "result", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text" }],
+  details: [
+    { key: "employee-id", label: "EID", source: { nodeId: "signature-profile", fieldPath: "profile.emplId" }, display: "eid", queue: { order: 1 } },
+    { key: "result", label: "Result", source: { kind: "result", fieldPath: "disposition" }, display: "text" },
+  ],
   scenarios: ["oath-signature/reference-check", "oath-signature/crm", "oath-signature/saved", "oath-signature/existing", "oath-signature/conflict", "oath-signature/dry-run", "oath-signature/unknown"],
   nodePurposes: [
     { nodeId: "approved-signer", purpose: "Authenticate the exact released OCR signer and native parent lineage before reading HR systems." },

@@ -12,7 +12,10 @@ import type { RunRecord } from "../../../models/run/record.js";
 import { retainedRunProtectedBindings } from "../../../models/write-safety/protected-input.js";
 import type { RunEvidenceReceipt } from "../../../models/trust/evidence.js";
 import { LogIdentityRefusedError, ProjectionDegradedError } from "../commands/refusals.js";
-import { serveRunProjection } from "../projections/served-run-projection.js";
+import { runCanaryValueTest, serveRunProjection } from "../projections/served-run-projection.js";
+import { z } from "zod";
+import { EidSchema } from "../../../rules/identity/ids.js";
+import { sha256Hex } from "../../../rules/validation/sha256.js";
 
 type DisplayDependencies = {
   read(id: string): RunExistence;
@@ -60,6 +63,26 @@ export function notificationDisplayRunId(record: NotificationRecord, command: Di
   const link = record.links[0];
   if (link === undefined || link.kind === "storage" || link.kind === "bulk-result") return undefined;
   return link.kind === "recovery" || link.kind === "command-result" ? commandRunId(command(link.commandId)) : link.runId;
+}
+
+const PersonInputSchema = z.looseObject({ emplId: z.unknown().optional(), ucpathId: z.unknown().optional(), email: z.unknown().optional() });
+const EmailSchema = z.email();
+
+export function notificationPersonKey(record: NotificationRecord, read: DisplayDependencies["read"]): string | undefined {
+  const link = record.links[0];
+  if (link === undefined || !("runId" in link)) return undefined;
+  const current = read(link.runId);
+  if (current.state !== "present" || retainedRunProtectedBindings(current.run).length > 0) return undefined;
+  const input = PersonInputSchema.safeParse(current.run.input.parsed.value);
+  if (!input.success) return undefined;
+  const eid = EidSchema.safeParse(input.data.emplId ?? input.data.ucpathId), email = EmailSchema.safeParse(input.data.email);
+  const person = eid.success ? { kind: "eid", value: String(eid.data) } : email.success ? { kind: "email", value: email.data.toLowerCase() } : undefined;
+  if (person === undefined) return undefined;
+  const withheld = runCanaryValueTest(current.run, id => {
+    const parent = read(id);
+    return parent.state === "present" ? parent.run : undefined;
+  });
+  return withheld(person.value) ? undefined : `${person.kind}:${sha256Hex(`notification-person:v1\0${person.kind}\0${person.value}`)}`;
 }
 
 function runDisplayContext(run: RunRecord, deps: DisplayDependencies): NotificationDisplayContext {

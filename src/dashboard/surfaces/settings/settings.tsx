@@ -2,19 +2,20 @@ import { CURRENT_FISCAL_TARGET, runCheckForTarget } from "./preflight/preflight-
 import { CHECK_COPY } from "./preflight/preflight-check-copy.js";
 import { useMemo, useRef, type ReactNode } from "react";
 import type { SettingsExitGuard } from "../../app/navigation/navigation-model.js";
-import { PageNoticeContext, PageTagContext } from "../../ds/primitives/page-notice-model.js";
-import { Banner, DelayedSpinner, DsBodyScope, Notice, ReadOnlyTag, TakeoverFrame } from "../../ds/ui.js";
+import { Banner, DelayedSpinner, DsBodyScope, FailureNotice, Notice, TakeoverFrame } from "../../ds/ui.js";
 import { dsSurface } from "../../ds/theme/tokens.js";
 import { cn } from "../../lib/class-names.js";
-import type { EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
+import { EditableSettingsSectionIdSchema, type EditableSettingsWire } from "../../../models/dashboard/settings-editor.js";
 import type { SettingsSaveListener, SettingsSaveProblemListener } from "./editor/settings-attempt-model.js";
 import { useEditableSettings } from "./editor/settings-editor-model.js";
+import { useSettingsSaveProblem } from "./editor/settings-save-problem-model.js";
 import "./settings-data.css";
 import "./hub-settings.css";
 import { settingsSearchIndex } from "./navigation/settings-search-model.js";
 import { SettingsSearchTargetContext } from "./navigation/settings-search-target-model.js";
-import { useExitGuard, useSectionArrival, useSettingsAccess } from "./settings-page-model.js";
+import { useExitGuard, useSectionArrival, useAccessNoticeId } from "./settings-page-model.js";
 import type { AccountPage } from "./account/account-settings.js";
+import type { AccountDeletionControl } from "./general/delete-account-model.js";
 import { SETTINGS_DATA_SECTION_IDS, buildSettingsNav, resolveSettingsSection } from "./settings-model.js";
 import { DiscardDialog, SettingsBody, SettingsNav, SettingsNavHeader } from "./settings-panels.js";
 import { type StorageHealthSummary } from "./storage/storage-settings-model.js";
@@ -35,7 +36,7 @@ type SettingsProfile = Readonly<{
   profileName: string;
   descriptorFingerprint: string;
   accountPage?: AccountPage;
-  deleteAccount?: ReactNode;
+  deleteAccount?: AccountDeletionControl | undefined;
 }>;
 
 type SettingsSaveControls = Readonly<{
@@ -66,17 +67,22 @@ function openedCheck(backToRun: boolean, requestedTarget: string | undefined) {
   return { hold: check !== undefined, name: check === undefined ? undefined : CHECK_COPY[check]?.name };
 }
 
-function accessNotice(access: ReturnType<typeof useSettingsAccess>) {
-  return access.id === undefined ? undefined : <div id={access.id}><Banner tone="info" title={access.title} /></div>;
+function SettingsNotices({ checkName, missingTarget, stale, saveProblem }: {
+  checkName: string | undefined; missingTarget: boolean; stale: boolean; saveProblem: Readonly<{ attempt: number; title?: string | undefined }>;
+}) {
+  return <>
+    {(saveProblem.title !== undefined || stale || checkName !== undefined) && <div className="settings-notices">
+      {saveProblem.title !== undefined && <FailureNotice key={saveProblem.attempt} form="row" sentence={saveProblem.title} />}
+      {stale && <Banner form="row" tone="warning" title="Settings may be out of date; reopen Settings" />}
+      {checkName !== undefined && <Banner tone="info" title={`${checkName}: change the highlighted setting`} />}
+    </div>}
+    {missingTarget && <Notice tone="warning" title="Setting unavailable" />}
+  </>;
 }
 
-function SettingsNotices({ checkName, missingTarget }: { checkName: string | undefined; missingTarget: boolean }) {
-  return <>
-    {checkName !== undefined && <div className="settings-fix-banner"><Banner tone="info" title={`${checkName}: change the highlighted setting`}>
-      This workflow needs this setting. Close Settings to review your run and check again.
-    </Banner></div>}
-    {missingTarget && <Notice tone="warning" title="Setting unavailable" description="Not on the selected page." />}
-  </>;
+function showStaleSettings(editor: ReturnType<typeof useEditableSettings>, activeId: string | undefined) {
+  return editor.editor.state === "loaded" && editor.readProblem !== undefined
+    && (activeId === "account" || EditableSettingsSectionIdSchema.safeParse(activeId).success);
 }
 
 function settingsDestination(groups: ReturnType<typeof buildSettingsNav>, section: string) {
@@ -99,37 +105,43 @@ function showMissingTarget(searchTarget: string | undefined, document: EditableS
 export function SettingsPage(page: SettingsPageProps) {
   const { section, searchTarget: requestedTarget, onClose, onSection, onExitGuardChange, backToRun = false } = page.navigation;
   const { actorId, descriptorFingerprint } = page.profile;
-  const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved: page.save?.onSaved, onSaveProblem: page.save?.onSaveProblem });
+  const content = useRef<HTMLDivElement>(null);
+  const problem = useSettingsSaveProblem(content, section, page.save?.onSaveProblem);
+  const onSaved: SettingsSaveListener = notice => {
+    problem.clear();
+    page.save?.onSaved?.(notice);
+  };
+  const editor = useEditableSettings({ actorId, descriptorFingerprint, onSaved, onSaveProblem: problem.report });
   const exit = useExitGuard(editor, onClose, onExitGuardChange);
   const settingsDocument = editor.editor.state === "loaded" ? editor.editor.document : undefined;
   const groups = useMemo(() => buildSettingsNav(settingsDocument), [settingsDocument]);
   const { resolution, activeId } = settingsDestination(groups, section);
-  const access = useSettingsAccess(activeId);
+  const accessNoticeId = useAccessNoticeId();
   const isDataSection = settingsDataSection(activeId, page.dataContent);
   const index = useMemo(() => settingsSearchIndex(groups, settingsDocument), [groups, settingsDocument]);
   const searchTarget = resolvedTarget(requestedTarget, settingsDocument);
   const check = openedCheck(backToRun, requestedTarget);
   const selected = index.find(result => result.target === searchTarget && result.entry.id === activeId);
   const target = selected?.target;
-  const content = useRef<HTMLDivElement>(null);
-  const { searchContext, onVisit } = useSectionArrival(content, {
+  const { searchContext, onVisit, leaveSheet } = useSectionArrival(content, {
     activeId, searchTarget, requestedTarget, backToRun, selected, hold: check.hold, duoReturnFocus: page.profile.accountPage?.returnFocus,
   });
   const openSection = (id: string, searchTargetId?: string): void => {
-    if (id === activeId) onSection(id, searchTargetId);
+    if (id === activeId) {
+      if (id === "spreadsheets") leaveSheet.current?.();
+      onSection(id, searchTargetId);
+    }
     else exit.requestExit(() => onSection(id, searchTargetId));
   };
   const header = <SettingsNavHeader refreshMark={editor.refreshing && editor.editor.state === "loaded" && <SettingsRefreshMark />} onClose={() => exit.requestExit(onClose)} />;
   return (
     <TakeoverFrame label="Settings" direction="row" animateFrame={false} className="settings-takeover">
       <SettingsNav header={header} groups={groups} index={index} activeId={activeId} searchTarget={searchTarget} editorState={editor.editor.state} onVisit={onVisit} openSection={openSection} />
-      <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={access.id} tabIndex={-1} ref={content}
+      <div id="dashboard-settings-content" data-settings-target={target} aria-describedby={accessNoticeId} tabIndex={-1} ref={content}
         className={cn("settings-content outline-none flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto px-[var(--ds-space-section)] py-[var(--ds-space-page)]", dsSurface.bodyPage)}>
         <SettingsSearchTargetContext.Provider value={searchContext}><DsBodyScope className={cn("settings-tab-body flex flex-col gap-[var(--ds-space-page)]")}>
-        <SettingsNotices checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
-        <PageNoticeContext.Provider value={accessNotice(access)}><PageTagContext.Provider value={access.sample && <ReadOnlyTag />}>
-          <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} requestExit={exit.requestExit} />
-        </PageTagContext.Provider></PageNoticeContext.Provider>
+        <SettingsNotices saveProblem={problem} stale={showStaleSettings(editor, activeId)} checkName={check.name} missingTarget={showMissingTarget(searchTarget, settingsDocument, target)} />
+        <SettingsBody page={page} editor={editor} resolution={resolution} isDataSection={isDataSection} saveProblem={problem} requestExit={exit.requestExit} leaveSheet={leaveSheet} />
         </DsBodyScope></SettingsSearchTargetContext.Provider>
       </div>
       <DiscardDialog open={exit.pendingExit !== undefined} totalDirty={exit.totalDirty} focusTarget={exit.exitFocusTarget}

@@ -433,7 +433,7 @@ The query checks run, workflow/item, attempt, claim generation, descriptor ident
 
 ### 6.2 Source-bound Rerun
 
-`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. Eligible sources include terminal `done`, `failed`, `interrupted`, or `cancelled` runs and the supported corrected-gate case. The planner refuses uncertain writes.
+`src/backend/runs/start/plan.ts` and `rerun.ts` plan a new run from operator-submitted values and selections. The source remains read-only. `buildRerunPlan` checks source id/version, descriptor/input/checkpoint compatibility, selected required steps and omission cascades, and copied-value attribution. The source must be a finished run with outcome `done`, `failed`, `interrupted` or `cancelled`. An active submission blocks Rerun. A failed, interrupted or cancelled source with a parked save can start a fresh run. The new run can read, but the [write check](write-safety.md) stops it before any external change while a linked save remains unresolved.
 
 Prior transactions provide repeat-warning evidence, not execution authority. The warning acknowledgment and final start consumption remain separate boundaries. [Write safety](write-safety.md) owns their execution and repeat-consent requirements.
 
@@ -566,7 +566,7 @@ suggestions for the same field stay unmapped until reviewed. The sync status rec
 download. Existing worksheets with missing bindings stay readable. Setting up column mapping saves
 unmapped bindings for the selected worksheet through the normal version check and readback.
 The repair keeps the stored header and source rows and preserves existing mappings on other
-worksheets. Reload saved columns reconciles an unconfirmed setup, mapping edit or mapping copy
+worksheets. Reload columns reconciles an unconfirmed setup, mapping edit or mapping copy
 by reading the saved workbook against the held save intent. If the read confirms the intent,
 Relay confirms the earlier save and keeps any later edits visible as unsaved.
 A newer content revision prevents the earlier save from applying at its original revision. At the

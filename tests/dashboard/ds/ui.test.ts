@@ -1,5 +1,5 @@
+// @vitest-environment jsdom
 import { vi } from "vitest";
-/** Queue facts use this shared primitive; a clipped paint must retain its full value. */
 import { default as assert_m0,default as assert_m1 } from "node:assert/strict";
 import { createElement as createElement_m0,createElement as createElement_m1 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m0,renderToStaticMarkup as renderToStaticMarkup_m1 } from "react-dom/server";
@@ -11,7 +11,6 @@ import { createElement as createElement_m2 } from "react";
 import { renderToStaticMarkup as renderToStaticMarkup_m2 } from "react-dom/server";
 import { describe as describe_m2,it as it_m2 } from "vitest";
 import { Banner as Banner_m2 } from "../../../src/dashboard/ds/ui.js";
-// @vitest-environment jsdom
 import assert_m3 from 'node:assert/strict';
 import { act as act_m3,createElement as createElement_m3 } from 'react';
 import { createRoot as createRoot_m3 } from 'react-dom/client';
@@ -29,7 +28,7 @@ describe_m0("Chip — shared fact semantics", () => {
       { children: "filed after signing", label: "ticket", title: "ticket filed after signing" },
     ));
     assert_m0.match(html, /ticket/u);
-    assert_m0.match(html, /title="ticket filed after signing"/u);
+    assert_m0.match(html, /data-hover-label="ticket filed after signing"/u);
     assert_m0.match(html, /whitespace-nowrap/u);
     assert_m0.match(html, /min-w-0 truncate/u);
   });
@@ -71,20 +70,20 @@ describe_m1("IconButton semantics", () => {
 
 
 function liveRegionClasses(markup: string, role: "alert" | "status"): string {
-  const match = new RegExp(`<div class="([^"]+)"(?: [^>]*)? role="${role}"`, "u").exec(markup);
-  assert_m2.ok(match?.[1] !== undefined, markup);
-  return match[1];
+  const region = new RegExp(`<div\\b[^>]*\\brole="${role}"[^>]*>`, "u").exec(markup)?.[0];
+  assert_m2.ok(region !== undefined, markup);
+  const classes = /\bclass="([^"]+)"/u.exec(region)?.[1];
+  assert_m2.ok(classes !== undefined, markup);
+  return classes;
 }
 
-describe_m2("the app-wide storage band", () => {
+describe_m2("Banner", () => {
 
-  it_m2("leaves every ordinary Banner on the bordered, rounded card shape", () => {
+  it_m2("is one quiet line with no box", () => {
     const markup = renderToStaticMarkup_m2(createElement_m2(Banner_m2, { title: "Ordinary message" }));
     const classes = liveRegionClasses(markup, "status");
 
-    assert_m2.match(classes, /(?:^| )border(?: |$)/u);
-    assert_m2.match(classes, /rounded-\[var\(--ds-radius-md\)\]/u);
-    assert_m2.doesNotMatch(classes, /(?:^| )border-b(?: |$)/u);
+    assert_m2.doesNotMatch(classes, /(?:^| )(?:border|rounded|bg)-?/u);
   });
 });
 }

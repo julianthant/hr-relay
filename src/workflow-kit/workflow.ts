@@ -4,7 +4,7 @@ import type { WorkflowWorkbookRequirement } from "../models/dashboard/workbook-l
 import type { RerunValueMappingSpec } from "../models/workflow/rerun-values.js";
 import type { ProtectedInputDeclaration } from "../models/write-safety/protected-input.js";
 import type { z } from "zod";
-import type { FailureCorrection, GateCorrection } from "../models/workflow/failure-correction.js";
+import type { FailureCorrection } from "../models/workflow/failure-correction.js";
 import type { AnyTaskContract } from "../models/task/task-contract.js";
 import type { BrowserSystemIdSchema } from "../rules/identity/ids.js";
 import type { Fingerprint, NodeId, ScenarioId, WorkflowId } from "../rules/identity/ids.js";
@@ -52,6 +52,12 @@ export interface DetailProjectionSpec<S> {
   readonly source: Readonly<{ nodeId: keyof S & string; fieldPath: string }>
     | Readonly<{ kind: "result"; fieldPath: string }> | Readonly<{ kind: "input-title" }>;
   readonly when?: DetailCondition;
+  readonly queue?: Readonly<{
+    order: 1 | 2 | 3;
+    from?: readonly Readonly<{ nodeId: keyof S & string; fieldPath: string; only?: string; provenWhen?: Readonly<{ fieldPath: string; equals: string }> }>[];
+    words?: Readonly<Record<string, string>>;
+    groupable?: true;
+  }>;
   readonly display: "text" | "eid" | "date" | "count" | "badge" | "person-name";
 }
 
@@ -136,7 +142,6 @@ export interface WorkflowDescriptor<
   readonly capabilities?: WorkflowCapabilitiesSpec;
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
-  readonly gateCorrections?: readonly GateCorrection[];
   readonly rows?: readonly StartRowDeclaration[];
   readonly startRows: readonly StartRowDeclaration[];
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];
@@ -188,7 +193,6 @@ export interface AnyWorkflowDescriptor {
   readonly capabilities?: WorkflowCapabilitiesSpec;
   readonly rerunValues?: readonly RerunValueMappingSpec[];
   readonly failureCorrections?: readonly FailureCorrection[];
-  readonly gateCorrections?: readonly GateCorrection[];
   readonly rows?: readonly StartRowDeclaration[];
   readonly startRows: readonly StartRowDeclaration[];
   readonly stepLocks: readonly Readonly<{ step: string; reason: StepLockReason }>[];

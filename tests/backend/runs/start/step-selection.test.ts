@@ -274,6 +274,16 @@ describe("resolveStartStepOmissions", () => {
     assert.ok(!error.message.includes("10873698"));
   });
 
+  it("refuses a typed date with a year below 1000", () => {
+    const error = refusal(() => resolveStartStepOmissions(
+      omissionAssertingDescriptor,
+      ["folding", "auditing"],
+      [{ step: "reading", facts: { ...READING_FACTS, effectiveDate: "08/03/0020" } }],
+    ));
+    assert.equal(error.code, "facts-invalid");
+    assert.match(error.message, /omission facts are invalid at: effectiveDate$/u);
+  });
+
   it("refuses an omission the operator's own selection leaves unread", () => {
 
     const error = refusal(() => resolveStartStepOmissions(

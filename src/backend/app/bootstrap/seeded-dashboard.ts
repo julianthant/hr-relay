@@ -1,3 +1,4 @@
+import { onTerminalStop } from "../host/closed-terminal.js";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -77,8 +78,7 @@ function handleShutdown(stop: () => Promise<void>): () => void {
   const onSignal = (): void => {
     void seededClosureCode(stop()).then(code => { process.exit(code); });
   };
-  process.once("SIGINT", onSignal);
-  process.once("SIGTERM", onSignal);
+  onTerminalStop(onSignal);
   return onSignal;
 }
 

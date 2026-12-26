@@ -48,7 +48,7 @@ const click = (element: Element | null | undefined) => { assert.ok(element); ret
 const byText = (selector: string, text: string) => [...document.body.querySelectorAll(selector)].find(node => node.textContent?.trim() === text);
 const openMenu = (sheet: string) => click(host.querySelector(`button[aria-label="Actions for ${sheet}"]`));
 const items = () => [...document.body.querySelectorAll('[role="menuitem"]')].map(node => node.textContent?.trim());
-const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link. Sharing and viewer links won’t work. Sync now updates only Relay’s copy.';
+const SHAREPOINT_GUIDANCE = 'Use a direct .xlsx or .csv link';
 
 function assertSharePointDescription(title: string) {
   const dialog = document.body.querySelector('[role="dialog"]');
@@ -197,7 +197,7 @@ async function preservesNewSharePointImport(outcome: 'confirmed' | 'refused' | '
   assert.equal(input('Workbook link')?.value, secondLink);
   assert.equal(input('Name')?.value, 'Second workbook');
   assert.equal(add()?.disabled, true);
-  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Couldn't add the spreadsheet|Earlier import/u);
+  assert.doesNotMatch(document.body.textContent ?? '', /Added First workbook|Could not add the spreadsheet|Earlier import/u);
   await act(async () => { second.resolve({ state: 'confirmed' }); });
   assert.equal(input('Workbook link') === null, true);
   assert.match(document.body.textContent ?? '', /Added Second workbook/u);
@@ -216,14 +216,18 @@ const deleteKeys = async () => {
 };
 
 it('says an uncertain change is not confirmed, not that it failed', async () => {
-  wiring.adapter.changeLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
+  wiring.adapter.changeLibrary = vi.fn(async () => {
+    wiring.pending = ['keys'];
+    return { state: 'uncertain', message: 'Library change not confirmed.' };
+  });
   wiring.adapter.settleLibrary = vi.fn(async () => ({ state: 'uncertain', message: 'Library change not confirmed.' }));
   await render();
   await deleteKeys();
   assert.deepEqual(wiring.adapter.changeLibrary?.mock.calls.map(call => call[1] as unknown), [{ kind: 'remove' }]);
   assert.deepEqual(wiring.adapter.settleLibrary?.mock.calls, [['keys']]);
   const text = document.body.textContent ?? '';
-  assert.match(text, /Not confirmed yet/u); assert.doesNotMatch(text, /Couldn't save the change/u);
+  assert.match(text, /is not confirmed yet/u);
+  assert.doesNotMatch(text, /Could not save the change/u);
 });
 
 it('checks an uncertain change by itself and stays quiet once it is confirmed', async () => {
@@ -253,7 +257,7 @@ it('settles an earlier unconfirmed change before sending the next one', async ()
 });
 
 const STALE_CATALOG = [{ catalogLoading: true }, { catalogRefreshing: true }, { catalogError: 'down' }];
-const UNAVAILABLE = /Changes are unavailable\. Try again when the library is ready\./u;
+const UNAVAILABLE = /The library is not ready, try again later/u;
 const catalogState = (state: object) => {
   wiring.adapter.snapshot = vi.fn(() => ({ catalog: wiring.catalog, pendingLibraries: wiring.pending, ...state }));
 };
@@ -263,8 +267,8 @@ it.each(STALE_CATALOG)('refuses a pin visibly but keeps SharePoint import while 
   catalogState(state);
   await render();
   await click(host.querySelector('button[aria-label="Pin Keys.xlsx"]'));
-  assert.match(document.body.textContent ?? '', /Couldn't save the change/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
+  assert.doesNotMatch(document.body.textContent ?? '', /Could not save the change/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
   await click(byText('button', 'Import'));
   await click(byText('[role="menuitem"]', 'SharePoint linkSync manually'));
@@ -314,7 +318,6 @@ it.each(STALE_CATALOG)('refuses a tag change visibly without showing or sending 
   await click(host.querySelector('button[aria-label="Add a tag to Keys.xlsx"]'));
   await type(document.body.querySelector('input[aria-label="Find or create a tag"]'), 'HR');
   await click(byText('[role="menuitem"]', 'Create “HR”'));
-  assert.match(document.body.textContent ?? '', /Couldn't save the tags/u);
   assert.match(document.body.textContent ?? '', UNAVAILABLE);
   assert.doesNotMatch(host.querySelector('li[aria-label="Keys.xlsx"]')?.textContent ?? '', /HR/u);
   assert.equal(wiring.adapter.changeLibrary?.mock.calls.length, 0);
@@ -328,8 +331,8 @@ it('restores the list scroll and the opened row focus when Back is chosen while 
   await click(host.querySelector('li[aria-label="Keys.xlsx"]'));
   assert.ok(host.querySelector('[role="status"][aria-busy="true"][aria-label="Opening Keys.xlsx"]'));
   assert.equal(host.scrollTop, 0);
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
-  await click(byText('button', 'Back'));
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
+  await click(byText('button', 'Spreadsheets'));
   await vi.waitFor(() => assert.equal(document.activeElement === host.querySelector('li[aria-label="Keys.xlsx"]'), true));
   assert.equal(host.scrollTop, 240);
   assert.deepEqual(wiring.adapter.close.mock.calls, [['keys']]);
@@ -351,7 +354,7 @@ it('ignores held Enter on Back and on the restored row while accepting a new pre
   row()?.focus();
   assert.equal(await pressEnter(row()), true);
   await vi.waitFor(() => assert.ok(host.querySelector('section[aria-label="Preview"]')));
-  const back = byText('button', 'Back');
+  const back = byText('button', 'Spreadsheets');
   assert.equal(document.activeElement === back, true);
   assert.equal(await pressEnter(back, true), true);
   assert.equal(document.activeElement === back, true);
@@ -361,7 +364,7 @@ it('ignores held Enter on Back and on the restored row while accepting a new pre
   assert.equal(await pressEnter(row(), true), true);
   assert.equal(document.activeElement === row(), true);
   assert.equal(await pressEnter(row()), true);
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
 });
 
 it.each(['keyboard', 'pointer'])('ignores held Enter on focused open Retry and accepts a later %s retry', async activation => {
@@ -494,8 +497,8 @@ it('preserves background focus through open failures and discards a retry that s
   await render(served);
   assert.equal(document.activeElement === section, true);
   await click(retry());
-  assert.equal(document.activeElement === byText('button', 'Back'), true);
-  await click(byText('button', 'Back'));
+  assert.equal(document.activeElement === byText('button', 'Spreadsheets'), true);
+  await click(byText('button', 'Spreadsheets'));
   assert.equal(document.activeElement === row(), true);
   const saved = await client.workbookOpen('plain');
   await act(async () => {
@@ -506,7 +509,7 @@ it('preserves background focus through open failures and discards a retry that s
   assert.equal(host.querySelector('[aria-label="Preview"]') === null, true);
 });
 
-it('retains the installed search and pinned menu through a failed post-write refresh and requires fresh authority', async () => {
+it('shows only the failure after a failed post-write refresh, keeps an open rename and requires fresh authority', async () => {
   wiring.actual = true;
   const { client, actions } = sheetsStoryServer();
   const pending = Promise.withResolvers<Awaited<ReturnType<typeof client.workbookCatalog>>>();
@@ -525,40 +528,37 @@ it('retains the installed search and pinned menu through a failed post-write ref
   const search = () => host.querySelector<HTMLInputElement>('input[aria-label="Search spreadsheets"]');
   await render(served);
   await vi.waitFor(() => assert.ok(pin()));
-  const originalSearch = search();
-  await type(originalSearch, 'Department');
+  await type(search(), 'Department');
   catalog.mockImplementation(() => pending.promise);
   await click(pin());
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
   await openMenu('Department roster.xlsx');
-  await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
-  await vi.waitFor(() => {
-    assert.match(host.textContent ?? '', /Couldn't load spreadsheets\./u);
-    assert.match(document.body.textContent ?? '', /Not confirmed yet/u);
-    assert.equal(status.mock.calls.length, 1);
-  });
-  assert.equal(search() === originalSearch, true);
-  assert.equal(search()?.value, 'Department');
-  assert.ok(pin());
-  assert.equal(host.querySelector('li[aria-label="Imported contacts.xlsx"]') === null, true);
   assert.ok(items().includes('Unpin'));
   await click(byText('[role="menuitem"]', 'Rename'));
   await type(document.body.querySelector('input[aria-label="Name"]'), 'Draft rename');
+  await act(async () => { pending.reject(new DashboardClientError({ kind: 'http', status: 503, message: 'synthetic catalog failure' })); });
+  await vi.waitFor(() => {
+    assert.match(host.textContent ?? '', /Could not load spreadsheets/u);
+    assert.match(document.body.textContent ?? '', /is not confirmed yet/u);
+    assert.equal(status.mock.calls.length, 1);
+  });
+  assert.equal(search() === null, true);
+  assert.equal(host.querySelector('li[data-sheet]') === null, true);
   await click(byText('button', 'Rename'));
   assert.match(dialogText(), UNAVAILABLE);
   assert.equal(document.body.querySelector<HTMLInputElement>('input[aria-label="Name"]')?.value, 'Draft rename');
   await click(byText('button', 'Cancel'));
-  await click(pin());
   assert.deepEqual(actions.map(action => action.change), [{ kind: 'unpin' }]);
+  assert.equal(byText('button', 'Import') === undefined, true);
+  catalog.mockImplementation(() => client.workbookCatalog());
+  await click(byText('button', 'Retry'));
+  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   const picker = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => undefined);
   try {
     await click(byText('button', 'Import'));
     await click(byText('[role="menuitem"]', 'From this computer.xlsx or .csv'));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
-  catalog.mockImplementation(() => client.workbookCatalog());
-  await click(byText('button', 'Retry'));
-  await vi.waitFor(() => assert.ok(host.querySelector('button[aria-label="Pin Department roster.xlsx"]')));
   assert.equal(search()?.value, 'Department');
   assert.equal(actions.length, 1);
 });

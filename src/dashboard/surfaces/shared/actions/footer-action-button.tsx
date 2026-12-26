@@ -36,20 +36,11 @@ const INTENT_TONE: Record<ActionIntent, "destructive" | "warning" | "primary" | 
   warning: "warning",
 };
 
-const CANCEL_TREE_KEY = "cancel-tree";
-const CANCEL_TREE_TITLE =
-  "Cancels the group, its review and every member. Can’t be undone.";
-
 const unconfirmedCommand = (action: ActionDescriptorWire): boolean => action.kind === "command" && !action.confirm;
 
 function shownAction(action: ActionDescriptorWire, isFlipped: boolean): { key: string; label: string; icon?: ActionIconKey } {
   if (!isFlipped) return { key: action.key, label: action.label, icon: action.icon };
   return action.key === "pause" ? { key: "resume", label: "Resume", icon: "resume" } : { key: "pause", label: "Pause", icon: "pause" };
-}
-
-function actionTitle(action: ActionDescriptorWire, label: string): string {
-  if (action.key === CANCEL_TREE_KEY) return CANCEL_TREE_TITLE;
-  return action.kind === "command" && action.confirm ? `${label} — asks first` : label;
 }
 
 type FooterButtonProps = Readonly<{
@@ -106,7 +97,7 @@ export function FooterActionButton(props: FooterButtonProps) {
     tone={INTENT_TONE[action.intent]}
     icon={ICONS[shown.icon ?? "external"]}
     label={shown.label}
-    title={disabled ? reason : actionTitle(action, shown.label)}
+    title={disabled ? reason : shown.label}
     disabled={disabled}
     onClick={event => press(event, props)}
   />;

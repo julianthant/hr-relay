@@ -6,7 +6,7 @@ The Assistant answers questions about the dashboard, runs, people, notifications
 and can propose work. It is a tool-calling agent over the same ChatGPT account that reads scanned forms. It reads
 through the same query owners the dashboard uses.
 
-![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it stops before the commit and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
+![The Assistant panel open over the dashboard with the everyday seed scenario. A saved chat first answers who on the Work Study roster is pending review, with a link to the workbook. It then proposes a Separations dry run for one made-up person, says it saves nothing and waits for my yes. The message box shows the permission mode, Ask before every action, and the model.](../images/screen-assistant.png)
 
 The example uses sample data from `npm run dashboard -- --seeded`.
 
@@ -21,11 +21,16 @@ The example uses sample data from `npm run dashboard -- --seeded`.
 4. Proposal tools write a plan into the reply. Nothing runs yet.
 5. When I type yes, Relay claims one command per row and sends each through the normal start
    planner.
-6. A read-only session can start directly and shows a Stop control.
+6. A read-only session can start directly. The chat links each started run by name. I follow it in Queue
+   and Logs and stop it there.
+
+A message I send while an answer is running waits as Queued. The answer takes it in after its current
+step and goes on with everything it already found. If the answer ends first, my message starts the next
+one. Relay handles a check of sheet rows or a request to change something, such as a setting, separately.
 
 ## Ask about an open sheet
 
-In Spreadsheets, I open a sheet and choose Ask Relay beside Search this sheet. The Assistant opens
+In Spreadsheets, I open a sheet and choose the floating Assistant button. The Assistant opens
 over the sheet with the cursor in the message box, and the sheet stays open. The message box names the
 rows that go with my next message, such as "All 11 rows in", "3 selected rows in" or "5 matching rows
 in" the worksheet and workbook. Selecting cells or searching changes them, and Remove leaves them out.
@@ -63,7 +68,7 @@ The Assistant uses help shipped with this build and the current served workflow 
 names the relevant dashboard location or help section. If several topics fit or it needs more
 detail, it asks which screen, workflow or error I mean. The current visible Run Checks, Logs,
 Queue, Spreadsheets, Explorer or Analytics surface can resolve a close match. From a drawn Run
-dialog, choosing Ask Assistant in Checks or pressing the Open assistant shortcut sets the dialog
+dialog, pressing the Open assistant shortcut sets the dialog
 aside while keeping my run and opens the Assistant; closing the Assistant or choosing Back to run
 restores the dialog and focus. Changing screens never stops or cancels work in progress; instead,
 each question and its answer show a local origin label (such as Asked from Logs, including the
@@ -73,12 +78,32 @@ in the browser. Reloaded history without a recorded origin shows no screen claim
 screen identifier for those six travels with the send; Settings hides the Assistant except in Spreadsheets. Queued turns retain
 the identifier in their existing request metadata. An enqueue whose delivery outcome is unknown is
 verified by readback before any later send. If the earlier message was received and the text,
-attachments and spreadsheet files match, even after a run or approval change, a notice keeps the
-draft and asks the operator to send again only for a deliberate repeat. A deliberate repeat with
-uploaded message attachments is refused with
-"This file is no longer available. Attach it again.", because the earlier message holds those
-files. Spreadsheets are saved to the library and never become message attachments, so they
-are exempt from that refusal. A refused or unknown send keeps the draft and its file list.
+attachments and spreadsheet files match, even after a run or approval change, Relay counts that
+message as sent, clears the draft and sends nothing twice. Spreadsheets are
+saved to the library and never become message attachments. Attaching a file checks only its type
+and size. Send uploads the files, then sends the message. A file that is gone at Send is left out
+without a notice, and the sent message lists only the files that went. A file whose tile shows a problem
+is left out the same way. The send carries a mark
+that a file was left out, without its name, and the model never sees the mark. From that message on, the Assistant
+reads only files sent with it or after it, and a new start never takes an earlier PDF instead.
+If I attach a file or a file is left out, my message closes any open proposal. It cannot confirm a
+worksheet check, approve a run, include skipped rows or retry a plan. If I say "yes" with a file while
+a run proposal is open, Relay adds "Nothing was started." to its reply. With just "yes" and a new PDF,
+Relay uses the workflow and OnBase choice from my original request for a new proposal. I check the
+new filename and approve again. Without an open proposal, Relay assumes neither choice.
+
+If I send a file while a plan runs, even if the file is left out, Relay lets any run already started
+finish. Before the next save or filing, including the next PDF in a batch, the plan stops with
+"Stopped because a newer message changes the files." I can still see the runs that started.
+Relay answers the waiting message next. If I later say "Retry", Relay
+asks again before running any remaining step that needed my earlier approval.
+A PDF step stops instead, and I ask for the new file in a new message. When a file cannot be
+read or is refused, its tile says why, a toast says that the message was not sent, and the text
+and files stay in the message box. Files cannot be removed while a send is in progress, but a running
+reply can still be stopped. If the chat closes during the upload, a toast says that the message was
+not sent. If uploaded files expired, the same Send uploads them again once. If they expire a second
+time, the toast says that the message was not sent.
+A refused or unknown send keeps the draft and its file list.
 A successful queued send clears the unchanged sent draft, even when the chat is reopened before
 the send finishes. Any later edit to the text or files is preserved, including text changed back
 to its original value. Other chats retain their own drafts.
@@ -92,8 +117,10 @@ catalog text.
   [`src/backend/assistant/plugins/`](../../src/backend/assistant/plugins), one per area: runs,
   people, workflows, spreadsheets, notifications, sessions, settings and more.
 - A proposal is text until I answer it with a short, explicit yes. Relay reads that yes itself; a
-  model call can never count as one. A dry-run proposal names the step where it stops and asks me
-  to start the dry run. A read-only run asks me to start the read.
+  model call can never count as one. The question above the table says what
+  starts and the words to reply. The table lists every person or file, then the values: what the run
+  saves, whether the browser is hidden, whether screenshots are taken and the workflow's own options.
+  Nothing follows the table. To change something, I say so instead of yes.
 - Each row is claimed once and must still match the plan I reviewed. Relay checks that again at the
   moment the command is applied.
 - Starts and reruns go through the same planner as the Run dialog, as a dry run where the workflow
@@ -101,7 +128,8 @@ catalog text.
 - I connect ChatGPT in **Settings → General** and manage university setup in **Settings → Account**.
   The Assistant reads booleans, numbers and whether a setting is set. It edits an ordinary setting
   only when I name it and the change. Starts still require the workflow's readiness checks.
-- With Full access on in General settings, a turn can directly start a supported dry run.
+- With Full access on in General settings, a turn can directly start a supported dry run. After you turn it off, messages
+  you already sent ask first, even if you turn it on again.
 
 ## What it can do per workflow
 

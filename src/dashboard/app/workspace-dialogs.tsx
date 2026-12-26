@@ -16,7 +16,7 @@ type DialogsProps = { workspace: Workspace; duoNotSetUp?: boolean | undefined; d
 
 function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
   const { launch: { controller, aside }, route, setRoute, routeRef, revealed, catalog, rows: { activeWorkflowId }, boot, navigation, workflow } = workspace;
-  return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Couldn't open Start run." className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
+  return <PanelBoundary resetKey={`${activeWorkflowId}:${controller.open}`} sentence="Could not open Start run" className="fixed left-1/2 top-4 z-50 -translate-x-1/2">
     <RunAssistantContext.Provider value={aside.assistant}><Suspense fallback={null}><RunLaunchHost
       controller={controller}
       hidden={route.settings !== undefined || !revealed || aside.active}
@@ -27,10 +27,12 @@ function LaunchDialog({ workspace, duoNotSetUp, duoKeys }: DialogsProps) {
       panelWorkflowId={aside.panelWorkflowId}
       actorId={boot.actor.id}
       onApplied={workflowId => navigation.leaveSettings(() => {
-        if (workflow.activate(workflowId)) setRoute(routeForStartedRun(routeRef.current));
+        if (!workflow.activate(workflowId)) return;
+        const next = routeForStartedRun(routeRef.current);
+        setRoute({ ...next, view: { ...next.view, workflow: workflowId } });
       })}
       onOpenIntake={(workflowId, intake) => {
-        if (workflow.activate(workflowId)) setRoute({ ...route, intake });
+        if (workflow.activate(workflowId)) setRoute({ ...route, intake, view: { ...route.view, workflow: workflowId } });
       }}
     /></Suspense></RunAssistantContext.Provider>
   </PanelBoundary>;
@@ -51,7 +53,8 @@ export function WorkspaceDialogs({ workspace, duoNotSetUp, duoKeys }: DialogsPro
   const { command, rename, setCommand, setRename } = confirmation;
   return <>
     <LaunchDialog workspace={workspace} duoNotSetUp={duoNotSetUp} duoKeys={duoKeys} />
-    <QuitDialog requested={application.quitRequested} canQuit={application.canQuit} onDismiss={application.dismissQuit} onQuit={application.quit} />
+    <QuitDialog problem={application.quitProblem} effect={application.quitEffect} requested={application.quitRequested} canQuit={application.canQuit}
+      onDismiss={application.dismissQuit} onQuit={application.quit} />
     <ConfirmCommandDialog pending={command} onCancel={() => setCommand(current => current === command ? null : current)}
       onConfirm={confirmation.confirmCommand} restoreFocus={restoreRunDialogFocus} />
     <Suspense fallback={null}><RenameRunDialog pending={rename} onCancel={() => setRename(current => current === rename ? null : current)}

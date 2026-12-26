@@ -29,7 +29,7 @@ the served operator/date facts and those IDs remain fixed while the plan is revi
 
 A typed input control is a boolean switch or a `kind: "date"` control. A date control is one
 MM/DD/YYYY value for the whole start. The start plan refuses every entry with the control's declared
-`refusal` when a required date is missing or invalid. When entries carry different valid dates, it
+`refusal` when a required date is missing or invalid. A year below 1000 is no date. When entries carry different valid dates, it
 refuses every entry with `<label> must be one date for every entry in this start.` instead.
 Otherwise each run's canonical input holds the ISO date, and its raw input keeps the typed text.
 `submitsMode: false` keeps a single-mode surface's mode out of submissions. Work Study uses it for
@@ -249,10 +249,21 @@ dry-run support, and graph coverage points.
 `details` declares the ordered operator fields. A source names a node output (`nodeId`,
 `fieldPath`), a terminal result (`kind: "result"`, `fieldPath`), or the canonical input's safe
 presentation (`kind: "input-title"`). Optional equality conditions name a validated canonical-input
-or terminal-result path. Queue text details require exact receipt identity and their source's
-verified evidence entry; null, blank and inapplicable values are omitted. Badge details remain
-separate from text facts. Input-title details use the factory's canonical-input presentation and
-never read retained search tuples.
+or terminal-result path. Explorer keeps all declared node fields in declaration order.
+
+A detail with `queue` is also a Queue fact. `order` is a unique position from 1 through 3. `from`
+lists the task fields that prove the value, and a node source on the detail counts first. `provenWhen` names a
+field of the same task that must hold a given value. `only` names a field of the single entry when `fieldPath` is a
+list; a list with no entry or several entries leaves the fact out. `words`
+maps stored values to operator text. `groupable` marks a value that many people share. The compiler
+checks positions and paths, and refuses badges, names, conditions and grouping by employee ID or date.
+
+The executor adds the current set of proven facts to the next `step-finished` record of
+`run_state_facts` when the set changes. It makes no extra write. A step result the operator typed is skipped, with
+every derived result that rests on it, and the next listed source decides. A listed field the operator typed
+or left blank leaves its fact out, so no earlier value takes its place. A protected test subject, a field the evidence rules drop, a malformed employee ID and a value over 200 characters
+are left out and never affect the step. Queue reads the latest set of the current attempt from the run state it
+already loads, without a receipt or checkpoint. A run stored before schema 64 shows no facts.
 
 `titleProjection` optionally names a verified terminal-result person name. Until a verified name
 exists, its canonical input presentation supplies the name or employee ID typed. Names and detail fields declared with `display: "person-name"` use the
@@ -639,6 +650,7 @@ Missing context is refused, not replaced with an empty object or contract exampl
 called `reachableCommits`, `auditCheckpointFreshness`, and
 `assertCheckpointFreshness`. The walk follows static dependency edges and branch or parallel
 targets. It checks each replayed fact that can reach a transaction scheduled in this run.
+During a `recheck-write`, the walk stops at the transaction being checked and at earlier settled ones.
 A derived fact ages from `originalObservedAt`, not the time its transformation ran.
 
 A stale fact names its checkpoint, task, field, age, limit, consuming transaction, and graph path.
@@ -661,8 +673,9 @@ that exact run, including a parent; it does not implicitly cascade to children. 
 and pauses the complete current nonterminal membership, including children. UNKNOWN parks remain
 write-recovery authority and are never made resumable by these commands.
 
-Dashboard Rerun accepts done, failed, interrupted and cancelled sources without uncertain writes;
-discarded and superseded sources never rerun. It creates a new source-bound run under the current
+Dashboard Rerun accepts done, failed, interrupted and cancelled sources. An active submission blocks Rerun.
+A parked save on a failed, interrupted or cancelled source allows a fresh Start plan.
+Discarded and superseded sources never rerun. An ordinary Rerun creates a new source-bound run under the current
 descriptor, without inherited checkpoints or an implicit continuation. Start names the source's own
 committed receipts, and a selected step that would file again needs the repeat acknowledgment.
 Compatible older source values remain available for operator selection.
@@ -717,8 +730,8 @@ an eligible completion with no new probe, prepare, submit, intent, transaction c
 confirmation publication. A correction that changes a completed task or transaction's mapped input
 refuses reuse. A settlement the run made itself is not compared unless the transaction reaches a
 child run, directly or through a conditional dependency: the run's input is fixed, so a later read is
-an observation, and the sequencer's key and proof checks decide the replay. UNKNOWN, attempting and parked writes refuse Rerun; saved results
-never authorize another submit.
+an observation, and the sequencer's key and proof checks decide the replay. The [write check](write-safety.md) blocks external changes
+while a linked save remains unresolved. Saved results never authorize another submit.
 
 Completed tasks whose dependencies include a transaction wait for its authenticated semantic output
 before replay comparison, correction and hydration. Their current branch and condition still apply. A deferred replay whose condition evaluates false records a condition-false skip through the ordinary step settlement path.
@@ -744,8 +757,8 @@ members never substitute for an unprovable original scope.
 Dashboard Rerun consumes a source-bound Start plan. An interrupted source carries authenticated
 continuation for completed work the operator leaves unselected. The planner requires the source
 contract and runtime fingerprint, preserves its input, dry-run mode and omissions, and refuses
-attempting or parked writes. Selecting a completed write requires repeat consent. Normal Rerun
-starts fresh. Native Retry retains its existing lifecycle rules.
+continuation over attempting or parked writes. An interrupted source with a parked save starts fresh.
+Selecting a completed write requires repeat consent. Normal Rerun starts fresh. Native Retry retains its existing lifecycle rules.
 
 Historical `run/recover-run` commands and `recover` lifecycle journals still authenticate retained
 attempts. A continued run may use a new configuration snapshot with the same fingerprint. Parent recovery replaces only failed
@@ -795,6 +808,8 @@ cannot replace the stored result.
 `validateOmissions` in `workflow-entry-graph.ts` permits producers only for task entries. It
 refuses an outside entry that depends on an omitted member the form cannot rebuild.
 `src/models/workflow/step-omission.ts` exports `planStepOmissions` from `omission-plan.ts`.
+A new start checks typed values with `typedStepFactsSchema`, which refuses a date with a year below
+1000. A stored run reads its values with `stepOmissionFactsSchema`, which accepts every calendar day.
 
 An omitted step executes no entry, including gates and transactions. Mandatory verification
 belongs outside an omittable step. Rebuilt task outputs are complete schema-valid operator

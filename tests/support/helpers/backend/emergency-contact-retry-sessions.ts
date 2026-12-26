@@ -12,6 +12,8 @@ import { UCPATH_CONTACT_DISPLAYED_NAME, UcpathContactPageSnapshotSchema } from "
 import { SearchPersonOrgOutputSchema } from "../../../../src/models/systems/ucpath/search-person-org.js";
 import { bindWorkflowDelegationTargets } from "../../../../src/workflow-kit/workflow.js";
 import { composeWorkflowModule, compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
+import { TaskError } from "../../../../src/workflow-kit/errors.js";
+import { UcpathReadEmergencyContacts } from "../../../../src/models/systems/ucpath/read-emergency-contacts.js";
 import { defineTask } from "../../../../src/workflow-kit/task.js";
 import { defineWorkflowStore } from "../../../../src/workflow-kit/task-registry.js";
 import { readEmergencyContactResultTask } from "../../../../src/workflows/emergency-contact/tasks/read-result.js";
@@ -36,7 +38,16 @@ function retryControl(options: RetryOptions, seed?: MemberStageSeed) {
   return { failuresRemaining: seed?.failuresRemaining ?? options.failures ?? 1, unknownAfterSave: false, failAfterSave: seed?.failAfterSave ?? options.secondMemberAlreadyPresent === true, failAccounting: false, changeApprovedSnapshot: false, snapshotReads: seed?.snapshotReads ?? 0, changeApprovedRecord: false, recordReads: seed?.recordReads ?? 0 };
 }
 
-type Control = ReturnType<typeof retryControl>;
+type Control = ReturnType<typeof retryControl> & { earlierWriteIntentId?: string; earlierRunDeleted?: boolean };
+
+function stopForEarlierRun(control: Control) {
+  if (control.earlierRunDeleted === true) {
+    throw new TaskError(UcpathReadEmergencyContacts.id, "EARLIER_RUN_DELETED", "The earlier run was deleted.");
+  }
+  if (control.earlierWriteIntentId !== undefined) {
+    throw new TaskError(UcpathReadEmergencyContacts.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId: control.earlierWriteIntentId });
+  }
+}
 
 function contactDriver(options: RetryOptions, control: Control,
   persistence: Map<string, ReturnType<typeof createDeterministicContactPersistence>>,
@@ -64,7 +75,10 @@ function contactDriver(options: RetryOptions, control: Control,
         hrStatus: "Active", startDate: "", effectiveDate: "", terminationDate: "", terminationReason: "" };
       return SearchPersonOrgOutputSchema.parse({ results: [candidate], selection: { status: "resolved", selected: candidate, candidateEids: [candidate.emplId] } });
     },
-    readEmergencyContacts: input => forSubject(input).readEmergencyContacts(input),
+    async readEmergencyContacts(input) {
+      stopForEarlierRun(control);
+      return forSubject(input).readEmergencyContacts(input);
+    },
     async stageEmergencyContact(input, plan) {
       if (input.emplId === "10800001" && control.failuresRemaining > 0) {
         control.failuresRemaining -= 1;
@@ -105,7 +119,7 @@ function approvalReads(options: RetryOptions, control: Control, seed?: MemberSta
 }
 
 export function pieces(options: RetryOptions, filing: Awaited<ReturnType<typeof onbaseFilingFixture>>, seed?: MemberStageSeed) {
-  const control = retryControl(options, seed);
+  const control: Control = retryControl(options, seed);
   const hooks: { onSpan?: (event: Parameters<SpanEmitter["emit"]>[0]) => void; onTransactionSettled?: () => void } = {};
   let ticks = seed?.ticks ?? Date.parse(fixture.page.observedAt);
   const now = () => new Date(++ticks).toISOString();

@@ -59,7 +59,9 @@ it("starts an exact UCPath read from opaque input references and refuses malform
   };
   const request = tool.request({ workflow: "ucpath-check", entries: [masked] }, context);
   assert.deepEqual(request.entries, [entered]);
-  await assert.rejects(s.start(turn(s.owner), "ucpath-check", ["10000001 T12"]), /UCPath transaction number/u);
+  const invalid = { workflowId: "ucpath-check", entries: ["10000001 T12"] };
+  assert.deepEqual(s.authorization.forTurn("ask").compare(invalid), invalid);
+  await assert.rejects(s.start(turn(s.owner), "ucpath-check", ["10000001 T12"]), refused);
   assert.equal(s.plans.length + s.submitted.length, 0);
 
   const started = await s.start(turn(s.owner), request.workflowId, request.entries);
@@ -160,3 +162,24 @@ for (const fault of ["none", "turn retired", "full access off before planning", 
     assert.equal(s.submitted.length, 0);
     assert.deepEqual(s.claims.all().map(entry => entry.outcome.state), fault === "full access off before planning" ? [] : ["unknown"]);
   });
+
+it("keeps Full access for one answer through another settings save and ends it for good once it was turned off", async () => {
+  const s = sessionAuthorizationFixture({ fullAccess: true }), answer = s.authorization.forTurn("full-access");
+  s.setFullAccess(true);
+  assert.equal(answer.fullAccessHeld(), true);
+  s.setFullAccess(false);
+  s.setFullAccess(true);
+  await assert.rejects(answer.start(turn(s.owner), { workflowId: "separations", entries: ["4502"] },
+    { approvalMode: "full-access", signal: new AbortController().signal, assertCurrent() {} }), refused);
+  assert.equal(s.submitted.length, 0);
+  assert.equal(s.authorization.forTurn("full-access").fullAccessHeld(), true);
+});
+
+it("attributes a read-only start to Ask after Full access was withdrawn", async () => {
+  const s = sessionAuthorizationFixture({ fullAccess: true }), answer = s.authorization.forTurn("full-access");
+  s.setFullAccess(false);
+  await answer.start(turn(s.owner), { workflowId: "person-lookup", entries: ["10000001"] },
+    { approvalMode: "full-access", signal: new AbortController().signal, assertCurrent() {} });
+  assert.equal(s.claims.all()[0]?.claim.approvalMode, "ask");
+  assert.equal(s.submitted.length, 1);
+});

@@ -6,7 +6,7 @@ import type { SessionCommandBinding, SessionPreviewCommandPort } from "./session
 import { sessionsFromDay, sessionsUnavailable, type SessionsViewState } from "./sessions-view-model.js";
 import { DashboardAccessContext } from "../../state/client-context-model.js";
 import { READ_ONLY_REASONS } from "../../state/dashboard-access-model.js";
-import { useToasts } from "../../ds/primitives/toast-model.js";
+import { toastSentence, useToasts } from "../../ds/primitives/toast-model.js";
 
 export type SessionsHarness = (catalog: readonly WorkflowCatalogEntry[]) => Readonly<{ initial: SessionsViewState; port: SessionPreviewCommandPort }>;
 
@@ -50,7 +50,7 @@ export function useSessions({ catalog, harness, binding }: { catalog: readonly W
   const servedPort = useMemo(() => createSessionPreviewPort(() => currentRef.current), []);
   const scope = useMemo(() => ({ scope: binding?.scope, workflowId: binding?.workflowId, access }), [binding?.scope, binding?.workflowId, access]);
   const commands = useSessionPreviewCommands(initial, catalog, harnessed ? harnessed.port : servedPort, binding === undefined || harnessed ? undefined : { snapshot: binding.dayState.day, scope, actorId: binding.scope.actorId,
-    onRefused: title => toast({ tone: "danger", title, duration: 6000 }) });
+    onRefused: problem => toast({ tone: "danger", title: toastSentence(problem, "Could not change this worker"), duration: 6000 }) });
   useSessionAddFeedback(commands.operations.add);
   const data = commands.data;
   const addable = useMemo(() => catalog.filter(entry => entry.served !== undefined && entry.launch.state === "served"), [catalog]);

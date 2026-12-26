@@ -3,7 +3,7 @@ import { operatorFailureSentence } from "../../../../models/failures/error-catal
 import { readBack } from "../../../app/commands/command-readback.js";
 import type { DuoKeyChange } from "../../../../models/config/duo-credential-store.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../models/profiles/public-profile.js";
-import type { useToasts } from "../../../ds/primitives/toast-model.js";
+import { toastSentence, type useToasts } from "../../../ds/primitives/toast-model.js";
 
 export interface DuoKeysPort {
   read(signal?: AbortSignal): Promise<DuoKeysSnapshot>;
@@ -18,6 +18,7 @@ type KeyChangeDeps = Readonly<{
   currentOwner: RefObject<DuoKeysPort | undefined>;
   setList: (list: KeyList) => void;
   refresh: () => void;
+  setUnclear: (keyId: string, unclear: boolean) => void;
   toast: ReturnType<typeof useToasts>["toast"];
 }>;
 
@@ -26,22 +27,24 @@ export function withPending(keys: readonly SecurityKey[], pending: readonly Pend
     : shown.map(key => key.id === change.keyId ? { ...key, name: change.name } : key), keys);
 }
 
-function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string, description?: string): void {
-  deps.toast({ key: `duo-key-${keyId}`, tone: "danger", title, ...(description === undefined ? {} : { description }) });
+function keyChangeFailed(deps: KeyChangeDeps, keyId: string, title: string): void {
+  deps.toast({ key: `duo-key-${keyId}`, tone: "danger", title });
 }
 
 function settleKeyResult(change: PendingKey, revision: number, result: DuoKeyChangeResult, deps: KeyChangeDeps): number {
   const { owner, kind, keyId } = change;
   const notDone = `Security key not ${kind === "rename" ? "renamed" : "removed"}`;
   if (result.state === "name-in-use") {
-    keyChangeFailed(deps, keyId, notDone, "Another security key already uses this name.");
+    keyChangeFailed(deps, keyId, "Another security key already uses this name");
     return revision;
   }
   if (result.state === "refused") {
     if (result.code === "DUO_CREDENTIAL_CONFLICT") deps.refresh();
-    keyChangeFailed(deps, keyId, notDone, operatorFailureSentence(result.code));
+    if (result.code === "DUO_CREDENTIAL_UNCERTAIN") deps.setUnclear(keyId, true);
+    else keyChangeFailed(deps, keyId, toastSentence(operatorFailureSentence(result.code), notDone));
     return revision;
   }
+  deps.setUnclear(keyId, false);
   deps.setList({ owner, state: "ready", snapshot: result.snapshot });
   deps.toast({ key: `duo-key-${keyId}`, tone: "success", title: kind === "rename" ? "Security key renamed" : "Security key removed", duration: 3000 });
   return result.snapshot.revision;
@@ -57,8 +60,11 @@ async function confirmKeyChange(change: PendingKey, revision: number, deps: KeyC
   if (deps.currentOwner.current !== owner) return revision;
   if (served === undefined) deps.refresh();
   else deps.setList({ owner, state: "ready", snapshot: served });
-  if (served !== undefined && settled(served)) return served.revision;
-  keyChangeFailed(deps, keyId, "Duo key change could not be confirmed");
+  if (served !== undefined && settled(served)) {
+    deps.setUnclear(keyId, false);
+    return served.revision;
+  }
+  deps.setUnclear(keyId, true);
   return revision;
 }
 
@@ -78,6 +84,9 @@ export async function sendKeyChange(change: PendingKey, revision: number, deps: 
 export function useDuoKeyList(port: DuoKeysPort | undefined) {
   const [list, setList] = useState<KeyList>();
   const [readAttempt, retry] = useState(0);
+  const [unclearKeys, setUnclearKeys] = useState<ReadonlySet<string>>(new Set());
+  const setUnclear = (keyId: string, unclear: boolean) =>
+    setUnclearKeys(held => new Set([...held].filter(item => item !== keyId).concat(unclear ? [keyId] : [])));
   const currentOwner = useRef<DuoKeysPort | undefined>(undefined);
   useEffect(() => {
     if (port === undefined) return;
@@ -97,5 +106,5 @@ export function useDuoKeyList(port: DuoKeysPort | undefined) {
     setList(undefined);
     retry(value => value + 1);
   };
-  return { list, setList, currentOwner, refresh };
+  return { list, setList, currentOwner, refresh, unclear: unclearKeys.size > 0, setUnclear };
 }

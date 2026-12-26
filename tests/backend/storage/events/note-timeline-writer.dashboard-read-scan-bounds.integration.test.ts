@@ -181,7 +181,7 @@ describe("a row reads its evidence receipt once", () => {
     assert.equal(counted.getReceipt, 0);
   });
 
-  it("keeps both consumers' answers, from that one read", async () => {
+  it("keeps the warning answer from that one read and takes facts from the run state", async () => {
     const w = await world();
     terminalDone(w, 1);
     w.authority.receipts.set(uuidOf(1), boundReceipt(w, cleanReceiptOf({ seed: 1 })));
@@ -193,7 +193,7 @@ describe("a row reads its evidence receipt once", () => {
     });
     assert.deepEqual(row.facts, {
       state: "absent",
-      reason: "this run's evidence receipt records no output fact",
+      reason: "no finished step of this run has recorded a key fact",
     });
   });
 

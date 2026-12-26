@@ -4,7 +4,7 @@ import { SettingsSectionSkeleton } from "../settings-loading.js";
 import { Fragment } from "react";
 import { Server } from "lucide-react";
 import { Form } from "@heroui/react";
-import { Badge, BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Notice, FailureNotice } from "../../../ds/ui.js";
+import { BodySection, FormGroup, PageHeading, Panel, PanelBody, PanelHeader, ResultRow, Spinner, Banner, FailureNotice } from "../../../ds/ui.js";
 import { dsIcon, dsText } from "../../../ds/theme/tokens.js";
 import { cn } from "../../../lib/class-names.js";
 import type { useEditableSettings } from "./settings-editor-model.js";
@@ -21,7 +21,7 @@ type Editor = ReturnType<typeof useEditableSettings>;
 function CredentialsSection({ editor, profileName, embedded }: { editor: Editor; profileName: string; embedded: boolean }) {
   const settingsFocus = useSettingsFormFocus<HTMLFormElement>(editor.locked || editor.protectedEditor.locked, editor.onFieldBlur);
   if (editor.editor.state === "loading") return <SettingsSectionSkeleton section="credentials" contentOnly={embedded} />;
-  if (editor.editor.state === "failed") return embedded ? null : <FailureNotice sentence={CREDENTIALS_UNAVAILABLE} />;
+  if (editor.editor.state === "failed") return embedded ? null : <FailureNotice form="row" sentence={CREDENTIALS_UNAVAILABLE} action={{ label: "Retry", onClick: editor.reload }} />;
   const settingsDocument = editor.editor.document;
   const authority = settingsDocument.protectedSettings;
   const credentials = editor.protectedEditor;
@@ -37,12 +37,11 @@ function CredentialsSection({ editor, profileName, embedded }: { editor: Editor;
   );
   return <Root {...embedded ? {} : { className: "settings-compact-page settings-credentials-page" }}>
     {!embedded && <PageHeading title="Account" />}
-    {editor.readProblem !== undefined && <Notice sticky tone="warning" title="Current values unavailable" description="Reopen Settings to refresh." />}
-    {authority.state === "unknown" && <Notice sticky tone="warning" title="Credentials unavailable" description="Reopen Settings to try again." />}
+    {authority.state === "unknown" && <Banner form="row" tone="warning" title="Credentials unavailable; reopen Settings" />}
     <SettingsSaveFeedback save={credentials.save} />
     <Form validationBehavior="aria" className="settings-compact-form" ref={settingsFocus} onSubmit={event => { event.preventDefault(); credentials.submit(); }}>
       {embedded ? fields : <BodySection title="UCSD sign-in">{fields}</BodySection>}
-      {profile !== undefined && <BodySection title="Workflow configuration" description="Used on filed forms.">
+      {profile !== undefined && <BodySection title="Workflow configuration">
         <FormGroup label="Workflow configuration">
           {PROFILE_WORKFLOW_FACTS.map(fact => <ResultRow key={fact.key} label={<span data-settings-path={fact.target}>{fact.label}</span>} value={profile[fact.key] ?? "Not set"} />)}
         </FormGroup>
@@ -63,7 +62,7 @@ export function SettingsAuthoritySection({ editor, sectionId, profileName, embed
   if (editor.editor.state !== "loaded") return <Spinner label="Reading settings authorities" />;
   if (sectionId !== "runtime-isolation") throw new Error("settings-authority-section-unknown");
   const document = editor.editor.document;
-  return <Panel className="settings-page-panel"><PanelHeader title="Paths" headingLevel={2} meta={<Badge>Read-only</Badge>} icon={<Server aria-hidden className={dsIcon.lg} />} />
+  return <Panel className="settings-page-panel"><PanelHeader title="Paths" headingLevel={2} icon={<Server aria-hidden className={dsIcon.lg} />} />
     <PanelBody className="settings-page-body">
       <div className="settings-section-stack">
         {groupDeploymentFacts(document.deployment).map(group => <section key={group.label} className="settings-group"><h3 className={cn(dsText.title, "mb-[var(--ds-space-cozy)] font-medium")}>{group.label}</h3><div className="settings-group-rows">

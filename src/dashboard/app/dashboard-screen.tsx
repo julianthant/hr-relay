@@ -1,19 +1,20 @@
 import { TriangleAlert } from "lucide-react";
-import { useId, useRef, useState } from "react";
-import { operatorFailureSentence } from "../../models/failures/error-catalog.js";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
-import { REOPEN_RELAY, startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
+import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
-import { DeleteAccountControl } from "../surfaces/settings/general/ui-settings-records-general-paths.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
-import { OnboardingSetup } from "../surfaces/shell/onboarding-setup.js";
-import { Onboarding } from "../surfaces/shell/onboarding.js";
+import { accountDeletionControl } from "./account-deletion-model.js";
 import { DashboardPageBoundary } from "./dashboard-page-boundary.js";
 import { accountPageOf, dashboardScreen, onboardingStep, type DashboardSession } from "./dashboard-session-model.js";
 import { deletionNoticeText } from "./deletion-notice-model.js";
 import { LoadedApp } from "./loaded-app.js";
 import { ViewNavigationProvider } from "./navigation/view-navigation.js";
 import type { WorkspaceInput } from "./workspace-input.js";
+import { setupScreen, useSetupCode } from "./workspace-signals-model.js";
+
+const SetupScreen = setupScreen.Component;
+const SETUP_SCREENS: ReadonlySet<string> = new Set(["duo-reenrol", "duo-setup", "profile-onboarding"]);
 
 const UNSERVED_START_FAILURE = "Relay did not say why. Wait a minute, then reload.";
 
@@ -36,35 +37,13 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
       data-mock-ready="failed"
       className="flex min-h-screen items-center justify-center bg-[color:var(--ds-surface-page)] p-[var(--ds-space-loose)]"
     >
-      <div className="flex w-full max-w-[560px] items-start gap-2.5 rounded-[10px] border border-ui-stroke bg-ui-panel px-3 py-2 text-[12px] leading-[18px] text-ui-secondary">
-        <TriangleAlert aria-hidden width={14} height={14} className="mt-0.5 shrink-0 text-ui-muted" />
-        <div role="alert" aria-atomic="true" className="min-w-0 flex-1">
-          <p>Couldn't start Relay.</p>
-          <p id={causeId} data-start-failure-cause="" className="mt-1 text-ui-muted">{reason}</p>
-        </div>
-        {!restart && <Button size="sm" variant="secondary" className="shrink-0" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>}
+      <div role="alert" aria-atomic="true">
+        <EmptyState icon={<TriangleAlert aria-hidden />} title="Could not start Relay"
+          description={<span id={causeId} data-start-failure-cause="">{reason}</span>}
+          action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
       </div>
     </main>
   );
-}
-
-function DeleteAccount({ publicProfile: { accountDeletion, deleteAccount }, onErased }: { publicProfile: DashboardSession["publicProfile"]; onErased: () => void }) {
-  if (accountDeletion.state === "idle") return <DeleteAccountControl presentation={{ state: "ready", onConfirm: () => { void deleteAccount(onErased); } }} />;
-  if (accountDeletion.state === "deleting") return <DeleteAccountControl presentation={{ state: "deleting" }} />;
-  if (accountDeletion.recorded === true) {
-    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: `Relay tries to finish the deletion at the next start. ${REOPEN_RELAY}` }} />;
-  }
-  if (accountDeletion.recorded === "unknown") {
-    return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: startupProblem("PROFILE_ACCOUNT_DELETION_REFUSED") }} />;
-  }
-  const restart = accountDeletion.state === "refused" ? startupNeedsRestart(accountDeletion.code) : accountDeletion.reason === "incomplete";
-  const complete = restart || accountDeletion.state === "refused" && accountDeletion.code === "PROFILE_DELETION_SAVE_UNRESOLVED";
-  const message = accountDeletion.state === "refused"
-    ? accountDeletion.code === "PROFILE_ACCOUNT_DELETION_REFUSED" ? `Account not deleted. ${REOPEN_RELAY}` : operatorFailureSentence(accountDeletion.code)
-    : accountDeletion.reason === "pending" ? "Data erasure is still pending."
-      : accountDeletion.reason === "incomplete" ? `Workspace closure is incomplete. ${REOPEN_RELAY}`
-        : "Relay couldn’t confirm data erasure.";
-  return <DeleteAccountControl presentation={{ state: accountDeletion.state, message: complete ? message : `${message} Reload Relay to check the workspace.` }} />;
 }
 
 function DeletionNotice({ session: { active, client, publicProfile } }: { session: DashboardSession }) {
@@ -76,18 +55,22 @@ function DeletionNotice({ session: { active, client, publicProfile } }: { sessio
   };
   return <div className="flex flex-col gap-2 px-[var(--ds-space-base)] pt-[var(--ds-space-base)]">
     <FailureNotice {...deletionNoticeText(deletionNotice)} onDismiss={dismiss} />
-    {failed && <FailureNotice sentence="Relay couldn’t dismiss the notice." detail="Try again." />}
+    {failed && <FailureNotice sentence="Relay could not dismiss the notice." detail="Try again." />}
   </div>;
 }
 
 function profileOf(session: DashboardSession, onErased: () => void, ownsAccountRoute: () => boolean): WorkspaceInput["profile"] {
-  const { active, publicProfile, target } = session;
-  return { target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
-    deleteAccount: active !== undefined ? <DeleteAccount key={`${active.profileId}:${active.epoch}`} publicProfile={publicProfile} onErased={onErased} /> : undefined };
+  return { target: session.target, accountPage: accountPageOf(session, ownsAccountRoute), deletionNotice: <DeletionNotice session={session} />,
+    deleteAccount: accountDeletionControl(session, onErased) };
 }
 
 function keepRunForDuo(session: DashboardSession, route: DashboardScreenProps["navigation"]["route"]): boolean {
   return session.boot !== undefined && route.start && route.settingsFrom === "run";
+}
+
+function setupPage(code: ReturnType<typeof useSetupCode>, page: ReactNode): ReactNode {
+  if (code === "ready") return page;
+  return code === "failed" ? <BootFailureNotice reason={UNSERVED_START_FAILURE} /> : <StartupLoading />;
 }
 
 export function DashboardScreen({ session, ...workspace }: DashboardScreenProps) {
@@ -96,10 +79,11 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
   currentRoute.current = route;
   const openDashboard = (): void => setRoute({ start: false });
   const screen = dashboardScreen(session, route);
+  const setupCode = useSetupCode(SETUP_SCREENS.has(screen));
   const keepLaunch = screen === "duo-reenrol" && keepRunForDuo(session, route);
   const port = duoReenrol.port ?? publicProfile.port;
   const draft = port.onboarding;
-  const duoSetup = <OnboardingSetup key={draft && `${draft.profileId}:${draft.operationId}`} page="fast" port={port} />;
+  const duoSetup = setupPage(setupCode, <SetupScreen key={draft && `${draft.profileId}:${draft.operationId}`} port={port} />);
   switch (keepLaunch ? "workspace" : screen) {
     case "invalid-link":
       return <EmptyState title="Invalid navigation link" description="This link is not valid." action={<Button onClick={openDashboard}>Open dashboard</Button>} />;
@@ -108,9 +92,8 @@ export function DashboardScreen({ session, ...workspace }: DashboardScreenProps)
     case "startup":
       return <StartupLoading />;
     case "profile-onboarding":
-      return <Onboarding step={onboardingStep(session)} port={publicProfile.port}
-        {...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal)}
-        onCancelled={openDashboard} onDashboard={openDashboard} />;
+      return setupPage(setupCode, <SetupScreen port={publicProfile.port} signIn={{ step: onboardingStep(session), onDashboard: openDashboard,
+        ...signInProblems(session.profile, publicProfile.failure, publicProfile.signInRefusal) }} />);
     case "boot-failure":
       return <BootFailure session={session} />;
     case "workspace":

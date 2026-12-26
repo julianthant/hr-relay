@@ -18,9 +18,14 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 
 | Module | Concept |
 | --- | --- |
+| `helpers/browser-owner.ts` | Builds the expected browser owner argument and starts a detached process that ignores SIGTERM for forced-stop tests. |
 | `helpers/owned-child.ts` | Owns the direct child and its POSIX group. Descendants that leave the group or start a new session are outside its scope. Release requires proof the group is gone and time left on the deadline. |
 | `helpers/owned-child-deadline.ts` | Runs one step of the owned child until its deadline and aborts it when the deadline passes. |
 | `processes/owned-child-probe.ts` | Exercises readiness and shutdown failures in the owned child integration tests. |
+| `helpers/separations-journey-ucpath.ts` | Fake UCPath for Separations journeys. It keeps its transactions and submit clicks in control files, so a restarted dashboard process reads the same state, and it can lose one submit. |
+| `helpers/backend/journey-worker-controls.ts` | Lets a journey hold the UCPath person search, make a sign-in wait for a Duo push, or start a worker with Duo not set up. |
+| `helpers/onboarding-journey-sessions.ts` | Fake CRM, UCPath and I-9 sessions for Onboarding journeys. |
+| `helpers/onboarding-journey-data.ts` | Synthetic hire email and the two possible matches used by Onboarding journeys. |
 | `helpers/checkout-git.ts` | Initializes temporary Git repositories for checkout binding and profile copy tests. |
 | `helpers/chatgpt-status-fixture.ts` | Parses synthetic account states into the strict ChatGPT status envelope shared by dashboard tests. |
 | `helpers/predecessor-profile-credentials.ts` | Captures disposable profile credential custody and installs predecessor fixture bytes after closure; credential authentication runs only in the explicit installer callback. |
@@ -32,6 +37,8 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `fixtures/read-lanes.ts` | G2 startup reports and eligibility receipts, plus G4 contention samples and runs. |
 | `fixtures/bench/out-of-order-cpu-profile.ts` | Inspector CPU profile whose negative timeDeltas record samples out of order |
 | `fixtures/bench/v8-heap-sampling-profile.ts` | Trimmed Node `HeapProfiler.getSamplingProfile` replies read while sampling continues: node 125068 keeps its `selfSize` with no sample, and a second reply adds sample 32894 naming a node missing from the tree |
+| `fixtures/cancelled-save.ts` | receipt-classified write workflow and queued run for cancelled-save answers. |
+| `helpers/backend/cancelled-save-harness.ts` | Cancels a parked save, records a Not saved answer, and settles that answer on the receipt fixture. |
 | `fixtures/child-execution-workflows.ts` | canonical child workflow definitions for lifecycle and crash tests |
 | `fixtures/child-execution-write-workflow.ts` | child write workflow with durable attempting and UNKNOWN controls |
 | `helpers/assistant-function-fixtures.ts` | synthetic assistant function descriptors and recording call owners |
@@ -248,6 +255,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/search-workflow-definition-fixtures.ts` | search input and workflow definition builders |
 | `helpers/seeded-dashboard-world.ts` | run records, queued events and dashboard seed builders |
 | `helpers/separation-identity-packet-fixture.ts` | synthetic separation identity approval packet |
+| `helpers/separations-session-drivers.ts` | Kuali and UCPath fake sessions for one Separations run |
 | `helpers/separation-task-fixtures.ts` | separation task inputs, context and refusal fixtures |
 | `helpers/separations-composition-data.ts` | separation inputs, pending rows and scope outputs |
 | `helpers/separations-composition-fixtures.ts` | separations composition fixtures |
@@ -303,6 +311,7 @@ Paths are relative to `tests/support/`. Modules under `fixtures/` supply parsed 
 | `helpers/ucpath-pending-row-fixtures.ts` | Keiichiro pending rows and deterministic driver transaction rows |
 | `helpers/storage/admission-child-fixtures.ts` | admission child fixtures |
 | `helpers/backend/preflight-port-fixtures.ts` | preflight port fixtures |
+| `helpers/held-start-readiness.ts` | start readiness that waits until the test releases it |
 | `helpers/backend/command-kernel-harness.ts` | command kernel harness |
 | `helpers/backend/command-kernel-plans.ts` | kernel descriptors, start plans and command fixtures |
 

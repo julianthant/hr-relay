@@ -1,27 +1,69 @@
-import { TriangleAlert, X } from "lucide-react";
+import { RotateCcw, TriangleAlert, X } from "lucide-react";
 import type { ReactNode, Ref, MouseEventHandler } from "react";
 import { cn } from "../../lib/class-names.js";
 import { Button, IconButton } from "./primitives-core.js";
+import { EmptyState } from "./primitives-list.js";
+import { dsIcon } from "../theme/tokens.js";
+import { buttonVariants } from "./primitives-button-variants.js";
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "./shadcn-collapsible.js";
+
+export type NoticeForm = "centered" | "row";
+
+export function NoticeLine({ form = "centered", live, icon, title, detail, more, action, className }: {
+  form?: NoticeForm;
+  live: "alert" | "status";
+  icon: ReactNode;
+  title: ReactNode;
+  detail?: ReactNode;
+  more?: ReactNode;
+  action?: ReactNode;
+  className?: string;
+}) {
+  return <Collapsible role={live} data-notice="" className={cn("min-w-0 text-[13px] leading-5 text-ui-primary",
+    form === "row" && "rounded-[var(--ds-row-radius)] border border-ui-stroke px-4 py-2", className)}>
+    <div className={cn("flex items-start gap-2", form === "centered" && "justify-center")}>
+      <div aria-hidden className="flex h-6 shrink-0 items-center [&>svg]:size-3.5">{icon}</div>
+      <div className={cn("min-w-0 py-0.5 [overflow-wrap:anywhere]", form === "row" && "flex-1")}>
+        <span>{title}</span>
+        {detail && <>{" "}<span className="text-ui-secondary">{detail}</span></>}
+      </div>
+      {more && <CollapsibleTrigger className={cn(buttonVariants({ variant: "link", size: "sm" }))}>Details</CollapsibleTrigger>}
+      {action}
+    </div>
+    {more && <CollapsibleContent className="pt-1">{more}</CollapsibleContent>}
+  </Collapsible>;
+}
 
 function withoutButtonStep(sentence: string, label: string): string {
   const step = [` ${label}.`, ...(/^(?:Retry|Reload|Refresh|Check again)\b/u.test(label) ? [" Try again."] : [])].find(repeat => sentence.endsWith(repeat));
   return step === undefined ? sentence : sentence.slice(0, -step.length);
 }
 
-export function FailureNotice({ sentence, detail, action, onDismiss, className }: {
+type NoticeAction = { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
+
+function noticeButton({ label, icon, ...button }: NoticeAction, { empty, form }: { empty: boolean; form: NoticeForm | undefined }) {
+  if (form !== "row" || label !== "Retry") return <Button size="sm" variant={empty ? "secondary" : "link"} icon={icon} {...button}>{label}</Button>;
+  return <IconButton variant="ghost" size="sm" label={label} icon={<RotateCcw aria-hidden className={dsIcon.sm} />} {...button} />;
+}
+
+export function FailureNotice({ sentence, detail, action, onDismiss, empty = false, form, className }: {
   sentence: string;
   detail?: string;
-  action?: { label: string; onClick: MouseEventHandler<HTMLButtonElement>; icon?: ReactNode; disabled?: boolean; ref?: Ref<HTMLButtonElement> };
+  action?: NoticeAction;
   onDismiss?: () => void;
+  empty?: boolean;
+  form?: NoticeForm;
   className?: string;
 }) {
-  return <div role="alert" className={cn("flex items-center gap-2.5 rounded-[10px] border border-ui-stroke bg-ui-panel px-3 py-2 text-[12px] leading-[18px] text-ui-secondary", className)}>
-    <TriangleAlert aria-hidden width={14} height={14} className="shrink-0 text-ui-muted" />
-    <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-      <span className="block">{action ? withoutButtonStep(sentence, action.label) : sentence}</span>
-      {detail !== undefined && <span className="block">{detail}</span>}
-    </span>
-    {action && <Button ref={action.ref} size="sm" variant="secondary" icon={action.icon} disabled={action.disabled} onClick={action.onClick} className="shrink-0">{action.label}</Button>}
-    {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} className="shrink-0" />}
+  const title = action ? withoutButtonStep(sentence, action.label) : sentence;
+  const button = action && noticeButton(action, { empty, form });
+  if (empty) return <div role="alert" data-notice="" className={cn("grid h-full min-h-60 place-content-center", className)}>
+    <EmptyState icon={<TriangleAlert aria-hidden />} title={detail === undefined ? title : `${title} `} description={detail} action={button} />
   </div>;
+  return <NoticeLine live="alert" {...(form === undefined ? {} : { form })} className={className} icon={<TriangleAlert className="text-ui-muted" />}
+    title={title} detail={detail}
+    action={<>
+      {button}
+      {onDismiss && <IconButton variant="ghost" size="sm" label="Dismiss" title="" icon={<X aria-hidden width={14} height={14} />} onClick={onDismiss} />}
+    </>} />;
 }

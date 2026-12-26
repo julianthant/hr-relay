@@ -4,9 +4,10 @@ import { DashboardAccessContext, useDashboardClient, useDashboardCommandExecutor
 import { useToasts } from "../../../../../../src/dashboard/ds/primitives/toast-model.js";
 import { AppearanceSettings } from "../../../../../../src/dashboard/surfaces/settings/general/appearance-settings.js";
 import { ChatGptAccountContext, type ChatGptAccountPort, type ChatGptAccountSnapshot } from "../../../../../../src/dashboard/surfaces/settings/general/chatgpt-account-model.js";
-import { DeleteAccountControl } from "../../../../../../src/dashboard/surfaces/settings/general/ui-settings-records-general-paths.js";
 import type { DeleteAccountPresentation } from "../../../../../../src/dashboard/surfaces/settings/general/delete-account-model.js";
 import type { AccountPage, AccountValues, ProfileDetailsChangeResult } from "../../../../../../src/dashboard/surfaces/settings/account/account-settings.js";
+import { DashboardClientError } from "../../../../../../src/dashboard/client/errors.js";
+import type { AssistantAccessView } from "../../../../../../src/models/dashboard/chatgpt-account.js";
 import type { DuoKeyChangeResult, DuoKeysSnapshot } from "../../../../../../src/models/profiles/public-profile.js";
 import { FrontendBootstrapWireSchema } from "../../../../../../src/models/dashboard/bootstrap.js";
 import { ActorIdSchema } from "../../../../../../src/rules/identity/ids.js";
@@ -43,8 +44,12 @@ export function ToastProviderBridge({ children }: { children: (save: Required<No
   const { toast } = useToasts();
   return <>{children({ onSaved: notice => toast({ tone: "success", ...notice }), onSaveProblem: problem => toast(problem) })}</>;
 }
-export function chatGptPort(snapshot: ChatGptAccountSnapshot): ChatGptAccountPort {
-  return { mode: "preview", getSnapshot: () => snapshot, subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
+export function chatGptPort(snapshot: ChatGptAccountSnapshot, assistantAccess?: AssistantAccessView): ChatGptAccountPort {
+  return { mode: "preview", getSnapshot: () => snapshot, getAssistantAccess: () => assistantAccess,
+    chooseAssistantAccess: () => Promise.reject(new Error("story-choice-unconfirmed")),
+    changeAssistantKey: ({ action }) => Promise.reject(new DashboardClientError({ kind: "http", message: "story-key-refused", status: 422,
+      code: action === "save" ? "CHATGPT_KEY_REFUSED" : "CHATGPT_KEY_NOT_REMOVED" })),
+    subscribe: () => noop, signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined) };
 }
 
 const ACCOUNT = { name: "Jordan Lee", initials: "JL", timekeeper: "Jordan Lee", timekeeperInitials: "JL" } satisfies AccountValues;
@@ -89,6 +94,7 @@ export interface SettingsHostProps {
   readonly backToRun?: boolean;
   readonly account?: AccountStub;
   readonly chatGpt?: ChatGptAccountSnapshot;
+  readonly assistantAccess?: AssistantAccessView;
   readonly deleteAccount?: DeleteAccountPresentation;
   readonly rereadOnceLoaded?: boolean;
 }
@@ -101,13 +107,13 @@ function RereadOnceLoaded() {
   return null;
 }
 
-export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
-  const port = useMemo(() => chatGpt === undefined ? undefined : chatGptPort(chatGpt), [chatGpt]);
+export function SettingsHost({ server, section, searchTarget, backToRun, account, chatGpt, assistantAccess, deleteAccount, rereadOnceLoaded, access = "installed" }: SettingsHostProps) {
+  const port = useMemo(() => chatGpt === undefined ? undefined : chatGptPort(chatGpt, assistantAccess), [chatGpt, assistantAccess]);
   const page = useMemo(() => accountPageStub(account), [account]);
   const settings = <DashboardAccessContext.Provider value={access}><ToastProviderBridge>{save => <SettingsPage
     navigation={{ section, ...(searchTarget === undefined ? {} : { searchTarget }), ...(backToRun === undefined ? {} : { backToRun }), onSection: noop, onClose: noop }}
     profile={{ actorId: ACTOR, profileName: account?.blank ? "Local operator" : ACCOUNT.name, descriptorFingerprint: "d".repeat(64), accountPage: page,
-      deleteAccount: <DeleteAccountControl presentation={deleteAccount ?? { state: "unavailable" }} /> }}
+      deleteAccount: { owner: ACTOR, presentation: deleteAccount ?? { state: "unavailable" } } }}
     save={save} appearance={<AppearanceSettings theme="dark" onToggleTheme={noop} />} />}</ToastProviderBridge></DashboardAccessContext.Provider>;
   return <StoryFrame><DashboardClientProvider client={server.client}><StoryCommandBinding rows={server.rows}>
     {port === undefined ? settings : <ChatGptAccountContext.Provider value={port}>{settings}</ChatGptAccountContext.Provider>}

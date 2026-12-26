@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it, vi } from "vitest";
+import { sessionComparison } from "../../../../../src/backend/assistant/authorization.js";
 import { DESCRIPTORS } from "../../../../../src/backend/app/registries/workflow-registry.js";
 import { sessionsPlugin } from "../../../../../src/backend/assistant/plugins/sessions/index.js";
 import { assistantWorkflowFacts } from "../../../../../src/backend/assistant/plugins/workflows/facts.js";
@@ -12,6 +13,7 @@ import { AssistantTransportRequestSchema, clientDoor, withServedAssistant, type 
 import { captured, fixtureRoster, openChat } from "../../../../support/helpers/backend/worksheet-check-roster.js";
 import { completedResponseStream } from "../../../../support/helpers/chatgpt-response-stream.js";
 
+const compare = sessionComparison({ resolve: id => DESCRIPTORS.find(descriptor => descriptor.id === id) });
 const EID = String(10_990_000), MODEL = { slug: 'gpt-6.1-sol', effort: 'medium' } as const;
 const FILED = 'Check these rows for Emergency Contact documents filed by Relay', ON_FILE = 'Check these rows for Emergency Contact documents on file';
 const NOT_STARTED = 'Failed: The check did not start. Ask again to get a new proposal.';
@@ -42,13 +44,14 @@ function scriptModel({ transport }: ServedAssistantFixture, answerChecks = true)
 const oneRow = (fixture: ServedAssistantFixture) => fixtureRoster(fixture, [[[EID, 'Fixtureworker, One']]]);
 type Start = NonNullable<ReturnType<AssistantM1ServiceOptions['tools']>['sessions']>['start'];
 
-function checkService({ context, clock, transport }: ServedAssistantFixture, ports: Partial<WorksheetCheckPorts> & Pick<WorksheetCheckPorts, 'workbooks'>, start: Start) {
+function checkService({ context, clock, transport }: ServedAssistantFixture, ports: Partial<WorksheetCheckPorts> & Pick<WorksheetCheckPorts, 'workbooks'>, start: Start,
+  changed?: AssistantM1ServiceOptions['changed']) {
   transport.setModelsHook(async () => Response.json({ models: [{ slug: MODEL.slug, display_name: 'Synthetic', visibility: 'list' }] }));
-  const create = () => createAssistantM1Service({ account: context.account, clock, actorId: 'operator', debugEvents: { emit() {} },
+  const create = () => createAssistantM1Service({ account: context.account, clock, actorId: 'operator', debugEvents: { emit() {} }, changed,
     owner: () => ({ profileId: context.admission.profileBinding.profileId, epoch: context.profileEpoch }),
     history: () => context.database.authority.assistantHistory, selectedModel: () => ({ preference: MODEL, assertCurrent() {} }),
     facts: () => assistantWorkflowFacts(DESCRIPTORS.filter(descriptor => descriptor.id === 'person-lookup')), runReferenceLabel: () => 'Lookup',
-    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
+    tools: () => ({ plugins: [sessionsPlugin()], sessions: { start, compare, fullAccessHeld: () => true }, bindings: () => [] }), crossCheck: { clock, runs: unusedRuns, ...ports } });
   let service = create();
   const door: ReturnType<typeof clientDoor> = { history: async operation => service.history(operation),
     respond: request => service.respond(request, new AbortController().signal) };
@@ -65,7 +68,7 @@ it('starts nothing for a yes that follows an unrelated message or a finished che
     assert.equal(await chat('yes'), 'Noted.');
     assert.equal(seen.checks, 0);
     assert.match(await chat(FILED), /Reply yes to start\.$/u);
-    assert.match(await chat('yes'), /^Checked 1 employees from 1 rows/u);
+    assert.match(await chat('yes'), /^Checked 1 employee from 1 row /u);
     assert.equal(await chat('yes'), 'Noted.');
     assert.equal(seen.checks, 1);
     roster.unchanged();
@@ -102,7 +105,7 @@ it('refuses a yes queued behind another message and starts nothing when it is se
     assert.deepEqual(await enqueue('yes'), { state: 'updated' });
     await settled(2);
     assert.equal(seen.checks, 0);
-    assert.doesNotMatch(JSON.stringify((await view()).messages), /Checked 1 employees/u);
+    assert.doesNotMatch(JSON.stringify((await view()).messages), /Checked 1 employee/u);
     roster.unchanged();
   });
 });
@@ -153,6 +156,29 @@ it.each([
   });
 });
 
+it('reports the chat as changed at once when the operator stops a running turn', async () => {
+  await withServedAssistant(async fixture => {
+    const conversationId = randomUUID();
+    const messageId = randomUUID();
+    const changed = vi.fn();
+    const release = Promise.withResolvers<void>();
+    const { seen, hold } = scriptModel(fixture);
+    hold(release.promise);
+    const { door, service } = checkService(fixture, { workbooks: () => assert.fail('no worksheet read expected') }, async () => assert.fail(), changed);
+    await door.history({ operation: 'create', conversationId, title: 'Chat' });
+    const reply = door.respond({ conversationId, expectedRevision: 1, messageId, message: 'Hello' });
+    try {
+      await vi.waitFor(() => assert.equal(seen.messages, 1));
+      changed.mockClear();
+      assert.deepEqual(service().changeTurn({ operation: 'stop', conversationId, messageId }), { state: 'updated' });
+      assert.deepEqual(changed.mock.calls, [[conversationId]]);
+    } finally {
+      release.resolve();
+      await reply;
+    }
+  });
+});
+
 it('answers a yes locally after a restart ended the proposal', async () => {
   await withServedAssistant(async fixture => {
     const roster = oneRow(fixture), { seen } = scriptModel(fixture);
@@ -162,6 +188,24 @@ it('answers a yes locally after a restart ended the proposal', async () => {
     restart();
     assert.equal(replyText(await chat({ message: 'yes' })), 'That worksheet check is no longer waiting for a yes, so I checked nothing. Ask again to get a new proposal.');
     assert.deepEqual(seen, { checks: 0, messages: 0 });
+    roster.unchanged();
+  });
+});
+
+it.each(['attached', 'left out'])('starts nothing for a yes with a file %s, and shows the proposal closed', async status => {
+  await withServedAssistant(async fixture => {
+    const roster = oneRow(fixture), { seen } = scriptModel(fixture), conversationId = randomUUID();
+    const { door, service } = checkService(fixture, { workbooks: () => roster.library, filings: () => assert.fail('no filing read expected') }, async () => assert.fail());
+    const chat = await openChat(door, conversationId), worksheet = captured(roster, [1]);
+    assert.match(replyText(await chat({ message: FILED, worksheet })), /Reply yes to start\.$/u);
+    const staged = await service().stage({ conversationId, name: 'correction.txt', contentType: 'text/plain',
+      read: async () => new TextEncoder().encode('Synthetic correction') }, new AbortController().signal);
+    assert.equal(staged.state, 'staged');
+    const files = status === 'attached' ? { attachments: [staged.attachment.id] } : { attachmentsLeftOut: true as const };
+    assert.equal(replyText(await chat({ message: 'yes', ...files })), 'Noted.');
+    assert.equal(replyText(await chat({ message: 'yes' })), 'Noted.');
+    assert.deepEqual((await service().conversation(conversationId))?.proposals?.map(({ state }) => state), ['superseded']);
+    assert.equal(seen.checks, 0);
     roster.unchanged();
   });
 });

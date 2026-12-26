@@ -281,7 +281,7 @@ it("keeps the edited import draft when the assistant opens Analytics and the ope
   assert.match(sheets()?.textContent ?? "", /Jordan Lee/u);
 });
 
-it("asks Relay from an open sheet and sends the rows selected there", async () => {
+it("opens from the floating button over an open sheet and sends the rows selected there", async () => {
   const sent: (AssistantWorksheetScope | undefined)[] = [];
   const mounted = await mount((_message, worksheet) => {
     sent.push(worksheet);
@@ -294,9 +294,10 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   const closed = () => panel.hidden;
   assert.equal(closed(), true);
   const sheet = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
-  const ask = [...sheet()?.querySelectorAll("button") ?? []].find(node => node.textContent?.trim() === "Ask Relay");
+  assert.ok(sheet()?.querySelector("[data-assistant-launcher]") === null, "the sheet has no Assistant button of its own");
+  const launcher = mounted.host.querySelector<HTMLButtonElement>("button.assistant-launcher");
   const captured = () => panel.querySelector("[data-worksheet-scope]")?.textContent;
-  await clickElement(ask);
+  await clickElement(launcher);
   assert.equal(closed(), false);
   assert.equal(captured(), `All 2 rows in Sheet 1, ${BOOK_NAME}`);
   assert.ok(document.activeElement === mounted.composer(), "the composer takes keyboard focus");
@@ -310,7 +311,10 @@ it("asks Relay from an open sheet and sends the rows selected there", async () =
   assert.equal(sheet()?.querySelector("h1")?.textContent, BOOK_NAME);
   await act(async () => { mounted.composer().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
   assert.equal(closed(), true);
-  assert.ok(document.activeElement === ask, "closing returns focus to Ask Relay");
+  assert.ok(document.activeElement === launcher, "closing returns focus to the floating button");
+  await clickElement(launcher);
+  assert.equal(closed(), false);
+  assert.equal(captured(), `1 selected row in Sheet 1, ${BOOK_NAME}`, "cells selected before opening are named");
 });
 
 it.each([false, true])("keeps each workbook's dirty columns until its own Back warning (late save: %s)", async late => {
@@ -320,7 +324,7 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   const mounted = await mount(navigation, SPREADSHEETS, beforeSave);
   const sheets = () => mounted.host.querySelector('section[aria-label="Spreadsheets"]');
   const heading = () => sheets()?.querySelector("h1")?.textContent;
-  const warning = /Column changes aren't saved/u;
+  const warning = /Discard unsaved column edits/u;
   const back = () => clickElement(sheets()?.querySelector<HTMLButtonElement>('nav[aria-label="Breadcrumb"] button'));
   const changeColumns = async () => {
     const column = (name: string) => sheets()?.querySelector<HTMLButtonElement>(`aside[aria-label="Columns"] button[aria-label="Employee ID column, ${name}"]`);
@@ -342,22 +346,32 @@ it.each([false, true])("keeps each workbook's dirty columns until its own Back w
   assert.deepEqual(beforeSave.mock.calls, [[OTHER_BOOK], [BOOK]]);
   await back();
   assert.equal(heading(), BOOK_NAME);
-  if (!late) assert.match(mounted.host.textContent ?? "", warning);
+  if (!late) assert.match(document.body.textContent ?? "", warning);
 
   await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
   assert.equal(heading(), OTHER_BOOK_NAME);
   await act(async () => saving.resolve());
   await settle();
-  if (late) assert.doesNotMatch(mounted.host.textContent ?? "", warning);
+  if (late) assert.doesNotMatch(document.body.textContent ?? "", warning);
   await back();
   assert.equal(heading(), OTHER_BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
-  await back();
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
   assert.equal(heading(), "Spreadsheets");
 
   await mounted.send(`Open ${BOOK_NAME}.`);
   assert.equal(heading(), BOOK_NAME);
   assert.ok(sheets()?.querySelector('button[aria-label="Employee ID column, Notes"]'));
+  const page = (section: string) => clickElement(mounted.host.querySelector<HTMLElement>(`a[href="?settings=${section}"]`));
+  await page("spreadsheets");
+  assert.equal(heading(), BOOK_NAME);
+  assert.match(document.body.textContent ?? "", warning);
+  await clickElement([...document.body.querySelectorAll<HTMLElement>("button")].find(button => button.textContent === "Discard edits"));
+  assert.equal(heading(), "Spreadsheets");
+  await mounted.send(`Open ${OTHER_BOOK_NAME}.`);
+  await page("records");
+  await page("spreadsheets");
+  assert.equal(heading(), "Spreadsheets");
 });
 
 it("reads the chat again without reopening its last destination", async () => {

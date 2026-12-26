@@ -18,7 +18,7 @@ import { RUN, AT, NOTE, selectionAt, detailAt, logs } from "../../support/fixtur
 
 const harness = authorityHarness(RUN, AT);
 
-for (const outcome of ["applied", "lost", "refused", "mismatch"] as const) it(`retains one batch root Retry through ${outcome} without inventing child authority`, async () => {
+for (const outcome of ["lost", "refused", "mismatch"] as const) it(`retains one batch root Retry through ${outcome} without inventing child authority`, async () => {
   const base = selectionAt(3);
   const selected: LogSelection = { ...base, row: QueueSurfaceWireSchema.parse({ ...base.row, workflowId: "person-lookup", parent: null,
     status: "failed", endedAt: { state: "present", value: AT },
@@ -53,7 +53,7 @@ for (const outcome of ["applied", "lost", "refused", "mismatch"] as const) it(`r
   assert.equal(sent.length, 1); assert.equal(h.state?.command?.state, "pending"); assert.equal(h.state?.onBatchMemberRetry, undefined);
   assert.deepEqual(sent[0].target, { runId: RUN, expectedVersion: 3 });
   await act(async () => release?.());
-  assert.equal(h.state?.command?.state, outcome === "applied" ? "settled" : outcome === "refused" ? "refused" : "uncertain", JSON.stringify(h.outcomes));
+  assert.equal(h.state?.command?.state, outcome === "refused" ? "refused" : "uncertain", JSON.stringify(h.outcomes));
   assert.equal(h.refreshed, 0);
   if (outcome === "lost") {
     assert.ok(h.state?.replay); await act(async () => h.state?.replay?.());

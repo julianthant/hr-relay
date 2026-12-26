@@ -2,7 +2,6 @@ import type { Page } from "@playwright/test";
 import type { DashboardPage } from "../support/helpers/dashboard/smoke/dashboard-page.js";
 import { DashboardDayWireSchema, WorkerCardWireSchema } from "../../src/models/dashboard/projection.js";
 import { DashboardStreamEnvelopeSchema } from "../../src/models/dashboard/subscription.js";
-import { ERROR_CATALOG } from "../../src/models/failures/error-catalog.js";
 import { workerPoolMember, WorkerSlotRecordSchema } from "../../src/models/run/worker-slot.js";
 import { CommandRequestSchema, CommandResultSchema } from "../../src/rules/commands/commands.js";
 import { SEEDED_NOW } from "../support/helpers/dashboard/served-fixtures/seeded-bff.js";
@@ -116,8 +115,8 @@ function workerControls(page: Page) {
   const remove = worker.getByRole("button", { name: "Remove worker" });
   const toasts = page.locator('[data-slot="toast-title"]');
   const adding = page.locator("li[aria-busy]");
-  const failedAdd = toasts.filter({ hasText: "Couldn't add workers" });
-  const failedRemove = toasts.filter({ hasText: ERROR_CATALOG.COMMAND_REFUSED.text });
+  const failedAdd = toasts.filter({ hasText: "Could not add workers" });
+  const failedRemove = toasts.filter({ hasText: "Could not remove this worker" });
   const progress = page.getByRole("region", { name: "Session Panel" }).getByRole("status");
   const success = toasts.filter({ hasText: "Workers added" });
 

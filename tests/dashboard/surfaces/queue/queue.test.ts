@@ -48,7 +48,7 @@ try {
   let handlers: QueueHandlers_m0 = { onSelect() {} };
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = () => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, { surfaces: rows, state, handlers,
-    actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day } })));
+    actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture'} })));
   draw(); assert_m0.equal(renders.length, 3); renders.length = 0;
   state = { ...state, selectedRunId: rows[0].runId }; handlers = { ...handlers }; draw();
   assert_m0.deepEqual(renders, [rows[0].runId]); renders.length = 0;
@@ -79,7 +79,7 @@ try {
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = (selectedRunId: string) => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, { surfaces,
     state: { nowIso: FIXTURE_NOW_m0, openWells: wells, selectedRunId }, handlers,
-    workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day } })));
+    workflowLabelOf: label, panel: { panelLabel: 'Fixture'} })));
   draw(members[0].runId);
   const selected = () => [...host!.querySelectorAll('tbody button[aria-pressed="true"]')].map(button => button.closest('tr')?.getAttribute('data-demo-row-id'));
   assert_m0.deepEqual(selected(), [members[0].runId]);
@@ -105,7 +105,7 @@ try {
   const actionsOf = (row: typeof first) => row.actions;
   host = document.createElement('div'); document.body.append(host); root = createRoot_m0(host);
   const draw = (surfaces: readonly typeof first[]) => act_m0(() => root?.render(createElement_m0(QueuePanel_m0, {
-    surfaces, state, handlers, actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture', day: FIXTURE_DAY_WIRE_m0.day },
+    surfaces, state, handlers, actionsOf, workflowLabelOf: label, panel: { panelLabel: 'Fixture'},
   })));
   draw([first, newest]);
   assert_m0.equal(host.querySelector('[data-demo-row-id]')?.getAttribute('data-demo-row-id'), first.runId);
@@ -133,7 +133,7 @@ function single(status: QueueSurfaceWire_m1["status"]): QueueSurfaceWire_m1 {
 function render(surface: QueueSurfaceWire_m1, members: readonly MemberSurfaceWire_m1[] = []): HTMLElement {
   const host = document.createElement("div");
   host.innerHTML = renderToStaticMarkup_m1(createElement_m1(QueueRow_m1, {
-    surface, members, state: { nowIso: FIXTURE_NOW_m1, openWells: new Set<string>(), panelWorkflowId: surface.workflowId },
+    surface, members, state: { nowIso: FIXTURE_NOW_m1, openWells: new Set([String(surface.runId)]), panelWorkflowId: surface.workflowId },
     handlers: { onSelect: () => {} }, workflowLabelOf: () => "Separations",
   }));
   return host;
@@ -147,47 +147,36 @@ describe_m1("approved mixed queue presentation", () => {
     const body = host.querySelector("[data-queue-body]");
     assert_m1.ok(body);
     assert_m1.equal(body.querySelector("[data-demo-row-title]")?.textContent, row.title);
-    assert_m1.equal(body.firstElementChild?.querySelector("svg:not(.lucide-flask-conical)") === null, true);
+    assert_m1.equal(body.firstElementChild?.querySelectorAll("svg").length, 1);
+    assert_m1.ok(body.firstElementChild?.querySelector("[data-queue-mark] svg"));
     assert_m1.ok(body.querySelector("[data-queue-labels] svg.lucide-flask-conical") === null);
     assert_m1.ok(body.firstElementChild?.querySelector("[data-queue-labels]")?.textContent?.includes("Dry run"));
-    assert_m1.ok(host.textContent?.includes("test"));
+    assert_m1.match(body.querySelector("[data-queue-labels]")?.getAttribute("data-hover-label") ?? "", /test/iu);
     assert_m1.ok(host.textContent?.includes("Done"));
     assert_m1.equal(host.querySelector('[aria-label^="What is this row"]') === null, true);
     assert_m1.equal(body.querySelector('[aria-label^="Attempts for"]') === null, true);
-    assert_m1.equal(host.querySelector('span[title="Attempt 1"]')?.textContent, "#1");
-    const identity = [...host.querySelectorAll('span[title]')].find(element => element.getAttribute('title') === row.traceId);
-    assert_m1.ok(identity);
-    assert_m1.match(identity.textContent ?? "", /^[A-Z0-9]+\d{8}$/u);
+    assert_m1.ok(!host.textContent?.includes("#1"));
     assert_m1.ok(!host.textContent?.includes("Attempts ·"));
   });
-  it_m1("shows all served progress states, measured durations and the step count below the bar", () => {
+  it_m1("says which step a running row is on, with one spinning mark", () => {
     const row = single("running");
     const host = render(row);
-    const bar = host.querySelector("[data-queue-progress]");
-    assert_m1.ok(bar);
-    assert_m1.equal(bar.children.length, row.pipeline.length);
-    assert_m1.ok(bar.nextElementSibling?.textContent?.includes(`${row.pipeline.filter(step => step.state === "done").length} / ${row.pipeline.length} steps`));
+    const current = row.pipeline.filter(step => step.state === "done").length + 1;
+    assert_m1.equal(host.querySelector("[data-queue-step-count]")?.textContent, `${current} of ${row.pipeline.length}`);
+    assert_m1.equal(host.querySelector("[data-queue-progress]")?.getAttribute("aria-label"), `Step ${current} of ${row.pipeline.length}`);
     assert_m1.ok(!host.textContent?.includes("nodes"));
-    for (const [index, step] of row.pipeline.entries()) {
-      assert_m1.ok(bar.children[index]?.getAttribute("title")?.includes(`(${step.state})`));
-      if (step.durationSec !== undefined) assert_m1.ok(bar.children[index]?.getAttribute("title")?.match(/[0-9]+s|[0-9]+m/u));
-    }
     assert_m1.equal(host.querySelectorAll(".animate-spin").length, 1);
-    assert_m1.ok(host.querySelector(".animate-spin")?.closest("[data-slot=badge]"));
+    assert_m1.ok(host.querySelector(".animate-spin")?.closest("[data-queue-mark]"));
     const absent = QueueSurfaceWireSchema_m1.parse({ ...row, pipeline: [], liveMessage: { state: "absent", reason: "No active step was recorded" } });
     const empty = render(absent);
-    assert_m1.equal(empty.querySelector("[data-queue-progress]") === null, true);
-    assert_m1.ok(!empty.textContent?.includes("0 / 0"));
+    assert_m1.ok(empty.querySelector("[data-queue-step-count], [data-queue-progress]") === null);
   });
-  it_m1("moves only the active step of a working run", () => {
+  it_m1("spins the mark only while a run works", () => {
     const row = single("running");
-    const moving = (overrides: object) => render(QueueSurfaceWireSchema_m1.parse({ ...row, ...overrides })).querySelectorAll("[data-queue-step-running]");
-    const active = row.pipeline.findIndex(step => step.state === "active");
-    assert_m1.ok(active >= 0);
-    const [fill, ...rest] = moving({});
+    const moving = (overrides: object) => render(QueueSurfaceWireSchema_m1.parse({ ...row, ...overrides })).querySelectorAll("[data-queue-mark] .animate-spin");
+    const [spinner, ...rest] = moving({});
     assert_m1.equal(rest.length, 0);
-    assert_m1.equal(fill?.parentElement?.getAttribute("title")?.includes("(active)"), true);
-    assert_m1.ok(fill?.classList.contains("motion-reduce:animate-none"));
+    assert_m1.ok(spinner?.classList.contains("motion-reduce:animate-none"));
     assert_m1.equal(moving({ pauseControl: { state: "pause-pending", expectedVersion: 1 } }).length, 1);
     assert_m1.equal(moving({ pauseControl: { state: "paused", expectedVersion: 1 } }).length, 0);
     assert_m1.equal(moving({ operatorWait: { state: "present", kind: "duo", system: "ucpath", since: row.updatedAt } }).length, 0);
@@ -196,32 +185,37 @@ describe_m1("approved mixed queue presentation", () => {
   it_m1("omits an unmeasured terminal duration and preserves measured zero", () => {
     const done = single("done");
     const unknown = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "absent", reason: "Historical end not retained" } }));
-    assert_m1.ok(!unknown.textContent?.includes("duration unknown"));
-    assert_m1.ok(!unknown.textContent?.includes("<1s"));
+    const duration = (row: Element) => row.querySelector("[data-queue-mark]")?.getAttribute("data-hover-label");
+    assert_m1.equal(duration(unknown), "Done");
     const zero = render(QueueSurfaceWireSchema_m1.parse({ ...done, endedAt: { state: "present", value: done.startedAt } }));
-    assert_m1.ok(zero.textContent?.includes("<1s"));
+    assert_m1.equal(duration(zero), "Done in <1s");
+    assert_m1.match(zero.querySelector("[data-queue-time]")?.getAttribute("data-hover-label") ?? "", /^Started \d/u);
   });
   it_m1("shows the served group counter and ordered member statuses in Name/Status columns", () => {
     const operation = FIXTURE_DAY_WIRE_m1.queueSurfaces.find(row => row.surfaceKind === "operation" && row.memberRunIds.length === 3);
     assert_m1.ok(operation && operation.surfaceKind === "operation");
     const members = FIXTURE_DAY_WIRE_m1.queueSurfaces.filter((row): row is MemberSurfaceWire_m1 => isQueueMember(row) && operation.memberRunIds.includes(row.runId));
     const host = render(operation, members);
-    assert_m1.equal(host.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal}/${operation.memberRollup.total}`);
+    assert_m1.equal(host.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal} of ${operation.memberRollup.total} done`);
     assert_m1.deepEqual([...host.querySelectorAll("th")].map(cell => cell.textContent), ["Name", "Status"]);
     const ordered = orderMembers_m1(members);
     assert_m1.deepEqual([...host.querySelectorAll("tbody tr")].map(row => row.getAttribute("data-demo-row-id")), ordered.map(row => String(row.runId)));
-    assert_m1.ok([...host.querySelectorAll("tbody tr")].every(row => row.querySelector("td svg") && row.querySelector("td:last-child")?.textContent));
+    for (const line of host.querySelectorAll("tbody tr")) {
+      const normal = members.find(member => member.runId === line.getAttribute("data-demo-row-id"))?.status === "done";
+      assert_m1.equal(line.querySelector("td:last-child svg") === null, normal);
+      assert_m1.equal(line.querySelector("td:last-child")?.textContent === "", normal);
+    }
     const unloaded = render(operation);
     assert_m1.ok(unloaded.textContent?.includes("Members not loaded"));
-    assert_m1.equal(unloaded.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal}/${operation.memberRollup.total}`);
+    assert_m1.equal(unloaded.querySelector('[data-queue-member-count]')?.textContent?.trim(), `${operation.memberRollup.terminal} of ${operation.memberRollup.total} finished`);
     assert_m1.deepEqual([...unloaded.querySelectorAll("th")].map(cell => cell.textContent), ["Name", "Status"]);
   });
-  it_m1("uses blue for Review messages and preserves yellow Write parked messages", () => {
+  it_m1("uses blue for the Review mark and keeps the Write parked mark yellow", () => {
     const review = render(single("awaiting-approval"));
     const parked = render(single("blocked"));
-    assert_m1.ok(review.querySelector("[data-queue-body] .text-ui-info"));
+    assert_m1.ok(review.querySelector("[data-queue-mark] [class*=ds-info-fg]"));
     assert_m1.equal(review.querySelector("[data-queue-body] [class*=ds-status-waiting-fg]") === null, true);
-    assert_m1.ok(parked.querySelector("[data-queue-body] [class*=ds-status-parked-fg]"));
+    assert_m1.ok(parked.querySelector("[data-queue-mark] [class*=ds-status-parked-fg]"));
   });
 });
 }
@@ -244,8 +238,8 @@ describe_m2("the row's accessible name carries the age", () => {
       surface: QueueSurfaceWireSchema_m1.parse({ ...row, linkedRuns: [{ runId: "22222222-2222-4222-8222-222222222222", partitionDay: "2026-08-14", workflowId: "ocr", label: "OCR", status: "awaiting-approval", panelKind: "review" }] }),
       state: { openWells: new Set<string>(), nowIso: NOW }, handlers: { onSelect() {} }, workflowLabelOf: () => "OCR",
     }));
-    assert_m2.match(markup, /title="Waiting on OCR"/);
-    assert_m2.match(markup, /aria-label="OCR · [a-z ]+"/);
+    assert_m2.match(markup, /data-hover-label="Open OCR run, [a-z ]+"/);
+    assert_m2.match(markup, /aria-label="Open OCR run, [a-z ]+"/);
     assert_m2.doesNotMatch(markup, /starts the review/);
   });
 

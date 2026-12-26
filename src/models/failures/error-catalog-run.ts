@@ -1,10 +1,11 @@
 import { catalogEntry, EmptyParametersSchema } from "./error-catalog-entry.js";
 
 export const RUN_ERRORS = Object.freeze({
+  RUN_CANCEL_SAVE_UNRESOLVED: catalogEntry("Relay cannot stop this run while its save is unresolved.", EmptyParametersSchema),
   RUN_CONTINUATION_REFUSED: catalogEntry("Saved steps could not be verified for recovery, so none were reused.", EmptyParametersSchema),
   RUN_DELEGATION_TARGET_ACTIVE: catalogEntry("Another open run for this person blocks this step. Cancel that run, then retry.", EmptyParametersSchema),
   RUN_CRASH_RESOURCES_RELEASED: catalogEntry("Resources held by an interrupted worker were released.", EmptyParametersSchema),
-  RUN_INTERRUPTED_BY_CRASH: catalogEntry("A crash ended this run. Rerun it to try again.", EmptyParametersSchema),
+  RUN_INTERRUPTED_BY_CRASH: catalogEntry("A crash ended this run.", EmptyParametersSchema),
   RUN_READ_BACK_FAILED: catalogEntry("The run was marked as failed. The write remains unresolved.", EmptyParametersSchema),
   RUN_CRASH_WRITE_UNRESOLVED: catalogEntry("A crash interrupted this run mid-write. The write stays held.", EmptyParametersSchema),
   RUN_CRASH_BEFORE_SAVE: catalogEntry("Relay was interrupted before a new save started. Answer again to check it.", EmptyParametersSchema),
@@ -19,8 +20,14 @@ export const RUN_ERRORS = Object.freeze({
     "A saved value has no display text. Update the workflow first.",
     EmptyParametersSchema,
   ),
+  RUN_DELETE_SAVE_UNRESOLVED: catalogEntry("A save linked to this run is still unresolved. Resolve that save first.", EmptyParametersSchema),
+  RUN_START_FAILED: catalogEntry("Relay could not start this work. No run was created.", EmptyParametersSchema),
   RUN_START_PLAN_EXPIRED: catalogEntry(
     "This plan expired. Review a fresh plan before starting.",
+    EmptyParametersSchema,
+  ),
+  RUN_START_ITEM_RAN_AGAIN: catalogEntry(
+    "This item ran again after you reviewed the plan. Review a fresh plan before starting.",
     EmptyParametersSchema,
   ),
   RUN_START_RESTART_REQUIRED: catalogEntry("Restart Relay before starting this run.", EmptyParametersSchema),

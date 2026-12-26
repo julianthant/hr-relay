@@ -65,14 +65,20 @@ function warningSource(request: WarningRequest): WarningSource {
   return context;
 }
 
-function validateEligibility({ repositories, descriptor, source, run, older }: WarningSource) {
-  const parkedAtCorrectedGate = source.gateCorrection !== undefined && run.lifecycle.state === "parked-gate"
-    && String(run.lifecycle.gateId) === source.gateCorrection.gateId;
-  if ((!parkedAtCorrectedGate && (run.lifecycle.state !== "terminal" || !["done", "failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome)))
-    || repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0
-    || repositories.writeIntents.listByRun(source.runId).some((intent) => intent.status === "parked")) {
-    throw new RerunRefusedError("invalid-state", "Rerun requires a finished or gate-corrected source without uncertain writes");
+function validateSourceState({ repositories, descriptor, source, run }: WarningSource) {
+  if (run.lifecycle.state !== "terminal" || !["done", "failed", "interrupted", "cancelled"].includes(run.lifecycle.outcome)) {
+    throw new RerunRefusedError("invalid-state", "Rerun requires a finished source. Active runs with uncertain writes must wait.");
   }
+  const freshStart = run.lifecycle.outcome !== "done" && source.failureCorrection === undefined && source.gateCorrection === undefined;
+  if (repositories.writeIntents.listAttemptingByItem({ workflowId: descriptor.id, itemId: run.envelope.itemId }).length > 0
+    || (!freshStart && repositories.writeIntents.listByRun(source.runId).some(intent => intent.status === "parked"))) {
+    throw new RerunRefusedError("invalid-state", "An unresolved save prevents this start.");
+  }
+}
+
+function validateEligibility(context: WarningSource) {
+  validateSourceState(context);
+  const { repositories, descriptor, source, run, older } = context;
   if (older && repositories.writeIntents.listByRun(source.runId).some(intent => intent.status === "committed"
     && !descriptorRuntimeNodes(descriptor).some(node => node.kind === "transaction" && node.commit.uses.id === intent.taskId
       && intent.bindingProof.afterPrepareSpanPath === `${run.envelope.traceId}/${node.id}/prepare`))) {
@@ -86,7 +92,7 @@ function checkInterruptedInput({ source, entry, stepOmissions, run }: WarningSou
     || canonicalJsonStringify(entry.input) !== canonicalJsonStringify({ ...run.input.parsed, schemaHash: entry.input.schemaHash })
     || canonicalJsonStringify(entry.workbookReferences ?? []) !== canonicalJsonStringify(run.input.workbookReferences ?? [])
     || canonicalJsonStringify(stepOmissions ?? []) !== canonicalJsonStringify(run.envelope.stepOmissions ?? []);
-  if (source.failureCorrection !== undefined || source.gateCorrection !== undefined || (source.copiedFrom?.length ?? 0) > 0
+  if (source.failureCorrection !== undefined || (source.copiedFrom?.length ?? 0) > 0
     || (entry !== undefined && changed(entry))) {
     throw new RerunRefusedError("invalid-value", "Interrupted rerun requires the original run input and workbook references.");
   }

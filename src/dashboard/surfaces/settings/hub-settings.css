@@ -38,22 +38,22 @@
 
 @media(max-width:1440px) { .settings-tab-body .ds-form-group .ds-body-row { grid-template-columns:minmax(0,1fr) minmax(130px,290px); } }
 
-.settings-takeover .settings-compact-control [data-slot="date-input-group"] { height:var(--ds-row-control-h);border-color:var(--ds-soft-border);border-radius:8px;background:var(--ds-picker-bg);font-size:13px; }
+.settings-takeover .settings-compact-control [data-slot="date-input-group"] { height:var(--ds-row-control-h);border-color:var(--ds-control-border);border-radius:8px;background:var(--ds-picker-bg);font-size:13px; }
 .settings-takeover .ds-field-label>span[aria-hidden="true"][class*="--ds-danger"] { display:none; }
 
 .settings-nav-header button { width:28px;height:28px;min-width:28px;min-height:28px;border-radius:8px; }
 .settings-nav-header button svg { width:16px;height:16px; }
 .settings-credentials-page .settings-compact-form>.ds-body-section+.ds-body-section { margin-top:var(--ds-settings-section-gap); }
 
+.settings-tab-body .ds-form-group .ds-body-row:has(.ds-path-control) { grid-template-columns:fit-content(50%) minmax(0,1fr); }
 .settings-takeover .ds-path-control { gap:12px;justify-content:flex-end; }
-.settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-family:var(--ds-font-mono);font-size:12px; }
+.settings-takeover .ds-path-value { justify-content:flex-end;color:var(--ui-secondary);font-size:12px; }
 .settings-keyboard-page > .ds-form-group { margin-top:16px; }
-.settings-takeover .ds-path-control > button { min-width:70px;height:28px; }
 .settings-takeover [data-settings-path^="annualDates."] .settings-compact-control { width:153px;margin-left:auto; }
 .settings-university-access > .ds-form-group { margin-top:var(--ds-settings-card-gap); }
-.settings-university-access > .settings-compact-form + div:has(> .ds-form-group) { margin-top:var(--ds-space-loose); }
-.settings-takeover .settings-account-page .ds-result-row-value button[data-slot="button"]:not([aria-label]) { width:112px; }
+.settings-university-access > :is(.settings-compact-form,[data-notice]) + div:has(> .ds-form-group) { margin-top:var(--ds-space-loose); }
 .settings-search-arrival[data-held="true"]::before { animation: none; opacity: 1; }
-.settings-fix-banner { position: sticky; top: 0; z-index: 2; background: var(--ui-canvas); }
+.settings-notices { position: sticky; top: -32px; z-index: 2; display: flex; flex-direction: column; gap: var(--ds-space-base); margin-block: -16px -8px; padding-block: 16px 8px; background: var(--ui-canvas); }
+.settings-content:has(.settings-notices) { scroll-padding-top: 72px; }
 .settings-edit-dialog [data-slot="dialog-body"] { display:flex;flex-direction:column;gap:16px; }
 .settings-edit-dialog .ds-field-copy { gap:0; }

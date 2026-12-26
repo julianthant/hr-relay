@@ -4,7 +4,7 @@ import { DISPLAY_STATUS_LABELS, type queueDisplayOf } from "../../../models/dash
 
 export type DsStatus = ReturnType<typeof queueDisplayOf>;
 
-type DsStatusTier = "solid" | "dashed" | "tinted" | "outline" | "ghost";
+type DsStatusTier = "solid" | "tinted" | "ghost";
 
 export interface DsStatusSpec {
   label: string;
@@ -29,12 +29,12 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
     tier: "solid",
     icon: UserRoundSearch,
     chip: "bg-[var(--ds-info-solid-bg)] border-transparent",
-    text: "text-[color:var(--ds-info-solid-fg)] font-semibold",
+    text: "text-[color:var(--ds-info-solid-fg)] font-medium",
     pillHideIcon: true,
     iconTone: "text-[color:var(--ds-info-solid-fg)]",
     soloTone: "text-[color:var(--ds-info-fg)]",
-    dot: "bg-[var(--ds-info-solid-bg)]",
-    dotBorder: "border-[color:var(--ds-info-solid-bg)]",
+    dot: "bg-[var(--ds-info-fg)]",
+    dotBorder: "border-[color:var(--ds-info-fg)]",
     meaning: "Waiting for your decision.",
   },
   failed: {
@@ -42,7 +42,7 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
     tier: "solid",
     icon: TriangleAlert,
     chip: "bg-[var(--ds-status-failed-solid-bg)] border-transparent",
-    text: "text-[color:var(--ds-status-failed-solid-fg)] font-semibold",
+    text: "text-[color:var(--ds-status-failed-solid-fg)] font-medium",
     iconTone: "text-[color:var(--ds-status-failed-solid-fg)]",
     soloTone: "text-[color:var(--ds-status-failed-fg)]",
     dot: "bg-[var(--ds-status-failed-mark)]",
@@ -51,9 +51,9 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
   },
   parked: {
     label: DISPLAY_STATUS_LABELS.parked,
-    tier: "dashed",
+    tier: "tinted",
     icon: PauseCircle,
-    chip: "bg-[var(--ds-status-parked-bg)] border-[color:var(--ds-status-parked-border)] ds-dashed",
+    chip: "bg-[var(--ds-status-parked-bg)] border-[color:var(--ds-status-parked-border)]",
     text: "text-[color:var(--ds-status-parked-fg)] font-medium",
     iconTone: "text-[color:var(--ds-status-parked-fg)]",
     soloTone: "text-[color:var(--ds-status-parked-fg)]",
@@ -102,9 +102,9 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
   },
   queued: {
     label: DISPLAY_STATUS_LABELS.queued,
-    tier: "outline",
+    tier: "tinted",
     icon: Clock,
-    chip: "bg-transparent border-[color:var(--ds-status-queued-border)]",
+    chip: "bg-[var(--ds-status-cancelled-bg)] border-[color:var(--ds-status-queued-border)]",
     text: "text-[color:var(--ds-status-queued-fg)]",
     iconTone: "text-[color:var(--ds-status-queued-fg)]",
     soloTone: "text-[color:var(--ds-status-queued-fg)]",
@@ -141,7 +141,7 @@ export const DS_STATUS: Record<DsStatus, DsStatusSpec> = {
     tier: "solid",
     icon: CheckCircle2,
     chip: "bg-[var(--ds-status-verified-done-solid-bg)] border-transparent",
-    text: "text-[color:var(--ds-status-verified-done-solid-fg)] font-semibold",
+    text: "text-[color:var(--ds-status-verified-done-solid-fg)] font-medium",
     pillHideIcon: true,
     iconTone: "text-[color:var(--ds-status-verified-done-solid-fg)]",
     soloTone: "text-[color:var(--ds-status-verified-done-fg)]",
@@ -173,4 +173,10 @@ export function dsStatusAccessibleName(status: DsStatus, age?: string): string {
   const spec = DS_STATUS[status];
   const base = spec.accessibleLabel ?? spec.label;
   return age ? `${base} · ${age}` : base;
+}
+
+const EXPLAINED_STATUSES: readonly DsStatus[] = ["doneWarnings", "parked", "interrupted", "cancelled"];
+
+export function statusExplanation(status: DsStatus): string | undefined {
+  return EXPLAINED_STATUSES.includes(status) ? DS_STATUS[status].meaning : undefined;
 }

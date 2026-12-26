@@ -34,7 +34,7 @@ function recordRow(query: DailyRecordsQuery, number: number) {
     ...(number === 97 ? { unavailableReason: "older-evidence-format" } : {}),
     ...(number === 98 ? { unavailableReason: "identity-not-verified" } : {}),
     ...(number === 99 ? { identityRestricted: true } : {}),
-    job: number >= 97 ? null : { kind: number === 1 ? "employment-record-number" : "position-number", number: number === 1 ? "02" : "001234" },
+    job: null,
     document: number >= 97 ? null : "Emergency Contact · page 1", outcome: query.outcome ?? "completed",
     ...(number === 0 ? { retryOfRunId: "00000000-0000-4000-8000-000000000013" } : {}),
     action: number === 0 ? { system: "ucpath", completion: "save-verify", at: "2026-12-21T07:30:00.000Z" } : null,
@@ -44,7 +44,7 @@ function recordRow(query: DailyRecordsQuery, number: number) {
 }
 
 export function dailyRecordsFixture(query: DailyRecordsQuery, population: "records" | "empty" | "no-match" = "records") {
-  const { month, offset = 0, selectionDigest: _digest, ...selection } = query;
+  const { month, offset = 0, selectionDigest: _digest, search: _search, ...selection } = query;
   const totals = population !== "records" ? EMPTY_TOTALS
     : query.outcome === "failed" ? { ...EMPTY_TOTALS, records: 1, distinctPeople: 1, identified: 1 } : RECORD_TOTALS;
   const workflows = [{ workflowId: RECORD_WORKFLOW, label: "Person Lookup",
@@ -55,5 +55,19 @@ export function dailyRecordsFixture(query: DailyRecordsQuery, population: "recor
     coverage: population === "empty" ? { firstDay: null, lastDay: null } : COVERED,
     workflows, selection, selectionDigest: RECORD_DIGEST, totals, offset, nextOffset: totals.records > offset + 100 ? offset + 100 : null,
     rows: Array.from({ length: Math.min(100, totals.records - offset) }, (_, index) => recordRow(query, offset + index)),
+  });
+}
+
+export const LONG_RECORD_NAME = "Synthetic Alexandrina Montgomery Featherstonehaugh De La Rivera";
+export const UNBROKEN_RECORD_NAME = `Synthetic${"Alexandrina".repeat(6)}`;
+
+export function longNameRecordsFixture(query: DailyRecordsQuery) {
+  const rows = Array.from({ length: 3 }, (_, index) => ({
+    ...recordRow(query, index), attempt: 2,
+    person: { key: String(index).repeat(64), label: index === 2 ? UNBROKEN_RECORD_NAME : LONG_RECORD_NAME },
+  }));
+  return DailyRecordsWireSchema.parse({
+    ...dailyRecordsFixture(query), rows, offset: 0, nextOffset: null,
+    totals: { ...EMPTY_TOTALS, records: 3, distinctPeople: 3, identified: 3 },
   });
 }

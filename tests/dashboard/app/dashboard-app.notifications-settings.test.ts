@@ -253,7 +253,7 @@ async function pendingRun() {
   return { ...mounted, panel, route, commands, held, clear };
 }
 
-it.each(["Clear notification", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
+it.each(["Erase", "Clear all"])("ignores a pending run read after %s hides the row", async label => {
   const { panel, route, commands, held, clear, targetButton } = await pendingRun();
   const button = panel.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
   assert(button);
@@ -348,7 +348,7 @@ it.each(["refusal", "abort", "row removal", "route change", "Keep editing", "suc
       assert.equal(discard.isConnected, false);
       assert.equal(panel.isConnected, true);
       assert.equal(writes, 0);
-      if (outcome === "refusal" || outcome === "abort") assert.match(panel.textContent ?? "", /Couldn't open this run/);
+      if (outcome === "refusal" || outcome === "abort") assert.match(panel.textContent ?? "", /Could not open this run/);
       if (outcome === "route change") await act(async () => changeSection("general", 1));
       const input = document.querySelector<HTMLInputElement>('[data-settings-path="annualDates.FY2027.jobEndDate"] input[type="date"]');
       assert(input);

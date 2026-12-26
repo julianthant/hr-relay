@@ -78,12 +78,12 @@ function setupProbe({ host, button }: SetupView, { save }: ReplyFixture) {
   const probe = {
     row: () => libraryRow(host),
     preview: () => previewOf(host),
-    reload: () => button('Reload saved columns'),
-    setup: () => button('Set up column mapping'),
+    reload: () => button('Reload columns'),
+    setup: () => button('Set up columns'),
     assertHeld: () => {
       assert.ok(probe.preview(), 'Preview stays open while the save is held');
-      assert.ok(probe.reload(), 'Reload saved columns is offered while the save is held');
-      hidden(probe.setup(), 'Set up column mapping while the save is held');
+      assert.ok(probe.reload(), 'Reload columns is offered while the save is held');
+      hidden(probe.setup(), 'Set up columns while the save is held');
       assert.doesNotMatch(pageText(), /Back again to discard/u);
       assert.equal(save.mock.calls.length, 1);
     },
@@ -92,13 +92,13 @@ function setupProbe({ host, button }: SetupView, { save }: ReplyFixture) {
 }
 
 async function leaveAndReopen(view: SetupView, probe: ReplyProbe) {
-  await returnToLibrary(view, view.button('Back'));
+  await returnToLibrary(view, view.button('Spreadsheets'));
   await view.click(probe.row());
   probe.assertHeld();
 }
 
 async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture) {
-  assert.match(pageText(), /The earlier column save is still unconfirmed/u);
+  assert.match(pageText(), /Save not confirmed/u);
   assert.equal((await fixture.readSaved()).version, fixture.initial.version);
   await leaveAndReopen(view, probe);
   await leaveAndReopen(view, probe);
@@ -110,16 +110,16 @@ async function settleLateCommit(view: SetupView, probe: ReplyProbe, fixture: Rep
 
 async function assertReconciledAndReopened(view: SetupView, probe: ReplyProbe, fixture: ReplyFixture, { lost, committedLate }: { lost: boolean; committedLate: boolean }) {
   const { initial, open, save, proof } = fixture;
-  assert.match(pageText(), lost ? /Column save confirmed/u : /The earlier save remains unconfirmed/u);
-  hidden(probe.reload(), 'Reload saved columns after reconciliation');
+  assert.match(pageText(), lost ? /Column save confirmed/u : /Earlier column save not confirmed/u);
+  hidden(probe.reload(), 'Reload columns after reconciliation');
   assert.equal(save.mock.calls.length, 1);
   assert.deepEqual(proof.mock.calls, lost ? [] : [[initial.libraryId]]);
-  await view.click(view.button('Back'));
+  await view.click(view.button('Spreadsheets'));
   gone(probe.preview(), 'Preview after Back');
   await view.click(probe.row());
   await vi.waitFor(() => assert.ok(probe.preview(), 'Preview reopens'));
-  hidden(probe.reload(), 'Reload saved columns after reopening');
-  assert.equal(Boolean(probe.setup()), !lost, 'Set up column mapping is offered only after non-admission');
+  hidden(probe.reload(), 'Reload columns after reopening');
+  assert.equal(Boolean(probe.setup()), !lost, 'Set up columns is offered only after non-admission');
   assert.equal(open.mock.calls.length, committedLate ? 5 : 4);
   assert.equal(save.mock.calls.length, 1);
 }
@@ -152,13 +152,13 @@ function recordRequest({ posts, reads }: Requests, url: URL, init?: RequestInit)
 }
 
 function droppedProbe({ host, button }: SetupView) {
-  const reload = () => button('Reload saved columns');
+  const reload = () => button('Reload columns');
   return {
     reload,
     picker: () => host.querySelector('button[aria-label="Employee ID column, Employee ID"]'),
     assertHeld: () => {
       assert.ok(previewOf(host), 'Preview stays open while the dropped save is held');
-      assert.ok(reload(), 'Reload saved columns is offered while the dropped save is held');
+      assert.ok(reload(), 'Reload columns is offered while the dropped save is held');
       const columns = host.querySelector('aside[aria-label="Columns"]');
       assert.match(columns?.textContent ?? '', /Employee IDNot mapped/u);
       gone(columns?.querySelector('[data-mapping-field]'), 'Mapped field marker');
@@ -181,18 +181,18 @@ async function dropMappingSave(view: SetupView, client: DashboardClient, probe: 
 }
 
 async function visitOtherWorkbook(view: SetupView, probe: DroppedProbe) {
-  await returnToLibrary(view, view.button('Back'));
+  await returnToLibrary(view, view.button('Spreadsheets'));
   await view.click(libraryRow(view.host, other));
   await vi.waitFor(() => assert.ok(view.host.querySelector(`[role="group"][aria-label="${other}"] section[aria-label="Preview"]`), `${other} preview opens`));
-  hidden(probe.reload(), `Reload saved columns on ${other}`);
-  await returnToLibrary(view, view.button('Back'), other);
+  hidden(probe.reload(), `Reload columns on ${other}`);
+  await returnToLibrary(view, view.button('Spreadsheets'), other);
 }
 
 async function reloadUnchanged(view: SetupView, probe: DroppedProbe, reads: readonly string[]) {
   await view.click(probe.reload());
   probe.assertHeld();
-  focused(view.button('Back'), 'Back after Reload');
-  assert.match(pageText(), /The earlier column save is still unconfirmed/u);
+  focused(view.button('Spreadsheets'), 'Back after Reload');
+  assert.match(pageText(), /Save not confirmed/u);
   assert.deepEqual(reads, ['', '', '', '']);
 }
 
@@ -201,7 +201,7 @@ async function refuseDeletion(view: SetupView) {
   await view.click(view.host.querySelector(`button[aria-label="Actions for ${onboarding}"]`));
   await view.click(menuItem('menuitem', 'Delete'));
   await view.click(view.button('Delete spreadsheet'));
-  assert.match(pageText(), /Save or close the open draft before changing this spreadsheet/u);
+  assert.match(pageText(), /Save or close the open draft first/u);
 }
 
 function assertSingleDroppedPost(posts: readonly Post[], initial: OpenedWorkbook) {
@@ -227,7 +227,7 @@ export async function exerciseDroppedSave(view: SetupView) {
   await visitOtherWorkbook(view, probe);
   await view.click(libraryRow(view.host));
   probe.assertHeld();
-  focused(view.button('Back'), 'Back after reopening the held workbook');
+  focused(view.button('Spreadsheets'), 'Back after reopening the held workbook');
   assert.deepEqual(requests.reads, ['', '', '']);
   await reloadUnchanged(view, probe, requests.reads);
   await refuseDeletion(view);

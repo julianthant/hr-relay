@@ -2,10 +2,9 @@ import { z } from "zod";
 import { AssistantCommandAttributionSchema } from "../../../rules/commands/commands.js";
 import { FingerprintSchema, IsoInstantSchema, LocalDateSchema, PositiveIntSchema, RunIdSchema } from "../../../rules/identity/ids.js";
 import { ErrorCatalogCodeSchema } from "../../failures/error-catalog.js";
-import { ActionDescriptorWireSchema } from "../actions.js";
 import { AssistantTurnUsageSchema } from "../assistant-usage.js";
-import { RowRevisionSchema, RunDetailSectionSchema } from "../primitives.js";
-import { QueueStatusSchema, TERMINAL_QUEUE_STATUSES } from "../projection.js";
+import { RunDetailSectionSchema } from "../primitives.js";
+import { QueueStatusSchema } from "../projection.js";
 import { CrossDateSearchQuerySchema } from "../search.js";
 import { WorkbookCellChangeSchema, WorkbookIdSchema, WorkbookRevisionSchema } from "../workbooks.js";
 import { AssistantAcceptedTurnSchema } from "./edits.js";
@@ -93,13 +92,6 @@ export const AssistantReplyPartsSchema = z.array(AssistantReplyPartSchema).min(1
 });
 export const AssistantReplySchema = z.strictObject({ parts: AssistantReplyPartsSchema, acceptedTurn: AssistantAcceptedTurnSchema, usage: AssistantTurnUsageSchema,
   navigation: AssistantDataTargetSchema.optional() }).refine(reply => new TextEncoder().encode(JSON.stringify(reply)).byteLength <= replyByteLimit(reply.parts), "assistant-reply-budget-exceeded");
-const AssistantStopDescriptorSchema = ActionDescriptorWireSchema.transform((action, context) => {
-  if (action.kind === "command" && action.command === "cancel") return { ...action, command: "cancel" as const };
-  context.addIssue({ code: "custom", message: "assistant-session-requires-cancel-descriptor" });
-  return z.NEVER;
-});
-export const AssistantSessionViewSchema = AssistantSessionPartSchema.omit({ kind: true }).extend({ rowRevision: RowRevisionSchema, state: QueueStatusSchema,
-  stop: z.strictObject({ runId: RunIdSchema, descriptor: AssistantStopDescriptorSchema }).nullable(),
-}).refine(view => view.stop === null || !TERMINAL_QUEUE_STATUSES.has(view.state) && view.state !== "cancelling"
-  && view.stop.runId === view.runId && view.stop.descriptor.kind === "command" && view.stop.descriptor.expectedVersion === view.rowRevision);
+export const AssistantSessionViewSchema = AssistantSessionPartSchema.pick({ runId: true, label: true }).extend({ workflow: ReplyLabelSchema, target: AssistantRunDataTargetSchema })
+  .refine(view => view.target.runId === view.runId);
 export type AssistantSessionView = z.infer<typeof AssistantSessionViewSchema>;

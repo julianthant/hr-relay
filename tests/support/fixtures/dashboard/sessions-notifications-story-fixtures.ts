@@ -22,11 +22,11 @@ export const SESSION_WORKER_BY_STATE: Readonly<Record<SessionWorkerState, Sessio
   stopped: { ...BASE, id: "worker-stopped", label: "Worker 6", state: "stopped", action: "Kronos timecard", problem: "You stopped this worker.", timeline: timeline(1, "paused"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
   failed: { ...BASE, id: "worker-failed", label: "Worker 7", state: "failed", action: "Kronos timecard", problem: "Worker stopped unexpectedly.", timeline: timeline(1, "failed"), browsers: [browser("kuali", "Kuali", "closed"), browser("ucpath", "UCPath", "closed")] },
   unavailable: { id: "worker-unavailable", label: "Worker 8", workflowId: "separations", workflow: "Separations", state: "unavailable", subject: "Worker 8", elapsed: "Time unavailable", action: "Details unavailable",
-    problem: "No actions until it can be read.", browsersNote: "Relay can't read this worker right now.", browsers: [] },
+    problem: "No actions until it can be read.", browsersNote: "Relay cannot read this worker right now.", browsers: [] },
 };
 
 export function workerWithBrowser(state: SessionBrowserState): SessionWorker {
-  const reason = state === "unavailable" ? { reason: "Relay can't read this browser." } : {};
+  const reason = state === "unavailable" ? { reason: "Relay cannot read this browser." } : {};
   return { ...SESSION_WORKER_BY_STATE.running, id: `worker-browser-${state}`, browsers: [{ ...browser("ucpath", "UCPath", state), ...reason }] };
 }
 
@@ -48,7 +48,7 @@ export const SESSION_OPERATION_BY_STATE: Readonly<Record<SessionPreviewOperation
 const at = "2026-08-26T21:00:00.000Z";
 const run = (n: number) => RunIdSchema.parse(`00000000-000${n}-4000-8000-00000000000${n}`);
 const none = { kind: "none" } as const;
-const NOTICE_BASE = { subject: "", workflow: "", age: "2 min ago", at, read: false, action: "", destination: none } as const;
+const NOTICE_BASE = { subject: "", workflow: "", age: "2m", at, read: false, action: "", destination: none } as const;
 
 export const NOTICE_BY_TONE: Readonly<Record<NotificationItem["tone"], NotificationItem>> = {
   danger: { ...NOTICE_BASE, id: "tone-danger", kind: "run", priority: true, title: "Run failed", subject: "EID 10555001", workflow: "Person Lookup", detail: "Cross Verification failed.", tone: "danger", action: "Open log",
@@ -71,27 +71,42 @@ export const NOTICE_BY_KIND: Readonly<Record<NotificationKind, NotificationItem>
 
 export const notificationsReady = (...items: readonly NotificationItem[]): NotificationsState => ({ state: "ready", items, pinned: [] });
 
+function storyEvent({ kind, tone, detail }: Pick<NotificationItem, "kind" | "tone" | "detail">): Pick<NotificationItem, "event" | "first"> {
+  if (kind !== "storage" && tone === "warning") return { event: { kind: "gate-opened", text: "Waiting for review" }, first: true };
+  const kinds = { danger: "run-failed", positive: "verified-done", warning: "storage-degraded", info: "storage-degraded" } as const;
+  return { event: { kind: kinds[tone], text: detail.replace(/\.$/u, "") }, ...(detail.endsWith("sign-in failed.") ? { first: true as const } : {}) };
+}
 const notice = (id: string, item: Partial<NotificationItem> & Pick<NotificationItem, "title" | "detail" | "tone">): NotificationItem =>
-  ({ ...NOTICE_BASE, id, kind: "run", priority: item.tone === "danger" || item.tone === "warning", action: "Open log", destination: { kind: "run", runId: run(4), day: "2026-08-26" }, ...item });
-export const POPOVER_FAILED = notice("popover-failed", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10555001", detail: "CRM sign-in failed.", tone: "danger", count: 3, age: "12 min ago" });
-export const POPOVER_WAITING = notice("popover-waiting", { title: "Run waiting", workflow: "Onboarding", subject: "Morrow, Bea", detail: "Waiting for hire review.", tone: "warning", age: "34 min ago", standing: true });
-export const POPOVER_DONE = notice("popover-done", { title: "Run completed", workflow: "Separations", subject: "Separation 5017", detail: "Completed and verified.", tone: "positive", read: true, age: "2 hr ago" });
-export const POPOVER_STORAGE = notice("popover-storage", { kind: "storage", title: "Storage needs attention", detail: "Relay couldn't save everything.", tone: "warning", count: 213, action: "", age: "4 days ago" });
-export const POPOVER_GONE = notice("popover-gone", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10101010", detail: "Couldn't save the browser screenshot.", tone: "danger", read: true, gone: true, age: "8 days ago" });
+  ({ ...NOTICE_BASE, id, kind: "run", mode: "live", ...storyEvent(item), priority: item.tone === "danger" || item.tone === "warning", action: "Open log", destination: { kind: "run", runId: run(4), day: "2026-08-26" }, ...item });
+export const POPOVER_FAILED = notice("popover-failed", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10555001", detail: "CRM sign-in failed.", tone: "danger", count: 3, age: "12m" });
+export const POPOVER_WAITING = notice("popover-waiting", { title: "Run waiting", workflow: "Onboarding", subject: "Morrow, Bea", detail: "Waiting for hire review.", tone: "warning", age: "34m", standing: true });
+export const POPOVER_DONE = notice("popover-done", { title: "Run completed", workflow: "Separations", subject: "Separation 5017", detail: "Done.", tone: "positive", read: true, age: "2h" });
+export const POPOVER_STORAGE = notice("popover-storage", { kind: "storage", title: "Storage needs attention", detail: "Relay could not save everything.", tone: "warning", count: 213, action: "", age: "4d" });
+export const POPOVER_GONE = notice("popover-gone", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10101010", detail: "Could not save the browser screenshot", tone: "danger", read: true, gone: true, age: "8d" });
 export const POPOVER_LONG = notice("popover-long", { title: "Run failed", workflow: "Separations", subject: "Featherstonehaugh-Montgomery, Alexandria Josephine Wilhelmina · EID 10554120",
-  detail: "Kronos couldn't verify the timecard.", tone: "danger", age: "59 min ago" });
+  detail: "Kronos could not verify the timecard.", tone: "danger", age: "59m" });
 export const POPOVER_FEW: NotificationsState = notificationsReady(POPOVER_FAILED, POPOVER_WAITING, POPOVER_DONE);
 export const POPOVER_MANY: NotificationsState = notificationsReady(
   POPOVER_FAILED, POPOVER_WAITING,
-  notice("many-1", { title: "Run failed", workflow: "Separations", subject: "Separation 5015", detail: "Couldn't open the Kuali document.", tone: "danger", count: 4, age: "1 hr ago" }),
-  notice("many-2", { title: "Run failed", workflow: "Work-Study", subject: "EID 10777012", detail: "UCPath sign-in failed.", tone: "danger", count: 2, age: "3 hr ago" }),
+  notice("many-1", { title: "Run failed", workflow: "Separations", subject: "Separation 5015", detail: "Could not open the Kuali document", tone: "danger", count: 4, age: "1h" }),
+  notice("many-2", { title: "Run failed", workflow: "Work-Study", subject: "EID 10777012", detail: "UCPath sign-in failed.", tone: "danger", count: 2, age: "3h" }),
   POPOVER_STORAGE,
   POPOVER_DONE,
-  notice("many-3", { title: "Run completed", workflow: "Person Lookup", subject: "EID 10333015", detail: "Completed and verified.", tone: "positive", read: true, age: "5 hr ago" }),
-  notice("many-4", { title: "Run failed", workflow: "Onboarding", subject: "Okafor, Ines", detail: "Couldn't verify CRM hire data.", tone: "danger", read: true, count: 5, age: "1 day ago" }),
-  notice("many-5", { title: "Run completed", workflow: "Onboarding", subject: "Morrow, Bea", detail: "Completed and verified.", tone: "positive", read: true, age: "1 day ago" }),
-  notice("many-6", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10221844", detail: "Couldn't save the browser screenshot.", tone: "danger", read: true, count: 12, age: "4 days ago" }),
-  notice("many-7", { title: "Run waiting", workflow: "Onboarding", subject: "Okafor, Ines", detail: "Waiting for hire review.", tone: "warning", read: true, age: "4 days ago" }),
+  notice("many-3", { title: "Run completed", workflow: "Person Lookup", subject: "EID 10333015", detail: "Done.", tone: "positive", read: true, age: "5h" }),
+  notice("many-4", { title: "Run failed", workflow: "Onboarding", subject: "Okafor, Ines", detail: "Could not verify CRM hire data", tone: "danger", read: true, count: 5, age: "1d" }),
+  notice("many-5", { title: "Run completed", workflow: "Onboarding", subject: "Morrow, Bea", detail: "Done.", tone: "positive", read: true, age: "1d" }),
+  notice("many-6", { title: "Run failed", workflow: "Person Lookup", subject: "EID 10221844", detail: "Could not save the browser screenshot", tone: "danger", read: true, count: 12, age: "4d" }),
+  notice("many-7", { title: "Run waiting", workflow: "Onboarding", subject: "Okafor, Ines", detail: "Waiting for hire review.", tone: "warning", read: true, age: "4d" }),
   POPOVER_GONE,
 );
 export const POPOVER_LONG_NOTICES: NotificationsState = notificationsReady(POPOVER_LONG, POPOVER_STORAGE, POPOVER_FAILED, POPOVER_DONE);
+export const POPOVER_PEOPLE: NotificationsState = notificationsReady(
+  ...["Morrow, Bea", "Okafor, Ines", "Lindqvist, Nora", "Abara, Femi", "Castellan, Rui"].map((subject, index) =>
+    notice(`people-${index}`, { title: "Run completed", workflow: index === 4 ? "Separations" : "Onboarding", subject, detail: "Done.", tone: "positive", age: `${index + 3}m` })),
+);
+export const POPOVER_WAITING_PEOPLE: NotificationsState = notificationsReady(
+  { ...POPOVER_WAITING, id: "waiting-people-0", age: "4m" }, { ...POPOVER_WAITING, id: "waiting-people-1", subject: "Okafor, Ines", age: "9m" },
+  { ...POPOVER_FAILED, id: "waiting-people-2", mode: "dry-run" },
+);
+export const POPOVER_UNKNOWN = { ...NOTICE_BASE, id: "popover-unknown", kind: "run", title: "Run needs a look", workflow: "Person Lookup", subject: "Morrow, Bea",
+  detail: "Open the run to see what happened.", tone: "info", age: "2m", action: "Open log" } satisfies NotificationItem;

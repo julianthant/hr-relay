@@ -38,13 +38,13 @@ it("removes two idle workers from the same workflow while the first removal is i
 });
 
 it.each([
-  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_BUSY" }, code: "WORKER_BUSY", via: "direct" },
-  { status: 409, result: { state: "conflict", currentVersion: 0, message: "WORKER_TARGET_STALE" }, code: "WORKER_TARGET_STALE", via: "direct" },
-  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_REMOVAL_CHILD_CLOSE_UNPROVED" }, code: "WORKER_REMOVAL_CHILD_CLOSE_UNPROVED", via: "direct" },
-  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_BUSY" }, code: "WORKER_BUSY", via: "audit" },
-  { status: 409, result: { state: "conflict", currentVersion: 0, message: "WORKER_TARGET_STALE" }, code: "WORKER_TARGET_STALE", via: "later audit" },
-  { status: 422, result: { state: "rejected", code: "invalid-state", message: "PRIVATE_SERVER_DETAIL" }, code: "COMMAND_REFUSED", via: "direct" },
-] as const)("shows the $code summary in staff words via $via: as one toast, never a note on the row", async ({ status, result, code, via }) => {
+  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_BUSY" }, code: "WORKER_BUSY", title: "The worker is busy", via: "direct" },
+  { status: 409, result: { state: "conflict", currentVersion: 0, message: "WORKER_TARGET_STALE" }, code: "WORKER_TARGET_STALE", title: "The worker changed since this loaded", via: "direct" },
+  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_REMOVAL_CHILD_CLOSE_UNPROVED" }, code: "WORKER_REMOVAL_CHILD_CLOSE_UNPROVED", title: "Could not remove this worker", via: "direct" },
+  { status: 422, result: { state: "rejected", code: "invalid-state", message: "WORKER_BUSY" }, code: "WORKER_BUSY", title: "The worker is busy", via: "audit" },
+  { status: 409, result: { state: "conflict", currentVersion: 0, message: "WORKER_TARGET_STALE" }, code: "WORKER_TARGET_STALE", title: "The worker changed since this loaded", via: "later audit" },
+  { status: 422, result: { state: "rejected", code: "invalid-state", message: "PRIVATE_SERVER_DETAIL" }, code: "COMMAND_REFUSED", title: "Could not remove this worker", via: "direct" },
+] as const)("shows the $code summary in staff words via $via: as one toast, never a note on the row", async ({ status, result, code, title, via }) => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const h = harness();
   const recorded = (command: CommandRequest) => ({ state: "recorded", request: command, result: { ...result, commandId: command.commandId } });
@@ -62,8 +62,8 @@ it.each([
     if (via === "later audit") h.audit(recorded(h.sent[0]));
     const card = document.querySelector(WORKER_ENTRY); assert(card);
     const toasts = () => [...document.querySelectorAll('[data-slot="toast"]')].map(toast => toast.textContent ?? "");
-    await settled(() => assert.equal(toasts().filter(toast => toast.includes(ERROR_CATALOG[code].text)).length, 1));
-    assert.ok(!card.textContent?.includes(ERROR_CATALOG[code].text), "a failed removal leaves no note on the row, only one toast");
+    await settled(() => assert.equal(toasts().filter(toast => toast === title).length, 1));
+    assert.ok(!card.textContent?.includes(title) && !card.textContent?.includes(ERROR_CATALOG[code].text), "a failed removal leaves no note on the row, only one toast");
     assert.ok(!card.textContent?.includes(code), "the card shows staff words, never the code");
     assert.doesNotMatch(`${card.textContent ?? ""}${toasts().join("")}`, /PRIVATE_SERVER_DETAIL|Check outcome/u);
     assert.equal(h.sent.length, 1);
@@ -132,9 +132,9 @@ it("a Remove refused after a remount is one toast, never a note on the row, and 
     const progress = document.querySelector('[aria-label="Session Panel"] p[role="status"]'); assert(progress);
     assert.match(progress.textContent ?? "", /^Removing .+, .+\.$/u, "the pending Remove is announced");
     await act(async () => { release(Response.json({ state: "rejected", code: "invalid-state", message: "WORKER_BUSY", commandId: original!.commandId }, { status: 422 })); await Promise.resolve(); });
-    await settled(() => assert.equal(toasts().filter(toast => toast.includes(ERROR_CATALOG.WORKER_BUSY.text)).length, 1));
+    await settled(() => assert.equal(toasts().filter(toast => toast === "The worker is busy").length, 1));
     assert.doesNotMatch(document.querySelector(WORKER_ENTRY)?.textContent ?? "", /Removing|Remove requested/u);
-    assert.ok(!(document.querySelector(WORKER_ENTRY)?.textContent ?? "").includes(ERROR_CATALOG.WORKER_BUSY.text), "no note on the row");
+    assert.ok(!(document.querySelector(WORKER_ENTRY)?.textContent ?? "").includes("The worker is busy"), "no note on the row");
     assert.equal(progress.textContent, "");
     assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1);
     assert.equal(h.sent.length, 1);
@@ -163,7 +163,11 @@ it.each(["pending", "lost", "applied"] as const)("follows a Remove still in flig
     await settled(() => {
       assert.doesNotMatch(text(), /Check outcome|Removing/u);
       if (outcome === "applied") assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 0, "its own applied reply confirms once served");
-      else { assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1, "a served removal is no proof for a command with no applied reply"); assert.match(text(), /Couldn't remove this worker\./u); }
+      else {
+        assert.equal(document.querySelectorAll(WORKER_ENTRY).length, 1, "a served removal is no proof for a command with no applied reply");
+        assert.match(text(), /Removal not confirmed/u);
+        assert.doesNotMatch(text(), /Could not remove/u);
+      }
     });
     assert.equal(h.sent.length, 1);
   } finally { await act(async () => root.unmount()); host.remove(); vi.unstubAllGlobals(); }

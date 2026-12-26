@@ -36,9 +36,11 @@ type CheckQueueDaySources = AuthorityDatabase["dashboard"]["checkQueueDaySources
 export interface QueueProjectionReadDeps {
   readonly reader: Pick<RunRecordService, "read" | "list" | "withRunTreeSnapshot"> & { readonly summaries?: ServedSummaryQueries; readonly dayRuns?: (day: string) => readonly RunRecord[] };
   readonly authority: ReplayEvidenceSource & {
+    earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;
+    failedStarts?(day: string): NonNullable<DashboardDayWire["failedStarts"]>;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
     readonly requiresDaySnapshot?: (run: RunRecord) => boolean;
     delegationWait?(runId: string): DelegationWaitState | null;
@@ -54,6 +56,7 @@ export interface QueueProjectionReadDeps {
     workerMembers?(): readonly WorkerMemberView[];
     workerStartupPending?(workflowId: string): boolean;
     heldDuoLeases?(workerId: string): readonly { system: BrowserSystemId; since: IsoInstant }[];
+    unreadableEnding?(run: RunRecord): boolean;
     writeInFlight?(runId: string): boolean;
     writeUnresolved?(runId: string): boolean;
     changeKey?(): number | undefined;

@@ -84,6 +84,7 @@ class QueueAuthority {
         for (const change of this.#publications.foldChanges(runIds, evidenceRunIds)) publish(change);
       },
       rebaseline: runs => this.#workers.rebaseline(deps.replica === true ? undefined : this.#publications.rebaseline(runs)),
+      clearDays: () => this.#dayCache.clear(),
       reset: () => {
         this.#dayCache.clear();
         this.#publications.clear();

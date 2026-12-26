@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { DatabaseSync } from "node:sqlite";
 import { ASSISTANT_START_ROWS_MAX, AssistantProposalRecordSchema, AssistantProposalSnapshotSchema, AssistantRowResultSchema,
-  AssistantSessionClaimSchema, AssistantSessionOutcomeSchema, type AssistantProposalRecord, type AssistantProposalSnapshot } from "../../../models/dashboard/assistant.js";
+  AssistantSessionClaimSchema, AssistantSessionOutcomeSchema, AssistantProposalStepSchema,
+  type AssistantProposalRecord, type AssistantProposalSnapshot, type AssistantProposalStep } from "../../../models/dashboard/assistant.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import { assistantM1MessageFromRow, type AssistantM1Attempt, type AssistantM1HistoryRepository } from "./assistant-history.js";
 
@@ -67,8 +68,12 @@ interface Ports {
 const ProposalRowSchema = z.strictObject({ id: z.uuid(), conversation_id: z.uuid(), revision: z.number(), rendered_message_id: z.uuid(), rendered_digest: z.string(),
   state: z.string(), answer_message_id: z.string().nullable(), snapshot_json: z.string(), created_at: z.string() });
 const RenderedRowSchema = z.strictObject({ rendered_message_id: z.uuid(), state: z.enum(["open", "answered", "superseded"]), label: z.string().min(1),
-  answer_message_id: z.uuid().nullable(),
-  chain: z.literal([0, 1]), save_decision: z.literal([0, 1]) });
+  dry_run: z.literal([0, 1]), facts: z.string().nullable(), chain_steps: z.string().nullable(), answer_message_id: z.uuid().nullable(),
+  save_decision: z.literal([0, 1]), row_count: z.int().positive() });
+const RenderedStepSchema = z.object(AssistantProposalStepSchema.shape);
+const renderedSteps = ({ label, dry_run, facts, chain_steps }: z.infer<typeof RenderedRowSchema>): AssistantProposalStep[] => chain_steps === null
+  ? [RenderedStepSchema.parse({ label, dryRun: dry_run === 1, ...(facts === null ? {} : { facts: JSON.parse(facts) as unknown }) })]
+  : z.array(RenderedStepSchema).min(1).parse(JSON.parse(chain_steps));
 const ResultRowSchema = z.strictObject({ id: z.uuid(), state: z.string(), command_id: z.string().nullable(), result_json: z.string() });
 const ClaimRowSchema = z.strictObject({ state: z.string(), claim_json: z.string(), outcome_json: z.string() });
 
@@ -181,13 +186,13 @@ export function createAssistantProposalRepository(ports: Ports) {
     read: (id: string) => ports.read(() => find(id)),
     rendered(messageIds: readonly string[]) {
       return ports.read(() => database.prepare(`SELECT p.rendered_message_id,p.state,p.answer_message_id,json_extract(p.snapshot_json,'$.label') AS label,
-          json_type(p.snapshot_json,'$.chainSteps') IS NOT NULL AS chain,
-          json_extract(p.snapshot_json,'$.rows[0].operation.action') IS 'recheck-write' AS save_decision
+          json_extract(p.snapshot_json,'$.dryRun') AS dry_run,json_extract(p.snapshot_json,'$.facts') AS facts,json_extract(p.snapshot_json,'$.chainSteps') AS chain_steps,
+          json_extract(p.snapshot_json,'$.rows[0].operation.action') IS 'recheck-write' AS save_decision,json_array_length(p.snapshot_json,'$.rows') AS row_count
         FROM json_each(?) ids JOIN assistant_proposals p ON p.rendered_message_id=ids.value
         WHERE json_extract(p.snapshot_json,'$.profileId')=? ORDER BY ids.key`).all(JSON.stringify(messageIds), ports.profileId()).map(raw => {
         const row = RenderedRowSchema.parse(raw);
         const lifecycle = row.state !== "answered" ? { state: row.state } : { state: row.state, answerMessageId: row.answer_message_id ?? conflict("answer-invalid") };
-        return { messageId: row.rendered_message_id, lifecycle, label: row.label, chain: row.chain === 1, saveDecision: row.save_decision === 1 };
+        return { messageId: row.rendered_message_id, lifecycle, steps: renderedSteps(row), chain: row.chain_steps !== null, saveDecision: row.save_decision === 1, rowCount: row.row_count };
       }));
     },
     answerTurn(id: string) {

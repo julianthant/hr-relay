@@ -98,7 +98,7 @@ it('checks only the operator-selected workbook and conflicting tracker row', asy
     const accepted = AssistantAcceptedTurnSchema.parse({ conversationId: randomUUID(), messageId: randomUUID(), ordinal: 1,
       acceptedRevision: 2, acceptedAt: clock.now().toISOString(), profileId: randomUUID(), epoch: 1, proposalAnswer: null });
     const start = vi.fn(async () => [run]);
-    const turn = { accepted, start, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {}, progress() {} };
+    const turn = { accepted, start, signal: new AbortController().signal, stopped: () => false, assertOwner() {}, assertCurrent() {} };
     const prepare = (message: string) => {
       const references = createAssistantReferenceTable(1);
       const alternate = references.issue('S', other.libraryId, other.name);
@@ -113,7 +113,7 @@ it('checks only the operator-selected workbook and conflicting tracker row', asy
     const chosen = prepare(trackerMessage + ' using worksheet 1 data row 2');
     await assert.rejects(chosen.execute(chosen.alternate), /ASSISTANT_PROPOSAL_REFUSED/u);
     assert.equal(start.mock.calls.length, 0);
-    assert.equal((await chosen.execute(chosen.token)).modelText, 'Checked 1 rows against UCPath. 1 match. 0 differ. 0 not found.');
+    assert.equal((await chosen.execute(chosen.token)).modelText, 'Checked 1 row against UCPath. 1 match. 0 differ. 0 not found.');
     assert.equal(start.mock.calls.length, 1);
     sameWorkbook();
   });
@@ -130,7 +130,7 @@ it('refuses the 201st tracker row before creating any UCPath run or changing the
   });
 });
 
-it('serves one cross-check chip and stops admitted UCPath rows without starting the next wave', async () => {
+it('serves no run of a cross-check and stops admitted UCPath rows without starting the next wave', async () => {
   await withServedAssistant(async fixture => {
     const { context, origin, post } = fixture, sameWorkbook = fixtureTracker(fixture, 21);
     const client = createDashboardClient({ baseUrl: origin }), conversationId = randomUUID(), messageId = randomUUID();
@@ -143,8 +143,8 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
     try {
       await vi.waitFor(async () => {
         const view = await conversation(conversationId);
-        assert.deepEqual(view.crossCheck, { messageId, label: 'Cross-check · Separations tracker', total: 21, completed: 0, stopping: false });
         assert.deepEqual(view.sessions, []);
+        assert.equal('crossCheck' in view, false);
         assert.equal(authority.runSessions.list().flatMap(session => authority.runs.listBySession(session.sessionId)).length, 20);
       }, { timeout: 12_000, interval: 50 });
     } finally {
@@ -157,7 +157,7 @@ it('serves one cross-check chip and stops admitted UCPath rows without starting 
     const runs = authority.runSessions.list().flatMap(session => authority.runs.listBySession(session.sessionId));
     assert.equal(runs.length, 20);
     assert.ok(runs.every(run => run.envelope.workflow === 'ucpath-check' && !run.envelope.dryRun && run.lifecycle.state === 'terminal' && run.lifecycle.outcome === 'cancelled'));
-    assert.equal((await conversation(conversationId)).crossCheck, undefined);
+    assert.deepEqual((await conversation(conversationId)).sessions, []);
     sameWorkbook();
   }, { spawn: request => new ScriptedWorkerChild(7001, request, { ready: true, exitOnStop: true, reply: () => ({ state: 'done', result: null }) }) });
 });

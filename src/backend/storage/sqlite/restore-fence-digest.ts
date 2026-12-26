@@ -4,25 +4,11 @@ import { createRestoreFenceIndex } from "./readonly-authority-snapshot.js";
 
 type Section = Readonly<{ name: string; bytes: Buffer | undefined; through: Hash }>;
 export type FenceDigest = Readonly<{ digest: string; sections: readonly Section[] }>;
-type Index = Pick<ReturnType<typeof createRestoreFenceIndex>, "append" | "seal">;
+type FenceIndex = ReturnType<typeof createRestoreFenceIndex>;
+type Index = Pick<FenceIndex, "append" | "seal">;
 type ReadTable = (index: Index) => void;
 
 const byteLimit = 8 * 1024 * 1024;
-
-function encodeTable(read: ReadTable, available: number) {
-  const rows: string[] = [];
-  let remaining = available;
-  read({
-    append(_index, _key, row) {
-      remaining -= row.length * 2;
-      if (remaining >= 0) rows.push(row);
-    },
-    seal() {},
-  });
-  if (remaining < 0) return undefined;
-  const bytes = Buffer.from(JSON.stringify(rows.sort()));
-  return bytes.length <= available ? bytes : undefined;
-}
 
 export function hashFenceRows(hash: Hash, rows: Iterable<{ canonical: string }>) {
   hash.update("[");
@@ -35,23 +21,42 @@ export function hashFenceRows(hash: Hash, rows: Iterable<{ canonical: string }>)
   hash.update("]");
 }
 
-function hashLargeTable(hash: Hash, read: ReadTable) {
-  const index = createRestoreFenceIndex();
+function hashReadRows(hash: Hash, read: ReadTable, available: number) {
+  const rows: { key: string | number; canonical: string }[] = [];
+  const spill: { index: FenceIndex | undefined } = { index: undefined };
+  let remaining = available;
+  let bytes: Buffer | undefined;
   try {
-    read(index);
-    hashFenceRows(hash, index.orderedRows(0));
+    read({
+      append(_table, key, canonical) {
+        remaining -= canonical.length * 2;
+        if (remaining < 0 && spill.index === undefined) {
+          spill.index = createRestoreFenceIndex();
+          for (const row of rows.splice(0)) spill.index.append(0, row.key, row.canonical);
+        }
+        if (spill.index) spill.index.append(0, key, canonical);
+        else rows.push({ key, canonical });
+      },
+      seal() { spill.index?.seal(); },
+    });
+    if (spill.index) hashFenceRows(hash, spill.index.orderedRows(0));
+    else {
+      bytes = Buffer.from(JSON.stringify(rows.map(row => row.canonical).sort()));
+      hash.update(bytes);
+    }
   } catch (error) {
-    try { index.dispose(); }
+    try { spill.index?.dispose(); }
     catch (cleanup) { throw new AggregateError([error, cleanup], "restore-fence-proof-capture-failed", { cause: cleanup }); }
     throw error;
   }
-  index.dispose();
+  spill.index?.dispose();
+  return bytes && bytes.length <= available ? bytes : undefined;
 }
 
 function hashTable(hash: Hash, read: ReadTable, stored: Buffer | undefined, available: number) {
-  const bytes = stored && stored.length <= available ? stored : encodeTable(read, available);
-  if (bytes) hash.update(bytes);
-  else hashLargeTable(hash, read);
+  const reusable = stored && stored.length <= available ? stored : undefined;
+  if (reusable) hash.update(reusable);
+  const bytes = reusable ?? hashReadRows(hash, read, available);
   hash.update("}");
   return bytes;
 }

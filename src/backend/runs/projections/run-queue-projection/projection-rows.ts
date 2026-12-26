@@ -1,8 +1,8 @@
 import { isQueueMember } from "../../../../models/dashboard/queue-parent.js";
-import {
-  QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire,
-} from "../../../../models/dashboard/projection.js";
+import { QUEUE_NOT_STARTING_NO_WORKER, QueueSurfaceWireSchema, TERMINAL_QUEUE_STATUSES, UNAVAILABLE_WORKFLOW_ID, type QueueSurfaceWire } from "../../../../models/dashboard/projection.js";
 import { ERROR_CATALOG, operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
+import { referenceComparisonForGate } from "../../../../models/processing/workbooks/reference-fields.js";
+import { operatorFailureLabel } from "../../../../models/failures/failure-labels.js";
 import { runClaim, type RunRecord } from "../../../../models/run/record.js";
 import type { WorkerSlotRecord } from "../../../../models/run/worker-slot.js";
 import { projectFailureForOperator } from "../../../../models/trust/failure.js";
@@ -16,7 +16,7 @@ import { queueRowActions } from "../queue-row-actions.js";
 import { PROTECTED_DISPLAY_NAME_REASON, serveRunProjection, type ServedRunProjection } from "../served-run-projection.js";
 import { stepInterruptOf } from "../worker-cards.js";
 import {
-  projectDetailFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
+  projectQueueFacts, projectResultOutcome, projectResultSubtitle, receiptWarningVerdict, warningSummary, type WarningVerdict,
 } from "./projection-row-evidence.js";
 import { projectQueuePipeline } from "./projection-row-pipeline.js";
 import type { QueueRowRead } from "./projection-row-reads.js";
@@ -24,8 +24,8 @@ import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
 type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
-  | "delegationWait" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
-  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "writeInFlight" | "writeUnresolved">;
+  | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
+  | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
 type QueueRowInput = Readonly<{
   run: RunRecord;
@@ -36,6 +36,15 @@ type QueueRowInput = Readonly<{
 }>;
 type RowStatus = QueueSurfaceWire["status"];
 const MEMBER_PREVIEW_LIMIT = 3;
+const DAMAGED_ENDING = "Mark as failed record is damaged";
+const GATE_CARD_LINES: ReadonlyMap<string, string> = new Map([
+  ["approve-records", "Approve the records"],
+  ["hire-review", "Review the hire"],
+  ["identity-approval", "Approve or reject the match"],
+  ["roster-choice", "Pick the roster row"],
+  ["worksheet-row-choice", "Pick the rows"],
+  ["document-row-choice", "Pick the rows"],
+]);
 
 function descriptorIsReadOnly(descriptor: AnyWorkflowDescriptor | undefined): boolean {
   if (descriptor === undefined) return false;
@@ -55,8 +64,7 @@ function gateOpenedAt(run: RunRecord, status: RowStatus): QueueSurfaceWire["gate
   return { state: "absent", reason: "run reads awaiting-approval but no parked-gate lifecycle dates the gate" };
 }
 
-function liveMessage(input: QueueRowInput, status: RowStatus): QueueSurfaceWire["liveMessage"] {
-  const { run, deps } = input;
+function liveMessage({ run }: QueueRowInput, { status, failure }: PreparedRow): QueueSurfaceWire["liveMessage"] {
   const { lifecycle } = run;
   if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") {
     if (status === "failed") {
@@ -68,7 +76,6 @@ function liveMessage(input: QueueRowInput, status: RowStatus): QueueSurfaceWire[
   }
   const { failureId } = lifecycle;
   if (failureId === undefined) return { state: "absent", reason: "run settled failed without a structured failure record" };
-  const failure = deps.authority.getFailure(failureId);
   if (failure === undefined) {
     return { state: "absent", reason: `run settled failed against failure ${failureId}, which authority does not hold` };
   }
@@ -160,6 +167,20 @@ function pauseControlOf(run: RunRecord, descriptor: AnyWorkflowDescriptor | unde
     ...(descriptor === undefined || pauseUnavailable || command === undefined ? {} : { command }) };
 }
 
+function failureFacts({ run, read, deps }: QueueRowInput) {
+  const { lifecycle } = run;
+  const failure = lifecycle.state === "terminal" && lifecycle.outcome === "failed" && lifecycle.failureId !== undefined
+    ? deps.authority.getFailure(lifecycle.failureId) : undefined;
+  const earlier = failure?.earlierWriteIntentId === undefined ? undefined : deps.authority.earlierSave?.(failure);
+  if (earlier?.runId !== undefined) read.earlierSaveRuns.set(run.envelope.runId, earlier.runId);
+  return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED" };
+}
+
+function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
+  const pending = pendingInterruptOf(run);
+  return (pending === "paused" || pending === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(run.envelope.runId) === true;
+}
+
 function prepareRow(input: QueueRowInput) {
   const { run, children, read, deps } = input;
   const queued = run.envelope;
@@ -168,7 +189,9 @@ function prepareRow(input: QueueRowInput) {
   for (const child of children) read.rememberRun(child);
   const delegationWait = deps.authority.delegationWait?.(queued.runId);
   const operatorWait = read.operatorWait(run);
-  const status = read.status(run, delegationWait, operatorWait);
+  const sourceStatus = read.status(run, delegationWait, operatorWait);
+  const damaged = run.lifecycle.state === "queued" && deps.authority.unreadableEnding?.(run) === true;
+  const status = damaged ? "blocked" : sourceStatus;
   const receipt = read.receipt(run, status);
   const descriptor = deps.descriptors.resolve(queued.workflow);
   const warningVerdict = receiptWarningVerdict(status, receipt, descriptor === undefined);
@@ -180,14 +203,13 @@ function prepareRow(input: QueueRowInput) {
   const failedTerminalMembers = members.filter(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
-  const pendingInterrupt = pendingInterruptOf(run);
-  const resumeAwaitsRetries = (pendingInterrupt === "paused" || pendingInterrupt === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
-  const pauseControl = pauseControlOf(run, descriptor, resumeAwaitsRetries);
+  const resumeAwaitsRetries = resumeWaitsForRetries(input);
+  const pauseControl = damaged ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
-  return { state, delegationWait, operatorWait, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
+  return { state, delegationWait, operatorWait, sourceStatus, damaged, status, receipt, descriptor, warningVerdict, reviewAvailable, recordMembers, members,
     operation, memberChildIds, failedTerminalMembers, terminalMembers, displayName, pauseControl, resumeAwaitsRetries, claim, interrupt,
-    notStarting: notStarting(input, status) };
+    ...failureFacts(input), unresolvedWrite: endedWithUnresolvedWrite(input), notStarting: notStarting(input, status) };
 }
 
 type PreparedRow = ReturnType<typeof prepareRow>;
@@ -245,11 +267,23 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 }
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
+  if (row.damaged) return { state: "present", value: DAMAGED_ENDING };
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
   if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
   if (row.pauseControl.state === "pause-pending") return { state: "present", value: "Restarts this step on Resume" };
   if (row.pauseControl.state === "paused") return { state: "present", value: "Pause recorded. Resume to continue." };
-  return liveMessage(input, row.status);
+  return liveMessage(input, row);
+}
+
+function cardLine({ lifecycle }: RunRecord, { failure, pauseControl, unresolvedWrite }: PreparedRow): string | undefined {
+  if (lifecycle.state === "terminal" && lifecycle.outcome === "cancelled" && unresolvedWrite) return "Save unclear";
+  if (pauseControl.state === "paused") return undefined;
+  if (lifecycle.state === "parked-write") return "Confirm the save";
+  if (lifecycle.state === "parked-gate") {
+    return GATE_CARD_LINES.get(lifecycle.gateId) ?? (referenceComparisonForGate(lifecycle.gateId) === undefined ? "Answer in Logs" : "Review the spreadsheet differences");
+  }
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed") return undefined;
+  return (failure === undefined ? undefined : operatorFailureLabel(failure.code)) ?? "Open Logs for the cause";
 }
 
 function rowChecklist({ run, deps }: QueueRowInput, { state, delegationWait, warningVerdict }: PreparedRow) {
@@ -271,17 +305,19 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   const { descriptor, receipt, displayName, status, operatorWait, reviewAvailable } = row;
   const filingException = status === "done" && row.recordMembers?.members.some(member => member.kind === "record" && member.filing !== undefined
     && ["failed", "retry-queued", "retrying", "review", "verification", "cancelled"].includes(member.filing.state));
+  const line = row.damaged ? DAMAGED_ENDING : cardLine(run, row);
   return {
     title: read.title(run, receipt),
     displayName,
     subtitle: rowSubtitle(run, row),
     outcome: filingException ? { label: "Done with a filing exception", tone: "warning" } : projectResultOutcome(run, receipt, descriptor?.outcomeProjection),
-    facts: projectDetailFacts({ run, descriptor, status, receipt, lookup: id => read.findRun(id) }),
+    facts: projectQueueFacts({ run, descriptor, stored: row.state.queueFacts, lookup: id => read.findRun(id) }),
     status,
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
     liveMessage: rowMessage(input, row),
+    ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
     availableSections: [
@@ -294,12 +330,21 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
   };
 }
 
-function endedWithUnresolvedWrite({ run, deps }: Pick<QueueRowInput, "run" | "deps">): boolean {
+function endedWithUnresolvedWrite({ run, deps }: QueueRowInput): boolean {
   return run.lifecycle.state === "terminal" && run.lifecycle.outcome !== "done"
     && deps.authority.writeUnresolved?.(run.envelope.runId) === true;
 }
 
-function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds }: PreparedRow) {
+function hasWriteInFlight({ run, deps }: QueueRowInput): boolean {
+  return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
+}
+
+function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean {
+  return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
+}
+
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged, unresolvedWrite }: PreparedRow) {
+  const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
@@ -310,20 +355,22 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     rowRevision: run.version,
     dryRun: run.envelope.dryRun,
     isChild: run.envelope.parent !== undefined,
+    damaged,
     parkedWrite: run.lifecycle.state === "parked-write",
-    unresolvedWrite: endedWithUnresolvedWrite({ run, deps }),
+    unresolvedWrite,
+    writeInFlight: hasWriteInFlight(input),
     memberCount: run.envelope.shape === "operation" ? memberChildIds.length : 0,
     isMember: run.envelope.shape === "operation-member",
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
-    batchMemberRetryAvailable: deps.authority.batchMemberRetryAvailable?.(run) === true,
-    aggregateMemberRetryAvailable: run.envelope.parent?.edgeId !== "onbase-filing"
-      && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
+    batchMemberRetryAvailable: !retryBlocked && deps.authority.batchMemberRetryAvailable?.(run) === true,
+    aggregateMemberRetryAvailable: aggregateRetry(input, retryBlocked),
   });
 }
 
 export function projectQueueRow(input: QueueRowInput): Readonly<{
   surface: ServedRunProjection<QueueSurfaceWire>;
+  sourceStatus: RowStatus;
   warningVerdict: WarningVerdict;
 }> {
   const { run, read } = input;
@@ -345,6 +392,7 @@ export function projectQueueRow(input: QueueRowInput): Readonly<{
     memberPreview: memberPreview(read, row.members),
   } : { ...base, surfaceKind: shape === "operation-member" ? "single" : shape };
   return {
+    sourceStatus: row.sourceStatus,
     warningVerdict: row.warningVerdict,
     surface: serveRunProjection(QueueSurfaceWireSchema, value, run, id => read.findRun(id)),
   };

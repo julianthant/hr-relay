@@ -143,6 +143,7 @@ function appendNotifications(ctx: ActivityContext, rows: ActivityRow[]) {
       "notification-unsnooze": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-unsnooze-all": [`Unsnoozed ${noun}`, `Unsnooze ${noun}`],
       "notification-clear": [`Cleared ${noun}`, `Clear ${noun}`],
+      "notification-read-listed": [`Marked ${noun} read`, `Mark ${noun} read`],
     } as const;
     const [applied, requested] = labels[activity.operation];
     const status = activity.outcome === "applied" || activity.outcome === "already-applied" ? "applied" : "refused";
@@ -196,7 +197,7 @@ export function createAssistantActivityQuery(options: ActivityOptions) {
       const rows = historyRows(ctx);
       const chainStatus = {
         running: ["Chain in progress", "started"], "waiting-for-yes": ["Chain waiting for yes", "proposed"],
-        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain completed", "applied"],
+        stopped: ["Chain stopped", "declined"], failed: ["Chain failed", "refused"], done: ["Chain done", "applied"],
       } as const;
       for (const chain of options.database.authority.assistantChains.activity(since, now)) {
         if (dayOf(chain.updated_at) !== day) continue;

@@ -12,25 +12,33 @@ import type { LogSelection } from "../../../src/dashboard/surfaces/run-detail/lo
 import { RowRevisionSchema } from "../../../src/models/dashboard/primitives.js";
 import { NotePageSchema } from "../../../src/models/dashboard/run-detail.js";
 import { DashboardStreamEnvelopeSchema, type RunPanel } from "../../../src/models/dashboard/subscription.js";
+import { CommandResultSchema, DashboardCommandRequestSchema, type CommandResult, type DashboardCommandRequest } from "../../../src/rules/commands/commands.js";
 import { WorkflowIdSchema } from "../../../src/rules/identity/ids.js";
 import { OTHER, RUN, clientFor, detail, nativeOf, page, selection } from "../../support/fixtures/dashboard/run-wiring-logs-fixtures.js";
 import { TipClient, bound, commandBindingFixture, openStore, refused, serveRows, unreadable } from "../../support/helpers/dashboard/run-wiring-logs-harness.js";
 import { mountRunWiring, mountedGateHarness } from "../../support/helpers/dashboard/run-wiring-harness.js";
-import { serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { panelLogs, serveRunPanel } from "../../support/helpers/dashboard/serve-run-panel.js";
+import { spokenText } from "../../support/helpers/dashboard/spoken-text.js";
 
 const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 const servedRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: page() } : detail());
 const readFailure = () => refused("DASHBOARD_READ_FAILED", true);
 const alerts = () => [...document.querySelectorAll('[role="alert"]')].map(alert => alert.textContent);
-const shows = (text: string) => (document.body.textContent ?? "").includes(text);
+function shows(text: string): boolean | "covered" {
+  const covered = [...document.querySelectorAll(".invisible.col-start-1")].map(layer => spokenText(layer));
+  const whole = spokenText(document.body);
+  if (!whole.includes(text)) return false;
+  return covered.reduce((rest, layer) => rest.replace(layer, ""), whole).includes(text) || "covered";
+}
+const failures = () => [readFailure(), readFailure()];
 const shownLogs = () => [alerts(), shows("Authoritative note 0")];
-const REFRESH_FAILED = [["Couldn't refresh logs"], true];
-const LOAD_FAILED = [["Couldn't load logs."], false];
+const REFRESH_FAILED = [["Could not load logs"], "covered"];
+const LOAD_FAILED = [["Could not load logs"], false];
 
 const FINAL_REFUSALS = [
   ["an identity refusal", () => refused("LOGS_IDENTITY_REFUSED", false)],
-  ["logs of another run", () => ({ state: "available" as const, detail: detail(), logs: page(OTHER), sections: [] })],
+  ["logs of another run", () => ({ state: "available" as const, detail: detail(), logs: panelLogs(page(OTHER)), sections: [] })],
   ["a run that is gone", () => refused("TARGET_NOT_FOUND", false)],
 ] as const;
 
@@ -39,8 +47,8 @@ const rowAt = (runId = RUN, ahead = 0): LogSelection => {
   return { ...rest, row: { ...row, rowRevision: RowRevisionSchema.parse(row.rowRevision + ahead) } };
 };
 const secondPanel = (): RunPanel => ({ state: "available", detail: detail(rowAt(RUN, 1)), sections: [],
-  logs: NotePageSchema.parse(JSON.parse(JSON.stringify(page()).replaceAll("Authoritative note 0", "Second read"))) });
-const openPanel = (): RunPanel => ({ state: "available", detail: detail(), logs: page(), logsPosition: 1, sections: [] });
+  logs: panelLogs(NotePageSchema.parse(JSON.parse(JSON.stringify(page()).replaceAll("Authoritative note 0", "Second read")))) });
+const openPanel = (): RunPanel => ({ state: "available", detail: detail(), logs: panelLogs(page()), logsPosition: 1, sections: [] });
 
 function runNotes(spanPath: string | undefined) {
   const [note] = page(RUN, 1).notes;
@@ -76,7 +84,7 @@ async function loadedLogs() {
 async function recovers({ serve }: Awaited<ReturnType<typeof loadedLogs>>) {
   await serve(undefined);
   assert.deepEqual(shownLogs(), [[], true]);
-  await serve(readFailure());
+  await serve(...failures());
   assert.deepEqual(shownLogs(), REFRESH_FAILED);
 }
 
@@ -120,13 +128,19 @@ describe("logs kept after a failed refresh", () => {
   it("keeps the logs through failed refreshes, another run and back", async () => {
     const h = await loadedLogs();
     await h.serve(readFailure());
-    assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await h.openRun(OTHER);
     assert.deepEqual(shownLogs(), [[], false]);
     await h.openRun(RUN);
     assert.deepEqual([shownLogs(), shows("Refreshing")], [[[], true], true]);
+    await h.serve(...failures());
+    assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.openRun(OTHER);
+    await h.openRun(RUN);
+    assert.deepEqual([shownLogs(), shows("Refreshing")], [REFRESH_FAILED, false]);
     await h.serve(readFailure());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
+    await h.serve(undefined, readFailure());
+    assert.deepEqual(shownLogs(), [[], true]);
   });
   it.each(["while Logs is closed", "in one update"])("keeps the good read after a refusal, never the logs before it, %s", async when => {
     const h = await loadedLogs();
@@ -140,8 +154,8 @@ describe("logs kept after a failed refresh", () => {
       await h.update(() => undefined, 2);
     } else await h.update(both, 2);
     assert.deepEqual([shownLogs(), shows("Second read"), shows("Refreshing")], [[[], false], true, true]);
-    await h.serve(readFailure());
-    assert.deepEqual([shownLogs(), shows("Second read")], [[["Couldn't refresh logs"], false], true]);
+    await h.serve(...failures());
+    assert.deepEqual([shownLogs(), shows("Second read")], [[["Could not load logs"], false], "covered"]);
   });
   it.each([
     ["shown", "a note that fails the check", undefined, LOAD_FAILED],
@@ -153,11 +167,11 @@ describe("logs kept after a failed refresh", () => {
   ] as const)("checks the logs a new note makes, %s, for %s, before a failure", async (when, _note, spanPath, expected) => {
     const h = await loadedLogs();
     await h.serve(openPanel());
-    await h.serve(readFailure());
+    await h.serve(...failures());
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await h.serve(openPanel());
     const note = () => h.rows.applyRunNotes(runNotes(spanPath));
-    const failure = () => { void serveRows(h.rows, servedRun, RUN, readFailure()); };
+    const failure = () => { for (const failed of failures()) void serveRows(h.rows, servedRun, RUN, failed); };
     if (when === "while Logs is closed") await h.closeLogs();
     if (when === "in one update") {
       await h.update(() => {
@@ -170,7 +184,7 @@ describe("logs kept after a failed refresh", () => {
       await act(async () => failure());
     }
     await h.openLogs();
-    assert.deepEqual([shownLogs(), shows("Authoritative note 1")], [expected, spanPath !== undefined]);
+    assert.deepEqual([shownLogs(), shows("Authoritative note 1")], [expected, spanPath !== undefined && "covered"]);
   });
   it("stays loaded through every good note, and keeps them all after a failure", async () => {
     const h = commandBindingFixture();
@@ -195,7 +209,7 @@ describe("logs kept after a failed refresh", () => {
     }
     assert.deepEqual([...new Set(states)], ["loaded"]);
     assert.equal(current?.snapshot?.logs.rows?.length, 4);
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length], ["failed", 4]);
   });
   it("hides refused logs after the day changes", async () => {
@@ -221,7 +235,7 @@ describe("logs kept after a failed refresh", () => {
     const seen = () => [current?.state, current?.snapshot?.logs.rows?.length];
     const root = await mount(onDay("2026-08-03"));
     await serve();
-    await serve(readFailure());
+    for (const failed of failures()) await serve(failed);
     assert.deepEqual(seen(), ["failed", 1]);
     await serve(refused("LOGS_IDENTITY_REFUSED", false));
     await act(async () => root.render(onDay("2026-08-04")));
@@ -229,6 +243,10 @@ describe("logs kept after a failed refresh", () => {
     assert.deepEqual(seen(), ["loading", undefined]);
     await serve(readFailure());
     assert.deepEqual(seen(), ["failed", undefined]);
+    await serve();
+    for (const failed of failures()) await serve(failed);
+    await act(async () => root.render(onDay("2026-08-05")));
+    assert.deepEqual(seen(), ["failed", 1]);
   });
   it.each(["run", "attempt", "trace", "workflow", "operator"] as const)("keeps logs for the same run only, and never for another %s", async other => {
     const h = commandBindingFixture();
@@ -248,7 +266,7 @@ describe("logs kept after a failed refresh", () => {
     await serveRows(rows, servedRun, RUN);
     const root = await mount(createElement(Probe, { selected: same, binding: h.binding }));
     assert.equal(typeof current?.onDecision, "function");
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     assert.deepEqual([current?.state, current?.snapshot?.logs.rows?.length, current?.onDecision], ["failed", 1, undefined]);
     if (other === "run") await act(() => serveRows(rows, client, OTHER, readFailure()));
     await act(async () => root.render(createElement(Probe, { selected: changed[other], binding: nextBinding })));
@@ -256,20 +274,114 @@ describe("logs kept after a failed refresh", () => {
   });
   it.each([
     ["pending", () => new Promise<never>(() => undefined), "Pending", 0],
-    ["unclear", () => Promise.reject(new Error("reply lost")), "Not confirmed yet.", 1],
-  ] as const)("marks old logs beside a %s answer", async (_name, executeCommand, text, replays) => {
+    ["unclear", () => Promise.reject(new Error("reply lost")), "Answer not confirmed yet", 1],
+  ] as const)("says the logs did not load beside a %s answer", async (_name, executeCommand, text, replays) => {
     const { gate, selected, bind } = prepareGate("ONE_CLICK");
     const { client, binding, serve, panel } = bind({ executeCommand });
-    const button = (label: string) => [...document.querySelectorAll("button")].filter(control => control.textContent === label);
+    const button = (label: string) => [...document.querySelectorAll("button")].filter(control => (control.getAttribute("aria-label") ?? control.textContent) === label);
     await serve();
     await mount(panel(selected));
     const [approve] = button(gate.decision!.options[0].label);
     assert.ok(approve);
     await act(async () => approve.click());
-    const answered = () => [alerts(), shows(text), button("Replay exact decision").length];
+    const answered = () => [alerts(), shows(text), button("Send the same answer again").length];
     assert.deepEqual(answered(), [[], true, replays]);
-    await act(() => serveRows(binding.authority.dayState.rows, client, RUN, readFailure()));
-    assert.deepEqual(answered(), [["Couldn't refresh logs"], true, replays]);
+    for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
+    assert.deepEqual(answered(), [["Could not load logs"], text === "Pending" ? "covered" : true, replays]);
+  });
+  it("holds an unclear answer once, above the log lines, and keeps it when the logs cannot be read", async () => {
+    const { gate, selected, bind } = prepareGate("ONE_CLICK");
+    const sent: unknown[] = [];
+    const { client, binding, serve, panel } = bind({ executeCommand: envelope => {
+      sent.push(envelope);
+      return Promise.reject(new Error("reply lost"));
+    } });
+    const row = () => document.querySelector("[data-log-notices]");
+    const said = () => [row()?.textContent, row()?.querySelector("button")?.dataset.hoverLabel, spokenText(document.body).split("Answer not confirmed yet").length - 1,
+      document.querySelectorAll("[aria-label='Run logs'] [role=status]").length];
+    await serve();
+    await mount(panel(selected));
+    assert.ok(row() === null);
+    const approve = [...document.querySelectorAll("button")].find(control => control.textContent === gate.decision!.options[0].label);
+    assert.ok(approve);
+    await act(async () => approve.click());
+    assert.deepEqual(said(), ["Answer not confirmed yet", "Send the same answer again", 1, 0]);
+    assert.ok(row()?.previousElementSibling?.matches("nav[aria-label='Run timeline']"));
+    assert.ok(row()?.nextElementSibling?.querySelector("[aria-label='Run logs']"));
+    const answer = row()?.firstElementChild;
+    for (const failed of failures()) await act(() => serveRows(binding.authority.dayState.rows, client, RUN, failed));
+    assert.deepEqual(said(), ["Answer not confirmed yet", "Send the same answer again", 1, 0]);
+    assert.equal(row()?.nextElementSibling?.textContent, "Could not load logs");
+    assert.ok(row()?.firstElementChild === answer);
+    const replay = row()?.querySelector("button");
+    assert.ok(replay);
+    await act(async () => replay.click());
+    assert.deepEqual(sent, [sent[0], sent[0]]);
+  });
+  it("holds the row at Pending without a button until a replay has a result, also after leaving the run", async () => {
+    const { gate, selected, bind } = prepareGate("ONE_CLICK");
+    const sends: { envelope: DashboardCommandRequest; resolve: (reply: CommandResult) => void; reject: (cause: Error) => void }[] = [];
+    const { binding, serve, panel } = bind({ executeCommand: envelope => new Promise((resolve, reject) => {
+      sends.push({ envelope: DashboardCommandRequestSchema.parse(envelope), resolve, reject });
+    }) });
+    const row = () => document.querySelector("[data-log-notices]");
+    const said = () => [row()?.textContent, row()?.querySelectorAll("button").length, spokenText(document.body).split("Pending").length - 1,
+      sends.length, new Set(sends.map(send => JSON.stringify(send.envelope))).size];
+    const press = async (label: string) => {
+      const button = [...document.querySelectorAll("button")].find(control => (control.getAttribute("aria-label") ?? control.textContent) === label);
+      assert.ok(button);
+      await act(async () => button.click());
+    };
+    await serve();
+    const root = await mount(panel(selected));
+    await press(gate.decision!.options[0].label);
+    assert.ok(row() === null);
+    await act(async () => sends[0].reject(new Error("reply lost")));
+    const kept = row();
+    await press("Send the same answer again");
+    assert.deepEqual(said(), ["Pending", 0, 1, 2, 1]);
+    assert.ok(row() === kept);
+    await act(async () => sends[1].reject(new Error("reply lost")));
+    assert.deepEqual(said(), ["Answer not confirmed yet", 1, 0, 2, 1]);
+    assert.ok(row() === kept);
+    await press("Send the same answer again");
+    await act(async () => root.render(panel(selected, binding, "opened again")));
+    assert.deepEqual(said(), ["Pending", 0, 1, 3, 1]);
+    const { envelope: { commandId }, resolve } = sends[2];
+    await act(async () => resolve(CommandResultSchema.parse({ state: "rejected", commandId, code: "policy-refused", message: "Refused" })));
+    await act(async () => root.render(panel(selected, binding, "opened again")));
+    assert.ok(row() === null);
+  });
+  it("never calls a run empty while its logs could not be read", async () => {
+    const h = commandBindingFixture();
+    const { rows } = h.binding.authority.dayState;
+    const emptyRun = clientFor(path => path.endsWith("/logs") ? { section: "logs", payload: { ...page(), rows: [], notes: [] } } : detail());
+    const empty = () => [alerts(), shows("No actions yet")];
+    await serveRows(rows, emptyRun, RUN);
+    await mount(bound(emptyRun, h.binding, selection()));
+    assert.deepEqual(empty(), [[], true]);
+    for (const failed of failures()) await act(() => serveRows(rows, emptyRun, RUN, failed));
+    assert.deepEqual(empty(), [["Could not load logs"], "covered"]);
+    await act(() => serveRows(rows, emptyRun, RUN));
+    assert.deepEqual(empty(), [[], true]);
+  });
+  it("announces a failed refresh once, keeps the reading position and leaves the header alone", async () => {
+    const h = await loadedLogs();
+    const logs = document.querySelector("[aria-label='Run logs']");
+    assert.ok(logs);
+    logs.scrollTop = 120;
+    const header = document.querySelector("header")?.textContent;
+    await h.serve(...failures());
+    const [alert] = document.querySelectorAll('[role="alert"]');
+    await h.serve(readFailure());
+    assert.deepEqual([...document.querySelectorAll('[role="alert"]')].map(shown => shown === alert), [true]);
+    assert.ok(alert.closest("[data-log-cover]"));
+    assert.equal(document.querySelector("header")?.textContent, header);
+    assert.ok(document.querySelector("[aria-label='Run logs']") === logs);
+    assert.equal(logs.scrollTop, 120);
+    await h.serve(undefined);
+    assert.ok(document.querySelector("[data-log-cover]") === null);
+    assert.equal(logs.scrollTop, 120);
   });
   it("reports a linked step as gone only from loaded logs, never from old ones", async () => {
     const h = commandBindingFixture();
@@ -279,7 +391,7 @@ describe("logs kept after a failed refresh", () => {
       children: createElement(LogSample, { key: initialStepId, selection: selection(), initialStepId }) }) });
     await serveRows(rows, servedRun, RUN);
     const root = await mount(linked());
-    await act(() => serveRows(rows, client, RUN, readFailure()));
+    for (const failed of failures()) await act(() => serveRows(rows, client, RUN, failed));
     await act(async () => root.render(linked("later-failure")));
     assert.deepEqual(shownLogs(), REFRESH_FAILED);
     await act(() => serveRows(rows, servedRun, RUN));

@@ -23,17 +23,17 @@ import type { StaticBundle } from "../static-bundle.js";
 import type { RequestIdentityCheckpoint } from "../request-identity.js";
 import type { OcrRouteDeps } from "./ocr.js";
 
-export interface DashboardAppDeps extends OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, IntakeRouteDeps, RunDetailRouteDeps, Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
+export interface DashboardAppDeps extends
+  OcrRouteDeps, ChatGptAccountRouteDeps, WorkbooksRouteDeps, TrustRouteDeps, ShellRouteDeps, SettingsRouteDeps, StorageRouteDeps, ExplorerRouteDeps, IntakeRouteDeps, RunDetailRouteDeps,
+  Pick<CommandsRouteDeps, "workerCommandResult" | "resumeCommandResult" | "startCommandResult" | "resolveWriteCommand" | "refuseSampleCommand"> {
   readonly debugReportRunReader?: Pick<RunRecordService, "read">;
   readonly notifications?: {
     withSnapshot?(actor: string, respond: PositionedRead<readonly NotificationWire[]>): Response;
-    collection?(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): import("../../../../models/notifications/notifications.js").NotificationCollectionTarget;
     snapshot(actor: string): readonly NotificationWire[];
     target: ReturnType<typeof import("../../../runs/queries/notifications.js").createNotificationTargetQuery>;
     status(): import("../../../runs/notifications/observation.js").NotificationObservationStatus;
     lane?: Readonly<{
       list(actor: string, signal?: AbortSignal): Promise<string>;
-      collection(actor: string, operation: import("../../../../models/notifications/notifications.js").NotificationCollectionOperation): Promise<string>;
       target(id: string, actor: string): Promise<string>;
     }>;
   };

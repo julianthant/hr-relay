@@ -4,12 +4,12 @@ import { z } from "zod";
 import { createAssistantM1Service } from "../../../src/backend/assistant/service.js";
 import { AssistantChangeOutput } from "../../../src/backend/assistant/plugins/plugin.js";
 import { assistantWorkflowFacts } from "../../../src/backend/assistant/plugins/workflows/facts.js";
-import { AssistantInferenceResultSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
+import { AssistantChainProgressSchema, AssistantInferenceResultSchema, AssistantReplyPartsSchema, type AssistantReplyPart } from "../../../src/models/dashboard/assistant.js";
 import { assistantChainPlugin, createAssistantChains } from "../../../src/backend/assistant/chains.js";
 import { createAssistantReferenceTable } from "../../../src/backend/assistant/references.js";
 import { ASSISTANT_CHAIN_EXECUTION_MIGRATION, ASSISTANT_CHAIN_STATEMENTS, createAssistantChainRepository } from "../../../src/backend/storage/sqlite/assistant-chains.js";
 import { RunRecordSchema } from "../../../src/models/run/record.js";
-import { LOCAL_OPERATOR_ACTOR_ID } from "../../../src/rules/identity/ids.js";
+import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID, RunIdSchema } from "../../../src/rules/identity/ids.js";
 import { assistantM1HistoryFixture } from "../../support/helpers/assistant-m1-history-fixture.js";
 import { typedProposalFixture } from "../../support/helpers/assistant-typed-proposals.js";
 import { it } from "vitest";
@@ -144,15 +144,77 @@ async function sessionStop(timing: "finished" | "waiting") {
     return;
   }
   assert.equal(stateAtStop, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["started", "runs", "done"]);
 }
+
+it.each([{ count: 21, more: "1 more run is in Queue." }, { count: 22, more: "2 more runs are in Queue." }])("serves a stopped plan that started $count runs", ({ count, more }) => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, conversationId, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+    runs: { read: runId => ({ state: "present", run: RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, runId } }), disposition: "live" }) },
+  });
+  const operation = { kind: "session" as const, workflow: "person-lookup", entries: [["Synthetic lookup"]] };
+  const chain = repository.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
+    steps: [1, 2, 3].map(() => ({ id: randomUUID(), kind: "read-only", operation })) });
+  const runIds = Array.from({ length: count }, () => RunIdSchema.parse(randomUUID()));
+  const started = [runIds.slice(0, 20), runIds.slice(20)];
+  const parts = chains.render({ ...chain, state: "stopped", steps: chain.steps.map((step, index) => index === 2 ? { ...step, state: "stopped" as const }
+    : { ...step, state: "done" as const, events: [{ phase: "runs" as const, at: IsoInstantSchema.parse(at), runIds: started[index] }] }) });
+  assert.equal(AssistantChainProgressSchema.safeParse({ id: chain.id, state: "stopped", parts }).success, true);
+  assert.deepEqual(parts.map(({ kind }) => kind), ["plan", ...Array.from({ length: 20 }, () => "session"), "text", "text"]);
+  assert.deepEqual(parts.slice(-2), [more, "Stopped."].map(text => ({ kind: "text", runs: [{ kind: "plain", text }] })));
+});
+
+it("keeps the file stop visible when 40 runs have started", () => {
+  const fixture = chainFixture();
+  using _database = fixture.database;
+  const { repository, conversationId, sessions, history, clock, owner, run, at } = fixture;
+  const queued = run(false);
+  const chains = createAssistantChains({
+    store: repository, clock, proposals: owner, readClaim: id => sessions.byAction(id), atomic: history.outer,
+    session: { start: async () => assert.fail() }, attachment: () => undefined, label: () => "Person Lookup", plugins: () => [],
+    runs: { read: runId => ({ state: "present", run: RunRecordSchema.parse({ ...queued, envelope: { ...queued.envelope, runId } }), disposition: "live" }) },
+  });
+  const operation = { kind: "session" as const, workflow: "person-lookup", entries: [["Synthetic lookup"]] };
+  const chain = repository.create({ id: randomUUID(), conversationId, operatorId: LOCAL_OPERATOR_ACTOR_ID, at,
+    steps: [{ id: randomUUID(), kind: "read-only", operation }, { id: randomUUID(), kind: "read-only", operation },
+      { id: randomUUID(), kind: "saving", operation: { kind: "start", workflow: "separations", entries: [["4502"]], dryRun: false } }] });
+  const runIds = Array.from({ length: 40 }, () => RunIdSchema.parse(randomUUID()));
+  const started = [runIds.slice(0, 20), runIds.slice(20)];
+  const parts = chains.render({ ...chain, state: "stopped", steps: chain.steps.map((step, index) => index === 2 ? { ...step, state: "stopped" as const,
+    events: [{ phase: "stopped" as const, reason: "files-changed" as const }] }
+    : { ...step, state: "done" as const, events: [{ phase: "runs" as const, at: IsoInstantSchema.parse(at), runIds: started[index] ?? assert.fail() }] }) });
+  assert.equal(AssistantReplyPartsSchema.safeParse(parts).success, true);
+  assert.equal(AssistantChainProgressSchema.safeParse({ id: chain.id, state: "stopped", parts }).success, true);
+  assert.deepEqual(parts.map(({ kind }) => kind), ["plan", ...Array.from({ length: 20 }, () => "session"), "text", "text"]);
+  assert.deepEqual(parts.slice(-2), ["20 more runs are in Queue.", "Stopped because a newer message changes the files."]
+    .map(text => ({ kind: "text", runs: [{ kind: "plain", text }] })));
+});
 
 it("finishes an approved save before cancellation queued after its result", () => saveStop("completed"));
 it("enters the approved step before a nested stop from approval", () => saveStop("approval"));
 it("records a successful save when the turn aborts before resumption", () => saveStop("result"));
 
-async function saveStop(timing: "completed" | "approval" | "result") {
+it("asks again on Retry when a file is removed after stopping the approved step", () => saveStop("correction"));
+
+it("asks again for every unfinished saving step on Retry after a file stop", () => saveStop("multiple"));
+
+function assertFileStop(chains: ReturnType<typeof createAssistantChains>, conversationId: string, at: string, parts: readonly AssistantReplyPart[]) {
+  const stopped = chains.latest(conversationId);
+  assert.ok(stopped?.state === "stopped");
+  assert.deepEqual(stopped.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "stopped"]);
+  assert.deepEqual(stopped.steps[0]?.events.at(-1), { phase: "stopped", reason: "files-changed", at });
+  assert.equal(stopped.steps[0]?.failureReason, null);
+  assert.deepEqual(chains.render(stopped), parts);
+  return stopped;
+}
+
+async function saveStop(timing: "completed" | "approval" | "result" | "correction" | "multiple") {
   const fixture = chainFixture();
   using _database = fixture.database;
   const { repository, controller, conversationId, accepted, sessions, history, clock, owner, at } = fixture;
@@ -190,7 +252,9 @@ async function saveStop(timing: "completed" | "approval" | "result") {
     parts: AssistantReplyPart[];
     chainId?: string;
     drafts?: Parameters<typeof chains.issue>[1];
-  } = await chains.propose({ steps: [{ kind: "start", workflow: "separations", entries: ["4502"], dryRun: true }] },
+  } = await chains.propose({ steps: (timing === "multiple" ? ["4502", "4503"] : ["4502"]).map(entry => ({
+    kind: "start", workflow: "separations", entries: [entry], dryRun: true,
+  })) },
     accepted, context, workflow => workflow);
   assert.ok(preview.chainId !== undefined && preview.drafts !== undefined);
   const renderedMessageId = randomUUID();
@@ -205,11 +269,33 @@ async function saveStop(timing: "completed" | "approval" | "result") {
   const yes = history.history.accept({ ...history.input(conversationId, "Yes"), proposalAnswer: {
     proposalId: shown.id, proposalRevision: shown.revision, renderedMessageId, renderedDigest: shown.renderedDigest } });
   assert.ok(yes.state === "accepted");
+  const messageId = randomUUID();
+  const correction = timing === "correction" || timing === "multiple";
+  if (correction) {
+    assert.ok(history.history.changeQueue({ operation: "enqueue", expectedQueueRevision: 0, request: {
+      conversationId, messageId, message: "Correction", attachmentsLeftOut: true, expectedRevision: history.revision(conversationId),
+    } }, at, { slug: "gpt-6.1-sol", effort: "medium" }));
+  }
   const result = await chains.answer(chain, yes, { ...context, operatorText: "Yes" });
+  if (correction) {
+    const stopped = assertFileStop(chains, conversationId, at, result.parts);
+    assert.ok(history.history.changeQueue({ operation: "remove", conversationId, messageId, expectedQueueRevision: 1 }, at));
+    assert.ok(history.history.settle(yes, { delivery: "answered", usage: { state: "measured", callCount: 1, inputTokens: 1, outputTokens: 1, totalTokens: 2 },
+      reply: { id: randomUUID(), kind: "answer", parts: result.parts, modelText: result.modelText } }, at));
+    const retry = history.history.accept(history.input(conversationId, "Retry"));
+    assert.ok(retry.state === "accepted");
+    const review: { modelText: string; drafts?: Parameters<typeof chains.issue>[1] } =
+      await chains.retry(stopped, retry, { ...context, operatorText: "Retry" });
+    assert.equal(review.modelText, "Prepared chain steps for typed yes.");
+    assert.ok("drafts" in review);
+    assert.deepEqual(review.drafts?.map(draft => draft.stepId), stopped.steps.map(step => step.id));
+    assert.equal(fixture.submitted.length, 0);
+    return;
+  }
   assert.equal(stateAtStop, timing === "completed" ? "done" : "running");
   assert.equal(stepAtStop, stateAtStop);
   assert.equal(chains.latest(conversationId)?.state, "done");
-  assert.equal(result.modelText, "Chain finished.");
+  assert.equal(result.modelText, "Chain done.");
   assert.deepEqual(chains.latest(conversationId)?.steps[0]?.events.map(event => event.phase), ["proposal", "approved", "started", "done"]);
 }
 

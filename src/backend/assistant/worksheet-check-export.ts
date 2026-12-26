@@ -28,7 +28,7 @@ export function exportWorksheetCheck(library: Pick<CheckLibrary, "create">, resu
     const part: AssistantReplyPart = { kind: "text", runs: [{ kind: "plain", text: `${summary} ` }, { kind: "link", label: "Open the result", target: { kind: "workbook", libraryId } }] };
     return { modelText: summary, parts: [part, worksheetCheckSourcePart(result.outcome)] };
   } catch (error) {
-    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I couldn't save the result to Spreadsheets. Ask again to export it.");
+    if (error instanceof WorkbookLibraryError) return crossCheckNotice("I could not save the result to Spreadsheets. Ask again to export it.");
     throw error;
   }
 }

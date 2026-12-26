@@ -167,8 +167,8 @@ it("gives each workflow in the list one title with its full name", async () => {
   await h.openDialog(h.stubClient({ ...served }), { workflows: [lookup], panelWorkflowId: lookup.workflowId });
   await h.settle();
   const entry = document.body.querySelector<HTMLElement>(`nav[aria-label="Workflow"] button[aria-label="${lookup.label}"]`); assert.ok(entry);
-  assert.equal(entry.getAttribute("title"), lookup.label);
-  assert.ok(entry.querySelector("[title]") === null);
+  assert.equal(entry.closest("li")?.getAttribute("data-hover-label"), lookup.label);
+  assert.ok(entry.querySelector("[title], [data-hover-label]") === null);
 });
 
 it("offers only the worksheet that maps the required reference fields", async () => {
@@ -216,7 +216,7 @@ it("opens Onboarding with its required reference unpicked, the check rows beside
     { workflows: [onboardingFlow], panelWorkflowId: onboarding.id });
   await h.settle();
   assert.equal(text().includes("Selected rows need attention"), false);
-  assert.equal(text().includes("Fix the refused entry first."), false);
+  assert.equal(text().includes("No row can start"), false);
   assert.equal(text().includes("Also check"), false);
   assert.equal(dialog.disabled("Next"), true, "the required reference keeps Continue off until picked");
 });

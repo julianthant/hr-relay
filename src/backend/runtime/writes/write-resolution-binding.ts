@@ -1,3 +1,4 @@
+import { cancelledSave } from "../../storage/sqlite/cancelled-save.js";
 import { hasProtectedTransactionInput } from "../../../models/write-safety/protected-input.js";
 import { z } from "zod";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -12,7 +13,8 @@ import type { WriteResolutionContext } from "../../runs/commands/write-resolutio
 import type { RuntimeFlowNode } from "../../../models/workflow/graph.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
 import { WriteBindingStateSchema } from "../../../models/write-safety/write-resolution.js";
-import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild, rebuildCommitInput, rebuildPrepareInput, matchesFencedKey } from "./write-input-rebuild.js";
+import { WriteCommitInputRebuildFailureSchema, WriteCommitInputRebuildError, UnprovedRetiredTargetError, sameContractAndBuild,
+  rebuildCommitInput, rebuildPrepareInput, rebuildScope, matchesFencedKey } from "./write-input-rebuild.js";
 
 export type TransactionRuntimeNode = Extract<RuntimeFlowNode, { kind: "transaction" }>;
 
@@ -40,7 +42,7 @@ export const WriteBindingCheckSchema = z.enum([
 ]);
 export type WriteBindingCheck = z.infer<typeof WriteBindingCheckSchema>;
 
-export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput, rebuildPrepareInput, matchesFencedKey };
+export { WriteCommitInputRebuildError, WriteCommitInputRebuildFailureSchema, rebuildCommitInput, rebuildPrepareInput, rebuildScope, matchesFencedKey };
 export type WriteCommitInputRebuildFailure = z.infer<typeof WriteCommitInputRebuildFailureSchema>;
 
 export const WriteBindingCheckResultSchema = z.strictObject({
@@ -323,20 +325,23 @@ export function requireParkedWriteCheckTarget(repositories: WriteBindingReposito
   const run = repositories.runs.get(target.runId), intent = repositories.writeIntents.get(target.writeIntentId);
   const attempt = repositories.writeAttempts.get(target.writeAttemptId);
   if (run === undefined || intent?.status !== "parked" || attempt?.outcome.state !== "parked" || descriptor === undefined) throw new WorkerControlRefusal("parked-check-authority-changed");
-  requireParkedRun(run, target);
+  requireParkedRun(run, target, cancelledSave(repositories, run)?.intent.writeIntentId === target.writeIntentId);
   requireParkedIntent(intent, target);
-  if (attempt.writeIntentId !== target.writeIntentId || attempt.generation !== target.intentGeneration || attempt.runId !== target.runId
+  const wrongAttempt = () => attempt.writeIntentId !== target.writeIntentId || attempt.generation !== target.intentGeneration || attempt.runId !== target.runId
     || attempt.runAttempt !== target.runAttempt || attempt.bindingProofDigest !== target.bindingProofDigest
-    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`) throw new WorkerControlRefusal("parked-check-authority-changed");
+    || intent.bindingProof.afterPrepareSpanPath !== `${target.traceId}/${target.nodeId}/prepare`;
+  if (wrongAttempt()) throw new WorkerControlRefusal("parked-check-authority-changed");
   const { node } = requireWriteResolutionBinding({ arm: "recovery-probe", descriptor, run, intent, repositories });
   if (node.id !== target.nodeId || descriptor.id !== target.workflowId) throw new WorkerControlRefusal("parked-check-node-changed");
   return { run, intent, node, commitInput: rebuildCommitInput(repositories, descriptor, node, { run, intent }) };
 }
 
-function requireParkedRun(run: RunRecord, target: ParkedWriteCheckTarget) {
-  if (run.lifecycle.state !== "parked-write" || run.version !== target.runVersion || run.envelope.workflow !== target.workflowId
+function requireParkedRun(run: RunRecord, target: ParkedWriteCheckTarget, cancelled: boolean) {
+  const held = run.lifecycle.state === "parked-write" && run.lifecycle.writeIntentId === target.writeIntentId
+    && run.lifecycle.intentGeneration === target.intentGeneration;
+  if ((!held && !cancelled) || run.version !== target.runVersion || run.envelope.workflow !== target.workflowId
     || run.envelope.itemId !== target.itemId || run.envelope.attempt !== target.runAttempt || run.envelope.traceId !== target.traceId
-    || run.lifecycle.writeIntentId !== target.writeIntentId || run.lifecycle.intentGeneration !== target.intentGeneration) throw new WorkerControlRefusal("parked-check-authority-changed");
+  ) throw new WorkerControlRefusal("parked-check-authority-changed");
 }
 
 function requireParkedIntent(intent: Extract<WriteResolutionContext["intent"], { status: "parked" }>, target: ParkedWriteCheckTarget) {

@@ -1,5 +1,5 @@
 import { default as assert } from "node:assert/strict";
-import { lstatSync, readFileSync, readdirSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, linkSync, lstatSync, readFileSync, readdirSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import * as identity from "../../../../src/backend/storage/file-identity.js";
 import { afterEach, it, vi } from "vitest";
@@ -113,5 +113,101 @@ it("shares the diagnostic winner when its stage is disposed during publication",
 it.each(["changed bytes", "symlink", "new inode"] as const)(
   "refuses a shared diagnostic winner with %s during publication", async change => {
     await checkPublication(change);
+  },
+);
+
+type PendingChange = "none" | "replacement" | "growth" | "owner" | "mode" | "content" | "strict" | "one link" | "two links" | "recreated";
+
+function releaseTemp(path: string, temp: string, change: PendingChange, readStatus: () => ReturnType<typeof identity.descriptorStatus>) {
+  if (change !== "one link") unlinkSync(temp);
+  if (change === "one link" || change === "two links" || change === "recreated") {
+    const bytes = readFileSync(path);
+    unlinkSync(path);
+    if (change === "recreated") writeFileSync(path, bytes);
+    const gone = readStatus();
+    assert.equal(Number(gone.nlink), 0);
+    return gone;
+  }
+  if (change === "replacement") {
+    renameSync(path, temp);
+    writeFileSync(path, readFileSync(temp));
+  }
+  if (change === "growth") appendFileSync(path, "x");
+  const after = readStatus();
+  assert.equal(Number(after.nlink), 1);
+  if (change === "owner") after.uid = Number(after.uid) + 1;
+  if (change === "mode") after.mode = Number(after.mode) ^ 0o020;
+  if (change === "content") writeFileSync(path, Buffer.alloc(Number(after.size)));
+  return after;
+}
+
+async function checkPendingRelease(change: PendingChange) {
+  const profile = await createBoundProfileFixture();
+  const { admission } = profile;
+  const descriptorStatus = identity.descriptorStatus;
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const stage = (text: string) => writer.stageDiagnostic(Buffer.from(text), { mediaType: "application/json" }, "ordinary");
+    const first = await stage("first capture");
+    const second = await stage("second capture");
+    const name = readdirSync(admission.artifactRoot).find(entry => entry.startsWith(first.ref.sha256));
+    assert.ok(name);
+    const path = join(admission.artifactRoot, name);
+    const temp = join(admission.artifactRoot, "preparing.tmp");
+    if (change !== "one link") linkSync(path, temp);
+    const initial = identity.fileStatus(path);
+    let observations = 0;
+    vi.spyOn(identity, "descriptorStatus").mockImplementation(fd => {
+      const status = descriptorStatus(fd);
+      if (status.dev !== initial.dev || status.ino !== initial.ino) return status;
+      observations++;
+      if (observations === 1) {
+        assert.equal(Number(status.nlink), change === "one link" ? 1 : 2);
+        if ("ctimeNs" in status) status.ctimeNs = -1n;
+        else status.ctimeMs = -1;
+      }
+      if (observations !== 2) return status;
+      return releaseTemp(path, temp, change, () => descriptorStatus(fd));
+    });
+    if (change === "none") {
+      assert.deepEqual(new Set(pendingDiagnosticArtifacts(admission)), new Set([first.ref, second.ref]));
+      assert.deepEqual(first.publish(), first.ref);
+      assert.deepEqual(second.publish(), second.ref);
+      first.dispose();
+      second.dispose();
+    } else if (change === "strict") {
+      assert.throws(() => first.publish(), /diagnostic-stage-custody-changed/u);
+      assert.equal(first.published, false);
+    } else if (change === "one link" || change === "two links") {
+      assert.deepEqual(pendingDiagnosticArtifacts(admission), [second.ref]);
+    } else {
+      assert.throws(() => pendingDiagnosticArtifacts(admission), /diagnostic-stage-custody-changed/u);
+    }
+    assert.ok(observations >= 2);
+  } finally {
+    vi.restoreAllMocks();
+    await profile.close();
+  }
+}
+
+it("keeps both captures when a temporary link disappears during the pending read", async () => {
+  await checkPendingRelease("none");
+});
+
+it("refuses temporary link removal while publishing its own stage", async () => {
+  await checkPendingRelease("strict");
+});
+
+it.each(["one link", "two links"] as const)("omits a pending stage that goes from %s to zero during the read", async change => {
+  await checkPendingRelease(change);
+});
+
+it("refuses a replacement after the pending stage loses its last link", async () => {
+  await checkPendingRelease("recreated");
+});
+
+it.each(["replacement", "growth", "owner", "mode", "content"] as const)(
+  "refuses a pending stage with a concurrent %s change", async change => {
+    await checkPendingRelease(change);
   },
 );

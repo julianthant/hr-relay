@@ -5,7 +5,8 @@ import { searchPartitionDay } from "../../../../models/dashboard/search-calendar
 import { operatorFailureSentence } from "../../../../models/failures/error-catalog.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
-import { LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { ErrorCodeSchema, LocalDateSchema } from "../../../../rules/identity/ids.js";
+import { checkEarlierSaves } from "../../../storage/sqlite/earlier-save.js";
 import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite/emergency-contact-filing-retry.js";
 import { savedRecordSystem } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
@@ -14,10 +15,11 @@ import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
 export type EarlierSave = Readonly<{ sentence: string; run?: RunDecisionWire["earlierRun"] }>
-  & (Readonly<{ state: "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
+  & (Readonly<{ state: "attempting" | "waiting" | "settled" }> | Readonly<{ state: "ended"; system: string }>);
 
-export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord): EarlierSave | undefined {
-  const { canonical } = deps;
+type SaveReader = Pick<NonNullable<RunDetailQueryDeps["canonical"]>, "database" | "reader">;
+
+export function earlierSaveOf(canonical: SaveReader | undefined, failure: Pick<FailureRecord, "code" | "earlierWriteIntentId">): EarlierSave | undefined {
   const { earlierWriteIntentId } = failure;
   if (canonical === undefined || earlierWriteIntentId === undefined) return undefined;
   const sentence = operatorFailureSentence(failure.code);
@@ -28,6 +30,7 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
     const earlier = source.state === "present" && source.disposition === "live" ? source.run : undefined;
     const run = earlier === undefined ? undefined
       : { runId: earlier.envelope.runId, day: LocalDateSchema.parse(searchPartitionDay(new Date(earlier.envelope.enqueuedAt))) };
+    if (save.status === "attempting") return { sentence, state: "attempting", run };
     if (save.status !== "parked") return { sentence, state: "settled", run };
     return earlier === undefined || earlier.lifecycle.state === "terminal"
       ? { sentence, state: "ended", system: savedRecordSystem(save.taskId), run }
@@ -35,16 +38,34 @@ export function earlierSaveOf(deps: RunDetailQueryDeps, failure: FailureRecord):
   });
 }
 
+export function otherUnresolvedSave(canonical: SaveReader | undefined, run: RunRecord): EarlierSave | undefined {
+  if (canonical === undefined) return undefined;
+  const check = checkEarlierSaves(canonical.database.authority, run);
+  return check.state === "unresolved"
+    ? earlierSaveOf(canonical, { code: ErrorCodeSchema.parse("EARLIER_SAVE_UNRESOLVED"), earlierWriteIntentId: check.save.writeIntentId }) : undefined;
+}
+
+export function earlierSaveBlocksRetry(earlier: EarlierSave | undefined): boolean {
+  return earlier?.state === "ended" || earlier?.state === "attempting";
+}
+
+export function memberEarlierSave(canonical: SaveReader, { lifecycle }: RunRecord): EarlierSave | undefined {
+  if (lifecycle.state !== "terminal" || lifecycle.outcome !== "failed" || lifecycle.failureId === undefined) return undefined;
+  const failure = canonical.database.authority.failures.get(lifecycle.failureId);
+  return failure === undefined ? undefined : earlierSaveOf(canonical, failure);
+}
+
 export function earlierSaveContext(earlier: EarlierSave, failure: Pick<FailureDetailWire, "retry" | "writeState">): string {
   const answer = failure.retry === undefined ? "Answer the save in that run." : "Answer the save in that run, then retry.";
-  const next = earlier.state === "ended" ? `Check and finish it in ${earlier.system}.` : answer;
+  const next = earlier.state === "attempting" ? "Wait for that run to finish saving."
+    : earlier.state === "ended" ? `Check and finish it in ${earlier.system}. Relay cannot save this record again.` : answer;
   const saved = failure.writeState === "committed" || failure.writeState === "verified" ? "Another change was already saved." : undefined;
   return [earlier.sentence, earlier.state === "settled" ? undefined : next, saved].filter(part => part !== undefined).join(" ");
 }
 
 export function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: FailureRecord): FailureDetailWire["retry"] {
   const canonical = deps.canonical;
-  if (canonical === undefined || failure.writeState !== "not-attempted") return undefined;
+  if (canonical === undefined || failure.writeState !== "not-attempted" || failure.code === "EARLIER_RUN_DELETED") return undefined;
   return canonical.database.withAuthorityReadSnapshot(() => {
     const repositories = canonical.database.authority;
     if (finishedEmergencyContactFilingAncestors(repositories, run) !== undefined) return undefined;

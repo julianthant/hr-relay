@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
-import { commandFailureToast, settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
+import { settleCommandResult } from "../../../../src/dashboard/app/commands/command-result.js";
 import { CommandRejectionCodeSchema, CommandResultSchema } from "../../../../src/rules/commands/commands.js";
 import { UNKNOWN_EFFECT_CODES } from "../../../../src/rules/commands/command-lifecycle.js";
 
@@ -39,6 +39,7 @@ describe("settleCommandResult", () => {
     assert.equal(settlement.reason, "conflict");
     assert.match(settlement.problem, /the run moved while this was open\./u);
     assert.match(settlement.problem, /version 7/u);
+    assert.match(settlement.problem, /reopen the run to see what changed/u);
     assert.doesNotMatch(settlement.problem, /try again/iu);
   });
 
@@ -97,8 +98,7 @@ describe("settleCommandResult", () => {
     assert.equal(rejected.kind === "refused" ? rejected.reason : undefined, "rejected");
   });
 
-  it("answers `refused` for BOTH refusal arms and `applied` for neither", () => {
-
+  it("answers `refused` for every refusal arm and `applied` for none of them", () => {
     assert.deepEqual(
       [
         settle({ state: "applied", commandId: COMMAND_ID, affectedTargets: [{ family: "run", runId: RUN_ID }] }).kind,
@@ -109,68 +109,9 @@ describe("settleCommandResult", () => {
         }).kind,
         conflictOf(3).kind,
         rejectedOf("target-not-found").kind,
+        settle({ state: "confirmation-required", commandId: COMMAND_ID, warningDigest: "d".repeat(64), message: "Confirm the warnings." }).kind,
       ],
-      ["applied", "applied", "refused", "refused"],
+      ["applied", "applied", "refused", "refused", "refused"],
     );
-  });
-});
-
-describe("commandFailureToast — where the command died decides what may be claimed", () => {
-  it("says nothing was SENT before dispatch, carrying the client's own reason verbatim", () => {
-    const toast = commandFailureToast({ stage: "before-dispatch", reason: "a rename needs a name." });
-    assert.equal(toast.tone, "danger");
-    assert.equal(toast.title, "Nothing was sent");
-    assert.equal(toast.description, "a rename needs a name.");
-  });
-
-  it("refuses to claim anything about the server after dispatch, and says what to do instead", () => {
-    const toast = commandFailureToast({ stage: "after-dispatch", caught: new Error("network error") });
-    assert.equal(toast.tone, "danger");
-    assert.equal(toast.title, "Result unknown — check the run");
-    assert.ok(
-      !/nothing was (recorded|sent)/iu.test(`${toast.title} ${toast.description}`),
-      `a throw after dispatch cannot know either negative: ${toast.title} — ${toast.description}`,
-    );
-    assert.ok(toast.description.includes("network error"), "the throw's own sentence survives");
-    assert.ok(
-      toast.description.includes("open the run"),
-      "an unknown result is only actionable if the toast names the one thing that resolves it",
-    );
-    assert.ok(toast.description.includes("check its logs"), "unknown results point to the current inspection surface");
-    assert.ok(!toast.description.includes("receipt"), "the retired tab cannot be a recovery destination");
-  });
-
-  it("keeps the two stages DISTINGUISHABLE, which is the whole finding", () => {
-    const before = commandFailureToast({ stage: "before-dispatch", reason: "a rename needs a name." });
-    const after = commandFailureToast({ stage: "after-dispatch", caught: new Error("network error") });
-    assert.notEqual(before.title, after.title);
-  });
-
-  it("survives a throw that is not an Error, rather than printing `[object Object]` at the operator", () => {
-    const toast = commandFailureToast({ stage: "after-dispatch", caught: "socket hang up" });
-    assert.ok(toast.description.startsWith("socket hang up "), toast.description);
-  });
-});
-
-describe("dispatchBulk's rejection arm (the selection band's bulk post)", () => {
-
-  it("post-dispatch throw is Result unknown", () => {
-    const recorded: { tone: string; title: string; description: string }[] = [];
-    const toast = (input: { tone: string; title: string; description: string }): string => {
-      recorded.push(input);
-      return "toast-id";
-    };
-    const onRejected = (caught: unknown): void => {
-      toast(commandFailureToast({ stage: "after-dispatch", caught }));
-    };
-    return Promise.reject(new Error("the bulk POST never reached the BFF"))
-      .then(undefined, onRejected)
-      .then(() => {
-        assert.equal(recorded.length, 1);
-        const [only] = recorded;
-        assert.equal(only?.title, "Result unknown — check the run");
-        assert.notEqual(only?.title, "Nothing was recorded");
-        assert.ok(only?.description.includes("the bulk POST never reached the BFF"));
-      });
   });
 });

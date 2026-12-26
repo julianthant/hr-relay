@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { focusOpened } from "../../lib/opened-focus.js";
 import type { MarkState } from "./assistant-mark-model.js";
 
 let opened: boolean | undefined;
@@ -20,7 +21,10 @@ export const assistantOpen = {
   init(initial: boolean) { if (opened === undefined) opened = initial; },
   get: () => opened ?? false,
   set(next: boolean) { opened = next; emit(); },
-  toggle() { opened = !(opened ?? false); emit(); },
+  toggle() {
+    opened = !(opened ?? false);
+    emit();
+  },
 };
 
 export function useAssistantOpen(): boolean {
@@ -34,17 +38,12 @@ export function focusAssistantPanel(panel: HTMLElement): void {
     ?? conversation?.querySelector<HTMLElement>('.hub-panel-content > [role="alert"] button:not(:disabled)')
     ?? panel.querySelector<HTMLElement>('button[aria-label="History"]:not(:disabled)')
     ?? panel;
-  target.focus({ preventScroll: true });
+  focusOpened(target);
 }
 
 export function focusAssistant(): void {
   const panel = document.getElementById("hub-shell-assistant");
   if (panel !== null) focusAssistantPanel(panel);
-}
-
-export function askAssistant(): void {
-  assistantOpen.set(true);
-  focusAssistant();
 }
 
 export function createAssistantPanelFocus() {

@@ -1,21 +1,22 @@
-import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { ArrowUpRight, ChevronDown } from "lucide-react";
 import { Fragment, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type Ref } from "react";
 import {
   BodySection, Button, DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator,
-  DropdownMenuTrigger, DelayedSpinner, IconButton, PageHeading, SegmentedChoice, StatusDot, type DsStatus,
+  DropdownMenuTrigger, DelayedSpinner, PageHeading, StatusDot, Table, TableDetails, TableOpener, TBody, TD, TH, THead, TR, type DsStatus,
 } from "../../ds/ui.js";
 import { dsIcon, dsText } from "../../ds/theme/tokens.js";
+import { DateRangeChoice, DateRangeProblem } from "../shared/date-range-choice.js";
+import { customDatesProblem, useDateRangeChoice } from "../shared/date-range-choice-model.js";
 import { ChartHeading, SmallLine, StackedBars, type ChartDay } from "./analytics-charts.js";
 import { isActivityCalendarDate, type ActivityDateRange } from "./activity-model.js";
 import {
-  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate, shiftRange,
+  analyticsBuckets, analyticsClock, analyticsPeriodLabel, bucketCounts, finished, rowTypicalSeconds, shiftDate,
   type AnalyticsBucket, type AnalyticsData, type AnalyticsWorkflow,
 } from "./analytics-model.js";
 
-const QUICK = [{ value: "7d", label: "7d" }, { value: "30d", label: "30d" }, { value: "90d", label: "90d" }] as const;
-type Quick = (typeof QUICK)[number]["value"];
-const quickRange = (quick: Quick, today: string): ActivityDateRange => ({ from: shiftDate(today, 1 - Number.parseInt(quick, 10)), to: today });
-const NUMBER = "!text-right tabular-nums";
+const PRESET_DAYS = [7, 30, 90] as const;
+const presetRanges = (today: string) => PRESET_DAYS.map(days => ({ label: `Last ${days} days`, from: shiftDate(today, 1 - days), to: today }));
+const periodProblem = (dates: ActivityDateRange, today: string) => customDatesProblem(dates, today) ?? (dates.from > dates.to ? "Start is after End" : undefined);
 const OUTCOMES: readonly { key: "done" | "failed" | "attention"; label: string; status: DsStatus; color: string }[] = [
   { key: "done", label: "Done", status: "verifiedDone", color: "var(--ds-status-verified-done-mark)" },
   { key: "failed", label: "Failed", status: "failed", color: "var(--ds-status-failed-mark)" },
@@ -36,23 +37,28 @@ export function AnalyticsToolbar({ range, shown = range, reading = false, today,
   exportButton: ReactNode;
   toolbarFocus?: { row: Ref<HTMLDivElement>; menu: Ref<HTMLDivElement> };
 }) {
-  const quick = QUICK.find(option => { const candidate = quickRange(option.value, today); return candidate.from === range.from && candidate.to === range.to; })?.value;
+  const dates = useDateRangeChoice({ range, today, shortcuts: presetRanges(today), problemOf: periodProblem, onRange });
+  const { draft, finished } = dates;
+  const told = draft?.from === shown.from && draft.to === shown.to;
   return <>
     <PageHeading title="Analytics" actions={exportButton} />
-    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-center gap-x-3 gap-y-2">
-      <SegmentedChoice hideLabel label="Report period" value={(quick ?? "") as Quick} options={QUICK} onChange={value => onRange(quickRange(value, today))} />
-      {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to && <span className="flex items-center gap-2"><span className="flex items-center gap-1">
-        <IconButton size="xs" label="Previous period" icon={<ChevronLeft aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, -1))} />
-        <span data-analytics-period className="text-control tabular-nums text-ui-primary">{analyticsPeriodLabel(shown)}</span>
-        <IconButton size="xs" label="Next period" disabled={range.to >= today} icon={<ChevronRight aria-hidden className={dsIcon.md} />} onClick={() => onRange(shiftRange(range, 1))} />
-      </span><ReadingSpinner reading={reading} /></span>}
+    <div ref={toolbarFocus?.row} className="ds-toolbar-row flex flex-wrap items-end gap-x-3 gap-y-2">
+      <DateRangeChoice dates={dates} />
+      <span className="flex min-h-7 items-center gap-2">
+        {isActivityCalendarDate(shown.from) && isActivityCalendarDate(shown.to) && shown.from <= shown.to
+          && <span data-analytics-period className={told ? "sr-only" : "text-control tabular-nums text-ui-secondary"}>{analyticsPeriodLabel(shown)}</span>}
+        <ReadingSpinner reading={reading} />
+      </span>
       <span className="ml-auto flex items-center gap-2"><DropdownMenu>
-        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-filter-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5 text-ui-muted" />}>{workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}</Button></DropdownMenuTrigger>
+        <DropdownMenuTrigger asChild><Button variant="outline" className="ds-menu-trigger" iconAfter={<ChevronDown aria-hidden className="size-3.5" />}>
+          {workflow === "all" ? "All workflows" : workflows.find(row => row.id === workflow)?.label}
+        </Button></DropdownMenuTrigger>
         <DropdownMenuContent ref={toolbarFocus?.menu} align="end" className="w-[220px]"><DropdownMenuRadioGroup value={workflow} onValueChange={onWorkflow}>
           <DropdownMenuRadioItem value="all">All workflows</DropdownMenuRadioItem><DropdownMenuSeparator />
           {workflows.map(row => <DropdownMenuRadioItem key={row.id} value={row.id}>{row.label}</DropdownMenuRadioItem>)}
         </DropdownMenuRadioGroup></DropdownMenuContent>
       </DropdownMenu></span>
+      <DateRangeProblem dates={dates} problem={periodProblem(finished, finished.day)} />
     </div>
   </>;
 }
@@ -92,19 +98,19 @@ function WorkflowDetails({ row, onOpenRuns, openRunsState }: Readonly<{ row: Ana
   const details = workflowDetails(row);
   const cols = Math.max(...details.map(detail => detail.values.length));
   const unavailable = openRunsState === "unavailable";
-  return <tr data-open><td /><td colSpan={6} className="!h-auto !pl-0 !pt-1 !pb-4">
-    <dl style={{ "--usage-cols": cols + 1 } as CSSProperties}>
+  return <TableDetails columns={6}>
+    <dl className="ds-usage-details" style={{ "--usage-cols": cols + 1 } as CSSProperties}>
       {details.map(detail => <Fragment key={detail.label}>
         <dt>{detail.label}</dt>
         {detail.values.map(([name, figure]) => <dd key={name}>{name} <span className="tabular-nums">{figure}</span></dd>)}
         {Array.from({ length: cols - detail.values.length }, (_, index) => <dd key={index} aria-hidden />)}
       </Fragment>)}
     </dl>
-    {onOpenRuns && <Button variant="ghost" size="sm" className={`mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
+    {onOpenRuns && <Button variant="ghost" size="sm" className={`-ml-2 mt-3 ${unavailableActionClass}`} disabled={openRunsState === "held-period"}
       aria-disabled={unavailable || undefined} iconAfter={<ArrowUpRight aria-hidden className={dsIcon.md} />}
       onKeyDown={unavailable ? preventRunActivation : undefined}
       onClick={openRunsState === "current" ? () => onOpenRuns(row.failed ? "failed" : "completed", row.id) : undefined}>Open runs</Button>}
-  </td></tr>;
+  </TableDetails>;
 }
 
 function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Readonly<{
@@ -112,20 +118,15 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 }>) {
   const runs = finished(row);
   return <>
-    <tr className={`cursor-pointer ${isOpen ? "!border-b-0" : ""}`} data-open={isOpen || undefined} onClick={() => onToggle(row.id)}>
-      <td className="ds-usage-chevron"><IconButton size="xs" label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} aria-expanded={isOpen}
-        icon={<ChevronRight aria-hidden className={`size-5 transition-transform motion-reduce:transition-none ${isOpen ? "rotate-90" : ""}`} />}
-        onClick={event => {
-          event.stopPropagation();
-          onToggle(row.id);
-        }} /></td>
-      <td className="!pl-0">{row.label}</td><td className={NUMBER}>{runs}</td>
-      <td><span aria-hidden className="flex h-1.5 gap-0.5">
-        {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-full min-w-1 rounded-full"
+    <TR interactive open={isOpen} onClick={() => onToggle(row.id)}>
+      <TableOpener label={`${isOpen ? "Hide" : "Show"} ${row.label} details`} open={isOpen} onToggle={() => onToggle(row.id)} />
+      <TD className="font-medium">{row.label}</TD><TD align="right">{runs}</TD>
+      <TD><span aria-hidden className="flex h-[18px] items-center gap-0.5">
+        {OUTCOMES.map(outcome => row[outcome.key] > 0 && <span key={outcome.key} className="h-1.5 min-w-1 rounded-full"
           style={{ flexGrow: row[outcome.key], flexBasis: 0, background: outcome.color }} />)}
-      </span></td>
-      <td className={NUMBER}>{share(row.done, runs)}</td><td className={`${NUMBER} ${row.failed ? "text-ui-danger" : "text-ui-muted"}`}>{row.failed}</td><td className={NUMBER}>{analyticsClock(rowTypicalSeconds(row))}</td>
-    </tr>
+      </span></TD>
+      <TD align="right">{share(row.done, runs)}</TD><TD align="right" tone={row.failed ? undefined : "quiet"} className={row.failed ? "text-ui-danger" : undefined}>{row.failed}</TD><TD align="right">{analyticsClock(rowTypicalSeconds(row))}</TD>
+    </TR>
     {isOpen && <WorkflowDetails row={row} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />}
   </>;
 }
@@ -133,19 +134,14 @@ function WorkflowRow({ row, isOpen, onToggle, onOpenRuns, openRunsState }: Reado
 function WorkflowTable({ rows, open, toggle, onOpenRuns, openRunsState }: Readonly<{
   rows: readonly AnalyticsWorkflow[]; open: ReadonlySet<string>; toggle: (id: string) => void; onOpenRuns?: OpenRuns; openRunsState: OpenRunsState;
 }>) {
-  return <div className="ds-table-list-frame ds-usage-table"><table aria-label="Workflows" className="table-fixed">
-    <colgroup><col className="w-10" /><col /><col className="w-[72px]" /><col className="w-[168px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[120px]" /></colgroup>
-    <thead><tr>
-      <th scope="col" className="ds-usage-chevron"><span className="sr-only">Details</span></th>
-      <th scope="col" className="!pl-0">Workflow</th>
-      <th scope="col" className={NUMBER}>Runs</th>
-      <th scope="col">Result</th>
-      <th scope="col" className={NUMBER}>Done</th>
-      <th scope="col" className={NUMBER}>Failed</th>
-      <th scope="col" className={NUMBER}>Typical time</th>
-    </tr></thead>
-    <tbody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</tbody>
-  </table></div>;
+  return <Table label="Workflows" on="page" layout="fixed" opens>
+    <colgroup><col className="w-9" /><col /><col className="w-[72px]" /><col className="w-[180px]" /><col className="w-[72px]" /><col className="w-[72px]" /><col className="w-[124px]" /></colgroup>
+    <THead><TR>
+      <TH className="ds-table-mark"><span className="sr-only">Details</span></TH>
+      <TH>Workflow</TH><TH align="right">Runs</TH><TH>Result</TH><TH align="right">Done</TH><TH align="right">Failed</TH><TH align="right">Typical time</TH>
+    </TR></THead>
+    <TBody>{rows.map(row => <WorkflowRow key={row.id} row={row} isOpen={open.has(row.id)} onToggle={toggle} onOpenRuns={onOpenRuns} openRunsState={openRunsState} />)}</TBody>
+  </Table>;
 }
 
 const noun = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;

@@ -203,12 +203,22 @@ three architecture shards and up to two affected integration shards, with no smo
 is a pushed merge commit whose second parent is an ancestor of or equal to the pinned
 `development` commit. It selects two unit shards, two architecture shards and up to six affected
 integration shards. Browser-facing changes on landing heads also select smoke outside that cap.
-Path filters determine which suites run, and the plan omits empty shards. The coder integration
-shards keep every eligible changed integration test and every test the selector explicitly requires
-for the changed sources, even when their estimated total exceeds 300 seconds. Other affected files
-fill the remaining time in dependency order. A file that does not fit leaves room for a smaller
-one. Landing runs pack files in order with a 300-second target per shard. Both plans list files past the cap and native or serial
-exclusions in the run summary. The job deadline is 20 minutes.
+Path filters determine which suites run, and the plan omits empty shards. Both plans keep every
+eligible changed integration test and every test the selector explicitly requires for the changed
+sources, even over budget. Other affected files fill the remaining time in order of import distance,
+nearest first. A file that does not fit leaves room for a smaller one. The run summary lists files
+past the cap and native or serial exclusions. The Staging to Production pull request runs the full suite.
+
+Coder jobs budget 300 seconds each. Landing jobs budget 1,800 seconds of file time each
+(`landingJobSeconds`). Three workers took about 17.5 minutes to run 45 minutes of file time
+in [a wide dashboard run](https://github.com/julianthant/hr-relay/actions/runs/51488766069).
+At that rate, 30 minutes of file time takes about 12 minutes, leaving room for setup and
+variation within the 20-minute job deadline. A missing landing time counts as the mean of
+positive integration times, or one second if none exist.
+
+Landing runs use the 300-second target to choose up to six shards for the files that fit.
+They assign those files longest first to the lightest shard. Each shard gets at most its
+rounded-up share of files without a time.
 The `development` gate requires checks, docs, every selected proof and
 a skipped result for each omitted job. All development PRs use the result from the head push.
 `pr.yml` runs only `PR metadata`. It checks names, branch scope and the workflow allowlist on
@@ -223,9 +233,8 @@ manual starts with a required title. `codeql.yml` supplies the separate required
 The workflows share local actions and the typed selection, result and timing policy in
 `scripts/test/ci-plan.ts`, retaining explicit budgets.
 The root check rules own platform placement and release authorization.
-`scripts/test/ci-files.ts` names the native
-files: `NATIVE_FILES` (storage closure, backup and restore proofs requiring native runners, unit and
-integration) and `SERIAL_FILES` (native browser process proofs that require file isolation). `scripts/test/ci-run.sh` lists a project through
+`scripts/test/ci-files.ts` lists desktop forced shutdown, storage closure, backup and restore tests
+in `NATIVE_FILES`. Browser process tests that require file isolation belong in `SERIAL_FILES`. `scripts/test/ci-run.sh` lists a project through
 Vitest, selects the job's files with that script, and passes the paths explicitly. Local unit and integration projects exclude every
 `NATIVE_FILES`, `SERIAL_FILES` and `SERIAL_STORAGE_FILES` entry unless `RELAY_TEST_NATIVE=1`.
 `ci-run.sh` sets that variable before it lists, so each slice still selects the same files. Naming
@@ -259,7 +268,7 @@ also refresh the committed seed from a successful run:
 `gh run download <run-id> -n ci-timings -D <dir>` then copy its generated `ci-durations.json` to
 `scripts/test/ci-durations.json`. Corrupt reports and download failures fail CI.
 A new test file requiring native platform proofs belongs in `NATIVE_FILES`, outside Ubuntu shards.
-`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (27 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
+`LINUX_NATIVE_FILES` names the `NATIVE_FILES` members that pass on Linux (28 files, never a serial or storage file; the READY-bound upgrade proof is four files that share `tests/support/helpers/storage/ready-bound-upgrade.ts`): Ubuntu shards run them because `ci-run.sh` sets `RELAY_TEST_NATIVE=1`, and the macOS native shards still run them. The full-suite runner runs them too. `tests/scripts/test/ci-files.test.ts` pins the list.
 Both platforms select from this one list; platform refusals remain failures until their proof is implemented.
 
 ### Full-suite runner
@@ -436,7 +445,7 @@ success. Expected omissions must be exactly skipped; malformed selectors, matrix
 missing outputs fail. Each portable or release plan uses one checkout/install to check proofs,
 merge durations, publish timings only after all proofs pass, and perform final verification. It has no separate timings job.
 
-Fast plans reuse full-check timings without publishing an artifact. Development uses the committed
+Development uses the committed
 seed immediately when the repository search for `ci-timings` returns zero total and an empty
 artifact list. Any other result or a failed search continues to timing discovery. Discovery
 enumerates registered IDs for Staging and Production, orders their successful histories together
@@ -444,10 +453,21 @@ and uses the newest retained artifact. Valid no-history or no-retained-artifact 
 committed seed. A failed discovery API request also uses the committed seed. Download errors
 fail CI.
 
+Coder pushes use those full-check timings for file selection. Landing runs also look for a newer
+successful Development run among the latest 100 successful runs with a retained report in the
+latest 100 `ci-timings` artifacts. Development overlays those times on the full-check or committed
+map for `ci-balancing`. Files missing from the newer report keep their full-check times.
+Only landing runs use the combined map for affected file selection. If either Development lookup
+fails, the plan warns and keeps the full-check or committed map.
+Each affected integration shard writes a compact Vitest JSON report.
+After all proofs pass, the Development gate merges those reports into `ci-balancing`
+and publishes `ci-timings`. Files that did not run keep their times. Runs without affected
+integration shards publish no timing map.
+
 Membership verification compares an unsharded `vitest list --filesOnly --json` for unit,
 integration and architecture with the union of the exact CI selections.
-`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan without
-further Vitest sharding. It verifies that Windows selects both native and serial Windows proofs
+`tests/scripts/test/ci-files.test.ts` checks that each file lands in one job per shard plan and that
+Ubuntu and macOS both select the forced shutdown test. It verifies that Windows selects both native and serial Windows proofs
 and rejects a Windows proof without an eligible runner.
 `tests/scripts/test/ci-plan.test.ts` tests the shared typed plan, proof and timing policy.
 `tests/scripts/test/ci-files.workflow.test.ts` checks triggers, gates, local action calls and sparse checkout paths.
@@ -474,8 +494,9 @@ private directory. Test child commands use `testProcessImport()` instead of tsx.
 loads cached JavaScript while retaining source URLs, direct-execution checks, IPC and scratch
 checkout resolution. Each module is keyed by its TypeScript/TSX loader and source bytes; changed
 or test-created sources are compiled on first use. A new run rebuilds the cache with the current
-compiler and configuration. Product launch commands and the explicit tsx serialization test keep
-tsx.
+compiler and configuration. Worker threads and child processes started by `workerExecArgv` use the
+loader file their parent runs on, so a dashboard in a test child does not compile its modules again.
+Product launch commands and the explicit tsx serialization test keep tsx.
 
 On macOS, `scripts/test/ram-tmp.sh <mebibytes>` formats an APFS RAM disk with `newfs_apfs` as
 the current user, enables volume ownership with `sudo -n /usr/sbin/diskutil enableOwnership`,

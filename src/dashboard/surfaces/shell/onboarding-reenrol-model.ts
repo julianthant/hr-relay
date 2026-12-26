@@ -82,7 +82,7 @@ async function beginReenrol(scope: ReenrolScope, current: () => boolean, { setUn
     }
     return undefined;
   } catch (error) {
-    return errorCode(error) === "PROFILE_AUTHORITY_UNAVAILABLE" ? "Check your saved UCSD username and password in Account." : reenrolFailure(error);
+    return errorCode(error) === "PROFILE_AUTHORITY_UNAVAILABLE" ? "Check your saved UCSD username and password." : reenrolFailure(error);
   } finally {
     scope.closing = false;
   }

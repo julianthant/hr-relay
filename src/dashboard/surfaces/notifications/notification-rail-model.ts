@@ -3,7 +3,7 @@ import { inboxMessage, type InboxWiring } from "../../state/inbox-wiring-adapter
 import { useCallback, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { useToasts } from "../../ds/primitives/toast-model.js";
 import { usePersonPreferences } from "../../lib/person-preferences.js";
-import type { NotificationControl, NotificationItem, NotificationsState } from "./notifications-view-model.js";
+import { listedItems, type NotificationItem, type NotificationsState } from "./notifications-view-model.js";
 import type { PersonPreferences } from "../../../models/config/person-preferences.js";
 
 type NotificationRailInput = Readonly<{
@@ -20,11 +20,10 @@ export type NotificationRailModel = Readonly<{
   unread: number | undefined;
   openError: NotificationOpenError | undefined;
   changeOpen: (next: boolean) => void;
-  onControl: (id: string, control: NotificationControl) => Promise<boolean>;
   canAct: (id: string) => boolean;
   canClear: (id: string) => boolean;
   onReadAll: () => void;
-  onClear: (id: string) => void;
+  onClear: (...ids: readonly string[]) => void;
   onClearAll: (show: "all" | "unread") => void;
   onOpenItem: (item: NotificationItem) => void;
 }>;
@@ -36,15 +35,14 @@ export function alertSwitch(item: NotificationItem, preferences: PersonPreferenc
   return false;
 }
 
-const unreadCount = (state: NotificationsState) => state.state === "ready" ? state.items.filter(item => !item.read).length : undefined;
+const unreadCount = (state: NotificationsState) => state.state === "ready" || state.local !== undefined ? listedItems(state).filter(item => !item.read).length : undefined;
 
 export type NotificationOpenError = Readonly<{ message: string; revision: number }>;
 type OpenAttempt = Readonly<{ item: NotificationItem; scope: object | undefined }>;
 
 function visibleAttempt(served: InboxWiring, scope: object | undefined, attempt: OpenAttempt): boolean {
-  const { state } = served;
-  if (attempt.scope !== scope || state.state !== "ready") return false;
-  const row = state.items.find(item => item.id === attempt.item.id);
+  if (attempt.scope !== scope) return false;
+  const row = listedItems(served.state).find(item => item.id === attempt.item.id);
   if (row === undefined || row.gone || row.targetKey !== attempt.item.targetKey) return false;
   return row.targetKey !== undefined || JSON.stringify(row.destination) === JSON.stringify(attempt.item.destination);
 }
@@ -71,7 +69,7 @@ function useNotificationIntent({ scope, setOpen, onOpenNotification, served }: N
       refused: message => {
         if (!current()) return;
         ignored();
-        const title = item.kind === "run" ? "Couldn't open this run" : "Couldn't open this notification";
+        const title = item.kind === "run" ? "Could not open this run" : "Could not open this notification";
         setFailure({ ...intent, revision: ++refusalRevision.current, message: message === inboxMessage("NOTIFICATION_TARGET_UNAVAILABLE") ? title : `${title}. ${message}` });
       },
     });
@@ -104,13 +102,16 @@ export function useNotificationRailModel(input: NotificationRailInput): Notifica
   return {
     state: served.state, unread: unreadCount(served.state),
     ...intent,
-    onControl: (id, action) => served.control(id, action),
     canAct: id => served.canAct(id),
     canClear: id => served.canClear(id),
     onReadAll: () => { void served.readAll(); },
-    onClear: id => { void served.clear(id); },
+    onClear: (...ids) => { void served.clear(...ids); },
     onClearAll: show => { void served.clearAll(show); },
   };
+}
+function alertLine({ title, subject }: NotificationItem): { title: string; name?: string } {
+  const event = title.replace(/\.$/u, "");
+  return subject === "" ? { title: event } : { title: `${event}: ${subject}`, name: subject };
 }
 function playNotificationSound(): void {
   const Context = typeof AudioContext === "undefined" ? undefined : AudioContext;
@@ -131,8 +132,7 @@ export function useNotificationAlert(play: () => void = playNotificationSound) {
   const { toast } = useToasts();
   return useCallback((item: NotificationItem, sound: boolean) => {
     const finished = item.tone === "positive";
-    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", title: item.title,
-      description: finished ? `${item.subject} · ${item.workflow}` : item.tone === "info" ? undefined : item.detail, ...(item.tone === "danger" ? { duration: 6000 } : {}) });
+    toast({ tone: finished ? "success" : item.tone === "danger" ? "danger" : item.tone === "warning" ? "warning" : "info", ...alertLine(item), ...(item.tone === "danger" ? { duration: 6000 } : {}) });
     if (sound) play();
   }, [toast, play]);
 }

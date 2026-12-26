@@ -10,11 +10,11 @@ import { useViewNavigation, useViewState } from '../../app/navigation/view-route
 import type { ActivityDrilldownData, ActivitySelectionHandler } from './activity-drilldown-model.js';
 import type { ActivityViewState } from './activity-view-model.js';
 
-const EXPORT_RETRY = "Try again.";
+const EXPORT_FAILED = "Could not export report";
 
 function exportFailureText(error: unknown): string {
   const text = activityFailureText(error);
-  return text === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? EXPORT_RETRY : text;
+  return text === ERROR_CATALOG.DASHBOARD_READ_FAILED.text ? EXPORT_FAILED : text;
 }
 
 export interface ActivityReportWiring {
@@ -42,7 +42,7 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
   }, [navigation, selection, setSelection, wire.exportReady]);
   const onExport = (format: "csv" | "xlsx") => {
     if (format !== "csv") {
-      setNotice({ scope, text: EXPORT_RETRY });
+      setNotice({ scope, text: EXPORT_FAILED });
       return;
     }
     setNotice(undefined);

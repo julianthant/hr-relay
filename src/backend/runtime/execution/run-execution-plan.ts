@@ -17,7 +17,7 @@ import { planning, type Planning } from "./run-plan-context.js";
 import { rethrowIfOwnerLost } from "../../runs/lifecycle/run-record-service.js";
 import { validateReviewCheckpoint } from "../writes/write-sequencer.js";
 import { prepareTask } from "./run-plan-task.js";
-import { refreshReads } from "./run-plan-refresh.js";
+import { readsToRepeat, refreshReads, writesConfirmedByRecheck } from "./run-plan-refresh.js";
 
 export type RunExecutionPlan = ReturnType<typeof prepareRunPlan>;
 function planGate(p: Planning, node: Extract<RuntimeFlowNode, { kind: "gate" }>, explicit: boolean) {
@@ -302,7 +302,7 @@ function requireRetainedAncestors(p: Planning) {
   }
 }
 
-function finishPlan(p: Planning) {
+function finishPlan(p: Planning, repeated: ReturnType<typeof readsToRepeat>) {
   const { descriptor, clock, envelope, runId, nodes, omissionPlan } = p.context;
   const { canonicalInput } = p.state;
   const { problems, startAt, retainedTransaction, injectedByNode, plan, replayedForFreshness } = p;
@@ -324,8 +324,9 @@ function finishPlan(p: Planning) {
       runId,
       startAt: startAt ?? scheduled[0] ?? firstNode.id,
       nodes,
-      replayed: replayedForFreshness,
+      replayed: replayedForFreshness.filter(read => !repeated.some(node => node.id === read.nodeId)),
       scheduled,
+      settled: writesConfirmedByRecheck(p),
       now: clock.now(),
       attempt: envelope.attempt,
       ...(envelope.freshnessOverride === undefined ? {} : { overrides: envelope.freshnessOverride }),
@@ -356,11 +357,12 @@ export function prepareRunPlan(
   for (const [index, node] of context.nodes.entries()) planNode(p, node, index);
   requireReadOnlyRecheck(p);
   refreshReads(p);
-  finishPlan(p);
+  const repeatedReads = readsToRepeat(p);
+  finishPlan(p, repeatedReads);
   const { startAt, startIndex, retainedTransaction, patchedInserts, plan, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild, completedOwnDelegation } = p;
   return {
     plan, patchedInserts, continuationAuthority, memberRetry, boundAt, sourceScopeFor, reachesChild,
     startAt, startIndex, completedOwnDelegation, retainedTransaction, recheckCheckpoints: p.recheck?.checkpoints,
-    refresh: p.recheck?.refresh === true,
+    refresh: p.recheck?.refresh === true, repeatedReads,
   };
 }

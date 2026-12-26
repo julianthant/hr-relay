@@ -9,7 +9,7 @@ import { projectRunLogs, useRunWiring } from "../../../src/dashboard/state/run-w
 import { LogSample } from "../../../src/dashboard/surfaces/run-detail/logs/log-sample.js";
 import { LogPreview } from "../../support/fixtures/dashboard/log-preview/log-preview.js";
 import { RunDetailWireSchema, NotePageSchema, RunDetailSectionResponseSchema } from "../../../src/models/dashboard/run-detail.js";
-import { appendLogPage } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
+import { addLogPage } from "../../../src/dashboard/surfaces/run-detail/logs-model.js";
 import { FIXTURE_RUN_DETAILS, FIXTURE_SECTIONS } from "../../support/helpers/dashboard/mock-world/fixture-detail.js";
 import { FIXTURE_START_PICKER_DAY_WIRE } from "../../support/helpers/dashboard/mock-world/fixture-start.js";
 import { FIXTURE_IDS } from "../../support/fixtures/dashboard/fixture-queue.js";
@@ -29,7 +29,7 @@ const mount = mountRunWiring();
 const prepareGate = mountedGateHarness(mount);
 
 describe("served Logs wiring", () => {
-  it("keeps child Retry in its log body and locks it to the exact pending or uncertain command", async () => {
+  it("keeps child Retry in the header and locks it to the exact pending or uncertain command", async () => {
     const h = commandBindingFixture();
     let selected: LogSelection = { ...selection(), row: QueueSurfaceWireSchema.parse({ ...selection().row,
       parent: queueParentFixture(OTHER), status: "failed", endedAt: { state: "present", value: AT },
@@ -57,16 +57,16 @@ describe("served Logs wiring", () => {
       } }) }) });
     const root = await mount(render());
     const retry = document.querySelector<HTMLButtonElement>('button[aria-label="Retry child"]'); assert.ok(retry);
-    assert.ok(retry.closest("header") === null);
+    assert.ok(retry.closest("header"));
     assert.equal(retry.disabled, false);
     await act(async () => retry.click());
     assert.equal(sent.length, 1);
     await act(async () => root.render(render()));
     assert.equal(retry.disabled, true);
-    assert.match(document.querySelector('[aria-label="Run actions"]')?.textContent ?? "", /Pending/u);
+    assert.match(document.querySelector("header")?.textContent ?? "", /Pending/u);
     await act(async () => { assert.ok(release); release(); await pending; root.render(render()); });
-    const replay = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Run actions"] button')].find(button => button.textContent === "Replay exact decision"); assert.ok(replay);
-    assert.ok(replay.closest("header") === null);
+    const replay = [...document.querySelectorAll<HTMLButtonElement>("[data-log-notices] button")].find(button => button.getAttribute("aria-label") === "Send the same answer again");
+    assert.ok(replay);
     assert.equal(retry.disabled, true);
     await act(async () => replay.click());
     assert.equal(sent.length, 2); assert.deepEqual(sent[1], sent[0]);
@@ -142,21 +142,21 @@ describe("served Logs wiring", () => {
     assert.match(document.body.textContent ?? "", /Searching UCPath directory for Morrow, Bea/);
     assert.doesNotMatch(document.body.textContent ?? "", /Capture availability not supplied/);
     assert.match(document.body.textContent ?? "", /Identity Approval/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Identity decision join not supplied/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Decision details unavailable/);
     assert.doesNotMatch(document.body.textContent ?? "", /Logs unavailable|Reading the employment record/);
     assert.ok(document.querySelectorAll('section[aria-labelledby]').length > 1);
   });
   it("refuses to append another run's cursor page", () => {
     const cursor = `lc:${"a".repeat(64)}:1`;
-    assert.throws(() => appendLogPage(page(RUN, 0, cursor), cursor, page(OTHER, 1)), /cannot append logs/);
+    assert.throws(() => addLogPage([page(RUN, 0, cursor)], cursor, page(OTHER, 1)), /cannot append logs/);
   });
-  it("serves gate approvals as a pick or a confirm and offers no rejection the gate did not serve", () => {
+  it("serves gate approvals without a choice and offers no rejection the gate did not serve", () => {
     const fixtures = runIdentityFixtures();
-    for (const packet of [fixtures.ONE_CLICK, fixtures.CHOOSE, fixtures.NAME_MISMATCH]) {
+    for (const packet of [fixtures.ONE_CLICK, fixtures.NAME_MISMATCH]) {
       const gate = fixtures.gateDetail(packet);
       const option = gate.decision?.options[0];
-      if (gate.approvalShape === "choose-a-candidate") assert.equal(option?.input?.kind, "candidate");
-      else assert.equal(option?.input, undefined);
+      assert.ok(option);
+      assert.equal(option.input, undefined);
       assert.equal(gate.decision?.options.some(candidate => candidate.id === "reject"), false);
     }
   });
@@ -210,9 +210,10 @@ describe("served Logs wiring", () => {
     await mount(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: h.binding,
       children: createElement(LogSample, { selection: selection() }) }) }));
     assert.match(document.body.textContent ?? "", /No actions yet/);
+    assert.ok(document.querySelector('[aria-label="Run logs"] svg.lucide-clipboard-list'));
   });
   it("retains supplied notes and locks decision controls when gate/capture authority is omitted", async () => {
-    const { gate, selected, open, bind, mount: mountGate } = prepareGate("CHOOSE");
+    const { gate, selected, open, bind, mount: mountGate } = prepareGate("NAME_MISMATCH");
     for (const omitted of ["node", "capture"] as const) {
       const incomplete = RunDetailWireSchema.parse({ ...open, captures: omitted === "capture" ? undefined : open.captures,
         gate: { state: "open", gateId: NOTE, ...(omitted === "node" ? {} : { nodeId: GATE_NODE }), label: gate.label, openedAt: AT, revision: 1 } });
@@ -224,7 +225,7 @@ describe("served Logs wiring", () => {
       await serve();
       const root = await mountGate(panel(selected));
       assert.match(document.body.textContent ?? "", /Authoritative note 0/);
-      if (omitted === "node") assert.match(document.body.textContent ?? "", /Identity decision join not supplied/);
+      if (omitted === "node") assert.match(document.body.textContent ?? "", /Decision details unavailable/);
       assert.equal(document.querySelector('form[aria-label="Identity Approval"]')?.querySelectorAll("button").length, 0);
       assert.equal(submissions, 0);
       await act(async () => root.unmount()); document.body.replaceChildren();
@@ -277,13 +278,13 @@ describe("served Logs wiring", () => {
     const panel = (preview?: true) => createElement(TipClient, { client,
       children: createElement(DashboardCommandBindingProvider, { binding: h.binding, children: createElement(preview ? LogPreview : LogSample, { selection: selected }) }) });
     const root = await mount(panel());
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     await act(async () => root.render(panel(true)));
     assert.match(document.body.textContent ?? "", /Separation request verified/);
-    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|Couldn't load logs|cross-source chronology unavailable/);
+    assert.doesNotMatch(document.body.textContent ?? "", /Could not load logs|cross-source chronology unavailable/);
     await act(async () => root.render(panel()));
-    assert.match(document.body.textContent ?? "", /Couldn't load logs\./);
+    assert.match(document.body.textContent ?? "", /Could not load logs/);
     assert.doesNotMatch(document.body.textContent ?? "", /Separation request verified/);
     assert.deepEqual(reads, []);
   });

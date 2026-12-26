@@ -1,6 +1,6 @@
 import { useCallback, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { ERROR_CATALOG } from '../../../models/failures/error-catalog.js';
-import { useReportRetryFocus } from '../shared/report-retry-focus-model.js';
+import { useDisplacedFocus, useReportRetryFocus, useRetryLoading } from '../shared/report-retry-focus-model.js';
 import type { QueueStatus } from "../shared/status/status-model.js";
 import type { LogStep } from '../run-detail/logs/log-feed-model.js';
 import type { LogTimelineStage } from '../run-detail/logs/log-timeline-model.js';
@@ -47,10 +47,9 @@ function useRunsRecoveryFocus({ scope, owner, ready, showLogs, onRetry }: {
 }
 
 export type ActivityRefresh = Readonly<{ owner?: object; reading?: boolean; reason?: string }>;
-type RunsRetry = { scope: string; owner?: object; result: ActivityDrilldownData | null; waiting: boolean };
 type RefreshRefusal = { scope: string; owner?: object; reason: string };
 
-export function activityDrilldownReadState(result: ActivityDrilldownData | null | undefined) {
+function activityDrilldownReadState(result: ActivityDrilldownData | null | undefined) {
   if (!result || result.state === 'unavailable') return { ready: false, showLogs: false };
   const run = result.run;
   const showLogs = run?.steps !== undefined && run.timeline !== undefined;
@@ -66,12 +65,12 @@ function useRefreshRefusal(scope: string, refresh: ActivityRefresh | undefined, 
   return current;
 }
 
-function useRunsRetryLoading({ scope, owner, result, waiting }: RunsRetry) {
-  const [started, setStarted] = useState<RunsRetry>();
-  const retrying = started?.scope === scope && started.owner === owner && (waiting || !started.waiting && started.result === result);
-  if (started && !retrying) setStarted(undefined);
-  else if (started && waiting && !started.waiting) setStarted({ ...started, waiting: true });
-  return { retrying, start: () => setStarted({ scope, owner, result, waiting }) };
+function runsReadState({ retrying, reading, first, ready, refusal }: {
+  retrying: boolean; reading: boolean; first: boolean; ready: boolean; refusal: string | undefined;
+}) {
+  const reason = ready || first ? refusal : undefined;
+  const loading = retrying || (first ? !reason : reading);
+  return { loading, refreshReason: loading || !reason ? undefined : reason };
 }
 
 export function useActivityRunsRetry({ report, selection, browse, pending, refresh, onRetry }: {
@@ -85,36 +84,38 @@ export function useActivityRunsRetry({ report, selection, browse, pending, refre
   const { owner, reading } = refresh ?? {};
   const waiting = pending || reading === true;
   const refusal = useRefreshRefusal(scope, refresh, waiting);
-  const { retrying, start } = useRunsRetryLoading({ scope, owner, result, waiting });
+  const { retrying, start } = useRetryLoading({ scope, owner, result, waiting });
   const { ready, showLogs } = activityDrilldownReadState(result);
-  const refreshReason = ready || result === null ? refusal : undefined;
-  const loading = retrying || (result === null ? !refreshReason : pending && browse === undefined);
+  const { loading, refreshReason } = runsReadState({ retrying, reading: pending && browse === undefined, first: result === null, ready, refusal });
+  const refused = refreshReason !== undefined;
+  const body = useDisplacedFocus();
   const { heading, logs, attachRetry, retry, cancel, settleFocus: settleRecoveryFocus } = useRunsRecoveryFocus({
-    scope, owner, ready: ready && !loading && !refreshReason, showLogs, onRetry: () => {
+    scope, owner, ready: ready && !loading && !refused, showLogs, onRetry: () => {
       start();
       if (!waiting) onRetry?.();
     },
   });
-  const visibleLogs = showLogs && !loading;
+  const visibleLogs = showLogs && !loading && !refused;
   const filterKey = JSON.stringify([selection.sort, selection.query]);
   const focusContext = JSON.stringify([selection.metric, selection.workflow, selection.run]);
   const previousFocus = useRef<{ filterKey: string; focusContext: string; page: number }>(undefined);
   const settleFocus = () => {
     settleRecoveryFocus();
+    body.recover(heading.current, refused);
     const previous = previousFocus.current;
     previousFocus.current = { filterKey, focusContext, page: selection.page };
     if (previous?.focusContext === focusContext && (previous.filterKey !== filterKey || previous.page === selection.page)) return;
     (visibleLogs ? logs.current : heading.current)?.focus({ preventScroll: true });
   };
-  return { heading, logs, attachRetry, retry, cancel, settleFocus, result, loading, showLogs: visibleLogs,
-    keepBody: !loading || !!refreshReason, refreshReason: loading ? undefined : refreshReason };
+  return { heading, logs, attachRetry, retry, cancel, settleFocus, result, loading, attachBody: body.attach, showLogs: visibleLogs,
+    keepBody: !loading && !refused, refreshReason };
 }
 
 export type ActivitySort = Readonly<{ column: 'name' | 'duration'; direction: 'ascending' | 'descending' }>;
 export type ActivityBrowse = Readonly<{ metric: 'completed' | 'outstanding' | 'failed' | 'timed'; workflow?: string; page: number; run?: string; sort?: ActivitySort; query?: string }>;
 export type ActivitySelectionHandler = (next: ActivityBrowse | null, mode?: 'push' | 'replace') => void;
 export const ACTIVITY_RUN_PAGE_SIZE = 20;
-const ACTIVITY_RUN_LABELS = { completed: 'Completed runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Timed completed runs' } as const;
+const ACTIVITY_RUN_LABELS = { completed: 'Done runs', outstanding: 'Outstanding runs', failed: 'Failed runs', timed: 'Runs with a recorded duration' } as const;
 
 export function activityDrilldownTitle(selection: ActivityBrowse, workflowLabel?: string): string {
   if (!workflowLabel) return ACTIVITY_RUN_LABELS[selection.metric];

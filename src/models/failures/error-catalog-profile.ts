@@ -19,7 +19,7 @@ export const PROFILE_ERRORS = Object.freeze({
   DUO_CREDENTIAL_UNCERTAIN: catalogEntry("The Duo change could not be confirmed. Leave this profile as is.", EmptyParametersSchema),
   DUO_CREDENTIAL_UNAVAILABLE: catalogEntry("Duo credentials could not be read or saved safely.", EmptyParametersSchema),
   DUO_READY_CREDENTIAL_REQUIRED: catalogEntry("Duo isn't set up. Set it up in Settings.", EmptyParametersSchema),
-  DUO_SIGNING_SOURCE_REQUIRED: catalogEntry("Relay couldn't access Duo setup. Check Settings.", EmptyParametersSchema),
+  DUO_SIGNING_SOURCE_REQUIRED: catalogEntry("Relay could not access Duo setup. Check Settings.", EmptyParametersSchema),
   DUO_DISPOSABLE_PROFILE_CLONE: catalogEntry("This copied profile cannot sign in to Duo.", EmptyParametersSchema),
   PROFILE_BROWSER_ROOT_REFUSED: catalogEntry("Browser storage must sit inside the profile folder, with no links.", EmptyParametersSchema),
   PROFILE_FIRST_RUN_CHECK_UNAVAILABLE: catalogEntry(
@@ -64,7 +64,7 @@ export const PROFILE_ERRORS = Object.freeze({
   ),
   PROFILE_ALREADY_SET_UP: catalogEntry("Relay is already set up.", EmptyParametersSchema),
   PROFILE_ACCOUNT_DELETION_REFUSED: catalogEntry("Relay could not finish or confirm the account deletion. Quit Relay completely, then reopen it.", EmptyParametersSchema),
-  PROFILE_DELETION_SAVE_UNRESOLVED: catalogEntry("Your account can't be deleted while a save is unresolved.", EmptyParametersSchema),
+  PROFILE_DELETION_SAVE_UNRESOLVED: catalogEntry("Your account cannot be deleted while a save is unresolved.", EmptyParametersSchema),
   PROFILE_LOGOUT_BLOCKED: catalogEntry(
     "Relay is waiting for work to stop.",
     EmptyParametersSchema,

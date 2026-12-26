@@ -14,6 +14,21 @@ describe("declared detail sources", () => {
     for (const kind of ["input", "result"] as const) assert.throws(() => compileWorkflow({ ...personLookupWorkflow,
       details: [{ ...detail, when: { source: { kind, fieldPath: "missing" }, equals: "match" } }] }), /detail.*condition/u);
   });
+  it("refuses ambiguous Queue order, a fourth fact, an unproven fact and unknown Queue paths at registration", () => {
+    const proven = { nodeId: "active-status" as const, fieldPath: "details.department" };
+    const selected = { ...detail, queue: { order: 1 as const, from: [proven] } };
+    const compile = (...details: readonly unknown[]) => () => compileWorkflow({ ...personLookupWorkflow, details: details as typeof personLookupWorkflow.details });
+    assert.doesNotThrow(compile(selected));
+    assert.throws(compile(selected, { ...selected, key: "other" }), /Queue fact positions/u);
+    assert.throws(compile({ ...selected, queue: { ...selected.queue, order: 4 } }), /order/u);
+    assert.throws(compile({ ...detail, queue: { order: 1 } }), /names no step that proves it/u);
+    assert.throws(compile({ ...selected, display: "eid", queue: { ...selected.queue, groupable: true } }), /cannot group people/u);
+    assert.throws(compile({ ...selected, queue: { order: 1, from: [{ ...proven, fieldPath: "details.missing" }] } }), /Queue fact/u);
+    assert.throws(compile({ ...selected, queue: { order: 1, from: [{ ...proven, provenWhen: { fieldPath: "missing", equals: "resolved" } }] } }), /Queue fact/u);
+    const listed = { nodeId: "matching" as const, fieldPath: "confirmed", only: "emplId" };
+    assert.doesNotThrow(compile({ ...selected, queue: { order: 1, from: [listed] } }));
+    assert.throws(compile({ ...selected, queue: { order: 1, from: [{ ...listed, only: "missing" }] } }), /Queue fact/u);
+  });
   it("retains node source path validation", () => {
     assert.throws(() => compileWorkflow({ ...personLookupWorkflow, details: [{ ...detail, source: { nodeId: "active-status", fieldPath: "missing" } }] }), /detail/u);
     assert.doesNotThrow(() => compileWorkflow({ ...personLookupWorkflow, details: [{ ...detail, source: { nodeId: "active-status", fieldPath: "details.name" } }] }));

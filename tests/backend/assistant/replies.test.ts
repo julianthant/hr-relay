@@ -92,24 +92,20 @@ it("constructs failure text and answered identity/time on the server without con
   assert.equal(AssistantReplyPartsSchema.safeParse([{ ...assistantSessionPart(run(), "Lookup"), stop: { command: "cancel" } }]).success, false);
 });
 
-it("rereads canonical session membership and revision each time and reuses only its exact eligible Cancel descriptor", () => {
-  const row = run(), part = assistantSessionPart(row, "Lookup");
+it("rereads a started run each time and links its name to its Logs", () => {
+  const row = run(), { envelope } = row, part = assistantSessionPart(row, "Lookup");
   const fixture = FIXTURE_DAY_WIRE.queueSurfaces.find(value => value.status === "queued" && value.surfaceKind === "single"); assert.ok(fixture);
-  const base = { ...fixture, itemId: row.envelope.itemId, workflowId: row.envelope.workflow, traceId: row.envelope.traceId };
-  const cancel = { kind: "command" as const, key: "cancel", command: "cancel" as const, label: "Cancel run", expectedVersion: row.version,
-    intent: "destructive" as const, placement: ["footer" as const] };
-  let current = { run: row, surface: QueueSurfaceWireSchema.parse({ ...base, runId: row.envelope.runId, rowRevision: row.version, actions: [cancel] }) }, reads = 0;
+  const surface = QueueSurfaceWireSchema.parse({ ...fixture, itemId: envelope.itemId, workflowId: envelope.workflow, traceId: envelope.traceId,
+    runId: envelope.runId, rowRevision: row.version, actions: [], facts: { state: "present", value: [{ label: "Department", value: "Private Queue sentinel" }] } });
+  let current = { run: row, surface, workflow: "Person Lookup" }, reads = 0;
   const read = () => { reads++; return current; };
-  const first = readAssistantSession(part, read); assert.deepEqual(first.stop, { runId: row.envelope.runId, descriptor: cancel });
-  current = { run: RunRecordSchema.parse({ ...row, version: row.version + 1 }), surface: QueueSurfaceWireSchema.parse({ ...current.surface, rowRevision: row.version + 1, actions: [] }) };
-  assert.equal(readAssistantSession(part, read).stop, null); assert.equal(reads, 2);
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, run: row })));
-  assert.throws(() => readAssistantSession(part, () => undefined));
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, surface: QueueSurfaceWireSchema.parse({ ...current.surface, itemId: randomUUID() }) })));
-  const cancelling = { ...row, cancelRequested: true as const };
-  assert.equal(readAssistantSession(part, () => ({ run: cancelling, surface: QueueSurfaceWireSchema.parse({ ...base, runId: row.envelope.runId, rowRevision: row.version, status: "cancelling", actions: [cancel] }) })).stop, null);
-  const terminal = RunRecordSchema.parse({ ...row, lifecycle: { state: "terminal", outcome: "cancelled", endedAt: at } });
-  const finished = QueueSurfaceWireSchema.parse({ ...base, runId: row.envelope.runId, rowRevision: row.version, status: "cancelled", endedAt: { state: "present", value: at }, actions: [] });
-  assert.equal(readAssistantSession(part, () => ({ run: terminal, surface: finished })).stop, null);
-  assert.throws(() => readAssistantSession(part, () => ({ ...current, run: RunRecordSchema.parse({ ...current.run, envelope: { ...row.envelope, runId: randomUUID() } }) })));
+  assert.deepEqual(readAssistantSession(part, read), { runId: envelope.runId, label: fixture.title, workflow: "Person Lookup",
+    target: { kind: "run", runId: envelope.runId, day: searchPartitionDay(new Date(envelope.enqueuedAt)), section: "logs" } });
+  current = { ...current, run: RunRecordSchema.parse({ ...row, version: row.version + 1 }), surface: QueueSurfaceWireSchema.parse({ ...surface, rowRevision: row.version + 1 }) };
+  assert.equal(readAssistantSession(part, read)?.runId, envelope.runId);
+  assert.equal(reads, 2);
+  assert.equal(readAssistantSession(part, () => ({ ...current, run: row })), undefined);
+  assert.equal(readAssistantSession(part, () => undefined), undefined);
+  assert.equal(readAssistantSession(part, () => ({ ...current, surface: QueueSurfaceWireSchema.parse({ ...current.surface, itemId: randomUUID() }) })), undefined);
+  assert.equal(readAssistantSession(part, () => ({ ...current, run: RunRecordSchema.parse({ ...current.run, envelope: { ...envelope, runId: randomUUID() } }) })), undefined);
 });

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, watch, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, watch, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { captureSelectedProfileStorage } from "../../../src/backend/profiles/profile-runtime.js";
 import { composeWorkerRuntime } from "../../../src/backend/app/composition/worker-compose.js";
@@ -9,11 +9,17 @@ import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admi
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
+import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { healthyRuntimePreflightRunners } from "../fixtures/preflight-seams.js";
+import { journeySessionFactory } from "../helpers/backend/journey-worker-controls.js";
 import { duoCeremonyGatesOver } from "../helpers/duo-ceremony-fixtures.js";
 import { healthyCrmDriver, healthyUcpathDriver, sessionFactoryHarness } from "../helpers/phase1f-executor-harness.js";
+import { onboardingJourneySessions } from "../helpers/onboarding-journey-sessions.js";
+import { journeySeparationsUcpath } from "../helpers/separations-journey-ucpath.js";
+import { createSeparationsSessionDrivers } from "../helpers/separations-session-drivers.js";
 const [portRaw, barrier, subcommand, ...args] = process.argv.slice(2);
 if (portRaw === undefined || barrier === undefined || subcommand !== "worker") {
   throw new Error(`fixture-pool-worker refused argv ${JSON.stringify(process.argv.slice(2))}; expected <runtime-port> <barrier|-> worker <workflow-id> ...`);
@@ -41,13 +47,30 @@ try {
   const database = AuthorityDatabase.open(profile, { path: selected.authorityPath, busyTimeoutMs: 5000, migrationOwner: "fixture-pool-worker" },
     { clock: systemClock, credentials: createCredentialStore({ admission: profile, stateRoot: profile.stateRoot }) });
   try {
+    const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
+      if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });
       const driver = healthyUcpathDriver();
-      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) { await held(); return driver.searchPersonOrg(input); } };
+      return barrier === "-" ? driver : { ...driver, async searchPersonOrg(input: Parameters<typeof driver.searchPersonOrg>[0]) {
+        await held();
+        if (failing()) throw Object.assign(new Error("Timeout 30000ms exceeded."), { name: "TimeoutError" });
+        return driver.searchPersonOrg(input);
+      } };
     };
+    const separationsUcpath = () => {
+      const driver = journeySeparationsUcpath(barrier, systemClock);
+      return { ...driver, readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => failing()
+        ? { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." }
+        : driver.readJobSummary(input) };
+    };
+    const sessions = args[0] === "separations"
+      ? sessionFactoryHarness({ kuali: () => createSeparationsSessionDrivers(systemClock).kualiDriver(), ucpath: separationsUcpath })
+      : args[0] === "onboarding" ? onboardingJourneySessions(systemClock)
+      : sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() });
     const report = await composeWorkerRuntime({ lifetimeLock: lock, stopSignal: controller.signal, admission: machine, repoRoot: lock.workspace, isolation: rebuildRuntimeIsolation,
       env: {}, args, ids: { uuid: randomUUID }, preflightRunnerFactory: healthyRuntimePreflightRunners,
-      sessionFactory: sessionFactoryHarness({ ucpath, crm: () => healthyCrmDriver() }).factory, duoCeremony: duoCeremonyGatesOver(database, systemClock) });
+      createSessionFactory: () => journeySessionFactory(barrier, sessions.factory), duoCeremony: duoCeremonyGatesOver(database, systemClock) });
     if (report.closure === "unproved") process.exitCode = 1;
   } finally { database.close(); profile.release(); machine.release(); }
 } catch (error) {

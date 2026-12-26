@@ -1,4 +1,5 @@
 import { OcrCommandResultWireSchema } from "../../models/dashboard/run-detail.js";
+import { StartCommandResultWireSchema, type StartCommandResultWire } from "../../models/dashboard/start-command-result.js";
 import { WorkerCommandResultWireSchema, type WorkerCommandResultWire } from "../../models/dashboard/worker-command-result.js";
 import { ERROR_CATALOG } from "../../models/failures/error-catalog.js";
 import { OcrSourceUploadSchema } from "../../models/ocr/review.js";
@@ -17,6 +18,7 @@ export interface ResourceClient {
   ocrSourcePageUrl(runId: string, revision: number, sourcePage: number): string;
   ocrCommandResult(runId: string, commandId: string, signal?: AbortSignal): Promise<ReturnType<typeof OcrCommandResultWireSchema.parse>>;
   workerCommandResult(commandId: string, signal?: AbortSignal): Promise<WorkerCommandResultWire>;
+  startCommandResult(commandId: string, signal?: AbortSignal): Promise<StartCommandResultWire>;
 }
 
 function resourcePath(origin: string, url: string): string {
@@ -61,6 +63,12 @@ export function createResourceClient(transport: DashboardTransport, session: Pro
       const path = `/api/v1/worker-commands/${encodeURIComponent(commandId)}`;
       const result = parseOrThrow(WorkerCommandResultWireSchema, `GET ${path}`, await transport.requestJson(path, signal === undefined ? undefined : { signal }));
       if (result.state === "recorded" && result.request.commandId !== commandId) throw schemaError(`GET ${path}`, "worker command result identity mismatch");
+      return result;
+    },
+    async startCommandResult(commandId, signal) {
+      const path = `/api/v1/start-commands/${encodeURIComponent(commandId)}`;
+      const result = parseOrThrow(StartCommandResultWireSchema, `GET ${path}`, await transport.requestJson(path, signal === undefined ? undefined : { signal }));
+      if (result.state === "recorded" && result.request.commandId !== commandId) throw schemaError(`GET ${path}`, "start command result identity mismatch");
       return result;
     },
     uploadOcrSource: (request, signal) => uploadOcrSource(transport, request, signal),

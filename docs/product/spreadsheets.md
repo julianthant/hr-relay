@@ -8,7 +8,7 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 ![The Spreadsheets page in Settings lists seven sample workbooks. Two are pinned at the top. Each row shows when the workbook was updated, its tags and its source: six are marked Imported and one, tagged Person Lookup, is marked Run output. Each row has a tag button, a pin and a menu.](../images/screen-spreadsheets.png)
 
-## References
+## Library
 
 - An XLSX or CSV file, or a synced SharePoint workbook link, becomes one spreadsheet in the library.
 - A run captures the sheet content it started with and checks its values against that capture, so
@@ -19,26 +19,37 @@ My team tracks work in spreadsheets, so Relay keeps them in one library instead 
 
 ## Records
 
-Records in Settings → Spreadsheets opens workflow workbooks with a worksheet for each Pacific day.
-Choose a workflow, day or date range and result. The workflow picker includes workbooks with no runs
-in the selected month. The worksheet picker shows retained source runs for each day. Choose dates
-through today in Pacific time.
+Settings → Records shows what each workflow recorded on each Pacific day.
+Choose dates, a workflow and a result. The dates dropdown offers today, yesterday, the last 7 days,
+the last 30 days, this month, last month and Custom date. Custom date shows a Start and an End field
+on the line under the toolbar: type a date or pick one day from the field's calendar. Choose up to
+31 days through today in Pacific time. Records reads when a date is finished: on leaving the field,
+on Enter or on picking a day. A day the month does not have empties the field and is not read. A
+date Relay cannot use leaves the last result in place and says why.
 
-The first line shows the total number of records and the number of distinct identified people.
-The five counts below it break down the records by identified, unidentified, restricted, older
-evidence and unverified identity. The worksheet explains why a person's name is unavailable. When
-a job is available, Records shows the position number or employment record number with its leading zeros.
+The same line shows, at its right end, the number of records and the number of distinct identified
+people. When some records are not fully identified, select that count to see how many are
+unidentified, restricted, from older evidence or not verified. Each row says why a person's name is
+unavailable.
 
-Rows are grouped by workflow and person within each page. Expand a row for evidence or open the run
-in Logs. Back returns to the same Records filters, even if the Pacific date has changed. Opening
-Records from References starts from today again. An
-unreadable-run alert gives the short run ID and the workflow label when available. Open the run's Logs to investigate, then choose Retry or
-Refresh selection after a failed export. If Records changes while you page or export, refresh the
-selection before trying again.
+Search finds records by any words of the person's name, in any order, without regard to accents or
+capitals. A whole employee ID finds the records Relay has proven for that ID. Search covers every record of the
+chosen dates, not only the page on screen; the counts, the pages and Export follow it. Select x or press Escape to
+clear it. Relay keeps the text in memory only, so it is there again when you come back from Logs and
+gone after a reload.
 
-Choose Excel or CSV, then export the day, inclusive date range or workbook. Day and range include
-all matching pages and need records that match the selected workflow, dates and result. Workbook
-includes all retained dates for that workflow and result, even when the selected dates are empty.
+Records of all workflows stand in one list, newest first, and every row names its person. Time is
+when the record started, with the date when several days are chosen. Select a row for its evidence, to open the
+run in Logs or to copy the run ID. The evidence of a Separations record names the employment record
+number and that of a Work-Study record the position number, with leading zeros; other workflows have no job. Back returns to the same Records filters, even if the Pacific date has changed. Opening
+Records from Settings or Search starts from today again. An
+unreadable-run alert gives the short run ID and the workflow label when available, and Open Logs opens
+that run. If Records changes while you page or export, choose Refresh before trying again.
+
+Export offers Excel or CSV for the chosen dates or for the workbook. If no workflow is chosen, the
+menu asks for one first. The chosen dates include
+all matching pages and need records that match the selected workflow, dates, result and search. Workbook
+includes all retained dates for that workflow, result and search, even when the selected dates are empty. Export is off while Relay has no records at all.
 Downloads use the same workflow names, result labels and action words as Records. Records is read-only.
 Employee names and job numbers appear in Records and its downloads.
 

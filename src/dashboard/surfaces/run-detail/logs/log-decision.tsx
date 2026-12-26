@@ -1,12 +1,13 @@
 import { SkeletonText } from "../../shared/loading/loading.js";
-import type { ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { Check, ImageOff } from "lucide-react";
-import { Table, THead, TBody, TR, TH, TD, DateInput, Field, Input } from "../../../ds/ui.js";
+import { Banner, FailureNotice, Table, TableDiffers, THead, TBody, TR, TH, TD, DateInput, Field, Input, Spinner } from "../../../ds/ui.js";
 import type { DecisionOptionWire, RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { routeToSearch } from "../../../app/navigation/url-state.js";
 import { formatTime } from "../../../lib/date-format.js";
 import { DecisionCard, DecisionChoice, RunLink } from "./decision-card.js";
 import { answeredOutcome, decisionAnswerValid, TYPED_ROW, useServedDraft, type LogDecision, type LogDecisionAnswer } from "./log-decision-model.js";
+import type { LogDecisionCommand } from "./log-feed-model.js";
 import { LogScreenshots } from "./log-screenshots.js";
 import { PickTable } from "./pick-table.js";
 import "./log-presentation.css";
@@ -25,11 +26,25 @@ function optionInput(option: DecisionOptionWire, answer: LogDecisionAnswer, setA
   }
 }
 
-const compare = (rows: NonNullable<LogDecision["comparison"]>) => <Table label="Request and UCPath values" className="log-compare">
-    <THead><TR><TH><span className="sr-only">Field</span></TH><TH className="text-caption font-normal normal-case">Request</TH><TH align="right" className="text-caption font-normal normal-case">UCPath</TH></TR></THead>
-    <TBody>{rows.map(row => <TR key={row.label}><TH scope="row" className="border-b-0 text-left text-body font-medium normal-case text-ui-primary">{row.label}</TH><TD className="tabular-nums" data-label="Request">{row.expected}</TD>
-      <TD align="right" data-label="UCPath" className={row.expected === row.observed ? "tabular-nums" : "tabular-nums font-semibold text-ui-warning"}>{row.observed}{row.expected !== row.observed && <span className="sr-only"> (differs)</span>}</TD></TR>)}</TBody>
-</Table>;
+type ComparedRow = Readonly<{ label: string; values: readonly [string, string]; differs: boolean }>;
+
+function compare([left, right]: readonly [string, string], rows: readonly ComparedRow[], source?: string) {
+  return <Table label={[`${left} and ${right} values`, source].filter(Boolean).join(", ")} kind="compare" on="panel" density="tight">
+    <THead><TR><TH><span className="sr-only">Field</span></TH><TH>{left}</TH><TH>{right}</TH></TR></THead>
+    <TBody>{rows.map(({ label, values, differs }, index) => <TR key={index}>
+      <TH scope="row">{label}</TH>
+      <TD data-label={left}>{values[0]}</TD>
+      <TD data-label={right} tone={differs ? "attention" : undefined}>{differs ? <TableDiffers>{values[1]}</TableDiffers> : values[1]}</TD>
+    </TR>)}</TBody>
+  </Table>;
+}
+
+type SpreadsheetDifferences = NonNullable<RunDecisionWire["spreadsheetDifferences"]>;
+
+const spreadsheetDifferences = (groups: SpreadsheetDifferences) => groups.map(({ source, rows }, index) => <Fragment key={index}>
+  {index > 0 && <p className="m-0 text-body text-ui-secondary">{source}</p>}
+  {compare(["Run", "Spreadsheet"], rows.map(({ label, run, spreadsheet }) => ({ label, values: [run, spreadsheet || "Blank"], differs: true })), source)}
+</Fragment>);
 
 type RunTarget = NonNullable<RunDecisionWire["earlierRun"]>;
 
@@ -45,35 +60,74 @@ const answeredLine = (decision: LogDecision & { answered: NonNullable<LogDecisio
   };
 };
 
-const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
+const decisionContext = (decision: LogDecision, served?: RunDecisionWire) => served?.context ?? served?.spreadsheetDifferences?.[0].source
+  ?? ([decision.message, decision.caution ?? (decision.state === "failed" ? decision.footer : undefined)].filter(Boolean).join(" ") || undefined);
 
 function decisionBody(decision: LogDecision, fieldLabel?: string) {
-  const strip = decision.served?.strip ?? decision.field;
+  const { field, comparison, served } = decision;
   return <>
-    {decision.attemptedAction && <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
+    {decision.attemptedAction && decision.attemptedAction.toLowerCase() !== decision.title.toLowerCase() &&
+      <p className="log-attempted">While trying to <strong>{decision.attemptedAction}</strong></p>}
     {decision.lastCompleted && <p className="log-last-completed"><Check aria-hidden className="size-3" />Last completed · {decision.lastCompleted}</p>}
-    {strip && <div className="log-failed-field"><span>{fieldLabel ?? strip.label}</span><strong>{strip.value}</strong><span>{strip.outcome}</span></div>}
-    {decision.comparison && compare(decision.comparison)}
+    {field && <div className="log-failed-field"><span>{fieldLabel ?? field.label}</span><strong>{field.value}</strong><span>{field.outcome}</span></div>}
+    {served?.spreadsheetDifferences && spreadsheetDifferences(served.spreadsheetDifferences)}
+    {comparison && compare(["Request", "UCPath"], comparison.map(({ label, expected, observed }) => (
+      { label, values: [expected, observed], differs: expected !== observed })))}
     {decision.unavailableCapture && <div className="log-capture-unavailable"><ImageOff aria-hidden className="size-4" />{decision.unavailableCapture}</div>}
   </>;
 }
 
+const SELF_EXPLAINED_PICKS: ReadonlySet<RunDecisionWire["type"]> = new Set(["pick-row", "workbook-row"]);
+const cardHead = (decision: LogDecision, served: RunDecisionWire, option: DecisionOptionWire | undefined) =>
+  option?.input?.kind === "candidate" && SELF_EXPLAINED_PICKS.has(served.type) ? { heading: option.input.table.title } : { context: decisionContext(decision, served) };
+
 const confirmLabel = (choices: readonly DecisionOptionWire[], option: DecisionOptionWire | undefined) =>
   choices.length === 1 && option !== undefined && (option.input === undefined || option.input.kind === "text" || option.input.kind === "date") ? option.label : "Confirm";
 
-const frame = (decision: LogDecision, answeredKind: string | undefined, children: ReactNode) => <div className="flex min-w-0 flex-col gap-3" data-decision-state={decision.state} data-answered={answeredKind}>
-  {decision.state !== "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-  {children}
-  {decision.state === "failed" && decision.screenshots && <LogScreenshots screenshots={decision.screenshots} />}
-</div>;
+function frame({ state, screenshots }: LogDecision, answeredKind: string | undefined, children: ReactNode) {
+  const captures = screenshots && <LogScreenshots screenshots={screenshots} />;
+  return <div className="flex min-w-0 flex-col gap-3" data-decision-state={state} data-answered={answeredKind}>
+    {state !== "failed" && captures}
+    {children}
+    {state === "failed" && captures}
+  </div>;
+}
 
-function ServedDecision({ decision, served, onAnswer, onCancel }: { decision: LogDecision; served: RunDecisionWire; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+export function CommandNote({ command: { state, feedback }, className }: { command: LogDecisionCommand; className?: string }) {
+  if (state === "pending") return <Banner className={className} icon={<Spinner />} title="Pending" />;
+  if (state === "refused") return feedback === undefined ? null : <FailureNotice form="row" sentence={feedback} className={className} />;
+  return feedback === undefined ? null : <Banner title={feedback} className={className} />;
+}
+
+const reveal = (node: HTMLDivElement | null): void => { node?.scrollIntoView({ block: "nearest" }); };
+
+function revealOnOpen(node: HTMLDivElement | null) {
+  if (!node) return;
+  queueMicrotask(() => {
+    const root = node.closest('[role="region"]');
+    if (!root || !node.isConnected) return;
+    const box = node.getBoundingClientRect();
+    const view = root.getBoundingClientRect();
+    if (box.top < view.top || box.bottom > view.bottom) reveal(node);
+  });
+}
+
+function answerNote(command: LogDecisionCommand | undefined, openedRefused: boolean): ReactNode {
+  if (command === undefined) return undefined;
+  if (command.state !== "refused") return <div className="py-0.5"><CommandNote command={command} /></div>;
+  return <div ref={openedRefused ? revealOnOpen : reveal} className="scroll-mb-12 basis-full"><CommandNote command={command} /></div>;
+}
+
+function ServedDecision({ decision, served, command, onAnswer, onCancel }: {
+  decision: LogDecision; served: RunDecisionWire; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   const [choices, option, answer, select, setAnswer] = useServedDraft(served);
+  const [openedRefused] = useState(command?.state === "refused");
   const disabled = onAnswer === undefined;
   const valid = option !== undefined && decisionAnswerValid(option, answer);
   return frame(decision, undefined,
-    <DecisionCard title={decision.title} context={decisionContext(decision, served)} state={decision.state} inline={option?.input?.kind === "candidate"}
-      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid }}
+    <DecisionCard title={decision.title} {...cardHead(decision, served, option)} failed={decision.state === "failed"}
+      confirm={{ none: option === undefined && decision.state === "failed", label: confirmLabel(choices, option), disabled: disabled || !valid,
+        extra: answerNote(command, openedRefused) }}
       onConfirm={() => { if (option !== undefined && valid) onAnswer?.(option, answer); }} onCancel={onCancel}>
       {served.earlierRun && earlierRunLink(served.earlierRun)}
       {decisionBody(decision)}
@@ -88,7 +142,7 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
   const line = answeredLine({ ...decision, answered });
   const fieldLabel = decision.field?.label === "Approving employee" ? (line.kind === "rejected" ? "Rejected" : "Approved") : undefined;
   return frame(decision, line.kind,
-    <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} state={decision.state} answered={line}>
+    <DecisionCard title={decision.title} context={decisionContext(decision, decision.served)} failed={decision.state === "failed"} answered={line}>
       {decisionBody(decision, fieldLabel)}
     </DecisionCard>);
 }
@@ -96,13 +150,13 @@ function answeredDecision(decision: LogDecision, answered: NonNullable<LogDecisi
 function previewDecision(decision: LogDecision) {
   const context = [decision.message, decision.caution, decision.footer].filter(Boolean).join(" ") || undefined;
   return frame(decision, undefined,
-    <DecisionCard title={decision.title} context={context} state={decision.state} preview>
+    <DecisionCard title={decision.title} context={context} failed={decision.state === "failed"} preview>
       {decision.state === "loading" ? <div className="flex flex-col gap-2.5" role="status" aria-label={decision.title}><SkeletonText className="w-4/5 text-body" /><SkeletonText className="w-3/5 text-body" /></div> : decisionBody(decision)}
     </DecisionCard>);
 }
 
-export function LogDecisionBlock({ decision, onAnswer, onCancel }: { decision: LogDecision; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
+export function LogDecisionBlock({ decision, command, onAnswer, onCancel }: { decision: LogDecision; command?: LogDecisionCommand; onAnswer?: DecisionAnswerHandler; onCancel?: () => void }) {
   if (decision.answered) return answeredDecision(decision, decision.answered);
-  if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} onAnswer={onAnswer} onCancel={onCancel} />;
+  if (decision.served) return <ServedDecision key={JSON.stringify(decision.served)} decision={decision} served={decision.served} command={command} onAnswer={onAnswer} onCancel={onCancel} />;
   return previewDecision(decision);
 }

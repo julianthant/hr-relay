@@ -3,7 +3,6 @@ import type { FailureDetailWire, IdentityGateDetailWire, ParkedWriteDetailWire, 
 import { createErrorCatalogFailure, formatErrorCatalogFailure, operatorFailureSentence } from "../../models/failures/error-catalog.js";
 import { directIdentifierDisplay } from "../../rules/redaction/redaction.js";
 import { formatTimeWithSeconds } from "../lib/date-format.js";
-import { identityCeremonyFor } from "../surfaces/run-detail/identity/identity-ceremony.js";
 import { failureCardFacts, type LogDecision } from "../surfaces/run-detail/logs/log-decision-model.js";
 import { workbookReferenceChoiceId, workbookReferenceLogDecision, workbookReferenceTimelineEvent, workbookWriteLogStep, type WorkbookReferenceChoice } from "../surfaces/run-detail/logs/workbook-write-model.js";
 import { plainStepLabel } from "./log-display.js";
@@ -11,8 +10,11 @@ import { gateTimelineOwner, requireNative, requireOrder } from "./run-log-identi
 import { failureScreenshotReason, writeStateNote } from "./run-log-notes.js";
 import type { PlacedStep } from "./run-log-rows.js";
 
+const gateJoined = ({ gate }: RunDetailWire): boolean => gate.state === "open" && gate.nodeId !== undefined;
+const capturesRead = ({ captures }: RunDetailWire): boolean => captures !== undefined && captures.state !== "error";
+
 export function gateOpen(detail: RunDetailWire): boolean {
-  return detail.gate.state === "open" && detail.gate.nodeId !== undefined && detail.captures !== undefined && detail.captures.state !== "error";
+  return gateJoined(detail) && capturesRead(detail);
 }
 
 function referenceStep(choice: WorkbookReferenceChoice, detail: RunDetailWire): PlacedStep {
@@ -28,7 +30,8 @@ function parkedWriteStep(write: ParkedWriteDetailWire, detail: RunDetailWire): P
   const message = write.lastCheck === undefined ? write.parkedMessage
     : formatErrorCatalogFailure(createErrorCatalogFailure(write.lastCheck.code, {})).text;
   const decision: LogDecision = { title: write.decision?.title ?? "Write parked", state: "parked", message,
-    ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }) };
+    ...(write.decision === undefined || detail.header.workflowUnavailable === true ? {} : { served: write.decision }),
+    ...(write.decision?.answer === undefined ? {} : { answered: write.decision.answer }) };
   return { step: { id, time, title: "Write parked", system: write.system, entries: [{ kind: "decision", id, time, decision }] }, order, nodeId };
 }
 
@@ -51,21 +54,29 @@ function failureDecision(failure: FailureDetailWire, title: string): LogDecision
     ...(failure.decision === undefined ? {} : { served: failure.decision }) };
 }
 
+const failureTitle = (failure: FailureDetailWire): string => failure.display?.title ?? projectFailureDisplay(failure).title;
+
+function failedEventId(failure: FailureDetailWire, { timeline }: RunDetailWire): string[] {
+  const { nodeId } = requireNative(failure.native), title = plainStepLabel(failureTitle(failure));
+  const named = timeline.events.findLast(event => event.state === "failed" && requireNative(event.native).nodeId === nodeId && plainStepLabel(event.label) === title);
+  return named === undefined ? [] : [requireNative(named.native).eventId];
+}
+
 function failureStep(failure: FailureDetailWire): PlacedStep {
   const { order, nodeId } = requireNative(failure.native);
   const id = failure.failureId, time = formatTimeWithSeconds(failure.occurredAt);
-  const title = failure.display?.title ?? projectFailureDisplay(failure).title;
+  const title = failureTitle(failure);
   return { step: { id, time, title, entries: [{ kind: "decision", id, time, decision: failureDecision(failure, title) }] }, order, nodeId };
 }
 
 function identityDecision(gate: IdentityGateDetailWire, detail: RunDetailWire): LogDecision {
-  const ceremony = identityCeremonyFor(gate);
+  const [person] = gate.options;
   const served = gateOpen(detail) ? gate.decision : undefined;
   return { title: served === undefined ? plainStepLabel(gate.label) : served.title, state: "review", message: gate.reason,
     comparison: gate.comparisons.map(comparison => ({ label: comparison.label, expected: comparison.request, observed: comparison.ucpath })),
-    ...(ceremony.kind === "confirm" ? { field: { label: "Approving employee", value: `${ceremony.option.displayName} · ${directIdentifierDisplay(ceremony.option.maskedEid)}`,
-      outcome: ceremony.option.origin } } : {}),
+    ...(person === undefined ? {} : { field: { label: "Approving employee", value: `${person.displayName} · ${directIdentifierDisplay(person.maskedEid)}`, outcome: person.origin } }),
     ...(served === undefined ? {} : { served }),
+    ...(gateJoined(detail) && !capturesRead(detail) ? { unavailableCapture: "Screenshot unavailable." } : {}),
     ...(detail.gate.state === "resolved" && detail.gate.answer !== undefined ? { answered: detail.gate.answer } : {}) };
 }
 
@@ -94,6 +105,7 @@ export function decisionSteps(detail: RunDetailWire, sections: readonly RunDetai
 export function decisionEventIds(detail: RunDetailWire, sections: readonly RunDetailSectionResponse[]): ReadonlySet<string> {
   return new Set(sections.flatMap((section): string[] => {
     if (section.section === "workbook-writes") return (section.payload.referenceChoices ?? []).map(choice => choice.native.eventId);
+    if (section.section === "failure" && section.payload.state === "available") return failedEventId(section.payload.value, detail);
     const owner = section.section === "identity-gate" && section.payload.state === "available" ? gateTimelineOwner(detail, section.payload.value) : undefined;
     return owner?.native === undefined ? [] : [owner.native.eventId];
   }));

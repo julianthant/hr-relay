@@ -10,7 +10,7 @@ it("adopts the model baseline at its certified position and refuses a run change
     clock: manualClock(new Date("2026-12-01T12:00:00Z")),
     reader: { withRunTreeSnapshot: (_ids, read) => read([]), list: vi.fn() },
     authority: { runStateFacts: { list: () => [], lastClaim: () => undefined, changes: () => ({ position: 8, runIds, evidenceRunIds: [] }) } },
-  }, { rebaseline, changed: vi.fn(), reset: vi.fn(), clearForeground: vi.fn(), restamp: vi.fn(), emit: vi.fn() });
+  }, { rebaseline, changed: vi.fn(), clearDays: vi.fn(), reset: vi.fn(), clearForeground: vi.fn(), restamp: vi.fn(), emit: vi.fn() });
   const runs = [runRecordOf({ seed: 30 })];
   expect(fold.rebuild({ start: 7, runs })).toBe("rebuilt");
   expect(fold.position()).toBe(8);

@@ -184,6 +184,19 @@ timeline group a `description` and `operatorFields` with fictional examples, and
 - For spreadsheet intake, use `defineIntakeProjection` with canonical fields from
   `src/models/fields/registry.ts`; reuse their schema objects.
 
+Choose up to three [Queue facts](../reference/workflow-model.md) in `details`. Add
+`queue: { order: 1 }` to the first answer an operator needs, then use 2 and 3. Reuse the field's
+label. Leave `queue` off names, internal codes, failure messages and values that repeat the status
+or outcome badge. Leave it off a batch with no shared result.
+
+A fact comes from a finished task. When the detail reads the terminal result, list the task fields
+that prove it in `from`, final answer first. The first listed step that returned the field decides,
+and an explicit null leaves the fact out. For an employee ID, use `label: "EID"` and
+`display: "eid"`, and list only a unique match or a verified read. Never list a value that only repeats what
+the operator typed; add `provenWhen` when the same field can hold either. For a list of confirmed people, add `only` to read the one entry. Use `words` to turn a stored code
+into operator text; a code without words is left out. Set `groupable: true` when many people share
+the value, such as a department. Never group by an employee ID, a name or a date.
+
 ### 4.2 Entries and binds
 
 `steps` receives a `WorkflowAuthor` and composes step-module build results. Return `{ steps, result }`, where `steps` is an ordered array

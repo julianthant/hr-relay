@@ -5,6 +5,7 @@ import { CatalogedError } from "../../../models/failures/cataloged-error.js";
 import { bindErrorOrigin } from "../../../models/failures/error-origins.js";
 import { isNativeRecordIntegrityFailure } from "./native-record-row.js";
 import { TimelineRecordError } from "./timeline-repository.js";
+import { nameUnreadableWriteRun } from "./unreadable-write-run.js";
 
 export class AuthoritySchemaVersionError extends Error {
   readonly code = "authority-schema-mismatch";
@@ -166,6 +167,7 @@ export class CredentialContextRequiredError extends CatalogedError<"CREDENTIAL_C
 const storedRunFailures = new WeakMap<Error, { runId: string; workflow?: string }>();
 
 export function markStoredRunFailure(error: Error, table: string, row: Record<string, unknown>): Error {
+  if (table === "command_audits") return nameUnreadableWriteRun(error, row);
   const runId = RunIdSchema.safeParse(table === "runs" ? row.id : row.run_id);
   const workflow = WorkflowIdSchema.safeParse(row.workflow);
   if (runId.success) storedRunFailures.set(error, { runId: runId.data, ...(workflow.success ? { workflow: workflow.data } : {}) });
