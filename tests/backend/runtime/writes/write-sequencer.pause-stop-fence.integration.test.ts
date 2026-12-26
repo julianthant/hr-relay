@@ -407,10 +407,11 @@ describe("pause around a transaction node in a whole claimed run", () => {
     assert.deepEqual(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID), run);
     const cancel = kernel.execute({ ...request, commandId: randomUUID(), family: "run", type: "cancel",
       target: { runId: WRITE_FIXTURE_RUN_ID, expectedVersion: run.version } });
-    assert.ok(cancel.state === "rejected" && cancel.code === "invalid-state" && cancel.message.includes("which is parked"), JSON.stringify(cancel));
-    assert.deepEqual(h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID), run);
+    assert.equal(cancel.state, "applied", JSON.stringify(cancel));
+    const cancelled = h.database.authority.runs.get(WRITE_FIXTURE_RUN_ID);
+    assert.ok(cancelled?.lifecycle.state === "terminal" && cancelled.lifecycle.outcome === "cancelled");
     assert.equal(intentByKey(h.database)?.status, "parked");
-    assertParkedUnknown(h, outcome);
+    assert.equal(h.database.authority.runCheckpoints.latest(WRITE_FIXTURE_WORKFLOW_ID, run.envelope.itemId, "submit-write"), undefined);
     assert.equal(probe.calls, 1);
     assert.equal(attemptsOf(h), 1);
     assertNothingClaimable(h, 2);

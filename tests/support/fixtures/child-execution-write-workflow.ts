@@ -5,6 +5,7 @@ import { EidSchema } from "../../../src/rules/identity/ids.js";
 import { compileWorkflow, composeWorkflowModule, defineWorkflow } from "../../../src/workflow-kit/workflow-definition.js";
 import { defineWorkflowRole } from "../../../src/workflow-kit/validation/module-role.js";
 import { WRITE_FIXTURE_EID, WriteFixturePrepare, WriteFixtureCommit } from "./write-sequencer-contracts.js";
+import { receiptWriteDescriptor } from "./cancelled-save.js";
 import { writeFixtureDescriptor } from "./write-sequencer-descriptors.js";
 import { buildWriteFixtureRegistry, type WriteFixtureWorld } from "./write-sequencer-fixtures.js";
 import { defineTaskStoreRegistry } from "../../../src/workflow-kit/task-registry.js";
@@ -24,6 +25,24 @@ export const childWriteRecoveryRoot = compileWorkflow(defineWorkflow({ id, versi
         afterChildRetry: "resume-parent", visibility: "inline" } }, [],
     { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
     return { steps: [[{ key: "write", label: "Write child" }, [child]]], result: result(output, [child], ({ outputs }) => {
+      if (outputs.write.state !== "done") throw new Error("write-child-not-done");
+      return outputs.write.output;
+    }) };
+  } }));
+
+const receiptInput = z.strictObject({ name: EidSchema });
+const receiptOutput = z.strictObject({ done: z.boolean() });
+export const receiptChildWriteRecoveryRoot = compileWorkflow(defineWorkflow({ id: "fixture-child-receipt-write-recovery", version: 1,
+  code: "fcrs", label: "Synthetic child receipt write recovery", icon: "ShieldCheck", category: "operations", input: receiptInput,
+  canonicalInput: defineCanonicalInput(receiptInput, receiptInput, [{ name: WRITE_FIXTURE_EID }]), inputSubject: "name",
+  surface: { shape: "single" }, enqueue: "reject-active", actions: STANDARD_WORKFLOW_ACTIONS, surfaces: {}, details: [],
+  identity: { matchKey: value => `name:${value.name}` }, presentation: { title: () => "Synthetic child receipt write recovery" },
+  scenarios: ["write-fixture/happy"], role: defineWorkflowRole({ kind: "standalone" }), steps: ({ delegate, result }) => {
+    const child = delegate({ id: "write", target: { id: receiptWriteDescriptor.id, input: receiptInput, result: receiptOutput },
+      edgeId: "write", cardinality: "one", await: "terminal", join: "one", policy: { cascadeCancel: "cascade", onChildFailed: "fail-parent",
+        afterChildRetry: "resume-parent", visibility: "inline" } }, [],
+    { bind: ({ input }) => input, deriveChildItemId: (_input, identity) => identity.canonicalItemId });
+    return { steps: [[{ key: "write", label: "Write child" }, [child]]], result: result(receiptOutput, [child], ({ outputs }) => {
       if (outputs.write.state !== "done") throw new Error("write-child-not-done");
       return outputs.write.output;
     }) };

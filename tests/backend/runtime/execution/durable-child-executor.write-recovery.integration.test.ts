@@ -4,7 +4,7 @@ import { buildRunPreviewResult, buildRunResult } from "../../../../src/backend/r
 import { afterAll } from "vitest";
 import { createProfileFixtureSet } from "../../../support/helpers/admission-fixture.js";
 import { stopSyntheticDatabaseWorkers } from "../../../support/helpers/synthetic-database-admission.js";
-import { childWriteRecoveryRoot as root, childPrerequisiteRoot, childPrerequisiteModules, childCrashWrite, parallelChildWriteRecoveryRoot, childReadPreviewRoot, childUnsupportedPreviewRoot, childUnsupportedPreviewTarget, childGateResumeRoot, childPreviewPrerequisiteRoot, childPreviewDispatchRoot, childPreviewEmptyRoot, childPreviewNestedRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
+import { childPrerequisiteRoot, childCrashWrite, parallelChildWriteRecoveryRoot, childReadPreviewRoot, childUnsupportedPreviewTarget, childGateResumeRoot } from "../../../support/fixtures/child-execution-write-workflow.js";
 import assert from "node:assert/strict";
 import { ErrorCatalogCodeSchema } from "../../../../src/models/failures/error-catalog.js";
 import { sha256Hex } from "../../../../src/rules/validation/sha256.js";
@@ -12,24 +12,14 @@ import { taskImplFingerprint } from "../../../../src/workflow-kit/fingerprints.j
 import { reconcileExitedWorker } from "../../../../src/backend/runs/lifecycle/startup-crash-recovery.js";
 import { RuntimeLifetimeLock } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import { descriptorRuntimeNodes, authorizeWorkflowDelegationRefresh, assertWorkflowDelegationRefreshAuthorization, workflowDryRunSupport, workflowProjections } from "../../../../src/workflow-kit/workflow.js";
-import { createWorkflowDescriptorRegistry } from "../../../../src/workflows/registry.js";
 import { canonicalJsonStringify } from "../../../../src/rules/validation/canonical-json.js";
 import { randomUUID } from "node:crypto";
 import { afterEach, it } from "vitest";
-import { resolveConfigWithProvenance } from "../../../../src/backend/app/config/resolve.js";
-import { executeSettingsCommand } from "../../../../src/backend/runs/commands/settings-command.js";
-import { createSettingsApplicationExecutor } from "../../../../src/backend/runs/commands/settings-service.js";
-import { RunRecordService } from "../../../../src/backend/runs/lifecycle/run-record-service.js";
-import { createWriteSequencer } from "../../../../src/backend/runtime/writes/write-sequencer.js";
-import { hostConfigFacts } from "../../../../src/models/config/host-display.js";
-import { deriveSettingsPatchFingerprint, SETTINGS_SCHEMA_HASH } from "../../../../src/models/config/settings.js";
-import { testRunLifecycle, testWorkerLifetime, testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
+import { testAdmittedWorker } from "../../../support/fixtures/run-lifecycle-fixtures.js";
 import { absentProbeEvidence, WRITE_FIXTURE_EID, WRITE_FIXTURE_WORKER_ID, WriteFixtureCommit } from "../../../support/fixtures/write-sequencer-contracts.js";
-import { buildWriteFixtureRegistry, createWriteFixtureWorld, writeFixtureSessions } from "../../../support/fixtures/write-sequencer-fixtures.js";
-import { writeFixtureDescriptor } from "../../../support/fixtures/write-sequencer-descriptors.js";
-import { canonicalChildExecution } from "../../../support/helpers/backend/canonical-child-execution.js";
+import { childWriteRecoveryFixture } from "../../../support/helpers/backend/child-write-recovery-fixture.js";
 import { createRunExecutorTestWorld } from "../../../support/helpers/backend/run-executor-world.js";
-import { AuthorityDatabase, createCredentialStore } from "../../../support/helpers/synthetic-storage-admission.js";
+import { AuthorityDatabase } from "../../../support/helpers/synthetic-storage-admission.js";
 import { createTransactionHistory } from "../../../../src/backend/storage/sqlite/transaction-history.js";
 
 import { RunDryRunPreviewResultSchema, RunDelegatedDryRunPreviewResultSchema, RunResultRecordSchema, delegationDependencyRecord, deriveRunResultDigest, deriveCheckpointOutputDigest, deriveCheckpointProvenanceDigest } from "../../../../src/models/run/result.js";
@@ -41,115 +31,7 @@ afterAll(() => profiles.close());
 const world = createRunExecutorTestWorld(profiles.create);
 afterEach(world.cleanup);
 
-const fixtureRoots = {
-  single: root,
-  prerequisites: childPrerequisiteRoot,
-  parallel: parallelChildWriteRecoveryRoot,
-  "read-preview": childReadPreviewRoot,
-  "unsupported-preview": childUnsupportedPreviewRoot,
-  "gate-resume": childGateResumeRoot,
-  "delegated-prerequisite": childPreviewPrerequisiteRoot,
-  "dispatch-preview": childPreviewDispatchRoot,
-  "empty-preview": childPreviewEmptyRoot,
-  "nested-preview": childPreviewNestedRoot,
-};
-
-async function fixture(mode: keyof typeof fixtureRoots = "single", dryRun = false) {
-  const selectedRoot = fixtureRoots[mode];
-  const parallel = mode === "parallel";
-  const withReads = ["prerequisites", "read-preview", "unsupported-preview", "gate-resume"].includes(mode);
-  const delegatedPrerequisite = ["delegated-prerequisite", "dispatch-preview", "empty-preview", "nested-preview"].includes(mode);
-  const driver = createWriteFixtureWorld(), graph = withReads || parallel || delegatedPrerequisite ? childPrerequisiteModules(driver) : undefined;
-  if (parallel && dryRun) createWorkflowDescriptorRegistry([selectedRoot.descriptor], [plan1Leaf.descriptor, childCrashWrite.descriptor]);
-  if (delegatedPrerequisite) createWorkflowDescriptorRegistry([selectedRoot.descriptor], [childCrashWrite.descriptor,
-    ...(mode === "nested-preview" ? [childPreviewPrerequisiteRoot.descriptor] : [])]);
-  const stores = graph?.stores ?? buildWriteFixtureRegistry(driver);
-  const h = await world.executorHarness({ descriptor: selectedRoot.descriptor, stores, sessions: writeFixtureSessions(driver) });
-  const { database, clock, stateRoot, path } = h.authority;
-  const patch = { "actor.label": { set: "Synthetic operator" } } as const;
-  assert.equal(executeSettingsCommand({ authority: database, clock, ids: { uuid: randomUUID },
-    settings: createSettingsApplicationExecutor(settings => resolveConfigWithProvenance(settings, hostConfigFacts({}), clock),
-      createCredentialStore({ stateRoot })) }, { commandId: randomUUID(), family: "settings", type: "apply-settings", source: "settings-surface",
-    requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { expectedRevision: 1 },
-    payload: { settingsSchemaHash: SETTINGS_SCHEMA_HASH, patchFingerprint: deriveSettingsPatchFingerprint(patch), patch } }).state, "applied");
-  const sequencer = createWriteSequencer({ lifecycle: testRunLifecycle(database, clock), stores, authority: database,
-    sessions: h.manager, emitter: h.deps.emitter, clock, ids: { uuid: randomUUID }, scheduler: h.scheduler, taskDeadlineMs: 60_000,
-    operator: "local-operator", log: h.deps.log });
-  const execution = canonicalChildExecution({ ...h.deps, writeSequencer: sequencer,
-    }, database, path,
-    workflow => graph === undefined ? workflow === root.descriptor.id ? root.descriptor : workflow === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined
-      : workflow === selectedRoot.descriptor.id ? selectedRoot.descriptor : mode === "nested-preview" && workflow === childPreviewPrerequisiteRoot.descriptor.id ? childPreviewPrerequisiteRoot.descriptor
-      : (parallel || delegatedPrerequisite) && workflow === childCrashWrite.descriptor.id ? childCrashWrite.descriptor
-      : graph.modules.find(module => module.descriptor.id === workflow)?.descriptor);
-  const run = execution.start(selectedRoot.descriptor, withReads ? { emplId: WRITE_FIXTURE_EID, text: "same", mode: "ok" } : { eid: WRITE_FIXTURE_EID }, { dryRun });
-  return { ...h.authority, driver, execution, run };
-}
-
-it("retains an UNKNOWN child write as parked without retry, parent settlement or redispatch", async () => {
-  const f = await fixture();
-  f.driver.probeResults.push(absentProbeEvidence(f.clock.now().toISOString()));
-  f.driver.commitThrows = new Error("synthetic commit failed after the actual write fence");
-  assert.equal((await f.execution.step(f.run, world.SIGNAL)).outcome.state, "yielded-delegation");
-  const child = await f.execution.step(f.run, world.SIGNAL);
-  assert.equal(child.outcome.state, "parked-write");
-  const parked = f.database.authority.runs.get(child.run.envelope.runId);
-  assert.ok(parked?.lifecycle.state === "parked-write");
-  const intent = f.database.authority.writeIntents.get(parked.lifecycle.writeIntentId);
-  assert.ok(intent);
-  assert.equal(intent.status, "parked");
-  assert.equal(f.database.authority.runs.get(f.run.envelope.runId)?.lifecycle.state, "queued");
-  assert.equal(f.database.authority.runResults.get(parked.envelope.runId), undefined);
-  assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
-  assert.equal(f.driver.events.filter(event => event.startsWith("commit-click:")).length, 0);
-  for (const target of [parked, f.database.authority.runs.get(f.run.envelope.runId)]) {
-    assert.ok(target);
-    for (const type of ["retry", "cancel"] as const) {
-      const result = f.execution.kernel.execute({ commandId: randomUUID(), family: "run", type, source: "dashboard",
-        requestedBy: "local-operator", requestedAt: f.clock.now().toISOString(), target: { runId: target.envelope.runId, expectedVersion: target.version } });
-      assert.equal(result.state, "rejected");
-      assert.ok(result.state === "rejected");
-      assert.equal(result.code, "invalid-state");
-    }
-  }
-  const owner = testWorkerLifetime(f.database, f.run.envelope.workflow, 1), active = f.database.authority.runtimeConfig.get();
-  assert.ok(active);
-  const beforeClaim = f.database.getMeta().authorityGeneration;
-  const next = f.execution.lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId: owner.workerId,
-    runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision,
-      settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } });
-  assert.deepEqual(next, { state: "refused", refusal: { reason: "none-eligible" } });
-  assert.equal(f.database.getMeta().authorityGeneration, beforeClaim);
-  assert.equal(f.database.authority.dependencies.listByParentRun(f.run.envelope.runId).length, 1);
-  assert.equal(f.database.authority.runs.listChildren(f.run.envelope.runId).length, 1);
-  assert.equal(f.database.authority.writeIntents.get(intent.writeIntentId)?.version, intent.version);
-  assert.equal(f.driver.events.filter(event => event === "prepare").length, 1);
-  const dependencies = f.database.authority.dependencies.listByParentRun(f.run.envelope.runId);
-  const invocations = f.database.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId);
-  const generation = f.database.getMeta().authorityGeneration;
-  stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
-  stopSyntheticDatabaseWorkers({ database: f.database, path: f.path });
-  assert.equal(f.database.getMeta().authorityGeneration, generation);
-  f.closeDatabase();
-  const reopened = AuthorityDatabase.open({ path: f.path, busyTimeoutMs: 250, migrationOwner: "child-write-reopen-test" }, { clock: f.clock });
-  try {
-    assert.equal(reopened.getMeta().authorityGeneration, generation);
-    assert.deepEqual(reopened.authority.writeIntents.get(intent.writeIntentId), intent);
-    assert.deepEqual(reopened.authority.dependencies.listByParentRun(f.run.envelope.runId), dependencies);
-    assert.deepEqual(reopened.authority.lifecycleJournal.listDelegationInvocations(f.run.envelope.runId), invocations);
-    assert.deepEqual(reopened.authority.runs.get(parked.envelope.runId), parked);
-    const lifecycle = new RunRecordService({ database: reopened, clock: f.clock, ids: { uuid: randomUUID },
-      resolveDescriptor: workflow => workflow === root.descriptor.id ? root.descriptor : workflow === writeFixtureDescriptor.id ? writeFixtureDescriptor : undefined,
-      publishQueued: () => { throw new Error("reopen must not publish a replacement"); } });
-    assert.deepEqual(lifecycle.claimNext({ commandId: randomUUID(), workflow: f.run.envelope.workflow, workerId: owner.workerId,
-      runtimeConfig: { generation: active.generation, settingsRevision: active.settingsRevision,
-        settingsFingerprint: active.settingsFingerprint, configFingerprint: active.configFingerprint } }),
-    { state: "refused", refusal: { reason: "none-eligible" } });
-    assert.equal(reopened.getMeta().authorityGeneration, generation);
-    assert.equal(reopened.authority.runs.listChildren(f.run.envelope.runId).length, 1);
-    assert.equal(reopened.authority.runResults.get(f.run.envelope.runId), undefined);
-    assert.equal(reopened.authority.runResults.get(parked.envelope.runId), undefined);
-  } finally { reopened.close(); }
-});
+const fixture = (mode?: Parameters<typeof childWriteRecoveryFixture>[1], dryRun = false) => childWriteRecoveryFixture(world, mode, dryRun);
 
 it("preserves a completed parallel branch while its differently typed sibling parks UNKNOWN across cancellation, retry and reopen", async () => {
   const f = await fixture("parallel");
