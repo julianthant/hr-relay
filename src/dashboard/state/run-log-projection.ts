@@ -69,9 +69,11 @@ function eventSteps({ detail, sections }: RunLogSnapshot): PlacedStep[] {
   });
 }
 
-function continuedCard(entries: readonly LogEntry[], title: string, sameStep: boolean): boolean {
-  const first = entries[0];
-  return first?.kind === "decision" && first.decision.state !== "recorded" && (sameStep || first.decision.title === title);
+function stepHeading(step: LogStep, category: TimelineCategory | undefined, sameStep: boolean): Pick<LogStep, "title" | "header"> {
+  const title = category === undefined ? step.title : plainStepLabel(category.label);
+  const first = step.entries[0];
+  const repeated = first?.kind === "decision" && first.decision.state !== "recorded" && (sameStep || first.decision.title === title);
+  return repeated ? { title, header: false } : { title };
 }
 
 function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): readonly PlacedStep[] {
@@ -89,9 +91,7 @@ function groupSteps(placed: readonly PlacedStep[], categoryOf: CategoryOf): read
     if (grouped.at(-1)?.groupable === true && current.groupable === true && key === previousKey) entries.push(...step.entries);
     else {
       entries = [...step.entries];
-      const title = category === undefined ? step.title : plainStepLabel(category.label);
-      const repeated = continuedCard(entries, title, key === previousKey);
-      grouped.push({ ...current, step: { ...step, entries, title, ...(repeated ? { header: false } : {}), ...(system === undefined ? {} : { system }) } });
+      grouped.push({ ...current, step: { ...step, entries, ...stepHeading(step, category, key === previousKey), ...(system === undefined ? {} : { system }) } });
     }
     previousKey = key;
   }
