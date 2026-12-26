@@ -55,6 +55,22 @@ it("puts the filter tabs after the results, gives workflows their rail icon and 
   assert.deepEqual(actions, ["spreadsheets", "records", "explorer", "analytics"]);
 });
 
+it("opens the selected spreadsheet by its library key", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  root = createRoot(host);
+  const onAction = vi.fn();
+  const sheets = [{ id: "roster-east", name: "East roster", detail: "July" }];
+  const data = { today: "2026-08-03", counts: {}, results: [], sheets };
+  const search = createElement(RailSearch, { data, workflows: [], onAction, onWorkflow: () => {}, onResult: () => {} });
+  await act(async () => root?.render(createElement(TooltipProvider, null, search)));
+  await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Search"]')!.click());
+  const result = [...document.querySelectorAll<HTMLElement>(".search-palette-row")].find(row => row.textContent === "East rosterJuly");
+  assert.ok(result);
+  await act(async () => result.click());
+  assert.deepEqual(onAction.mock.calls, [["spreadsheets", "roster-east"]]);
+  assert.equal(document.querySelector(".search-palette"), null);
+});
+
 const run = (n: number) => ({ id: `run-${n}`, subject: `Subject ${n}`, workflow: "Person Lookup", day: "2026-08-03", state: "Done", status: "verifiedDone" as const });
 async function openWithMore(more: () => void) {
   const host = document.body.appendChild(document.createElement("div"));

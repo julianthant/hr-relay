@@ -129,8 +129,12 @@ test("search shows the empty state for a query with no match", async ({ dashboar
   await dashboard.open();
   await openSearch(page);
   const query = page.getByRole("combobox", { name: "Search Relay" });
+  const dialog = page.getByRole("dialog", { name: "Search Relay" });
+  const before = await dialog.boundingBox();
+  expect(before).not.toBeNull();
   await query.fill("no such thing anywhere");
   await expect(page.getByRole("status").filter({ hasText: "No matches" })).toBeVisible();
+  expect(await dialog.boundingBox()).toEqual(before);
 });
 
 test("Escape closes search when the query is empty", async ({ dashboard, page }) => {

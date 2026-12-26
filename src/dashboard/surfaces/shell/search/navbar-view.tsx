@@ -11,7 +11,7 @@ import type { PaletteAction, PaletteWorkflow } from "./search-palette-model.js";
 
 export function RailSearch({ data, workflows, startKey, onAction, onWorkflow, onResult }: {
   data: NavbarData; workflows: readonly PaletteWorkflow[]; startKey?: string;
-  onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void;
+  onAction: (action: PaletteAction, spreadsheet?: string) => void; onWorkflow: (id: string) => void;
   onResult: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
 }) {
   const preferences = useShortcutPreferences();

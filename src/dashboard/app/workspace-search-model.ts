@@ -28,10 +28,10 @@ export function useWorkspaceSearch({ commandScope: { client, epoch }, catalog: {
 }
 
 export function useSearchActions({ openStart }: WorkspaceLaunch, { openSettings }: WorkspaceNavigation, openNotification: ReturnType<typeof useNotificationOpening>) {
-  const onSearchAction = useCallback((action: PaletteAction) => {
+  const onSearchAction = useCallback((action: PaletteAction, spreadsheet?: string) => {
     if (action === "start") openStart();
     else if (action === "settings") openSettings();
-    else openSettings(action === "analytics" ? "activity" : action);
+    else openSettings(action === "analytics" ? "activity" : action, undefined, spreadsheet);
   }, [openStart, openSettings]);
   const onSearch = useCallback((result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => {
     if (!result.destination) { refused("This run is unavailable. Refresh search and try again."); return; }

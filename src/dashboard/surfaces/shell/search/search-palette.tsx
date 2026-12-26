@@ -1,6 +1,6 @@
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { Command } from "cmdk";
-import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Settings, Table2, type LucideIcon } from "lucide-react";
+import { ChartNoAxesColumn, ClipboardList, Ellipsis, FileSpreadsheet, ListTree, Pause, Play, Search, Settings, Table2, type LucideIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Kbd, SearchInput, Skeleton } from "../../../ds/ui.js";
 import { PROPOSED_STATUS } from "../../shared/status/status-model.js";
@@ -27,7 +27,7 @@ function RowIcon({ row }: { row: PaletteRow }) {
   return <FileSpreadsheet aria-hidden />;
 }
 
-type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void }>;
+type SearchPaletteHandlers = Readonly<{ onAction: (action: PaletteAction, spreadsheet?: string) => void; onWorkflow: (id: string) => void; onRun: (result: NavbarSearchResult) => void }>;
 
 function watchSelection(root: HTMLElement | null) {
   if (!root) return;
@@ -78,7 +78,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
   if (!open && filter !== "all") setFilter("all");
   const { notice, loading, onMoreRuns } = searchState(data, filter, refusal);
   const sections = useMemo(() => paletteSections({
-    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheets ?? [],
+    query, filter, workflows, runs: data.unavailable ? [] : data.results, totalMatches: data.totalMatches, sheets: data.sheetsUnavailable ? [] : data.sheets ?? [],
   }), [query, filter, workflows, data]);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -89,7 +89,12 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
       setFilter("runs");
       field.current?.focus();
     }
-    else { onOpenChange(false); if (row.kind === "action") onAction(row.id); else if (row.kind === "workflow") onWorkflow(row.id); else onAction("spreadsheets"); }
+    else {
+      onOpenChange(false);
+      if (row.kind === "action") onAction(row.id);
+      else if (row.kind === "workflow") onWorkflow(row.id);
+      else onAction("spreadsheets", row.id);
+    }
   };
   return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
     <DialogPrimitive.Portal>
@@ -100,7 +105,7 @@ export function SearchPalette({ open, onOpenChange, query, onQuery, data, workfl
         <Command ref={watchSelection} shouldFilter={false} loop label="Search Relay" className="flex min-h-0 flex-1 flex-col">
           <div className="search-palette-field"><Command.Input asChild value={query} onValueChange={onQuery}><SearchInput ref={field} aria-label="Search Relay" placeholder="Search Relay" onClear={() => onQuery("")} /></Command.Input></div>
           <Command.List ref={list} label="Results" className="search-palette-list" onScroll={event => { const list = event.currentTarget; if (onMoreRuns && list.scrollHeight - list.scrollTop - list.clientHeight < list.clientHeight) onMoreRuns(); }}>
-            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty">No matches</p>}
+            {sections.length === 0 && !loading && !notice && <p role="status" className="search-palette-empty"><Search aria-hidden />No matches</p>}
             {sections.map(section => <PaletteGroup key={section.id} section={section} startKey={startKey} onChoose={choose} />)}
             {loading && <RunSkeletons />}
           </Command.List>

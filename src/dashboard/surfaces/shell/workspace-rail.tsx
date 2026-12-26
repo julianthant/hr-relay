@@ -31,7 +31,7 @@ export const WorkspaceRail = memo(function WorkspaceRail({ rail, profile, settin
   inbox: InboxWiring;
   notificationScope: object;
   searchData: NavbarData;
-  onSearchAction: (action: PaletteAction) => void;
+  onSearchAction: (action: PaletteAction, spreadsheet?: string) => void;
   onSearch: (result: NavbarSearchResult, opened: () => void, refused: (message: string) => void) => void;
   onOpenNotification: NoticeNavigation["navigate"];
 }) {
