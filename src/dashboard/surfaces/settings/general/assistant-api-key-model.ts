@@ -1,6 +1,6 @@
 import { useRef, useState, type RefObject } from "react";
 import { flushSync } from "react-dom";
-import type { AssistantAccessView, AssistantKeyChange } from "../../../../models/dashboard/chatgpt-account.js";
+import { AssistantKeyChangeSchema, type AssistantAccessView, type AssistantKeyChange } from "../../../../models/dashboard/chatgpt-account.js";
 import { ERROR_CATALOG } from "../../../../models/failures/error-catalog.js";
 import { DashboardClientError } from "../../../client/errors.js";
 import type { ChatGptAccountPort } from "./chatgpt-account-model.js";
@@ -97,8 +97,9 @@ export function useAssistantKey(port: ChatGptAccountPort, access: AssistantAcces
     saved: usesKey && access.apiKeyAvailable,
     editing: problem === undefined && (entering || !(usesKey && access.apiKeyAvailable)),
     save: (key: string) => {
-      if (/\s/u.test(key)) setFailure("CHATGPT_KEY_REFUSED");
-      else void change({ action: "save", key });
+      const request = AssistantKeyChangeSchema.safeParse({ action: "save", key });
+      if (!request.success || /\s/u.test(key)) setFailure("CHATGPT_KEY_REFUSED");
+      else void change(request.data);
     },
     remove: () => {
       setConfirming(false);

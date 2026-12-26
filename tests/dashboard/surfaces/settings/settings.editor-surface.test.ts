@@ -357,3 +357,44 @@ it("shows a spinner only on the row whose own command is held", async () => {
   await act(async () => { transport.release(); });
   await vi.waitFor(() => { assert.equal(host?.querySelectorAll('[aria-label="Saving"]').length, 0); });
 });
+
+it("keeps an unanswered password save visible through unknown credentials and an ordinary row until Retry reads credentials", async () => {
+  const { authority, rows } = await settingsClient([]);
+  let writes = 0;
+  let available = true;
+  const client = createDashboardClient({ baseUrl: "http://relay.story.test", fetchImpl: async url => {
+    if (url.endsWith("/commands")) {
+      writes++;
+      available = false;
+      throw new TypeError("lost");
+    }
+    const doc = authority.read();
+    return Response.json(available ? doc : { ...doc, protectedSettings: { state: "unknown", rows: doc.protectedSettings.rows, reason: "credential-store-unavailable" } });
+  } });
+  const page = await mountSettingsPage(client, "account", { accountPage: {
+    values: {}, details: async () => { throw new Error("unexpected"); },
+  } });
+  const field = () => document.querySelector<HTMLInputElement>('input[name="ucpathPassword"]');
+  await act(async () => button("Edit UCSD password").click());
+  const input = field();
+  assert.ok(input);
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-pencil-secret");
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  await act(async () => overlayButton("Save").click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  const notice = () => page.querySelector(".settings-save-problem")?.textContent;
+  assert.equal(notice(), "Could not confirm the save");
+  assert.match(page.querySelector('[data-settings-path="protected.ucpathPassword"]')?.textContent ?? "", /Unavailable/u);
+  authority.apply({ "actor.label": { set: "Another label" } });
+  await act(async () => { rows.apply([{ model: "settings", key: "editable", value: { state: "available", value: authority.read() } }]); });
+  assert.equal(notice(), "Could not confirm the save");
+  available = true;
+  await act(async () => button("Retry").click());
+  assert.equal(notice(), undefined);
+  await act(async () => button("Edit UCSD password").click());
+  assert.equal(field()?.value, "");
+  assert.equal(writes, 1);
+});

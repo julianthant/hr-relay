@@ -12,19 +12,16 @@ import { ToastProvider } from "../../../../../src/dashboard/ds/ui.js";
 import { ERROR_CATALOG } from "../../../../../src/models/failures/error-catalog.js";
 import { ChatGptAccountStateSchema, ChatGptSignInStartSchema, type AssistantAccessView, type ChatGptSignInCompletion } from "../../../../../src/models/dashboard/chatgpt-account.js";
 import { ChatGptAccountSettings } from "../../../../../src/dashboard/surfaces/settings/general/chatgpt-account.js";
-
 Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 const nameOf = (node: Element) => node.getAttribute("aria-label") ?? node.textContent ?? "";
 let root: Root | undefined;
 let host: HTMLElement | undefined;
 beforeEach(() => { vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} }); });
 afterEach(() => { act(() => root?.unmount()); host?.remove(); root = undefined; host = undefined; vi.unstubAllGlobals(); });
-
 function controlledPort(snapshot: ChatGptAccountSnapshot, operations: Partial<Pick<ChatGptAccountPort, "signIn" | "signOut">> = {}): ChatGptAccountPort {
   return { mode: "live", getSnapshot: () => snapshot, subscribe: () => () => undefined,
     signIn: () => Promise.resolve(), cancelSignIn: () => Promise.resolve(), signOut: () => Promise.resolve(undefined), ...operations };
 }
-
 describe("General ChatGPT account", () => {
   it("accepts the shared account adapter through context without changing the Settings form", () => {
     const port = controlledPort({ state: "connected", name: "Wired operator", email: "wired@example.com", planUsage: "disabled" });
@@ -33,7 +30,6 @@ describe("General ChatGPT account", () => {
     assert.match(html, /No plan access/u);
     assert.doesNotMatch(html, /Preview|Jordan Lee/u);
   });
-
   it("retains the exact verified account while a refresh is unavailable without inventing a command lock", () => {
     const port = controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "connected", name: "Held operator", email: "held@example.com", expiresAt: IsoInstantSchema.parse("2099-01-01T00:00:00.000Z"), planUsage: "enabled" } });
     const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port }));
@@ -43,7 +39,6 @@ describe("General ChatGPT account", () => {
     assert.doesNotMatch(html, /Disconnect/u);
     assert.doesNotMatch(html, />Connect</u);
   });
-
   it("renders loading, unavailable and usage-limit states distinctly", () => {
     const render = (snapshot: ChatGptAccountSnapshot) => renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort(snapshot) }));
     const loading = render({ state: "loading" });
@@ -60,7 +55,6 @@ describe("General ChatGPT account", () => {
   });
 });
 
-
 it("shows one status line and one Retry after a rejected sign-in", async () => {
   let starts = 0;
   const port = controlledPort({ state: "signed-out" }, { signIn: async () => { starts++; throw new Error("synthetic action failure"); } });
@@ -74,12 +68,12 @@ it("shows one status line and one Retry after a rejected sign-in", async () => {
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
   assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable");
+  assert.ok(row.querySelector('[role="alert"]')?.classList.contains("border"));
   assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), ["Retry"]);
   assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
   await click("Retry");
   assert.equal(starts, 2);
 });
-
 it("shows one Retry and no Connect while a held signed-out account cannot be read", () => {
   const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "unavailable", message: "Account read failed", account: { state: "expired" } }) }));
   assert.match(html, /role="alert"[^>]*>ChatGPT unavailable</u);
@@ -87,7 +81,6 @@ it("shows one Retry and no Connect while a held signed-out account cannot be rea
   assert.equal(html.match(/<svg/gu)?.length, 1, "only Retry draws an icon");
   assert.doesNotMatch(html, /Not connected|Account read failed|>Connect</u);
 });
-
 
 it("recovers through Continue after an initial read failure without restarting a pending ceremony", async () => {
   const account = ChatGptAccountStateSchema.parse({ state: "connected", name: "Exact held operator", email: "exact@example.com", expiresAt: "2099-01-01T00:00:00.000Z", planUsage: "enabled" });
@@ -129,7 +122,6 @@ it("recovers through Continue after an initial read failure without restarting a
   } finally { port.dispose(); }
 });
 
-
 for (const [code, status, action] of [
   ["CHATGPT_ACCOUNT_EXPIRED", "Session expired", "Reconnect"],
   ["CHATGPT_RENEWAL_REFUSED", "Session expired", "Disconnect"],
@@ -143,7 +135,6 @@ for (const [code, status, action] of [
     assert.equal(row.textContent, "ChatGPT" + status + (action === "Reconnect" ? action : ""));
     assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
-
 for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect"], [{ state: "expired" }, "Session expired", "Reconnect"]] as const)
   it(`shows the one ${snapshot.state} row with ${action}`, async () => {
     host = document.createElement("div"); document.body.append(host); root = createRoot(host);
@@ -152,7 +143,6 @@ for (const [snapshot, status, action] of [[{ state: "signed-out" }, "", "Connect
     assert.equal(row.textContent, "ChatGPT" + status + action);
     assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), [action]);
   });
-
 for (const [action, expected] of [["signIn", ["sign-out", "start"]], ["signOut", ["sign-out"]]] as const)
   it(`${action} on an expired account sends ${expected.join(" then ")}`, async () => {
     const sent: string[] = [];
@@ -168,12 +158,10 @@ for (const [action, expected] of [["signIn", ["sign-out", "start"]], ["signOut",
       assert.deepEqual(sent, expected);
     } finally { port.dispose(); }
   });
-
 it("keeps OCR diagnostics out of the account panel", () => {
   const html = renderToStaticMarkup(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "connected", name: "Operator", email: "operator@example.com", planUsage: "enabled" }) }));
   assert.doesNotMatch(html, /Test OCR|OCR test/u);
 });
-
 it("keeps the expired sign-in text and its Sign in button", async () => {
   host = document.createElement("div"); document.body.append(host); root = createRoot(host);
   await act(async () => root?.render(createElement(ChatGptAccountSettings, { port: controlledPort({ state: "sign-in-expired" }) })));
@@ -311,9 +299,23 @@ describe("Assistant connection row", () => {
     ["api-key", "subscription", false],
   ] as const)("saves %s and says that it ends at a restart only when it does", async (choice, before, ends) => {
     const sent: string[] = [];
-    const mounted = await mountAccess({ mode: before, apiKeyAvailable: true }, async mode => { sent.push(mode); });
+    const reply = Promise.withResolvers<void>();
+    const mounted = await mountAccess({ mode: before, apiKeyAvailable: true }, mode => {
+      sent.push(mode);
+      return reply.promise;
+    });
     assert.doesNotMatch(mounted.textContent ?? "", /restart/u);
+    const input = mounted.querySelector<HTMLInputElement>(`input[value="${choice}"]`);
+    assert.ok(input);
+    input.focus();
     await pick(choice);
+    assert.equal(input.getAttribute("aria-busy"), "true");
+    await pick(before);
+    assert.equal(input.checked, true);
+    assert.deepEqual(sent, [choice]);
+    await act(async () => reply.resolve());
+    assert.ok(document.activeElement === input);
+    assert.equal(input.getAttribute("aria-busy"), "false");
     assert.deepEqual(sent, [choice]);
     assert.match(document.body.textContent ?? "", ends ? /Connection saved until Relay restarts/u : /Saved Connection/u);
     assert.equal(document.body.textContent?.includes("until Relay restarts"), ends);
@@ -347,4 +349,51 @@ describe("Assistant connection row", () => {
     await act(async () => disconnect.click());
     assert.match(document.querySelector('[role="dialog"], [role="alertdialog"]')?.textContent ?? "", /This copy cannot renew the expired session\./u);
   });
+});
+
+it.each(["Connect", "Cancel"])("only reads status on Retry after losing %s and its readback", async action => {
+  let cancellations = 0;
+  let starts = 0, reads = 0;
+  const port = createServedChatGptAccountPort({
+    chatGptAccount: async () => {
+      reads++;
+      if (reads === 2 && action === "Cancel") return chatGptStatusFixture({
+        state: "signing-in", account: { state: "signed-out" }, attemptId: "00000000-0000-4000-8000-000000000001",
+        authorizationUrl: "https://auth.openai.com/api/accounts/authorize?state=synthetic", expiresAt: "2099-01-01T00:05:00.000Z",
+      });
+      if (reads === 2 || reads === 3) throw new Error("offline");
+      return chatGptStatusFixture({ state: "signed-out" });
+    },
+    startChatGptSignIn: async () => {
+      starts++;
+      throw new Error("lost");
+    },
+    checkChatGptAccount: async () => { throw new Error("unexpected"); },
+    completeChatGptSignIn: async () => { throw new Error("unexpected"); },
+    cancelChatGptSignIn: async () => {
+      cancellations++;
+      throw new Error("lost");
+    },
+    signOutChatGpt: async () => { throw new Error("unexpected"); },
+    testChatGptOcr: async () => { throw new Error("unexpected"); },
+  }, { open: () => ({ navigate() {}, close() {} }) });
+  try {
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root?.render(createElement(ChatGptAccountSettings, { port })));
+    for (const label of ["Connect", action === "Cancel" ? "Cancel" : "Retry", "Retry"]) {
+      const button: HTMLButtonElement | undefined = [...host.querySelectorAll<HTMLButtonElement>("button")].find(node => nameOf(node) === label);
+      assert.ok(button);
+      await act(async () => button.click());
+      if (label === "Cancel") {
+        assert.ok(!host.querySelector('button[aria-label="Cancel"]'));
+        await act(async () => port.cancelSignIn());
+      }
+    }
+    assert.equal(cancellations, action === "Cancel" ? 1 : 0);
+    assert.equal(reads, 4);
+    assert.equal(starts, 1);
+    assert.equal(port.getSnapshot().state, "signed-out");
+  } finally { port.dispose(); }
 });

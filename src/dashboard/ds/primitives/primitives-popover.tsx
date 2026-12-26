@@ -23,6 +23,7 @@ const POPOVER_ORIGIN = "origin-[var(--radix-popover-content-transform-origin)]";
 
 type PopoverContentProps = Pick<ComponentProps<typeof PopoverPrimitive.Content>, "side" | "align" | "sideOffset" | "onOpenAutoFocus" | "onCloseAutoFocus" | "onEscapeKeyDown" | "onBlur"> & {
   id?: string;
+  "data-slot"?: string;
   title: string;
   description?: ReactNode;
   width?: DsPopoverWidth;
@@ -58,6 +59,7 @@ function PopoverHeader({ title, description, hideClose }: Pick<PopoverContentPro
 
 function PopoverSurface({
   id,
+  "data-slot": slot = "surface",
   title,
   description,
   side = "bottom",
@@ -80,6 +82,7 @@ function PopoverSurface({
       onOpenAutoFocus={onOpenAutoFocus} onCloseAutoFocus={onCloseAutoFocus} onEscapeKeyDown={onEscapeKeyDown} onBlur={onBlur}>
       <FloatingSurface
         id={id}
+        data-slot={slot}
         className={cn(
           POPOVER_WIDTH[width],
           "ds-menu-surface max-w-[calc(100vw-var(--ds-space-section))]",

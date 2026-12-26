@@ -54,7 +54,7 @@ async function startSignIn(m: ServedAccount, input: SignInInput, request: number
 }
 
 export async function signInAccount(m: ServedAccount, input: SignInInput): Promise<void> {
-  if (m.disposed || m.busy || m.resource.state === "loading") return;
+  if (m.disposed || m.busy || m.resource.state === "loading" || m.resource.state === "uncertain") return;
   let popup: ChatGptAuthorizationWindow | undefined;
   try { popup = m.open(); }
   catch {

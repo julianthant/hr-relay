@@ -1,89 +1,99 @@
 import { useViewState } from "../../../app/navigation/view-route-model.js";
 import { useRef, useState } from 'react';
-import { Pencil, Trash2, Undo2 } from 'lucide-react';
-import { Button, FailureNotice, Dialog, DialogBody, DialogContent, DialogFooter, FormGroup, IconButton, Input, Kbd, PageHeading, ResultRow, SearchInput, Select } from '../../../ds/ui.js';
+import { Pencil, Search, Trash2, Undo2 } from 'lucide-react';
+import { Button, EmptyState, FailureNotice, Dialog, DialogBody, DialogContent, DialogFooter, FormGroup, IconButton, Input, Kbd, PageHeading, ResultRow, SearchInput, Select } from '../../../ds/ui.js';
 import { dsIcon } from '../../../ds/theme/tokens.js';
 import { usePersonPreferences } from "../../../lib/person-preferences.js";
 import type { SettingsSaveListener } from "../editor/settings-attempt-model.js";
-import { DEFAULT_SHORTCUT_PREFERENCES, SEND_SHORTCUT_OPTIONS, SEND_SHORTCUT_TERMS, SHORTCUT_ACTIONS, useSaveShortcutPreferences, shortcutChord, shortcutLabel, useShortcutPreferences, ShortcutRefusedError, type ShortcutAction, type ShortcutPreferences } from './keyboard-preferences-model.js';
+import { DEFAULT_SHORTCUT_PREFERENCES, SEND_SHORTCUT_OPTIONS, SEND_SHORTCUT_TERMS, SHORTCUT_ACTIONS,
+  useSaveShortcutPreferences, shortcutChord, shortcutLabel, ShortcutRefusedError, type ShortcutAction, type ShortcutPreferences } from './keyboard-preferences-model.js';
 
 const sameChords = (left: readonly string[], right: readonly string[]) => left.length === right.length && left.every((chord, position) => chord === right[position]);
 
-function ShortcutField({ name, chord, autoFocus, onChange }: { name: string; chord: string; autoFocus: boolean; onChange: (chord: string) => void }) {
+function ShortcutField({ name, chord, disabled, autoFocus, onChange }: { disabled: boolean; name: string; chord: string; autoFocus: boolean; onChange: (chord: string) => void }) {
   const field = useRef<HTMLInputElement>(null);
   return <div className="flex items-center gap-3">
-    <Input ref={field} name="shortcutKeys" autoComplete="off" autoFocus={autoFocus} readOnly aria-label={name}
+    <Input ref={field} disabled={disabled} name="shortcutKeys" autoComplete="off" autoFocus={autoFocus} readOnly aria-label={name}
       value={chord ? shortcutLabel(chord) : ''} placeholder="Press shortcut…" onKeyDown={event => {
-        if (event.key === 'Escape' || event.key === 'Tab') return;
+        if (disabled || event.key === 'Escape' || event.key === 'Tab') return;
         event.preventDefault();
         const pressed = event.repeat ? null : shortcutChord(event.nativeEvent);
         if (pressed) onChange(pressed);
       }} />
-    <IconButton size="sm" disabled={!chord} label={`Remove ${name}`} icon={<Trash2 className={dsIcon.sm} />} onClick={() => {
+    <IconButton size="sm" disabled={disabled || !chord} label={`Remove ${name}`} icon={<Trash2 className={dsIcon.sm} />} onClick={() => {
       field.current?.focus();
       onChange('');
     }} />
   </div>;
 }
 
-function ShortcutForm({ title, chords, error, readOnly, onEdit, onSave, close }: {
-  title: string; chords: readonly string[]; error: string; readOnly: boolean;
-  onEdit: () => void; onSave: (chords: readonly string[]) => Promise<void>; close: () => void;
+function ShortcutForm({ title, chords, readOnly, onSave, close }: {
+  title: string; chords: readonly string[]; readOnly: boolean;
+  onSave: (chords: readonly string[], refuse: (message: string) => void) => Promise<void>; close: () => void;
 }) {
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
   const [opened] = useState(chords);
   const [draft, setDraft] = useState<readonly string[]>(chords.length === 0 ? [''] : chords);
   const next = draft.filter(Boolean);
+  const problem = !saving && !sameChords(opened, chords) && !sameChords(next, chords) ? "Shortcut changed in another window" : error;
+  const submit = async () => {
+    if (saving) return;
+    setSaving(true);
+    try { await onSave(next, setError); } finally { setSaving(false); }
+  };
   return <>
     <DialogBody>
-      {error && <FailureNotice sentence={error} />}
-      {draft.map((chord, index) => <ShortcutField key={index} name={`${title} shortcut ${index + 1}`} chord={chord} autoFocus={index === 0} onChange={pressed => {
+      <div className="h-11">{problem && <FailureNotice form="row" sentence={problem} />}</div>
+      {draft.map((chord, index) => <ShortcutField key={index} name={`${title} shortcut ${index + 1}`} chord={chord} disabled={saving} autoFocus={index === 0} onChange={pressed => {
         setDraft(draft.with(index, pressed));
-        onEdit();
+        setError('');
       }} />)}
     </DialogBody>
     <DialogFooter>
       <Button variant="secondary" onClick={close}>Cancel</Button>
-      <Button variant="primary" disabled={readOnly || sameChords(next, opened)} onClick={() => onSave(next)}>Save</Button>
+      <Button variant="primary" aria-disabled={saving || undefined} disabled={!saving && (readOnly || !!problem || sameChords(next, opened))} onClick={submit}>Save</Button>
     </DialogFooter>
   </>;
 }
 
 export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener }) {
-  const preferences = useShortcutPreferences();
+  const person = usePersonPreferences();
+  const preferences = person.value.shortcuts;
   const saveShortcutPreferences = useSaveShortcutPreferences();
   const [query, setQuery] = useViewState('keyboardQuery', '', 'replace');
   const [editing, setEditing] = useState<typeof SHORTCUT_ACTIONS[number] | null>(null);
-  const [error, setError] = useState('');
+  const [resetError, setResetError] = useState('');
   const pencil = useRef<HTMLButtonElement>(null);
   const search = useRef<HTMLInputElement>(null);
-  const person = usePersonPreferences();
   const readOnly = person.readOnlyReason !== undefined;
+  const saving = person.state === 'saving';
   const sendShown = SEND_SHORTCUT_TERMS.includes(query.toLowerCase());
   const actions = SHORTCUT_ACTIONS.filter(action => `${action.title} ${preferences.bindings[action.id].join(' ')}`.toLowerCase().includes(query.toLowerCase()));
-  const close = () => {
-    setError('');
-    setEditing(null);
-  };
-  const commit = async (value: ShortcutPreferences): Promise<boolean | "recovered" | "refused"> => {
-    setError('');
-    try { return await saveShortcutPreferences(value); } catch (caught) {
+  const close = () => setEditing(null);
+  const commit = async (value: ShortcutPreferences, action?: ShortcutAction, refuse: (message: string) => void = setResetError) => {
+    refuse('');
+    try {
+      return await saveShortcutPreferences(value, action);
+    } catch (caught) {
       if (!(caught instanceof ShortcutRefusedError)) throw caught;
-      setError(caught.sentence);
-      return "refused";
+      refuse(caught.sentence.includes("already assigned") ? "Shortcut already assigned" : caught.sentence.replace(/\.$/u, ""));
+      return "refused" as const;
     }
   };
-  const bind = (id: ShortcutAction, chords: readonly string[]) => commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } });
-  const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[]) => {
-    const saved = await bind(id, chords);
-    if (saved === false || saved === "refused") return;
-    close();
+  const bind = (id: ShortcutAction, chords: readonly string[], refuse?: (message: string) => void) =>
+    commit({ ...preferences, bindings: { ...preferences.bindings, [id]: [...chords] } }, id, refuse);
+  const save = async ({ id, title }: typeof SHORTCUT_ACTIONS[number], chords: readonly string[], refuse: (message: string) => void) => {
+    const saved = await bind(id, chords, refuse);
+    if (saved !== true && saved !== "recovered") return;
+    setEditing(current => current === editing ? null : current);
     if (saved === true) onSaved?.({ title: `Saved ${title} shortcut` });
   };
   const resetAll = async () => { if (await commit(DEFAULT_SHORTCUT_PREFERENCES) === true) onSaved?.({ title: 'Shortcuts reset to defaults' }); };
   return <section className="settings-compact-page settings-keyboard-page">
     <PageHeading title="Keyboard" actions={<Button variant="muted" disabled={readOnly} onClick={() => { void resetAll(); }}>Reset all to defaults</Button>} />
     <SearchInput ref={search} aria-label="Search shortcuts" placeholder="Search shortcuts" value={query} onChange={event => setQuery(event.target.value)} onClear={() => setQuery('')} />
-    {!editing && error && <FailureNotice sentence={error} />}
+    {resetError && <FailureNotice form="row" sentence={resetError} />}
     <FormGroup label="Keyboard bindings">
       {actions.map(action => {
         const chords = preferences.bindings[action.id];
@@ -95,23 +105,23 @@ export function KeyboardSection({ onSaved }: { onSaved?: SettingsSaveListener })
           {chords.map(chord => <Kbd key={chord}>{shortcutLabel(chord)}</Kbd>)}
           <IconButton size="sm" disabled={readOnly} label={`Edit ${action.title} shortcut`} icon={<Pencil className={dsIcon.sm} />} onClick={event => {
             pencil.current = event.currentTarget;
-            setError('');
-            setEditing(action);
+            setEditing({ ...action });
           }} />
         </div>} />;
       })}
-      {sendShown && <ResultRow label="Send shortcut" value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} disabled={readOnly || person.change === undefined || person.state === 'saving'}
+      {sendShown && <ResultRow label="Send shortcut" value={<Select aria-label="Send shortcut" value={person.value.sendShortcut} aria-busy={saving}
+        disabled={readOnly || person.change === undefined || saving}
         onChange={event => { void person.change?.({ 'preferences.sendShortcut': { set: event.target.value } }).then(saved => { if (saved === true) onSaved?.({ title: 'Saved Send shortcut' }); }); }}>
         {SEND_SHORTCUT_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}</Select>} />}
-      {actions.length === 0 && !sendShown && <p role="status" className="p-5 text-ui-muted">No shortcuts match your search.</p>}
+      <div role="status">{actions.length === 0 && !sendShown && <EmptyState icon={<Search aria-hidden />} title="No shortcuts found" />}</div>
     </FormGroup>
     {editing && <Dialog open onOpenChange={open => { if (!open) close(); }}>
       <DialogContent size="sm" className="settings-edit-dialog" title={`Edit ${editing.title} shortcut`} onCloseAutoFocus={event => {
         event.preventDefault();
         (pencil.current?.isConnected ? pencil.current : search.current)?.focus({ preventScroll: true });
       }}>
-        <ShortcutForm title={editing.title} chords={preferences.bindings[editing.id]} error={error} readOnly={readOnly}
-          onEdit={() => setError('')} onSave={chords => save(editing, chords)} close={close} />
+        <ShortcutForm title={editing.title} chords={preferences.bindings[editing.id]} readOnly={readOnly}
+          onSave={(chords, refuse) => save(editing, chords, refuse)} close={close} />
       </DialogContent>
     </Dialog>}
   </section>;
