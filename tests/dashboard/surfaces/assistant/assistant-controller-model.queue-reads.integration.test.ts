@@ -186,6 +186,11 @@ it('reads a change again until it is shown when it arrives during a model comman
   await pass(2_000);
   expect(shown()).toBe(true);
   expect(await readsDuring(10_000)).toBe(0);
+  const idle = vi.spyOn(server.client, 'assistantConversation').mockRejectedValueOnce(new Error('offline'));
+  await report(2);
+  expect(idle).toHaveBeenCalledTimes(1);
+  expect(await readsDuring(4_000)).toBe(0);
+  expect(shown()).toBe(true);
 });
 
 it('reads back the selected message after steering', async () => {
