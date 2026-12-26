@@ -10,13 +10,13 @@ export function useCloseReenrol(port: ServedOnboardingPort) {
   const closeLatch = useRef(false);
   const [closeFailure, setCloseFailure] = useState<string>();
   const closeReenrol = async (action: "complete" | "cancel") => {
-    if (closeLatch.current || port.reenrolSwitch?.switching) return;
+    if (closeLatch.current || port.reenrolSwitch?.switching || port.reenrolSwitch?.held) return;
     closeLatch.current = true;
     setClosing(action);
     setCloseFailure(undefined);
     try { await port[action](); }
     catch (error) {
-      setCloseFailure(`Duo setup not ${action === "complete" ? "switched" : "cancelled"}. ${reenrolFailure(error)}`);
+      setCloseFailure(reenrolFailure(error));
     } finally {
       closeLatch.current = false;
       setClosing(undefined);
@@ -88,5 +88,5 @@ export function useConfirmation(setup: Setup) {
     if (confirmation !== undefined) setup.confirm(confirmation);
     dismiss();
   };
-  return { confirming, setConfirmation, dismiss, confirm };
+  return { confirming, setConfirmation, dismiss, confirm, enabled: confirming && setup.observed };
 }

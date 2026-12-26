@@ -50,12 +50,22 @@ it("switches through the served port when the security key is proven and shows a
 });
 
 it("shows what the automatic switch is waiting for and keeps cancellation available", async () => {
-  const feedback = "Switches after 1 run and 2 files";
+  const feedback = "Switches when current work is done";
   const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch: { waiting: true, switching: false, feedback } });
   try {
     assert.equal(f.host.querySelector(".setup-footer [role=status]")?.textContent, feedback);
     assert.equal(f.button("Use new key")?.disabled, true);
     assert.equal(f.button("Cancel setup")?.disabled, false);
+  } finally { await f.close(); }
+});
+
+it("offers only Reload while a key change is uncertain", async () => {
+  const reenrolSwitch = { held: true, feedback: "Could not confirm the key change", waiting: false, switching: false };
+  const f = await mount(draft({ key: done }, "ready"), { reenrolSwitch });
+  try {
+    assert.equal(f.button("Use new key")?.disabled, true);
+    assert.equal(f.button("Cancel setup")?.disabled, true);
+    assert.equal(f.host.querySelector<HTMLButtonElement>('[aria-label="Reload"]')?.disabled, false);
   } finally { await f.close(); }
 });
 

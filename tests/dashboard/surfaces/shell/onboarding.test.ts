@@ -24,13 +24,13 @@ it("cancels sign-up from its footer only after confirmation and never repeats an
   try {
     await act(async () => root.render(createElement(Onboarding, { port, step: "duo", onDashboard() { assert.fail("cannot finish"); } })));
     assert.equal(host.querySelector(".heading h1")?.textContent, "Set up Duo");
-    assert.equal(host.querySelector(".heading p")?.textContent, "In Duo, open Other options, then Manage devices");
+    assert.ok(host.querySelector(".heading p")?.textContent === "Select Reopen to continue setup");
     const cancel = button(host.querySelector("footer")!, "Cancel setup");
     await act(async () => cancel.click());
     assert.equal(cancellations, 0);
     await act(async () => button(document, "Keep setting up").click());
     assert.equal(cancellations, 0);
-    await vi.waitFor(() => assert.equal(document.activeElement === cancel, true));
+    await vi.waitFor(() => assert.ok(document.activeElement === cancel));
     await act(async () => cancel.click());
     await act(async () => button(document.querySelector('[role="dialog"]')!, "Cancel setup").click());
     assert.equal(cancellations, 1); assert.equal(cancel.disabled, true);

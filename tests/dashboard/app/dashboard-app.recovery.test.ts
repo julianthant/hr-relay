@@ -69,7 +69,9 @@ it.each([
   try {
     await act(async () => root.render(createElement(DashboardClientProvider, { client,
       children: createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }) })));
-    assert.equal(host.querySelector("[data-start-failure-cause]")?.parentElement?.textContent, `Could not start Relay · ${line}`);
+    const title = host.querySelector("[data-start-summary]")?.textContent;
+    assert.equal(title, `Could not start Relay · ${line.split(". ")[0].replace(/\.$/u, "")}`);
+    assert.ok(title && title.length < 90);
     assert.equal(host.querySelector('[role="alert"] [data-start-failure-cause]')?.textContent, line);
     assert.ok(host.textContent?.includes("Reload"));
   } finally {

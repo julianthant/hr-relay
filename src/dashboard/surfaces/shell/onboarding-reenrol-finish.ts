@@ -49,11 +49,16 @@ function finishRefusal(scope: ReenrolScope, operation: "duo-switch" | "duo-cance
   return undefined;
 }
 
+function uncertainMessage(scope: ReenrolScope, complete: boolean) {
+  if (scope.cancelOnly) return "Could not confirm the cancellation";
+  if (firstSetup(scope)) return "Duo setup uncertain, reload to check Account";
+  return complete ? "Key change uncertain, restart Relay if locked out" : "Could not confirm the cancellation";
+}
+
 function finishFailure(scope: ReenrolScope, failure: { error: unknown; feedback: string | undefined; uncertain: boolean; complete: boolean; automatic: boolean }) {
-  if (scope.cancelOnly || failure.uncertain && firstSetup(scope)) {
+  if (scope.cancelOnly || failure.uncertain) {
     scope.status = "held";
-    const message = scope.cancelOnly ? "Could not confirm the cancellation" : "Duo setup uncertain, reload to check Account";
-    return { ...settled(scope, message), held: true };
+    return { ...settled(scope, uncertainMessage(scope, failure.complete)), held: true };
   }
   const message = failure.feedback ?? reenrolFailure(failure.error);
   if (scope.pending !== undefined || failure.complete) return settled(scope, message);

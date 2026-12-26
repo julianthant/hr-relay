@@ -56,7 +56,7 @@ it("shows one plain failure and disables Add this device when the status read fa
   try {
     const alerts = [...f.host.querySelectorAll("[role=alert]")].map(item => item.textContent);
     assert.equal(alerts.length, 1);
-    assert.match(alerts[0] ?? "", /^Could not read the setup status$/u);
+    assert.match(alerts[0] ?? "", /^Could not read the setup status, retrying$/u);
     assert.equal(f.button("Add this device")?.disabled, true);
     assert.doesNotMatch(f.host.textContent ?? "", /Current profile authority is unavailable|sign-up|Onboarding 1|Fast Duo|capture|software key|enrol/iu);
     assert.equal(f.host.querySelector("h1")?.textContent, "Set up Duo again");

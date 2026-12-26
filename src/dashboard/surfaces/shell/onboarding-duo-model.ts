@@ -107,19 +107,15 @@ async function startAttempt(latest: ServedOnboardingPort | undefined, selected: 
 }
 
 export function useServedDuoSetup(port?: ServedOnboardingPort) {
-  const [method, setMethod] = useState<ProfileOnboardingMethod>("key");
+  const method = "key";
   const { pending, failure, setFailure, generation, run } = useSetupRequests(port);
   const draft = port?.onboarding, attempt = draft?.methods[method], state = attempt?.state;
-  const current = useRef({ port, method });
-  current.current = { port, method };
-  const matchesConfirmation = (scope: DuoConfirmationScope): boolean => confirmationMatches(current.current.port, current.current.method, generation.current, scope);
+  const current = useRef(port);
+  current.current = port;
+  const matchesConfirmation = (scope: DuoConfirmationScope): boolean => confirmationMatches(current.current, method, generation.current, scope);
   return { methods: { key: draft?.methods.key.state === "complete" },
     connected: draft !== undefined && !port?.unavailable, pending, failure, listening: pending === "setup" || state === "pending",
-    method, matchesConfirmation,
-    setMethod(next: ProfileOnboardingMethod) {
-      if (next !== current.current.method) generation.current++;
-      setMethod(next);
-    },
+    matchesConfirmation, observed: attempt?.ceremonyObserved === true,
     dismissConfirmation(scope: DuoConfirmationScope) { if (scope.generation === generation.current) generation.current++; },
     returnToParent() {
       const opener = window.opener as WindowProxy | null;
@@ -137,13 +133,13 @@ export function useServedDuoSetup(port?: ServedOnboardingPort) {
       }
       if (state === "idle") void run(() => port.start(method));
     },
-    start: (selected: ProfileOnboardingMethod) => startAttempt(current.current.port, selected, run, generation),
+    start: (selected: ProfileOnboardingMethod) => startAttempt(current.current, selected, run, generation),
     confirm(scope: DuoConfirmationScope) {
-      if (!matchesConfirmation(scope)) {
+      if (!matchesConfirmation(scope) || !current.current?.onboarding?.methods[scope.method].ceremonyObserved) {
         setFailure(actionFailure("setup"));
         return;
       }
-      const latest = current.current.port;
+      const latest = current.current;
       if (latest) void run(() => latest.confirmDuo(scope));
     },
   };

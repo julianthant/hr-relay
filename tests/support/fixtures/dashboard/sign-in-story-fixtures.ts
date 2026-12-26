@@ -46,7 +46,7 @@ export function sceneStubPort(scene: SignInScene): ServedOnboardingPort {
     onboarding: scene.draft, reenrolSwitch: scene.reenrolSwitch,
     ...(scene.cancelOnly === true ? { cancelOnly: true } : {}),
     ...(scene.reenrol === true ? { reenrol: true } : {}), ...(scene.unavailable === true ? { unavailable: true } : {}),
-    complete: scene.noReply === true ? lost : never, cancel: scene.noReply === true ? lost : never, cancelDuo: never, showBrowser: never, reopenBrowser: never,
+    complete: scene.noReply === true ? lost : never, cancel: scene.noReply === true ? lost : never, cancelDuo: never, showBrowser: scene.noReply ? lost : never, reopenBrowser: never,
     openPortal: never, start: never, confirmDuo: never,
   });
 }

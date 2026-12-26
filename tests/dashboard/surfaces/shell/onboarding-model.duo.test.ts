@@ -154,6 +154,10 @@ it("confirmation retains the displayed attempt and rejects replacement, expiry, 
     await act(async () => oldConfirm(replacement!)); assert.equal(requests.length, 0);
     await act(async () => { replacement = await setup.start("key"); }); assert.ok(replacement);
     await act(async () => setup.confirm(replacement!));
+    assert.deepEqual(requests, []);
+    draft = { ...draft, methods: { key: { ...draft.methods.key, ceremonyObserved: true } } };
+    await act(async () => root.render(createElement(Probe)));
+    await act(async () => setup.confirm(replacement!));
     assert.deepEqual(requests, [{ operationId: replacement.operationId, method: "key", attemptId: secondAttempt, operatorConfirmed: true }]);
     signedOut = true;
     await act(async () => root.render(createElement(Probe)));

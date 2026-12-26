@@ -134,6 +134,7 @@ it.each(["commit", "cancel", "refused", "changed", "lost", "epoch"])("binds firs
     await click("Set up Duo");
     assert.equal(document.activeElement?.textContent, "Set up Duo");
     assert.deepEqual(app.calls, [["begin", {}]]);
+    assert.ok(!app.host.querySelector(".hub-duo-setup .heading p"));
     const cancel = outcome === "cancel";
     await click(cancel ? "Cancel setup" : "Use this key");
     assert.deepEqual(app.calls, [["begin", {}], [cancel ? "cancel" : "commit", { operationId }]]);
@@ -287,7 +288,6 @@ it.each([
     await app?.stop();
   }
 });
-
 it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after a %s Begin response", async outcome => {
   const app = await mount("saved", outcome);
   try {
@@ -302,7 +302,6 @@ it.each(["missing", "foreign", "unreadable", "stale"])("keeps Account open after
     await app.stop();
   }
 });
-
 it.each(["applied", "reject"])("requires both protected saves and readbacks before first Duo setup (%s)", async outcome => {
   const app = await mount("empty", outcome);
   try {
@@ -359,13 +358,13 @@ it.each(["interrupted", "interrupted-busy", "interrupted-closure", "interrupted-
       await click("Set up Duo");
       const heading = app.host.querySelector(".hub-duo-setup h1");
       assert.equal(heading?.textContent, "Interrupted Duo setup");
+      assert.ok(!app.host.querySelector(".hub-duo-setup .heading p"));
       assert.equal(document.activeElement === heading, true);
       assert.deepEqual([...app.host.querySelectorAll(".hub-duo-setup button")].map(control => control.textContent), ["Cancel setup"]);
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);
       });
       assert.deepEqual(operations(), ["begin"]);
-
       await click("Cancel setup");
       await act(async () => {
         await vi.advanceTimersByTimeAsync(2000);

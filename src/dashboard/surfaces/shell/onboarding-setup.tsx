@@ -5,19 +5,17 @@ import { Button, Dialog, DialogContent, DialogFooter } from "../../ds/ui.js";
 import { duoNextStep, duoRecovery, duoSummary, type DuoConfirmationScope, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useServedDuoSetup, useStillWaiting } from "./onboarding-duo-model.js";
 import { methodFailed } from "./onboarding-profile-state.js";
-import { BusyButton, CancelInterruptedSetup } from "./onboarding-steps.js";
+import { BusyButton, CancelInterruptedSetup, ReloadSetup } from "./onboarding-steps.js";
 import { useCloseReenrol, useConfirmation, useReopen } from "./onboarding-setup-model.js";
 import { AppLockup } from "./app-lockup.js";
 import type { ProfileOnboardingState } from "../../../models/profiles/public-profile.js";
 import "./onboarding-setup.css";
 
-const methods = [["key", "Security key"]] as const;
 const statusLabels = { idle: "Not started", pending: "Waiting for Duo", complete: "Added", unknown: "Not confirmed", unavailable: "Unavailable" } as const;
 
 type Setup = ReturnType<typeof useServedDuoSetup>;
 type Draft = ProfileOnboardingState | undefined;
 type SetupBrowser = NonNullable<Draft>["browser"];
-type Method = typeof methods[number][0];
 
 function isPreparing(browser: SetupBrowser | undefined): boolean {
   return browser?.state === "opening" || browser?.state === "reopening" || browser?.state === "checking";
@@ -31,45 +29,32 @@ function browserNoticeText(browser: SetupBrowser | undefined, stillPreparing: bo
 }
 
 function statusText(setup: Setup, statusReadFailed: boolean, stillWaiting: boolean): string | undefined {
-  if (statusReadFailed) return "Could not read the setup status";
+  if (statusReadFailed) return "Could not read the setup status, retrying";
   if (!setup.connected) return "Open setup from Relay";
   if (setup.pending === "portal") return "Opening Duo…";
   return stillWaiting ? "Still waiting for Duo" : undefined;
 }
 
-function waitingAttemptOf(setup: Setup, draft: Draft, methodState: string | undefined): string | undefined {
-  if (methodState === "pending") return draft?.methods[setup.method].attemptId ?? setup.method;
-  return setup.listening ? setup.method : undefined;
-}
-
-function methodState(setup: Setup, draft: Draft, method: Method): keyof typeof statusLabels {
-  return draft?.methods[method].state ?? (setup.methods[method] ? "complete" : setup.listening && setup.method === method ? "pending" : "idle");
-}
-
-type MethodRowProps = Readonly<{ method: Method; label: string; setup: Setup; draft: Draft; selectionDisabled: boolean; actions: ReactNode }>;
-
-function MethodRow({ method, label, setup, draft, selectionDisabled, actions }: MethodRowProps) {
-  const state = methodState(setup, draft, method);
+function MethodRow({ state, busy, actions }: { busy: boolean; state: keyof typeof statusLabels; actions: ReactNode }) {
   const complete = state === "complete";
-  const selected = setup.method === method && !complete;
   return <li>
-    <button type="button" className="method-head" aria-pressed={selected} disabled={selectionDisabled || complete} onClick={() => { setup.cancel(); setup.setMethod(method); }}>
-      <KeyRound className="icon" aria-hidden /><strong className="method-name">{label}</strong>
+    <button type="button" className="method-head" aria-pressed={!complete} disabled={busy || complete || state === "pending"}>
+      <KeyRound className="icon" aria-hidden /><strong className="method-name">Security key</strong>
       <span className="method-status" data-state={state}>{complete && <Check className="icon" aria-hidden />}{statusLabels[state]}</span>
     </button>
-    {selected && actions}
+    {!complete && actions}
   </li>;
 }
 
 type ActionsProps = Readonly<{
-  method: Method; duo: boolean; setup: Setup; reopen: ReturnType<typeof useReopen>; browserOpen: boolean; showReopen: boolean; addDisabled: boolean;
+  duo: boolean; setup: Setup; reopen: ReturnType<typeof useReopen>; browserOpen: boolean; showReopen: boolean; addDisabled: boolean;
   onConfirm: (scope: DuoConfirmationScope) => void;
 }>;
 
-function MethodActions({ method, duo, setup, reopen, browserOpen, showReopen, addDisabled, onConfirm }: ActionsProps) {
+function MethodActions({ duo, setup, reopen, browserOpen, showReopen, addDisabled, onConfirm }: ActionsProps) {
   const add = async () => {
     if (duo) {
-      const scope = await setup.start(method);
+      const scope = await setup.start("key");
       if (scope) onConfirm(scope);
     }
     else if (setup.listening) setup.cancel(); else setup.open(true);
@@ -87,22 +72,15 @@ function focusRecovery(notice: HTMLSpanElement | null): void {
 
 function Notice({ failed, recovery, children }: { failed: boolean; recovery?: boolean | undefined; children: ReactNode }) {
   return <p role={failed ? "alert" : "status"} className="setup-notice" data-tone={failed ? "failure" : "info"}>
-    {recovery ? <span ref={focusRecovery} tabIndex={-1}>{children}</span> : children}</p>;
+    {recovery ? <span ref={focusRecovery} tabIndex={-1}>{children}</span> : children}{recovery && <ReloadSetup />}</p>;
 }
 
-type NoticesProps = {
-  statusReadFailed: boolean; status: string | undefined; browserNotice: string | undefined;
-  canReopen: boolean; reopenFailure: string | undefined; actionFailure: string | undefined;
-};
-
-function SetupNotices({ statusReadFailed, status, browserNotice, canReopen, reopenFailure, actionFailure }: NoticesProps) {
-  return <>
-    {statusReadFailed && <Notice failed>{status}</Notice>}
-    {!statusReadFailed && browserNotice !== undefined && <Notice failed={canReopen}>{browserNotice}</Notice>}
-    {reopenFailure !== undefined && reopenFailure !== browserNotice && <Notice failed>{reopenFailure}</Notice>}
-    {!canReopen && actionFailure !== undefined && <Notice failed>{actionFailure}</Notice>}
-    {!statusReadFailed && status !== undefined && browserNotice === undefined && <Notice failed={false}>{status}</Notice>}
-  </>;
+function SetupNotices({ setup, reopen, browserNotice, status, failed }: {
+  setup: Setup; reopen: ReturnType<typeof useReopen>; browserNotice: string | undefined; status: string | undefined; failed: boolean;
+}) {
+  const failure = reopen.reopenFailure ?? browserNotice ?? setup.failure;
+  const line = !setup.connected ? status : failure ?? status;
+  return line ? <Notice failed={failed || !!reopen.reopenFailure || !!setup.failure}>{line}</Notice> : null;
 }
 
 type Close = ReturnType<typeof useCloseReenrol>;
@@ -114,7 +92,7 @@ function ReenrolActions({ port, added, close }: { port: ServedOnboardingPort; ad
   const cancelling = close.closing === "cancel";
   return <div className="action-row">
     <BusyButton variant="secondary" disabled={closingSetup} busy={cancelling} onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
-    <BusyButton variant={added ? "primary" : "secondary"} disabled={!added || closingSetup || reenrolSwitch?.waiting} busy={switching}
+    <BusyButton variant={added ? "primary" : "secondary"} disabled={port.unavailable || !added || closingSetup || reenrolSwitch?.waiting} busy={switching}
       onClick={() => void close.closeReenrol("complete")}>{port.firstSetup ? switching ? "Saving…" : "Use this key" : switching ? "Switching…" : "Use new key"}</BusyButton>
   </div>;
 }
@@ -136,15 +114,6 @@ function reopenable(browser: SetupBrowser | undefined): boolean {
   return browser?.state === "failed" || browser?.state === "closed";
 }
 
-function hasPendingMethod(draft: Draft): boolean {
-  return draft !== undefined && Object.values(draft.methods).some(method => method.state === "pending");
-}
-
-function addBlocked(setup: Setup, draft: Draft, flags: { statusReadFailed: boolean; failedMethod: boolean; browserOpen: boolean; methodState: string | undefined }): boolean {
-  if (!setup.connected || flags.statusReadFailed || flags.failedMethod || !flags.browserOpen || setup.pending !== undefined) return true;
-  return draft !== undefined && !setup.listening && flags.methodState !== "idle";
-}
-
 export function OnboardingSetup({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   return port.cancelOnly ? <CancelInterruptedSetup port={port} /> : <DuoCeremony page={page} port={port} />;
 }
@@ -153,11 +122,24 @@ function focusSetupHeading(heading: HTMLHeadingElement | null): void {
   if (heading && document.activeElement === document.body) heading.focus();
 }
 
+function setupInstruction(port: ServedOnboardingPort, open: boolean, reopen: boolean) {
+  if (!port.onboarding || port.unavailable || port.reenrolSwitch?.held) return;
+  const state = port.onboarding.methods.key.state;
+  if (state === "complete" && port.reenrol) return;
+  if (!open) return reopen ? "Select Reopen to continue setup" : undefined;
+  return duoNextStep[state];
+}
+
+function useAttemptWait(setup: Setup, draft: Draft) {
+  const attempt = setup.listening ? draft?.methods.key.attemptId ?? "key" : undefined;
+  return useStillWaiting(attempt === undefined ? undefined : `${draft?.operationId}:${attempt}`);
+}
+
 function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboardingPort }) {
   const duo = page === "duo";
   const setup = useServedDuoSetup(port);
   const draft = port.onboarding;
-  const methodStateNow = draft?.methods[setup.method].state;
+  const methodStateNow = draft?.methods.key.state ?? "idle";
   const failedMethod = methodFailed(methodStateNow);
   const confirmation = useConfirmation(setup);
   const close = useCloseReenrol(port);
@@ -167,13 +149,12 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
   const browserNotice = browserNoticeText(browser, stillPreparing);
   const canReopen = reopenable(browser);
   const browserOpen = browser?.state === "open" && !reopen.reopening;
-  const statusReadFailed = port.unavailable === true && !failedMethod;
+  const statusReadFailed = port.unavailable === true;
   const added = setup.methods.key;
-  const selectionDisabled = setup.pending !== undefined || setup.listening || hasPendingMethod(draft);
-  const waitingAttempt = waitingAttemptOf(setup, draft, methodStateNow);
-  const stillWaiting = useStillWaiting(waitingAttempt === undefined ? undefined : `${draft?.operationId}:${waitingAttempt}`);
+  const stillWaiting = useAttemptWait(setup, draft);
   const status = statusText(setup, statusReadFailed, stillWaiting);
-  const addDisabled = addBlocked(setup, draft, { statusReadFailed, failedMethod, browserOpen, methodState: methodStateNow });
+  const addDisabled = failedMethod || !browserOpen || !setup.connected || setup.pending !== undefined;
+  const next = setupInstruction(port, browserOpen, canReopen);
   return <div className="hub-duo-setup" ref={reopen.attachCeremony}>
     <a tabIndex={0} href="#setup-main" className="skip-link">Skip to setup</a>
     <header className="setup-brand"><AppLockup /><span>Duo setup</span></header>
@@ -181,19 +162,20 @@ function DuoCeremony({ page, port }: { page: "fast" | "duo"; port: ServedOnboard
       <h1 tabIndex={-1} ref={port.firstSetup ? focusSetupHeading : undefined}>
         {port.reenrol && !port.firstSetup ? "Set up Duo again" : "Set up Duo"}
       </h1>
-      <p>{added && port.reenrol ? "Check the new key in Duo" : duoNextStep[statusReadFailed ? "unavailable" : methodState(setup, draft, "key")]}</p>
+      {next && <p>{next}</p>}
     </header>
-      <ul className="method-list">{methods.map(([method, label]) => <MethodRow key={method} method={method} label={label} setup={setup} draft={draft}
-        selectionDisabled={selectionDisabled} actions={<MethodActions method={method} duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
-          showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} />)}</ul>
-      {failedMethod && <Notice failed>{duoRecovery}</Notice>}
-      <SetupNotices statusReadFailed={statusReadFailed} status={status} browserNotice={browserNotice} canReopen={canReopen} reopenFailure={reopen.reopenFailure} actionFailure={setup.failure} />
+      <ul className="method-list"><MethodRow state={methodStateNow} busy={setup.pending !== undefined}
+        actions={<MethodActions duo={duo} setup={setup} reopen={reopen} browserOpen={browserOpen}
+          showReopen={canReopen && !statusReadFailed} addDisabled={addDisabled} onConfirm={confirmation.setConfirmation} />} /></ul>
+      {methodStateNow === "unknown" && next === duoNextStep.unknown && <Notice failed>{duoRecovery}</Notice>}
+      <SetupNotices setup={setup} reopen={reopen} status={status} browserNotice={browserNotice} failed={statusReadFailed || canReopen} />
     </main>
     <SetupFooter port={port} added={added} setup={setup} close={close} />
     <span className="sr-only" role="status">{duoSummary(setup.methods, draft)}</span>
     <Dialog open={confirmation.confirming} onOpenChange={open => { if (!open) confirmation.dismiss(); }}>
       <DialogContent size="sm" title="Add security key?" description="Confirm once Duo shows the device as added.">
-        <DialogFooter><Button variant="secondary" onClick={confirmation.dismiss}>Cancel</Button><Button variant="primary" onClick={confirmation.confirm}>Device added</Button></DialogFooter>
+        <DialogFooter><Button variant="secondary" onClick={confirmation.dismiss}>Cancel</Button>
+          <Button variant="primary" disabled={!confirmation.enabled} onClick={confirmation.confirm}>Device added</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   </div>;

@@ -67,9 +67,9 @@ export const duoNextStep = {
   pending: "Add the matching device in Duo",
   complete: "Go back to Relay to finish",
   unknown: "Check Manage devices in Duo",
-  unavailable: "Check your security key in Duo",
+  unavailable: "Return to Relay to check setup",
 } as const;
-export const duoRecovery = "Remove unknown Duo devices, then re-add this one";
+export const duoRecovery = "Remove unfamiliar devices, then restart setup in Relay";
 export function duoMethodPresentation(state: keyof typeof duoMethodLabels) {
   const failed = state === "unknown" || state === "unavailable";
   return {
@@ -94,13 +94,13 @@ export function duoSummary(methods: DuoMethods, draft?: ProfileOnboardingState):
 export const signInSentence = (code: string): string =>
   code === "COMMAND_OUTCOME_UNCERTAIN" ? "No reply from Relay, reload to check" : operatorFailureSentence(code);
 
-const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo lease"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
+const BUSY_LABELS = [["runs", "run"], ["writes", "write"], ["duo", "Duo session"], ["artifacts", "artifact"], ["children", "worker"], ["commands", "command"]] as const;
 function withBusyCounts(sentence: string, counts: ProfileBusyCounts | undefined, waiting = false): string {
-  if (counts === undefined) return waiting ? `${sentence} when idle` : sentence;
+  if (counts === undefined) return waiting ? `${sentence} when current work is done` : sentence;
   const work = BUSY_LABELS.filter(([kind]) => counts[kind] > 0)
     .map(([kind, label]) => `${counts[kind]} ${waiting && kind === "artifacts" ? "file" : label}${counts[kind] === 1 ? "" : "s"}`);
   if (!waiting) return `${sentence} Busy with ${work.join(", ")}.`;
-  return `${sentence} after ${work.join(", ").replace(/, ([^,]+)$/u, " and $1") || "current work"}`;
+  return work.length === 1 ? `${sentence} after ${work[0]}` : `${sentence} when current work is done`;
 }
 
 export function profileFailureSentence(state: FailedProfileState): string {

@@ -5,7 +5,7 @@ import { Button, Dialog, DialogContent, DialogFooter, IconButton } from "../../d
 import { AppLockup } from "./app-lockup.js";
 import { duoMethodLabels, duoRecovery, duoSummary, type ServedOnboardingPort } from "./onboarding-model.js";
 import { useCloseReenrol } from "./onboarding-setup-model.js";
-import { methodFailed, sameDraft } from "./onboarding-profile-state.js";
+import { sameDraft } from "./onboarding-profile-state.js";
 import type { PageScope } from "./onboarding-actions.js";
 import type { Cancellation, DuoWindow } from "./onboarding-page-model.js";
 
@@ -14,6 +14,10 @@ const SPINNER = <LoaderCircle aria-hidden className="icon animate-spin motion-re
 
 export function BusyButton({ busy, children, ...button }: ComponentProps<typeof Button> & { busy: boolean }) {
   return <Button variant="primary" size="lg" type="button" aria-busy={busy || undefined} {...button}>{busy && SPINNER}{children}</Button>;
+}
+
+export function ReloadSetup() {
+  return <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden />} onClick={() => window.location.reload()} />;
 }
 
 export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort }) {
@@ -28,7 +32,7 @@ export function CancelInterruptedSetup({ port }: { port: ServedOnboardingPort })
     <footer className="setup-footer">
       {feedback !== undefined && <p role="alert" className="setup-notice" data-tone="failure">
         <span tabIndex={-1} ref={notice => notice?.focus()}>{feedback}</span>
-        {port.reenrolSwitch?.held && <IconButton label="Reload" variant="ghost" size="sm" icon={<RotateCw aria-hidden />} onClick={() => window.location.reload()} />}</p>}
+        {port.reenrolSwitch?.held && <ReloadSetup />}</p>}
       <div className="action-row">
         <BusyButton disabled={cancelling || port.reenrolSwitch?.held} busy={cancelling}
           onClick={() => void close.closeReenrol("cancel")}>{cancelling ? "Cancelling…" : "Cancel setup"}</BusyButton>
@@ -68,6 +72,7 @@ function openWindowTitle({ waiting, stillWaiting }: DuoWindow): string {
 
 function windowState(duo: DuoWindow, setup: NonNullable<DuoWindow["setupWindow"]>): readonly [LucideIcon, string] {
   const { state } = setup;
+  if (duo.browser.status === "error" && state === "open") return [TriangleAlert, "Could not show the setup window"];
   if (state === "failed") return [duo.opening ? LoaderCircle : TriangleAlert, operatorFailureSentence(setup.code)];
   if (duo.opening) {
     const doing = state === "reopening" ? "Reopening" : "Opening";
@@ -80,7 +85,7 @@ function windowState(duo: DuoWindow, setup: NonNullable<DuoWindow["setupWindow"]
 
 function DuoWindowState({ duo, setup }: { duo: DuoWindow; setup: NonNullable<DuoWindow["setupWindow"]> }) {
   const [Icon, title] = windowState(duo, setup);
-  return <div className="window-state" role={setup.state === "failed" ? "alert" : "status"}><Icon className="icon" aria-hidden /><strong>{title}</strong></div>;
+  return <div className="window-state" role={setup.state === "failed" || duo.browser.status === "error" ? "alert" : "status"}><Icon className="icon" aria-hidden /><strong>{title}</strong></div>;
 }
 
 type DuoStepProps = Readonly<{ duo: DuoWindow; page: PageScope; keyAdded: boolean; cancellation: Cancellation; onFinish: () => void }>;
@@ -89,20 +94,22 @@ function recoveryProved({ onboarding, unavailable, readRevision = 0 }: ServedOnb
   return !unavailable && current !== undefined && sameDraft(onboarding, current) && readRevision > current.readRevision;
 }
 
+function primaryLabel({ opening, setupWindow }: DuoWindow, keyAdded: boolean, finishing: boolean, reopen: boolean) {
+  if (keyAdded) return finishing ? "Finishing…" : "Finish setup";
+  if (opening) return setupWindow?.state === "reopening" ? "Reopening…" : "Opening…";
+  return reopen ? "Reopen" : "Show window";
+}
+
 function DuoPrimaryButton({ duo, page: { port, submission }, keyAdded, cancellation, onFinish }: DuoStepProps) {
   const { opening, setupWindow } = duo;
   const { submitting, completionUnknown } = submission;
   const reopen = setupWindow !== undefined && setupWindow.state !== "open";
   const recoveryBlocked = completionUnknown && !recoveryProved(port, cancellation);
   const locked = submitting || opening, finishing = keyAdded && submitting && !cancellation.inFlight.current;
-  const label = () => {
-    if (keyAdded) return finishing ? "Finishing…" : "Finish setup";
-    if (opening) return setupWindow?.state === "reopening" ? "Reopening…" : "Opening…";
-    return reopen ? "Reopen" : "Show window";
-  };
   const open = () => void duo.browser.open(reopen);
   return <>{keyAdded && reopen && <Button variant="secondary" size="lg" disabled={locked || recoveryBlocked} onClick={open}>Reopen</Button>}
-    <BusyButton busy={opening || finishing} disabled={locked || (keyAdded ? completionUnknown || port.unavailable : recoveryBlocked)} onClick={keyAdded ? onFinish : open}>{label()}</BusyButton></>;
+    <BusyButton busy={opening || finishing} disabled={locked || (keyAdded ? completionUnknown || port.unavailable : recoveryBlocked)} onClick={keyAdded ? onFinish : open}>
+      {primaryLabel(duo, keyAdded, finishing, reopen)}</BusyButton></>;
 }
 
 export function DuoStep(props: DuoStepProps) {
@@ -114,7 +121,7 @@ export function DuoStep(props: DuoStepProps) {
     <p className="sr-only" role="status">{duoSummary({ key: keyAdded }, draft)}</p>
     {error && (submission.completionUnknown || setupWindow?.state !== "failed" && !port.unavailable) &&
       <FormError recovery={submission.completionUnknown ? cancellation.recovery : undefined}>{error}</FormError>}
-    {methodFailed(draft?.methods.key.state) && <FormError>{duoRecovery}</FormError>}
+    {draft?.methods.key.state === "unknown" && <FormError>{duoRecovery}</FormError>}
     {setupWindow && <DuoWindowState duo={duo} setup={setupWindow} />}
     <footer className="actions">
       <BusyButton variant="ghost" busy={cancelling} disabled={submission.submitting || submission.completionUnknown || !draft || port.unavailable}

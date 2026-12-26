@@ -1,6 +1,6 @@
 import { TriangleAlert } from "lucide-react";
 import { useId, useRef, useState, type ReactNode } from "react";
-import { Button, EmptyState, FailureNotice } from "../ds/ui.js";
+import { Button, EmptyState, FailureNotice, Tooltip } from "../ds/ui.js";
 import { startupNeedsRestart, startupProblem } from "./startup/startup-gate.js";
 import { StartupLoading } from "../surfaces/shell/startup-loading.js";
 import { signInProblems } from "../surfaces/shell/onboarding-model.js";
@@ -32,6 +32,8 @@ function BootFailure({ session }: { session: DashboardSession }) {
 
 export function BootFailureNotice({ reason, restart = false }: { reason: string; restart?: boolean }) {
   const causeId = useId();
+  const cause = reason.split(". ")[0].replace(/\.$/u, "");
+  const summary = restart ? "Quit and reopen Relay" : cause.length > 60 ? "Ask support to check the workspace" : cause;
   return (
     <main
       data-mock-ready="failed"
@@ -39,8 +41,9 @@ export function BootFailureNotice({ reason, restart = false }: { reason: string;
     >
       <div role="alert" aria-atomic="true">
         <EmptyState icon={<TriangleAlert aria-hidden />}
-          title={<>Could not start Relay · <span id={causeId} data-start-failure-cause="">{reason}</span></>}
+          title={<Tooltip content={reason} variant="wrap"><span tabIndex={0} data-start-summary="">Could not start Relay · {summary}</span></Tooltip>}
           action={restart ? undefined : <Button size="sm" variant="secondary" aria-describedby={causeId} onClick={() => window.location.reload()}>Reload</Button>} />
+        <span className="sr-only" id={causeId} data-start-failure-cause="">{reason}</span>
       </div>
     </main>
   );

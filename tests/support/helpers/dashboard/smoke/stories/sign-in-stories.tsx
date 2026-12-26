@@ -33,7 +33,7 @@ async function play(page: Page, scene: SignInScene): Promise<void> {
   if (scene.confirm === true) await page.getByRole("button", { name: "Add this device" }).click();
   if (scene.confirm === true || scene.press?.length === 1 && scene.press[0] === "Cancel setup") return;
   await page.locator('[role="dialog"]').waitFor({ state: "hidden" });
-  if (scene.noReply) {
+  if (scene.noReply && scene.press?.[0] !== "Show window") {
     await page.locator('[role="alert"] :focus').waitFor();
     return;
   }
@@ -90,7 +90,7 @@ const METHOD = {
   pending: scene("Waiting for Duo to add the security key", { step: "duo", draft: duoDraft("pending") }, "Waiting for Duo to add Security key"),
   complete: scene("Security key added", { step: "duo", draft: duoDraft("complete") }),
   unknown: scene("Security key attempt not confirmed", { step: "duo", draft: duoDraft("unknown") },
-    "Remove unknown Duo devices, then re-add this one"),
+    "Remove unfamiliar devices, then restart setup in Relay"),
 } satisfies Record<MethodState, Story>;
 
 const withBrowser = (browser: ProfileOnboardingBrowser) => ({ step: "duo", draft: duoDraft("idle", browser) }) as const satisfies SignInScene;
@@ -103,7 +103,7 @@ const BROWSER = {
   failed: scene("Setup window failed to open", withBrowser({ state: "failed", generation: 1, code: "DUO_SETUP_OPEN_FAILED" })),
 } satisfies Record<BrowserState, Story>;
 
-type InFlight = "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
+type InFlight = "show-failed" | "opening-slow" | "waiting-slow" | "cancel-confirm" | "cancelling" | "cancel-no-reply"
   | "finishing" | "finish-no-reply" | "opening-dashboard";
 const ACTION = {
   "opening-slow": scene("Setup window taking longer than usual", { step: "duo", draft: duoDraft("idle", { state: "opening", generation: 1 }), wait: 10_000 }, "Still opening setup window…"),
@@ -115,13 +115,14 @@ const ACTION = {
   finishing: scene("Finish setup sent, waiting for an answer", { step: "duo", draft: duoDraft("complete"), press: ["Finish setup"] }, "Finishing…"),
   "finish-no-reply": scene("No reply to Finish setup", { step: "duo", noReply: true, draft: duoDraft("complete"), press: ["Finish setup"] },
     "No reply from Relay, reload to check"),
+  "show-failed": scene("Show window failed", { draft: duoDraft("idle"), press: ["Show window"], noReply: true }, "Select Show window to try again"),
   "opening-dashboard": scene("Go to dashboard sent, waiting for an answer", { step: "ready", draft: duoDraft("complete"), press: ["Go to dashboard"] }, "Opening dashboard…"),
 } satisfies Record<InFlight, Story>;
 
 type SetupWindow = "not-started" | "key-pending" | "still-waiting" | "key-complete" | "key-failed" | "duo-page" | "duo-confirm"
   | "reenrol-switching" | "reenrol-waiting" | "reenrol-uncertain" | "reenrol-cancelling"
-  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified" | "key-unavailable" | "read-failed";
-const busySwitch = "Switches after 1 run and 2 files";
+  | "first-key-interrupted" | "first-key-cancelling" | "first-key-cancellation-unverified" | "key-unavailable" | "read-failed" | "device-observed" | "single-run" | "cancel-unknown";
+const busySwitch = "Switches when current work is done";
 const uncertainSwitch = operatorFailureSentence("PROFILE_DUO_REENROL_UNCERTAIN");
 const SETUP = {
   "not-started": scene("Setup window, nothing started", { setup: "fast", draft: duoDraft("idle") }),
@@ -135,15 +136,21 @@ const SETUP = {
   "reenrol-waiting": scene("Waiting for profile work before switching keys", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
     reenrolSwitch: { waiting: true, switching: false, feedback: busySwitch } }, busySwitch),
   "reenrol-uncertain": scene("The Duo switch outcome is uncertain", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
-    reenrolSwitch: { waiting: false, switching: false, feedback: uncertainSwitch } }, uncertainSwitch),
+    reenrolSwitch: { waiting: false, switching: false, held: true, feedback: uncertainSwitch } }, uncertainSwitch),
   "reenrol-cancelling": scene("Cancelling setting Duo up again", { setup: "fast", reenrol: true, draft: duoDraft("complete"), press: ["Cancel setup"] }, "Cancelling…"),
   "first-key-interrupted": scene("Interrupted first Duo setup", { setup: "fast", cancelOnly: true }, "Interrupted Duo setup"),
   "first-key-cancelling": scene("Cancelling interrupted first Duo setup", { setup: "fast", cancelOnly: true, press: ["Cancel setup"] }, "Cancelling…"),
   "first-key-cancellation-unverified": scene("First Duo cancellation could not be verified", { setup: "fast", cancelOnly: true,
     reenrolSwitch: { waiting: false, switching: false, held: true, feedback: "Could not confirm the cancellation" } },
   "Could not confirm the cancellation"),
-  "key-unavailable": scene("Security key unavailable in the setup window", { setup: "fast", draft: duoDraft("unavailable") }, "Check your security key in Duo"),
-  "read-failed": scene("Could not read setup status", { setup: "fast", draft: duoDraft("idle"), unavailable: true }, "Could not read the setup status"),
+  "key-unavailable": scene("Security key unavailable in the setup window", { setup: "fast", draft: duoDraft("unavailable") }, "Return to Relay to check setup"),
+  "device-observed": scene("Duo observed this device", { setup: "duo", confirm: true,
+    draft: { ...duoDraft("pending"), methods: { key: { ...duoDraft("pending").methods.key, ceremonyObserved: true } } } }),
+  "single-run": scene("Waiting for one run", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
+    reenrolSwitch: { waiting: true, switching: false, feedback: "Switches after 1 run" } }, "Switches after 1 run"),
+  "cancel-unknown": scene("Could not confirm cancellation", { setup: "fast", reenrol: true, draft: duoDraft("complete"),
+    reenrolSwitch: { held: true, waiting: false, switching: false, feedback: "Could not confirm the cancellation" } }, "Could not confirm the cancellation"),
+  "read-failed": scene("Could not read setup status", { setup: "fast", draft: duoDraft("idle"), unavailable: true }, "Could not read the setup status, retrying"),
 } satisfies Record<SetupWindow, Story>;
 
 export const SIGN_IN_STORIES = defineSurface("sign-in", { step: STEP, session: SESSION, problem: PROBLEM, method: METHOD, browser: BROWSER, action: ACTION, setup: SETUP });
