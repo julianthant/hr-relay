@@ -491,7 +491,7 @@ it("blocks an older answer when the later Saved audit reads as already applied",
   assert.equal(database.authority.runs.get(WRITE_FIXTURE_RUN_ID)?.pause?.state, "paused");
 });
 
-it.each(["intact", "damaged"] as const)("checks a later refusal with an %s audit against its stored outcome", async mode => {
+it.each(["intact", "damaged"] as const)("checks a later refusal against its stored outcome with the audit %s", async mode => {
   const harness = await roundTrip();
   const { database, clock, kernel } = harness;
   await harness.park();
@@ -527,7 +527,8 @@ it("keeps an answered run paused when an automatically retryable save borrows it
   assert.ok(other?.status === "parked");
   const { writeIntentId, generation, updatedAt } = other;
   const evidence = { ...absentProbeEvidence(updatedAt).evidence, idempotencyKeyDigest: other.idempotencyKeyDigest };
-  const settlement = { state: "safe-to-retry", writeIntentId, generation, decidedAt: updatedAt, evidence: [evidence, evidence] };
+  const next = { ...evidence, evidenceRef: `observation:${randomUUID()}` };
+  const settlement = { state: "safe-to-retry", writeIntentId, generation, decidedAt: updatedAt, evidence: [evidence, next] };
   {
     using raw = new DatabaseSync(harness.profile.path);
     editStoredProof(raw, undefined, `UPDATE write_intents SET status='retryable',
