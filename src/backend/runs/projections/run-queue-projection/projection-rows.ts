@@ -23,7 +23,7 @@ import { queueReview, type QueueRowRead } from "./projection-row-reads.js";
 import type { QueueProjectionReadDeps } from "./projection-types.js";
 import { RunReplayResultError } from "../run-state-presentation.js";
 
-type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "resumeAwaitsRetriedMembers"
+type RowAuthority = Pick<QueueProjectionReadDeps["authority"], "aggregateMemberRetryAvailable" | "batchMemberRetryAvailable" | "cancelledReadingRetryAvailable" | "resumeAwaitsRetriedMembers"
   | "delegationWait" | "earlierSave" | "getFailure" | "getRunBatch" | "listCheckpoints" | "listGateResults" | "readReplayEvent" | "readRunResult" | "listWorkerSlots" | "recordMembers"
   | "needsSaveAnswer" | "startedByAssistant" | "workerMembers" | "workerStartupPending" | "unreadableEnding" | "writeInFlight" | "writeUnresolved">;
 
@@ -333,6 +333,7 @@ function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, stat
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: !retryBlocked && deps.authority.batchMemberRetryAvailable?.(run) === true,
     aggregateMemberRetryAvailable: aggregateRetry(input, retryBlocked),
+    cancelledReadingRetryAvailable: !retryBlocked && status === "cancelled" && deps.authority.cancelledReadingRetryAvailable?.(run) === true,
   });
 }
 

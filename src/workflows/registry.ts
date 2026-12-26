@@ -1,5 +1,5 @@
-import { assertRowSelection } from "../workflow-kit/validation/row-selection.js";
-import { bindWorkflowDelegationTargets, descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
+import { bindRegisteredWorkflows } from "../workflow-kit/validation/registry.js";
+import type { AnyWorkflowDescriptor } from "../workflow-kit/workflow.js";
 import { registration as crmDocDownload } from "./crm-doc-download/index.js";
 import { registration as emergencyContact } from "./emergency-contact/index.js";
 import { registration as emergencyContactMember } from "./emergency-contact-member/index.js";
@@ -13,6 +13,7 @@ import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
 import { registration as separations } from "./separations/index.js";
+import { registration as standaloneOcr } from "./standalone-ocr/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
 import { registration as workStudy } from "./work-study/index.js";
@@ -32,6 +33,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   oathSignature,
   oathUpload,
   onbaseLookup,
+  standaloneOcr,
 ] as const);
 
 export const ASSISTANT_ONLY_WORKFLOWS = Object.freeze([ucpathCheck] as const);
@@ -57,12 +59,7 @@ export function createWorkflowDescriptorRegistry(
     if (all.has(descriptor.id)) throw new Error(`workflow ${descriptor.id} is registered more than once`);
     all.set(descriptor.id, descriptor);
   }
-  const children = new Map([...all].map(([id, descriptor]) => [id,
-    descriptorRuntimeNodes(descriptor).flatMap(node => node.kind === "child-run" ? [String(node.target.id)] : []),
-  ]));
-  bindWorkflowDelegationTargets([...all.values()]);
-  for (const descriptor of all.values()) assertRowSelection(descriptor);
-
+  const children = bindRegisteredWorkflows(all);
   return Object.freeze({
     descriptors,
     resolve: (id: string) => descriptors.find(descriptor => descriptor.id === id),

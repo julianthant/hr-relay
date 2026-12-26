@@ -96,7 +96,7 @@ function dashboardQueries(ctx: CommandDashboard) {
     notificationTarget, notificationReads, readLanes,
     reportListReadFailure: () => { emitOptionalDiagnostic(() => debugEvents.emit({ category: "sse", phase: "failed",
       correlationId: randomUUID(), area: "notification-list", reason: "poll-read-failed" })); } });
-  const nativeDataQueries = composeDataQueries(runDetailDeps);
+  const nativeDataQueries = composeDataQueries(runDetailDeps, ctx.verifyOcrRerunPdf);
   const dataQueries = { ...nativeDataQueries, rerunValues: (request: unknown) => samples?.rerunValues(request) ?? nativeDataQueries.rerunValues(request) };
   const ocrSources = createOcrSourceService({ database, reader: lifecycle, clock, artifacts, artifactReader, assertCurrent });
   return { notifications, dataQueries, ocrSources };

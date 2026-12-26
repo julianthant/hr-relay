@@ -13,11 +13,13 @@ import type { RunCheckpointRecord } from "../../../models/workflow/checkpoint.js
 import type { RunRecord } from "../../../models/run/record.js";
 import { TransactionOutcomeSchema } from "../../../rules/write-safety/write-safety-primitives.js";
 import type { AuthorityDatabase } from "../../storage/sqlite/authority-database.js";
+import type { VerifyOcrRerunPdf } from "./standalone-ocr-rerun.js";
 
 export interface RerunValuesDependencies {
   readonly reader: { read(runId: string): RunExistence };
   readonly database: Pick<AuthorityDatabase, "authority" | "withAuthorityReadSnapshot"> & { readonly runLifecycle?: Pick<AuthorityDatabase["runLifecycle"], "evidenceSchemaHash"> };
   readonly descriptors: { resolve(workflow: string): AnyWorkflowDescriptor | undefined };
+  readonly verifyOcrRerunPdf?: VerifyOcrRerunPdf | undefined;
   readonly executions?: (runId: string) => readonly Readonly<{
     nodeId: string; attempt: number; startedAt?: string; endedAt?: string;
     outcome?: "done" | "failed" | "cancelled" | "discarded" | "skipped" | "interrupted" | "superseded";

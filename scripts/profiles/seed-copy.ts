@@ -10,6 +10,7 @@ import { OathUploadCanonicalInput } from "../../src/models/workflows/oath-upload
 import { OCR_INPUT_EXAMPLE } from "../../src/models/workflows/ocr/input.js";
 import { OathSignatureCanonicalInput } from "../../src/models/workflows/oath-signature/input.js";
 import { ONBOARDING_INPUT_EXAMPLE } from "../../src/models/workflows/onboarding/input.js";
+import { StandaloneOcrCanonicalInput } from "../../src/models/workflows/standalone-ocr/input.js";
 import { WorkStudyCanonicalInput } from "../../src/models/workflows/work-study/input.js";
 import { onbaseLookupWorkflow } from "../../src/workflows/onbase-lookup/workflow.js";
 import { ucpathCheckWorkflow } from "../../src/workflows/ucpath-check/workflow.js";
@@ -158,6 +159,7 @@ const seedInputs = new Map<string, unknown>([
     roster: null, onbaseFiling: "skip",
   }],
   ["oath-signature", canonicalInputSamples(OathSignatureCanonicalInput)[0]],
+  ["standalone-ocr", canonicalInputSamples(StandaloneOcrCanonicalInput)[0]],
   [ucpathCheckWorkflow.id, canonicalInputSamples(ucpathCheckWorkflow.canonicalInput)[0]],
   [ucpathTransactionLookupWorkflow.id, canonicalInputSamples(ucpathTransactionLookupWorkflow.canonicalInput)[0]],
   [onbaseLookupWorkflow.id, canonicalInputSamples(onbaseLookupWorkflow.canonicalInput)[0]],

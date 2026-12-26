@@ -6,6 +6,7 @@ import { EmergencyContactInputSchema } from "../../../../src/models/workflows/em
 import { I9CheckStartInput } from "../../../../src/models/workflows/i9-check/start.js";
 import { emergencyContactWorkflow } from "../../../../src/workflows/emergency-contact/workflow.js";
 import { i9CheckStartWorkflow } from "../../../../src/workflows/i9-check-start/workflow.js";
+import { standaloneOcrWorkflow } from "../../../../src/workflows/standalone-ocr/workflow.js";
 import { compileWorkflow } from "../../../../src/workflow-kit/workflow-definition.js";
 import type { OcrFormType } from "../../../../src/models/ocr/form-registry.js";
 
@@ -30,6 +31,14 @@ function resubmit(surface: typeof i9, value: unknown, picks = {}) {
 }
 
 describe("the original PDF input of a rerun", () => {
+  it.each(["saved", "none"])("retains the explicit %s roster choice for review", rosterMode => {
+    const surface = surfaceOf(standaloneOcrWorkflow);
+    const input = { document: pdf("3"), fileName: "three.pdf", readingId: READING_A, formType: "oath", reading: { kind: "subscription" } };
+    assert.equal(restorePdfRun(surface, input, ACTOR), null);
+    assert.equal(restorePdfRun(surface, { ...input, rosterMode: "unknown" }, ACTOR), null);
+    assert.deepEqual(restorePdfRun(surface, { ...input, rosterMode }, ACTOR)?.picks, { formType: "oath", rosterMode });
+  });
+
   it("keeps each I-9 PDF's own reading, under a new reading ID", () => {
     const value = i9Run(), sent = I9CheckStartInput.parse(resubmit(i9, value));
     assert.deepEqual({ ...sent, documents: sent.documents.map(({ readingId: _readingId, ...document }) => document) },

@@ -18,6 +18,7 @@ import { finishedEmergencyContactFilingAncestors } from "../../../storage/sqlite
 import { manualFinish, PARKED_WRITE_RECORDS } from "../../decisions/decision-catalog.js";
 import { ocrChildRetryAvailable } from "../../lifecycle/ocr-review-authority.js";
 import type { RunDetailQueryDeps } from "../run-detail-types.js";
+import { standaloneOcrRetryRefusal } from "../../lifecycle/standalone-ocr-page-replay.js";
 import { aggregateMemberRetryAvailable } from "../run-retry.js";
 import { hasRunDescriptorDrift } from "../run-timeline-compatibility.js";
 
@@ -247,6 +248,7 @@ export function failureRetry(deps: RunDetailQueryDeps, run: RunRecord, failure: 
       || repositories.writeIntents.listByRun(run.envelope.runId).length > 0) return undefined;
     if (descriptor.enqueue === "reject-active" && repositories.runs.listByItem({ workflow: run.envelope.workflow, itemId: run.envelope.itemId })
       .some(attempt => attempt.envelope.runId !== run.envelope.runId && attempt.lifecycle.state !== "terminal")) return undefined;
+    if (standaloneOcrRetryRefusal(repositories, run, id => canonical.descriptors.resolve(id)) !== undefined) return undefined;
     if (run.envelope.parent !== undefined && !ocrChildRetryAvailable(repositories, canonical.reader, run,
       workflowId => canonical.descriptors.resolve(workflowId)) && !aggregateMemberRetryAvailable(repositories, canonical.reader, run,
       workflowId => canonical.descriptors.resolve(workflowId))) return undefined;

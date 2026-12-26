@@ -7,8 +7,7 @@ import { OcrPageReadingSchema } from "../../../models/workflows/ocr/page-account
 import { deriveSchemaHash } from "../../../models/validation/schema-bound-value.js";
 import { canonicalJsonStringify } from "../../../rules/validation/canonical-json.js";
 import type { AuthorityRepositories } from "../../storage/sqlite/authority-repositories.js";
-import { authenticateDescendantHome } from "../../storage/sqlite/delegation-authority.js";
-import { authenticateRootRun } from "../../storage/sqlite/delegation-root-authority.js";
+import { delegationGroupForChild, readDelegationScopeEvidence } from "../../storage/sqlite/delegation-authority.js";
 import { AdmittedExtractionSchema } from "../../../models/ocr/extraction.js";
 import { taskImplFingerprint } from "../../../workflow-kit/fingerprints.js";
 import { descriptorRuntimeNodes, type AnyWorkflowDescriptor } from "../../../workflow-kit/workflow.js";
@@ -34,10 +33,16 @@ function same(left: unknown, right: unknown): boolean {
   return canonicalJsonStringify(left) === canonicalJsonStringify(right);
 }
 
-function boundOcrPages(repositories: AuthorityRepositories, parent: RunRecord, request: Parameters<typeof ocrPageWorkInputs>[0], resolve?: ResolveDescriptor) {
-  const latest = (nodeId: string) => repositories.runCheckpoints.listByAttempt(parent.envelope.workflow, parent.envelope.itemId,
-    nodeId, parent.envelope.attempt).filter(row => row.runId === parent.envelope.runId).at(-1);
-  const rendered = latest("render-pages"), source = latest("read-source-pages");
+function boundOcrPages(repositories: AuthorityRepositories, parent: RunRecord, run: RunRecord, resolve?: ResolveDescriptor) {
+  const { group } = delegationGroupForChild(repositories, parent.envelope.runId, run.envelope.runId);
+  if (group.invocation.nodeId !== "read-pages" || group.invocation.edgeId !== "ocr-pages"
+    || !group.children.some(member => member.child.envelope.runId === run.envelope.runId)) throw new OcrPublicationRefusedError();
+  const scope = readDelegationScopeEvidence(repositories, parent, group.invocation.scopeEvidence);
+  const checkpoint = (nodeId: string) => {
+    const entries = scope.filter(entry => entry.nodeId === nodeId && "checkpoint" in entry);
+    return entries.length === 1 ? entries[0]?.checkpoint : undefined;
+  };
+  const rendered = checkpoint("render-pages"), source = checkpoint("read-source-pages");
   if (rendered === undefined || source === undefined
     || rendered.contractFingerprint !== parent.envelope.contractFingerprint || source.contractFingerprint !== parent.envelope.contractFingerprint
     || rendered.output.schemaHash !== deriveSchemaHash(ExtractPdfPagesOutputSchema, "output")
@@ -45,7 +50,7 @@ function boundOcrPages(repositories: AuthorityRepositories, parent: RunRecord, r
     || resolve !== undefined && (rendered.implFingerprint !== declaredImplFingerprint(resolve, parent, "render-pages", ExtractPdfPages)
       || source.implFingerprint !== declaredImplFingerprint(resolve, parent, "read-source-pages", ReadOcrSourcePages))) throw new OcrPublicationRefusedError();
   let work;
-  try { work = ocrPageWorkInputs(request, ExtractPdfPagesOutputSchema.parse(rendered.output.value)); } catch { throw new OcrPublicationRefusedError(); }
+  try { work = ocrPageWorkInputs(OcrInputSchema.parse(parent.input.parsed.value), ExtractPdfPagesOutputSchema.parse(rendered.output.value)); } catch { throw new OcrPublicationRefusedError(); }
   if (work.manifest.fingerprint !== ReadOcrSourcePages.output.parse(source.output.value).manifest.fingerprint) throw new OcrPublicationRefusedError();
   return work.pages;
 }
@@ -71,7 +76,7 @@ function assertPageResources(repositories: AuthorityRepositories, run: RunRecord
     || request.reading.kind === "manual" && request.reading.actorId !== actor) throw new OcrPublicationRefusedError();
   if (run.envelope.workflow === "ocr-page") {
     const page = OcrPageWorkflowInputSchema.parse(run.input.parsed.value);
-    if (boundOcrPages(repositories, parent, request).filter(entry => same(entry, page)).length !== 1
+    if (boundOcrPages(repositories, parent, run).filter(entry => same(entry, page)).length !== 1
       || page.reading.kind !== request.reading.kind || page.reading.kind === "manual" && page.reading.actorId !== actor) throw new OcrPublicationRefusedError();
   }
 }
@@ -118,18 +123,6 @@ function assertStoredCheckpoint(run: RunRecord, stored: RunCheckpointRecord | un
   || checkpoint.implFingerprint !== publication.implFingerprint) throw new OcrPublicationRefusedError();
 }
 
-function pageActor(repositories: AuthorityRepositories, run: RunRecord, parent: RunRecord, reader: Reader) {
-  let root = parent;
-  const ancestors = new Set<string>();
-  while (root.envelope.parent !== undefined) {
-    if (ancestors.size >= 16 || ancestors.has(root.envelope.runId)) throw new OcrPublicationRefusedError();
-    ancestors.add(root.envelope.runId);
-    root = liveRun(reader, root.envelope.parent.runId);
-  }
-  if (!authenticateDescendantHome(repositories, run, root.envelope.workflow)) throw new OcrPublicationRefusedError();
-  return authenticateRootRun(repositories, root).command.requestedBy;
-}
-
 function assertReadingSource(input: ReturnType<typeof OcrPageWorkflowInputSchema.parse>, request: ReturnType<typeof OcrInputSchema.parse>,
   reading: ReturnType<typeof OcrPageReadingSchema.parse>, { manual, actor }: { manual: boolean; actor: string }) {
   if (input.reading.kind === "manual") {
@@ -151,8 +144,8 @@ function publishPage(repositories: AuthorityRepositories, run: RunRecord, checkp
   const parent = liveRun(reader, run.envelope.parent.runId);
   if (parent.envelope.workflow !== "ocr") throw new OcrPublicationRefusedError();
   const request = OcrInputSchema.parse(parent.input.parsed.value);
-  if (boundOcrPages(repositories, parent, request, resolve).filter(page => same(page, input)).length !== 1) throw new OcrPublicationRefusedError();
-  assertReadingSource(input, request, reading, { manual, actor: pageActor(repositories, run, parent, reader) });
+  if (boundOcrPages(repositories, parent, run, resolve).filter(page => same(page, input)).length !== 1) throw new OcrPublicationRefusedError();
+  assertReadingSource(input, request, reading, { manual, actor: authenticateOcrOperator(repositories, reader, run) });
   if (input.reading.kind === "subscription") {
     const extracted = repositories.runCheckpoints.listByAttempt(run.envelope.workflow, run.envelope.itemId,
       "extract", run.envelope.attempt).filter(row => row.runId === run.envelope.runId).at(-1);

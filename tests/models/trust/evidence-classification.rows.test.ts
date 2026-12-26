@@ -7,7 +7,25 @@ import {
   type EvidenceFieldClassification,
 } from "../../../src/models/trust/evidence-classification.js";
 
-const EXPECTED_DIGEST = "617f12dbbec80d72036e2d0c14d8f53cc65f1cc927e6fe861d035738c780ac5f";
+const EXPECTED_DIGEST = "2eaa13fed625d964be441cc92ea4da07828b72fd71fddd5078b01c63b936d942";
+const NON_STANDALONE_OCR_DIGEST = "617f12dbbec80d72036e2d0c14d8f53cc65f1cc927e6fe861d035738c780ac5f";
+
+const standaloneOcrInput = {
+  allowed: ["document.bytes", "document.mediaType", "formType", "reading.kind", "rosterChoice", "rosterMode",
+    "roster.readAt", "roster.workbookType", "roster.workbookVersion"],
+  dropped: ["document.id", "document.sha256", "fileName", "readingId", "roster",
+    "roster.referenceDigest", "roster.rows", "roster.workbookId"],
+};
+const standaloneOcrResult = { allowed: ["state"], dropped: [] };
+const standaloneOcrChoice = { allowed: ["decision"], dropped: ["referenceDigest", "rows"] };
+const standaloneOcrRows = new Map<string, { allowed: readonly string[]; dropped: readonly string[] }>([
+  ...["standalone-ocr", "standalone-ocr-read-document"].flatMap(id => [
+    [`workflow-input:${id}`, standaloneOcrInput],
+    [`workflow-result:${id}`, standaloneOcrResult],
+    [`gate-result:${id}/worksheet-row-choice`, standaloneOcrChoice],
+  ] as const),
+  ["task-output:workflow:standalone-ocr/read-review", standaloneOcrResult] as const,
+]);
 
 function classificationDigest(rows: readonly EvidenceFieldClassification[]): string {
   const triples = rows.map(({ scope, path, classification }) =>
@@ -16,7 +34,7 @@ function classificationDigest(rows: readonly EvidenceFieldClassification[]): str
 }
 
 it("pins the number of evidence classification rows", () => {
-  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4195);
+  assert.equal(EVIDENCE_FIELD_CLASSIFICATIONS.length, 4238);
 });
 
 it("declares each evidence scope and path only once", () => {
@@ -27,6 +45,17 @@ it("declares each evidence scope and path only once", () => {
 
 it("pins every evidence classification independent of declaration order", () => {
   assert.equal(classificationDigest(EVIDENCE_FIELD_CLASSIFICATIONS), EXPECTED_DIGEST);
+  const otherRows = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => !standaloneOcrRows.has(evidenceScopeKey(row.scope)));
+  assert.equal(classificationDigest(otherRows), NON_STANDALONE_OCR_DIGEST);
+  for (const [key, { allowed, dropped }] of standaloneOcrRows) {
+    const actual = EVIDENCE_FIELD_CLASSIFICATIONS.filter(row => evidenceScopeKey(row.scope) === key)
+      .map(({ path, classification, transform }) => [path, classification, transform]);
+    const expected = [
+      ...allowed.map(path => [path, "safe-diagnostic", "allow"]),
+      ...dropped.map(path => [path, "sensitive-hr", "drop"]),
+    ];
+    assert.deepEqual(actual.sort(), expected.sort(), key);
+  }
 });
 
 it("detects a single reclassified evidence row", () => {

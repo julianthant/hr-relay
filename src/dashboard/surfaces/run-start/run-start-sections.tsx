@@ -47,7 +47,7 @@ function referenceFacts({ input: { pdfSurface, draft: { referenceSelections }, s
 function launchFieldFacts({ launchFields, input: { pdfInput } }: RunDialogView): Fact[] {
   return launchFields.flatMap(field => {
     if (field.kind === "boolean") return [];
-    const option = field.options.find(candidate => candidate.value === pdfInput.picks[field.field]);
+    const option = field.options.find(candidate => candidate.value === pdfRunSelectValue(field, pdfInput.picks));
     return option === undefined ? [] : [{ key: field.label, value: option.label }];
   });
 }
@@ -106,8 +106,19 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
   </RunListRow>;
 }
 
+function LaunchFields({ view }: { view: RunDialogView }) {
+  return view.launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />);
+}
+
+function InputSection({ view, update }: { view: RunDialogView; update: SectionActions["update"] }) {
+  return <>
+    {!view.isRerun && view.input.spreadsheets.rosterChoice && <RunList label="Document options"><LaunchFields view={view} /></RunList>}
+    <RunStartInput view={view.input} referencesOnly={view.isRerun} update={update} />
+  </>;
+}
+
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, input: { workflow, workflowId, sending } } = view;
   const { update, setCustomizeSteps } = actions;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
@@ -121,7 +132,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
       {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" note={view.input.pdfSurface ? "No submission or saving" : "No submission"}
         locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
-      {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
+      {!view.input.spreadsheets.rosterChoice && <LaunchFields view={view} />}
     </>} />;
 }
 
@@ -180,7 +191,7 @@ export function RunStartSections({ view, actions, reportRef }: { view: RunDialog
     <DialogBody key={currentStage} ref={reportRef} className="launch-content @container">
       <SourceNotices view={view} actions={actions} />
       <div className="launch-sections">
-        {showInput && <RunStartInput view={input} referencesOnly={isRerun} update={update} />}
+        {showInput && <InputSection view={view} update={update} />}
         {onLastStage && <RepeatWarning view={view} stepLabel={stepLabel} />}
         {onLastStage && isRerun && warning === null && <FiledBySource view={view} stepLabel={stepLabel} />}
         {currentStage === "Start" && <StartOptions view={view} actions={actions} />}

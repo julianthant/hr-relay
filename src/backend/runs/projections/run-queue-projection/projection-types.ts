@@ -39,6 +39,7 @@ export interface QueueProjectionReadDeps {
     earlierSave?(failure: FailureRecord): { runId?: string; blocksRetry: boolean };
     batchMemberRetryAvailable?(run: RunRecord): boolean;
     aggregateMemberRetryAvailable?(run: RunRecord): boolean;
+    cancelledReadingRetryAvailable?(run: RunRecord): boolean;
     resumeAwaitsRetriedMembers?(runId: string): boolean;
     failedStarts?(day: string): NonNullable<DashboardDayWire["failedStarts"]>;
     queueParents(envelopes: readonly RunRecord["envelope"][]): ReadonlyMap<string, QueueParent | null>;
