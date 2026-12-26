@@ -8,6 +8,7 @@ import type { DashboardClient } from '../../../../../src/dashboard/client/index.
 import { DashboardClientError } from '../../../../../src/dashboard/client/errors.js';
 import { DashboardAccessContext } from '../../../../../src/dashboard/state/client-context-model.js';
 import { DashboardClientProvider } from '../../../../../src/dashboard/state/client-context.js';
+import * as writes from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2-writes.js';
 import { SheetsV2 } from '../../../../../src/dashboard/surfaces/spreadsheets/design/sheets-v2.js';
 import { sheetsStoryServer } from '../../../../support/fixtures/dashboard/spreadsheets-story-fixtures.js';
 
@@ -487,4 +488,20 @@ it.each(['is still pending', 'is retried after a failure'] as const)('requests o
     await click([...document.body.querySelectorAll('[role="menuitem"]')].find(node => node.textContent?.startsWith('From this computer')));
     assert.equal(picker.mock.calls.length, 1);
   } finally { picker.mockRestore(); }
+});
+
+it('keeps the sheet open and reports when Back cannot discard the draft', async () => {
+  await render(sheetsStoryServer().client);
+  await enterRow();
+  await readyPreview();
+  const close = vi.spyOn(writes, 'closeDraft').mockResolvedValue(false);
+  try {
+    await click(button('Spreadsheets'));
+    await click(button('Discard edits'));
+    await vi.waitFor(() => assert.match(document.body.textContent ?? '', /Could not close the spreadsheet/u));
+    assert.deepEqual(close.mock.calls.map(call => call[2]), [false, true]);
+    assert.ok(host.querySelector('section[aria-label="Preview"]'));
+  } finally {
+    close.mockRestore();
+  }
 });

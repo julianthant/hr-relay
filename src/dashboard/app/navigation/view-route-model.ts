@@ -43,7 +43,10 @@ export const ViewRouteSchema = z.preprocess(decoded => {
   const coordinates = { ...decoded };
   for (const key of retiredViewKeys) Reflect.deleteProperty(coordinates, key);
   return coordinates;
-}, ViewRouteCoordinatesSchema);
+}, ViewRouteCoordinatesSchema).transform(view => {
+  if (view.activityBrowse) delete view.activityBrowse.query;
+  return view;
+});
 
 export const LAUNCH_CLEARED: Readonly<Partial<ViewRoute>> = Object.freeze({
   launchRerun: undefined, launchServed: undefined, launchWorkflow: undefined, launchSource: undefined, launchStage: undefined, launchCustomize: undefined,

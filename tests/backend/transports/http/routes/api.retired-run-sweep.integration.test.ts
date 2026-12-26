@@ -363,6 +363,8 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
   let noteEmitted = false;
   const hasRetiredNotes = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
     envelope.type === "run-notes" && envelope.text.includes(retiredRunId));
+  const hasRetiredChange = (envelopes: ReturnType<typeof envelopesOf>) => envelopes.some(envelope =>
+    envelope.type === "change" && envelope.text.includes(retiredRunId));
   const streamCovered = (text: string) => {
     const envelopes = envelopesOf(text);
     const laterRunId = later?.envelope.runId;
@@ -370,7 +372,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       && PAYLOAD_ENVELOPES.every(type => envelopes.some(envelope => envelope.type === type))
       && envelopes.filter(envelope => envelope.type === "notification-publication").length >= owed
       && hasRetiredNotes(envelopes)
-      && envelopes.some(envelope => envelope.type === "change" && (envelope.text.includes(retiredRunId) || envelope.text.includes(laterRunId)))
+      && hasRetiredChange(envelopes)
       && envelopes.some(envelope => (envelope.type === "change" || envelope.type === "snapshot") && envelope.text.includes(laterRunId));
   };
   const streamBody = await readStream(`${origin}/events/v1?topics=dashboard-day:${DAY},run:${retiredRunId}`, async text => {
@@ -381,7 +383,7 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
         level: "step", message: "Sweepsentinel committed note" });
       noteEmitted = true;
     }
-    if (owed === undefined && hasRetiredNotes(envelopes)) {
+    if (owed === undefined && hasRetiredNotes(envelopes) && hasRetiredChange(envelopes)) {
       owed = envelopes.filter(envelope => envelope.type === "notification-publication").length + notices.length;
       for (const notice of notices) assert.ok(await inbox?.publish(notice), `the inbox publishes ${notice.kind}`);
       later = seedLaterRetiredRun(database, clock, config);
@@ -413,7 +415,6 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
     "/api/v1/calendar": [`month=${DAY.slice(0, 7)}&day=${DAY}`],
     "/api/v1/reports/activity": [range],
     "/api/v1/reports/activity/population": [range],
-    "/api/v1/reports/activity/population/selected": [`${range}&snapshot=${populationToken}`],
     "/api/v1/reports/activity/population.csv": [`${range}&snapshot=${populationToken}`],
     "/api/v1/runs/:runId/log-search": ["q=sweepsentinel", "q=retired"],
     "/api/v1/runs/:runId/rerun-values": ["expectedVersion=1"],
@@ -455,9 +456,13 @@ it("serves no stored value, gate internal or workflow ID of a retired run on any
       assert.equal(response.status, 200, `search metadata ${format} export answers: ${body.slice(0, 300)}`);
     }
     const fresh = /"(ap1\.[^"]+)"/u.exec(await (await fetch(`${origin}/api/v1/reports/activity/population?${range}`)).text())?.[1] ?? "absent";
-    for (const download of ["/selected", ".csv"]) {
-      const where = `GET /api/v1/reports/activity/population${download}?${range}&snapshot=${fresh}`;
-      const response = await fetch(`${origin}${where.slice(4)}`);
+    for (const [target, init] of [
+      ["/api/v1/reports/activity/population/selected", { method: "POST", headers: { origin, "content-type": "application/json" },
+        body: JSON.stringify({ from: DAY, to: DAY, snapshot: fresh }) }],
+      [`/api/v1/reports/activity/population.csv?${range}&snapshot=${fresh}`, { method: "GET" }],
+    ] as const) {
+      const where = `${init.method} ${target}`;
+      const response = await fetch(`${origin}${target}`, init);
       const body = await response.text();
       inspect(where, response.status, body);
       assert.equal(response.status, 200, `${where} answers with the population snapshot: ${body.slice(0, 300)}`);

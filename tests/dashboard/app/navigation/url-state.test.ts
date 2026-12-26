@@ -41,14 +41,17 @@ afterEach(() => vi.unstubAllGlobals());
 
   it('bounds and validates public Activity coordinates in the existing history schema', () => {
     const browse = { metric: 'timed', workflow: 'sample-separations', page: 1, run: 'activity-sample-4', sort: { column: 'duration', direction: 'descending' }, query: 'Jordan' } as const;
-    assert.deepEqual(parseViewRoute(JSON.stringify({ activityBrowse: browse })), { activityBrowse: browse });
+    const { query, ...publicBrowse } = browse;
+    assert.deepEqual(parseViewRoute(JSON.stringify({ activityBrowse: browse })), { activityBrowse: publicBrowse });
     for (const invalid of [{ ...browse, metric: 'all' }, { ...browse, page: -1 }, { ...browse, subject: 'private draft' },
       { ...browse, sort: { column: 'status', direction: 'ascending' } }, { ...browse, sort: { column: 'name', direction: 'random' } },
       { ...browse, sort: { column: 'duration', direction: 'ascending', subject: 'private draft' } }, { ...browse, query: 'a'.repeat(501) }]) assert.equal(parseViewRoute(JSON.stringify({ activityBrowse: invalid })), null);
     const fixture = parseRoute('?settings=activity&activityPreview=empty');
     assert.equal(fixture.view?.activityPreview, 'empty');
     assert.equal(parseRoute(routeToSearch({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityPreview, 'empty');
-    assert.deepEqual(parseRoute(routeToSearch({ ...fixture, view: { ...fixture.view, activityBrowse: browse } })).view?.activityBrowse, browse);
+    const address = routeToSearch({ ...fixture, view: { ...fixture.view, activityBrowse: browse } });
+    assert.equal(decodeURIComponent(address).includes(query), false);
+    assert.deepEqual(parseRoute(address).view?.activityBrowse, publicBrowse);
     assert.equal(parseRoute('?settings=activity&activityPreview=missing').viewInvalid, true);
   });
 });
