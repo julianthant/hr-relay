@@ -178,6 +178,11 @@ function failureFacts({ run, read, deps }: QueueRowInput) {
   return { failure, retryBlocked: earlier?.blocksRetry === true || failure?.code === "EARLIER_RUN_DELETED" };
 }
 
+function resumeWaitsForRetries({ run, deps }: QueueRowInput): boolean {
+  const pending = pendingInterruptOf(run);
+  return (pending === "paused" || pending === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(run.envelope.runId) === true;
+}
+
 function prepareRow(input: QueueRowInput) {
   const { run, children, read, deps } = input;
   const queued = run.envelope;
@@ -200,8 +205,7 @@ function prepareRow(input: QueueRowInput) {
   const failedTerminalMembers = members.filter(member => member.lifecycle.state === "terminal" && member.lifecycle.outcome === "failed");
   const terminalMembers = members.filter(member => member.lifecycle.state === "terminal");
   const displayName = displayNameOf(run);
-  const pendingInterrupt = pendingInterruptOf(run);
-  const resumeAwaitsRetries = (pendingInterrupt === "paused" || pendingInterrupt === "pause-requested") && deps.authority.resumeAwaitsRetriedMembers?.(queued.runId) === true;
+  const resumeAwaitsRetries = resumeWaitsForRetries(input);
   const pauseControl = damaged ? { state: "unavailable" as const, expectedVersion: run.version } : pauseControlOf(run, descriptor, resumeAwaitsRetries);
   const claim = runClaim(run);
   const interrupt = claim === undefined ? undefined : stepInterruptOf(run, deps.authority.writeInFlight?.(queued.runId) === true);
@@ -265,6 +269,7 @@ function rowSubtitle(run: RunRecord, { state: { admission }, descriptor, receipt
 }
 
 function rowMessage(input: QueueRowInput, row: PreparedRow): QueueSurfaceWire["liveMessage"] {
+  if (row.damaged) return { state: "present", value: DAMAGED_ENDING };
   if (row.interrupt?.step === "finish-write") return { state: "present", value: "Finishing the save first" };
   if (row.resumeAwaitsRetries) return { state: "present", value: ERROR_CATALOG.RUN_RESUME_AWAITS_RETRIED_MEMBERS.text };
   if (row.pauseControl.state === "pause-pending") return { state: "present", value: "Restarts this step on Resume" };
@@ -312,7 +317,7 @@ function rowPresentation(input: QueueRowInput, row: PreparedRow) {
     operatorWait,
     ...(row.notStarting === undefined ? {} : { notStarting: row.notStarting }),
     ...(status === "cancelled" ? { cancelledBy: cancelledBy(run) } : {}),
-    liveMessage: row.damaged ? { state: "present" as const, value: DAMAGED_ENDING } : rowMessage(input, row),
+    liveMessage: rowMessage(input, row),
     ...(line === undefined ? {} : { cardLine: line }),
     ...rowChecklist(input, row),
     panelKind: panelKindOf(run.envelope.shape, reviewAvailable),
@@ -335,7 +340,12 @@ function hasWriteInFlight({ run, deps }: Pick<QueueRowInput, "run" | "deps">): b
   return run.lifecycle.state === "terminal" && deps.authority.writeInFlight?.(run.envelope.runId) === true;
 }
 
-function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged }: PreparedRow) {
+function aggregateRetry({ run, deps }: QueueRowInput, blocked: boolean): boolean {
+  return !blocked && run.envelope.parent?.edgeId !== "onbase-filing" && deps.authority.aggregateMemberRetryAvailable?.(run) === true;
+}
+
+function actionsOf(input: QueueRowInput, { descriptor, pauseControl, claim, status, memberChildIds, retryBlocked, damaged }: PreparedRow) {
+  const { run, deps } = input;
   return queueRowActions(descriptor === undefined
     ? { enabled: claim === undefined ? ["rename", "delete", "cancel"] : ["rename", "delete"] }
     : descriptor.actions, {
@@ -354,8 +364,7 @@ function actionsOf({ run, deps }: QueueRowInput, { descriptor, pauseControl, cla
     named: run.displayName !== undefined,
     hasReviewPanel: descriptor?.capabilities?.review ?? false,
     batchMemberRetryAvailable: !retryBlocked && deps.authority.batchMemberRetryAvailable?.(run) === true,
-    aggregateMemberRetryAvailable: !retryBlocked && run.envelope.parent?.edgeId !== "onbase-filing"
-      && deps.authority.aggregateMemberRetryAvailable?.(run) === true,
+    aggregateMemberRetryAvailable: aggregateRetry(input, retryBlocked),
   });
 }
 

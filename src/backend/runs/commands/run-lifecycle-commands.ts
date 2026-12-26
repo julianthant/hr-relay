@@ -11,7 +11,7 @@ import { assertDelegationRetryUnwritten } from "../../storage/sqlite/delegation-
 import { captureDelegationResume, delegationResumeCommandId } from "../../storage/sqlite/delegation-retry-lineage.js";
 import { finishedEmergencyContactFilingAncestors } from "../../storage/sqlite/emergency-contact-filing-retry.js";
 import { RunContinuationRefusedError } from "../../storage/sqlite/run-continuation.js";
-import { actsOnNotSaved, hasUnreadableEnding } from "../../storage/sqlite/write-answer-authority.js";
+import { actsOnNotSaved, hasUnreadableEnding, linkedFailure } from "../../storage/sqlite/write-answer-authority.js";
 import { activeRunsForItem, requireApplied, runTarget, type TargetReference, type VersionChange } from "../lifecycle/run-fan-out.js";
 import { lifecycleCommandId, type RelatedRunChange } from "../lifecycle/run-record-service.js";
 import { selectRunRuntime } from "../settings/run-settings.js";
@@ -153,7 +153,7 @@ function refuseCancelOverUnresolvedWrite(
       if (intent.status !== "attempting" && intent.status !== "parked") continue;
       if (finishFencedWrite && intent.status === "attempting" && runClaim(target.run) !== undefined) continue;
       if (finishFencedWrite && actsOnNotSaved(repositories, target.run, intent)) continue;
-      if (intent.status === "parked" && intent.recheck !== undefined && repositories.commands.get(intent.recheck.commandId)?.type === "fail-read-back") {
+      if (linkedFailure(repositories, intent) !== undefined) {
         reject(request, "RUN_CANCEL_SAVE_UNRESOLVED", ERROR_CATALOG.RUN_CANCEL_SAVE_UNRESOLVED.text);
       }
       const scope = runId === request.target.runId
