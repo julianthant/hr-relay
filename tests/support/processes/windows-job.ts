@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
+import { Readable } from "node:stream";
 import type { BrowserContext } from "playwright";
 import type { createSharedCdpPipe } from "../../../src/backend/runtime/browser/shared-cdp-pipe.js";
+import { ownWorkerChild } from "../helpers/owned-child.js";
 import { jobRequest, ownJobs, profileId, startJobFixture, workerReply } from "../helpers/windows-job-request.js";
 
 type Pipe = ReturnType<typeof createSharedCdpPipe>;
 const [root, mode] = process.argv.slice(2);
 assert.deepEqual(process.argv.slice(1), jobRequest(root, mode).args.slice(2));
+assert.deepEqual(process.execArgv, ["--import", "tsx"]);
 const jobs = ownJobs();
 
 async function peer(context: BrowserContext, pipe: Pipe) {
@@ -32,6 +35,26 @@ async function peer(context: BrowserContext, pipe: Pipe) {
   }
   await use();
   return { child, use, close: connection.close };
+}
+
+async function stalledBrowser() {
+  const { spawnBrowserProcess } = await import("../../../src/backend/runtime/browser/native-browser.js");
+  const { child, job } = spawnBrowserProcess(process.execPath, jobRequest(root, "ignore-pipe").args, true);
+  const confirm = ownWorkerChild(child);
+  jobs.add(async () => {
+    job?.kill();
+    await confirm();
+    job?.reconcileExit();
+  });
+  const pipe = child.stdio[4];
+  assert.ok(pipe instanceof Readable);
+  const signal = AbortSignal.timeout(8_000);
+  await Promise.race([
+    once(pipe, "data", { signal }),
+    once(child, "exit", { signal }).then(() => { throw new Error("browser fixture exited"); }),
+  ]);
+  pipe.destroy();
+  child.stdio[3]?.destroy();
 }
 
 async function sharedBrowser() {
@@ -65,7 +88,8 @@ async function sharedBrowser() {
 
 async function backend() {
   try {
-    if (mode === "shared") await sharedBrowser();
+    if (mode === "ignore-closed-pipe") await stalledBrowser();
+    else if (mode === "shared") await sharedBrowser();
     else {
       const worker = jobs.start(root, mode === "backend" ? "browser" : "stalled");
       if (mode === "backend") assert.equal(await workerReply(worker.child), "ready");
@@ -102,8 +126,14 @@ async function workerTree() {
     sessionGeneration: 3, browserSystems: [], activity: { state: "idle" } });
 }
 
-if (["backend", "shared", "before-ready"].includes(mode)) await backend();
-else if (mode === "idle" || mode === "peer") {
+if (["backend", "shared", "before-ready", "ignore-closed-pipe"].includes(mode)) await backend();
+else if (mode === "ignore-pipe") {
+  const first = await startJobFixture();
+  jobs.add(first.stop);
+  writeFileSync(join(root, "tree"), [process.pid, first.child.pid].join(","));
+  writeSync(4, Buffer.of(1));
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
+} else if (mode === "idle" || mode === "peer") {
   process.on("message", (message: unknown) => {
     if (message === "read") process.send?.({ id: 1, method: "Target.getTargetInfo" });
     else {
@@ -116,4 +146,11 @@ else if (mode === "idle" || mode === "peer") {
     }
   });
   process.send?.("ready");
-} else await workerTree();
+} else {
+  try {
+    await workerTree();
+  } catch (error) {
+    await jobs.stop();
+    throw error;
+  }
+}

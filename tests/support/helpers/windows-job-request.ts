@@ -29,7 +29,7 @@ export function ownJobs() {
   async function stop() {
     const results = await Promise.allSettled(stops.map(cleanup => cleanup()));
     const errors = results.filter(result => result.status === "rejected");
-    if (errors.length) throw new AggregateError(errors.map(result => result.reason), "job cleanup failed");
+    if (errors.length) throw new AggregateError(errors.map((result): unknown => result.reason), "job cleanup failed");
   }
   return { start, stop, add: (cleanup: () => Promise<void>) => stops.push(cleanup) };
 }

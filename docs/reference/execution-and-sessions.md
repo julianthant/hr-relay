@@ -532,12 +532,24 @@ can reap their browsers. It checks the detached group leader, parent, start time
 The launch argument binds the parent's process identity to the exact browser profile directory.
 Electron ends each proved browser group, reports `BROWSER_CLOSURE_UNPROVED` with the process ID
 for uncertain ownership, including a marked browser whose parent died, then ends the backend. It leaves save recovery to the next startup.
-On Windows, Relay registers no `SIGHUP` handler. Each worker joins its own Windows Job Object
-before its entry point runs. Its children inherit membership, including browsers it starts.
-The worker closes its temporary handle before running. The backend holds the only remaining
-handle and closes it on worker exit. A backend crash also closes that handle, ending the job.
-A worker that cannot join its job cannot start. Browsers hosted by the dashboard stay outside
-the worker's job.
+On Windows, Relay registers no `SIGHUP` handler. The backend creates a separate unnamed
+Windows Job Object for each worker and each shared Chromium host. It holds the only job
+handles. A backend crash closes them all. The detached shutdown backup stays outside those jobs.
+
+The backend opens the new child synchronously before Node can deliver exit and release its
+process handle. That handle keeps the process number from being reused during assignment.
+The worker preload waits on a separate pipe for one byte confirming membership. A closed pipe
+without that byte stops startup. The worker never opens the job. Worker exit closes its job,
+including private browsers and helpers. Failed closure holds settlement until reconciliation
+succeeds. It leaves shared Chromium and other workers alone.
+
+[libuv's Windows spawn code](https://github.com/libuv/libuv/blob/v1.x/src/win/process.c)
+uses a kill-on-close job for non-detached children. Silent breakaway lets their children
+leave that job. Relay's jobs disallow breakaway. After assigning shared Chromium, the backend
+checks the browser and its existing descendants before opening the debugging session. It
+matches creation times on open handles, refuses an unproved tree and closes the job on failure.
+Browser exit closes that browser's job even when a renderer ignores pipe loss.
+
 Each quiet check and closure check reads the profile's resource custody twice and refuses a
 change between the two. The store hands back the same reading while its database is unchanged:
 no commit from this or another connection, no open write transaction and no run deletion

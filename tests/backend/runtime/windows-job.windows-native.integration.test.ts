@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
 import * as jobsApi from "../../../src/backend/runtime/windows-job.js";
-import { settleWorkerExit } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
+import { reconcileExitEffects, settleWorkerExit } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import { isNativeKoffi } from "../../../src/backend/storage/windows-path-security.js";
+import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
 import { spawnWorkerProcess } from "../../../src/backend/app/composition/dashboard/worker-spawner.js";
 import { createWorkerPool } from "../../../src/backend/runtime/workers/worker-pool.js";
@@ -71,6 +71,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
             forces.push(readFileSync(join(root, "receipt"), "utf8"));
             return worker.kill(signal);
           },
+          reconcileExit: () => reconcileExitEffects(undefined, undefined, worker.reconcileExit),
           disconnect() { child.disconnect(); },
           onDisconnect(listener) { child.on("disconnect", listener); },
           onExit(listener) { child.once("exit", listener); },
@@ -78,7 +79,8 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
           onWorkerMessage(listener) { child.on("message", listener); },
         }),
       });
-      const [view] = await Promise.all([pool.start(member), workerReply(sibling.child)]);
+      const [view, ready] = await Promise.all([pool.start(member), workerReply(sibling.child)]);
+      assert.equal(ready, "ready");
       const pids = descendants(root);
       Object.defineProperty(child, "pid", { value: unrelated.child.pid });
       const exit = await pool.stop({ workerId: member.workerId, lifetimeId: view.lifetimeId, expectedVersion: view.version }, "shutdown");
@@ -96,7 +98,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
-  it("holds settlement after a failed job close and retries without losing exit", async () => {
+  it.each(["force", "exit"])("keeps a failed %s close retryable without losing exit", async phase => {
     const jobs = ownJobs();
     const job = jobsApi.createWindowsJob();
     const factory = vi.spyOn(jobsApi, "createWindowsJob").mockReturnValueOnce(job);
@@ -105,11 +107,18 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
       assert.equal(await workerReply(worker.child), "ready");
       const close = vi.spyOn(job, "close").mockImplementationOnce(() => { throw new Error("close failed"); });
       const exit = once(worker.child, "exit", { signal: AbortSignal.timeout(2_000) });
+      if (phase === "force") {
+        assert.equal(worker.kill(undefined), false);
+        assert.ok(worker.child.pid && alive(worker.child.pid));
+        assert.equal(worker.kill(undefined), true);
+        await exit;
+        return;
+      }
       assert.ok(worker.child.kill("SIGKILL"));
       await exit;
       const fact = { code: 1, signal: null, at: systemClock.now().toISOString(), outcome: "crashed" } as const;
       const settled = vi.fn();
-      const port = { reconcileExit: async () => { worker.reconcileExit?.(); } };
+      const port = { reconcileExit: () => reconcileExitEffects(undefined, undefined, worker.reconcileExit) };
       assert.equal((await settleWorkerExit(fact, port, settled)).state, "failed");
       assert.equal(settled.mock.calls.length, 0);
       assert.equal((await settleWorkerExit(fact, port, settled)).state, "settled");
@@ -138,7 +147,7 @@ describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
     }
   });
 
-  it.each(["backend", "before-ready", "shared"])("ends the whole tree on hard backend loss during %s", async mode => {
+  it.each(["backend", "before-ready", "shared", "ignore-closed-pipe"])("ends the whole tree on hard backend loss during %s", async mode => {
     const root = mkdtempSync(join(tmpdir(), "relay crash "));
     const jobs = ownJobs();
     try {

@@ -10,8 +10,12 @@ export class WorkerExitLogUnreconciledError extends Error {
   constructor(cause: unknown) { super("worker-exit-log-unreconciled", { cause }); this.name = "WorkerExitLogUnreconciledError"; }
 }
 
-export async function reconcileExitEffects(browsersClosed: Promise<void> | undefined, logReconciled: Promise<void> | undefined): Promise<void> {
-  const [closed, logged] = await Promise.allSettled([browsersClosed, logReconciled]);
+export async function reconcileExitEffects(browsersClosed: Promise<void> | undefined, logReconciled: Promise<void> | undefined, closeJob?: () => void): Promise<void> {
+  const [closed, logged, job] = await Promise.allSettled([browsersClosed, logReconciled, closeJob && Promise.resolve().then(closeJob)]);
+  if (job.status === "rejected") {
+    const failures = [job, closed, logged].filter(result => result.status === "rejected");
+    throw new AggregateError(failures.map((result): unknown => result.reason), "worker-job-cleanup-failed");
+  }
   if (closed.status === "rejected") { const failure: unknown = closed.reason; throw failure; }
   if (logged.status === "rejected") throw new WorkerExitLogUnreconciledError(logged.reason);
 }
