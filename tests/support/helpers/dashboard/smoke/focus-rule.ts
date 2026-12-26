@@ -1,3 +1,4 @@
+import { markPopup, popupStop, walkPopup } from "./popup-focus.js";
 import type { StateRuleContext } from "./state-rules.js";
 import { expect, type Page } from "@playwright/test";
 
@@ -35,7 +36,15 @@ function focusTools() {
     const outline = style.outlineStyle === "none" || Number.parseFloat(style.outlineWidth) === 0 ? "none" : `${style.outlineWidth} ${style.outlineColor}`;
     return [outline, style.boxShadow, style.borderColor, style.backgroundColor];
   }));
+  const passiveWrapper = (element: HTMLElement) =>
+    element.matches('div[data-state-rule-popup][data-base-ui-focusable][role="presentation"][tabindex="-1"]')
+    && !element.isContentEditable && !element.hasAttribute("draggable")
+    && !element.matches("[aria-label], [aria-labelledby], [aria-haspopup], [aria-pressed], [aria-expanded]")
+    && element.onclick === null && element.onkeydown === null && element.onpointerdown === null
+    && element.onmousedown === null && element.onkeyup === null && element.ondblclick === null
+    && element.querySelector(':scope > [role="listbox"], :scope > [role="menu"]') !== null;
   const delegatesFocus = (element: HTMLElement) => {
+    if (passiveWrapper(element) || element.matches('[data-state-rule-popup][role="menu"]:has([role="grid"] [role="button"])')) return true;
     if (element.getAttribute("role") === "tablist" && element.querySelector('[role="tab"][aria-selected="true"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
     if (element.getAttribute("role") === "menu" && element.querySelector('[role^="menuitem"]:not(:disabled, [aria-disabled="true"])') !== null) return true;
     if (element.getAttribute("tabindex") === "-1") {
@@ -46,18 +55,23 @@ function focusTools() {
     }
     return false;
   };
-  return { stoodInFor, look, delegatesFocus };
+  const candidates = (selector: string) => {
+    const popup = document.querySelector("[data-state-rule-popup]");
+    if (!popup && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    const all = popup ? `${selector}, [role^="menuitem"], [role="option"]` : selector;
+    return [...document.querySelectorAll<HTMLElement>(`body :is(${all})`)].filter(element => !popup || popup.contains(element));
+  };
+  return { stoodInFor, look, delegatesFocus, candidates };
 }
 
-function tagControls({ stoodInFor, look, delegatesFocus }: ReturnType<typeof focusTools>, selector: string) {
+function tagControls({ stoodInFor, look, delegatesFocus, candidates }: ReturnType<typeof focusTools>, selector: string) {
   const controls: FocusProbeControl[] = [];
   const still = document.createElement("style");
   still.setAttribute("data-state-rule-still", "");
   still.textContent = "* { transition: none !important; }";
   document.head.append(still);
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   const composite = '[role="radiogroup"], [role="tablist"], [role="menu"], [role="menubar"], [role="listbox"], [role="toolbar"], [role="grid"], [role="tree"]';
-  for (const element of document.querySelectorAll<HTMLElement>(`body :is(${selector})`)) {
+  for (const element of candidates(selector)) {
     const visibleParts = () => {
       const box = element.getBoundingClientRect();
       if (box.width === 0 || box.height === 0 || getComputedStyle(element).visibility === "hidden") return [];
@@ -175,25 +189,52 @@ async function walkTabs({ page, recordTabStop }: StateRuleContext, controls: rea
 
 function clearControls() {
   document.querySelector("[data-state-rule-still]")?.remove();
+  for (const name of ["data-state-rule-initial", "data-state-rule-popup", "data-state-rule-trigger"]) {
+    for (const element of document.querySelectorAll(`[${name}]`)) element.removeAttribute(name);
+  }
   for (const element of document.querySelectorAll("[data-state-rule-control]")) {
     element.removeAttribute("data-state-rule-control");
     element.removeAttribute("data-state-rule-look");
   }
 }
 
+async function checkNames(page: Page, controls: readonly FocusProbeControl[], found: string[]) {
+  for (const { index, label } of controls) {
+    const named = await expect(page.locator(`[data-state-rule-control="${index}"]`)).toHaveAccessibleName(/\S/u, { timeout: 250 })
+      .then(() => true, () => false);
+    if (!named) found.push(`${label} has no name`);
+  }
+}
+
+function checkRings(controls: readonly FocusProbeControl[], rings: Map<string, boolean>, found: string[]) {
+  for (const { index, label } of controls) {
+    const ring = rings.get(index);
+    if (ring === undefined) found.push(`${label} cannot be reached with the keyboard`);
+    else if (!ring) found.push(`${label} shows no focus ring`);
+  }
+}
+
 export async function namedAndFocusable(context: StateRuleContext): Promise<readonly string[]> {
   const { page } = context;
   const found: string[] = [];
-  await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
   const tools = await page.evaluateHandle(focusTools);
   try {
-    const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
-    const read: ReadFocus = index => tools.evaluate(readFocus, index);
-    for (const { index, label } of controls) {
-      const named = await expect(page.locator(`[data-state-rule-control="${index}"]`)).toHaveAccessibleName(/\S/u, { timeout: 250 })
-        .then(() => true, () => false);
-      if (!named) found.push(`${label} has no name`);
+    let popup = await page.evaluate(markPopup);
+    while (popup !== null) {
+      const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+      await checkNames(page, controls, found);
+      const rings = new Map<string, boolean>();
+      const read = () => tools.evaluate(popupStop);
+      const closed = await walkPopup({ page, read, rings, count: controls.length }, popup, found);
+      checkRings(controls, rings, found);
+      await page.evaluate(clearControls);
+      if (!closed) return found;
+      popup = await page.evaluate(markPopup);
     }
+    await page.evaluate(() => { if (document.activeElement instanceof HTMLElement) document.activeElement.blur(); });
+    const controls = await tools.evaluate(tagControls, CONTROL_SELECTOR);
+    await checkNames(page, controls, found);
+    const read: ReadFocus = index => tools.evaluate(readFocus, index);
     const rings = await walkTabs(context, controls, read);
     const reachedGroups = new Set(controls.filter(control => control.radios !== null && rings.has(control.index)).map(control => control.radios));
     for (const { index, radios } of controls) {
@@ -201,11 +242,7 @@ export async function namedAndFocusable(context: StateRuleContext): Promise<read
       const stop = await read(index);
       if (stop.index === index) rings.set(index, stop.ring);
     }
-    for (const { index, label } of controls) {
-      const ring = rings.get(index);
-      if (ring === undefined) found.push(`${label} cannot be reached with the keyboard`);
-      else if (!ring) found.push(`${label} shows no focus ring`);
-    }
+    checkRings(controls, rings, found);
   } finally {
     try { await page.evaluate(clearControls); }
     finally { await tools.dispose(); }

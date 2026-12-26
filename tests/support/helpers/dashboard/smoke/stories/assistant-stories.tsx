@@ -135,8 +135,6 @@ const KNOWN_BREAKS = {
   "attachment/ready": BREAK_SETS.COMPOSER,
   "attachment/spreadsheet": BREAK_SETS.COMPOSER,
   "attachment/unsupported": BREAK_SETS.COMPOSER,
-  "approval/off": ["named-and-focusable"],
-  "approval/on": ["named-and-focusable"],
   "history/failed": BREAK_SETS.COMPOSER,
   "history/notice": BREAK_SETS.COMPOSER,
   "history/ready": BREAK_SETS.COMPOSER,

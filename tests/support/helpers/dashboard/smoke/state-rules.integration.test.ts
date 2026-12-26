@@ -353,3 +353,53 @@ it.each(["enter", "leave", "neither"] as const)("checks the submenu keys when %s
   if (fault === "neither") assert.deepEqual(found, []);
   else assert.match(found.join(" "), fault === "enter" ? /ArrowRight/u : /ArrowLeft/u);
 });
+
+it.each(["passive", "action", "tab stop"] as const)("checks a %s presentation wrapper around a listbox", async kind => {
+  await page.setContent('<style>[role=option][data-current], button:focus {outline: 3px solid blue}</style>'
+    + '<button role="combobox" aria-label="Pick" aria-controls="options" aria-expanded="true" aria-activedescendant="one">Pick</button>'
+    + '<div role="presentation" tabindex="-1" data-base-ui-focusable><div id="options" role="listbox">'
+    + '<div role="option" id="one" data-current>One</div><div role="option" id="two">Two</div></div></div>');
+  await page.evaluate(mode => {
+    const trigger = document.querySelector("button")!;
+    const wrapper = document.querySelector("div")!;
+    if (mode === "action") wrapper.onclick = () => trigger.click();
+    if (mode === "tab stop") wrapper.tabIndex = 0;
+    trigger.onkeydown = event => {
+      if (event.key === "Escape") {
+        trigger.ariaExpanded = "false";
+        trigger.removeAttribute("aria-activedescendant");
+        wrapper.hidden = true;
+        return;
+      }
+      const next = event.key === "ArrowDown" || event.key === "End" ? "two" : "one";
+      trigger.setAttribute("aria-activedescendant", next);
+      wrapper.querySelector("[data-current]")?.removeAttribute("data-current");
+      document.getElementById(next)?.setAttribute("data-current", "");
+    };
+    trigger.focus();
+  }, kind);
+  const found = await focus();
+  if (kind === "passive") assert.deepEqual(found, []);
+  else assert.match(found.join(" "), /cannot be reached/u);
+});
+
+it("walks the dates and the header buttons before returning to the date trigger", async () => {
+  await page.setContent(ring + '<button aria-controls="calendar" aria-haspopup="menu" aria-expanded="true">Dates</button>'
+    + '<div id="calendar" role="menu" tabindex="-1"><button>Previous month</button><div role="grid">'
+    + '<button role="button" tabindex="-1">Monday</button><button role="button">Tuesday</button></div></div>');
+  await page.evaluate(() => {
+    const [trigger, , first, second] = document.querySelectorAll("button");
+    const panel = document.getElementById("calendar")!;
+    panel.onkeydown = event => {
+      if (event.key === "ArrowLeft") first.focus();
+      if (event.key === "ArrowRight") second.focus();
+      if (event.key === "Escape") {
+        panel.hidden = true;
+        trigger.ariaExpanded = "false";
+        trigger.focus();
+      }
+    };
+    second.focus();
+  });
+  assert.deepEqual(await focus(), []);
+});
