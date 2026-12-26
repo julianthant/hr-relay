@@ -43,7 +43,7 @@ function accountStatus(account: Exclude<ChatGptAccountSnapshot, { state: "loadin
 }
 
 function rowAlert(sentence: string | undefined) {
-  return sentence !== undefined && <span role="alert" className="text-[color:var(--ds-danger)]">{sentence}</span>;
+  return sentence !== undefined && <span role="alert" className="mt-2 inline-flex rounded-md border border-[var(--ds-border)] px-2 py-1 text-ui-muted">{sentence}</span>;
 }
 
 function iconLink(label: string, href: string, readOnly: boolean) {

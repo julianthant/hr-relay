@@ -1,6 +1,6 @@
 import { Pencil } from "lucide-react";
 import { useContext, useRef, useState, type ComponentType, type FormEvent } from "react";
-import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow } from "../../../ds/ui.js";
+import { Button, Dialog, DialogBody, DialogContent, DialogFooter, Field, IconButton, Input, ResultRow, Tooltip } from "../../../ds/ui.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
 import { dsIcon } from "../../../ds/theme/tokens.js";
 
@@ -16,8 +16,8 @@ export function PencilRow<P extends object>({ label, description, shown, pencilL
   const pencil = useRef<HTMLButtonElement>(null);
   const close = (): void => setOpen(false);
   return <>
-    <ResultRow label={label} description={description} value={<span className="inline-flex items-center justify-end gap-3">
-      <span>{shown}</span>
+    <ResultRow label={label} description={description} value={<span className="inline-flex max-w-full items-center justify-end gap-3">
+      <Tooltip content={shown} whenCut variant="wrap"><span className="min-w-0 truncate">{shown}</span></Tooltip>
       <IconButton ref={pencil} type="button" label={pencilLabel} variant="ghost" size="sm" disabled={readOnly} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={() => setOpen(true)} />
     </span>} />
     {open && !readOnly && <Dialog open onOpenChange={next => { if (!next) close(); }}>
@@ -38,6 +38,7 @@ export function EditTextDialog({ label, value, close, onSave }: { label: string;
   const next = draft.trim();
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
+    if (saving) return;
     if (next === value) {
       close();
       return;
@@ -52,7 +53,7 @@ export function EditTextDialog({ label, value, close, onSave }: { label: string;
     setProblem(refusal);
   };
   return <form onSubmit={event => { void submit(event); }} className="flex min-h-0 flex-col">
-    <DialogBody><Field label={label} error={problem}><Input autoFocus aria-label={label} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
+    <DialogBody><Field label={label} error={problem}><Input autoFocus readOnly={saving} aria-label={label} autoComplete="off" spellCheck={false} value={draft} onChange={event => {
       setDraft(event.target.value);
       setProblem(undefined);
     }} /></Field></DialogBody>

@@ -39,6 +39,18 @@ async function confirmRemoval(name = "Relay Work Key"): Promise<void> {
 }
 
 describe("Settings > Account Security group", () => {
+  it("keeps long timekeeper and Duo names available on hover", async () => {
+    const timekeeper = "Sample ".repeat(12).trim();
+    const name = "Sample".repeat(10);
+    await mount({ values: { timekeeper }, duoKeys: {
+      read: async () => ({ revision: 1, keys: [{ ...key, name }] }),
+      change: async () => { throw new Error("unexpected Duo key change"); },
+    } });
+    for (const label of [timekeeper, name]) {
+      assert.equal(host?.querySelector(`.truncate[data-hover-label="${label}"]`)?.textContent, label);
+    }
+  });
+
   it("shows an unnamed workspace with no Duo setup action while enrollment is unavailable", async () => {
     await mount({ values: {}, duoNotSetUp: true });
     const row = document.querySelector('[data-settings-path="security.duo"]');

@@ -74,6 +74,7 @@ it("shows one status line and one Retry after a rejected sign-in", async () => {
   await click("Connect");
   const row = host.querySelector('[data-settings-path="chatgpt.account"]'); assert.ok(row);
   assert.equal(row.textContent, "ChatGPT" + "ChatGPT unavailable");
+  assert.ok(row.querySelector('[role="alert"]')?.classList.contains("border"));
   assert.deepEqual([...row.querySelectorAll("a, button")].map(nameOf), ["Retry"]);
   assert.equal(row.querySelectorAll('[role="alert"] svg').length, 0);
   await click("Retry");

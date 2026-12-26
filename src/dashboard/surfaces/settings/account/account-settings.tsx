@@ -1,7 +1,7 @@
 import { Pencil, Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 import { useContext, useRef, useState, type FormEvent, type ReactNode, type RefObject } from "react";
 import type { z } from "zod";
-import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton } from "../../../ds/ui.js";
+import { BodySection, Button, Dialog, DialogBody, DialogContent, DialogFooter, FailureNotice, Field, FormGroup, IconButton, Input, PageHeading, ResultRow, Skeleton, Tooltip } from "../../../ds/ui.js";
 import type { SettingsExitGuard } from "../../../app/navigation/navigation-model.js";
 import { FirstScreenRevealedContext } from "../../../app/startup/first-screen.js";
 import { DashboardAccessContext } from "../../../state/client-context-model.js";
@@ -141,7 +141,7 @@ function DuoRowValue({ loaded, unavailable, failedRead, ready, setupRef, onSetup
 function DuoKeyRow({ securityKey, onSelect, disabled }: { securityKey: SecurityKey; disabled: boolean; onSelect: (kind: DuoKeyChange["kind"], trigger: HTMLButtonElement) => void }) {
   const name = securityKey.name ?? `Key ${securityKey.shortId}`;
   const used = securityKey.lastUsedAt === undefined ? "" : ` · Last used ${formatInstantDate(securityKey.lastUsedAt)}`;
-  return <ResultRow label={<span className="break-words">{name}</span>}
+  return <ResultRow label={<Tooltip content={name} whenCut variant="wrap"><span className="block min-w-0 truncate">{name}</span></Tooltip>}
     description={`Added ${formatInstantDate(securityKey.addedAt)}${used}`}
     value={<span className="inline-flex items-center gap-2">
       <IconButton label={`Rename ${name}`} variant="ghost" size="sm" disabled={disabled} icon={<Pencil aria-hidden className={dsIcon.sm} />} onClick={event => onSelect("rename", event.currentTarget)} />
