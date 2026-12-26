@@ -20,6 +20,7 @@
 [data-mac-window] .dashboard-shell:not([data-settings-takeover="true"]):has(.window-sidebar[data-hidden]) { --shell-rail-width: 0px; }
 .window-sidebar[data-hidden] .workspace-rail { visibility: hidden; transform: translateX(-100%); transition: transform var(--ds-dur-move) var(--ds-ease-out), visibility 0s var(--ds-dur-move); }
 .window-sidebar[data-peek] .workspace-rail { visibility: visible; transform: none; border-radius: 0 10px 10px 0; box-shadow: var(--ds-elev-3); transition: transform var(--ds-dur-move) var(--ds-ease-out) 200ms, visibility 0s 200ms; }
+.window-sidebar[data-peek]:focus-within .workspace-rail { transition: none; }
 .window-sidebar[data-hidden] .workspace-rail::after { content: none; }
 .window-edge { position: absolute; top: var(--window-row); bottom: 0; left: 0; z-index: var(--ds-layer-rail); width: 8px; padding: 0; border: 0; background: transparent; cursor: default; }
 .window-controls[data-sidebar-hidden] { width: calc(var(--ds-w-queue-column) + var(--ds-space-cozy)); padding-right: 13px; }
