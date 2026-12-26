@@ -10,7 +10,8 @@ Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 afterEach(() => vi.useRealTimers());
 it("keeps the heading immediate and holds the section's space while the read is still fast", () => {
   vi.useFakeTimers();
-  const host = document.createElement("div"); const root = createRoot(host);
+  const host = document.createElement("div");
+  const root = createRoot(host);
   try {
     act(() => root.render(createElement(SettingsSectionSkeleton, { section: "performance" })));
     assert.match(host.textContent ?? "", /Performance/);
@@ -20,4 +21,17 @@ it("keeps the heading immediate and holds the section's space while the read is 
     act(() => { vi.advanceTimersByTime(SKELETON_WAIT_MS); });
     assert.ok(!region.classList.contains("invisible"));
   } finally { act(() => root.unmount()); }
+});
+
+it("reserves just the two sign-in rows inside University access", () => {
+  const host = document.createElement("div");
+  const root = createRoot(host);
+  try {
+    act(() => root.render(createElement(SettingsSectionSkeleton, { section: "credentials", contentOnly: true })));
+    assert.equal(host.querySelectorAll(".settings-compact-row").length, 2);
+    assert.equal(host.querySelectorAll('[aria-busy="true"]').length, 1);
+    assert.doesNotMatch(host.textContent ?? "", /UCPath sign-in|Workflow configuration/u);
+  } finally {
+    act(() => root.unmount());
+  }
 });

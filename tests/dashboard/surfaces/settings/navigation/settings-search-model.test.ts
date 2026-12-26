@@ -58,6 +58,18 @@ describe("Settings field search", () => {
     assert.deepEqual(index.filter(result => result.target?.startsWith("preferences.")).map(result => result.target).sort(), [...GENERAL_RUN_PATHS].sort());
   });
 
+  it("keeps catalog order within exact, prefix and other matches", () => {
+    const labels = ["Show key", "Key two", "Key", "New key", "Key one"];
+    const matches = labels.map(label => ({ ...index[0], label, terms: label.toLowerCase() }));
+    assert.deepEqual(searchSettings(matches, "KEY").map(result => result.label), ["Key", "Key two", "Key one", "Show key", "New key"]);
+  });
+
+  it("names the Account group the same way as its heading", () => {
+    const results = searchSettings(index, "university access");
+    assert.deepEqual(results.map(result => result.label).sort(), ["Duo security key", "UCSD password", "UCSD username"]);
+    assert.ok(results.every(result => result.context === "University access"));
+  });
+
   it("never searches or serializes current values, secrets, or source paths", () => {
     const value = "DO_NOT_INDEX_THIS_PRIVATE_VALUE";
     const copy = structuredClone(document);

@@ -114,6 +114,8 @@ describe("canonical Settings navigation", () => {
     assert.deepEqual([...page.querySelectorAll('a[href^="?settings="]')].map(link => link.getAttribute("href")),
       APPROVED_NAV.flatMap(([, ids]) => ids).map(id => `?settings=${id}`));
     assert.ok(page.textContent?.includes("Could not load settings"), page.textContent ?? "");
+    assert.equal(page.querySelectorAll('[aria-label="Search shortcuts"]').length, 0);
+    assert.doesNotMatch(page.textContent ?? "", /Reset all to defaults/u);
     assert.ok([...page.querySelectorAll("button")].some(button => button.textContent === "Retry"));
     assert.ok(![...page.querySelectorAll("button")].some(button => button.textContent?.includes("Try again")));
   });

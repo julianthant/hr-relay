@@ -186,7 +186,7 @@ type LeaveSheet = RefObject<(() => void) | undefined>;
 function OpenSectionBody({ page, editor, entry, saveProblem, requestExit, leaveSheet }: {
   page: SettingsPageProps; editor: Editor; entry: SettingsNavEntry; saveProblem: SettingsSaveProblemRow; requestExit: SettingsExitGuard; leaveSheet: LeaveSheet;
 }) {
-  const editable = editor.editor.state !== "failed" && EditableSettingsSectionIdSchema.safeParse(entry.id).success;
+  const editable = EditableSettingsSectionIdSchema.safeParse(entry.id).success;
   return <>
     {entry.id === "spreadsheets" && <SheetsV2 onOpenRun={page.onOpenRun} leaveSheet={leaveSheet} />}
     {entry.id === SETTINGS_KEYBOARD_SECTION_ID && <KeyboardSection onSaved={page.save?.onSaved} />}
@@ -208,7 +208,7 @@ export function SettingsBody({ page, editor, resolution, isDataSection, saveProb
     )}
     {resolution.state === "empty" && <Banner tone="warning" title="No settings sections" />}
     {isDataSection && page.dataContent}
-    {resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} leaveSheet={leaveSheet} />}
+    {!failed && resolution.state === "open" && <OpenSectionBody page={page} editor={editor} entry={resolution.entry} saveProblem={saveProblem} requestExit={requestExit} leaveSheet={leaveSheet} />}
   </>;
 }
 

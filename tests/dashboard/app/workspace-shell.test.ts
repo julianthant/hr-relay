@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import assert from "node:assert/strict";
-import { act, createElement } from "react";
+import { act, createElement, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, it, vi } from "vitest";
+import * as main from "../../../src/dashboard/app/workspace-main.js";
+import { RunHistoryTargetSchema } from "../../../src/models/dashboard/run-history.js";
 import { DashboardApp } from "../../../src/dashboard/app/dashboard-app.js";
 import { createDashboardClient, type DashboardClient } from "../../../src/dashboard/client/index.js";
 import { DashboardClientProvider } from "../../../src/dashboard/state/client-context.js";
@@ -73,4 +75,32 @@ it("ends the rail footer's account controls with Settings and shows no account b
   await act(async () => toggle.click());
   assert.equal(rail.dataset.collapsed !== undefined, !startedCollapsed);
   assertFooterEndsWithSettings(rail);
+});
+
+it("remounts the launcher only when the workspace profile changes", async () => {
+  const Original = main.WorkspaceMain;
+  const first = RunHistoryTargetSchema.parse({ profileId: ACTIVE_PROFILE.profileId, epoch: 1 });
+  let change: (target: typeof first) => void;
+  const wrapper = vi.spyOn(main, "WorkspaceMain").mockImplementation(function WithProfile({ workspace, input }) {
+    const [target, setTarget] = useState(first);
+    change = setTarget;
+    return createElement(Original, { workspace, input: { ...input, profile: { ...input.profile, target } } });
+  });
+  const launcher = () => {
+    const button = document.querySelector("[data-assistant-launcher]");
+    assert.ok(button);
+    return button;
+  };
+  try {
+    await mountWorkspace();
+    const before = await vi.waitFor(launcher);
+    await act(async () => change({ ...first, epoch: 2 }));
+    assert.ok(launcher() === before);
+    const other = RunHistoryTargetSchema.parse({ profileId: "00000000-0000-4000-8000-000000000002", epoch: 2 });
+    await act(async () => change(other));
+    assert.ok(launcher() !== before);
+    assert.equal(before.isConnected, false);
+  } finally {
+    wrapper.mockRestore();
+  }
 });

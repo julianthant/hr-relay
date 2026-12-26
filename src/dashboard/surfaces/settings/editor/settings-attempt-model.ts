@@ -42,17 +42,13 @@ export function settingsScopeRecoveryState(): SettingsSaveState {
 }
 export function settingsSaveProblem(save: SettingsSaveState, protectedStore = false): SettingsSaveProblem | undefined {
   const name = protectedStore ? "Credentials" : "Settings";
-  if (save.state === "conflict") return { tone: "warning", title: `${name} changed. Your draft is kept.` };
-  if (save.state === "refused") return { tone: "danger", title: `${name} weren't saved. Your draft is kept.` };
+  if (save.state === "conflict") return { tone: "warning", title: `${name} changed, your draft is kept` };
+  if (save.state === "refused") return { tone: "danger", title: `${name} not saved, your draft is kept` };
   return undefined;
 }
 const SETTINGS_TOAST_KEY = "settings-save";
 export function settingsSaveFailure(unknown = false): SettingsSaveProblem {
   return { tone: "danger", title: unknown ? "Could not confirm the save" : "Settings not saved", key: SETTINGS_TOAST_KEY };
-}
-export function settingsProblemToast(problem: SettingsSaveProblem) {
-  const title = problem.title.replace(/\.$/u, "").replace(". Your", ", your");
-  return { ...problem, title, key: SETTINGS_TOAST_KEY, sticky: true };
 }
 export function settingsSaveNotice(labels: readonly string[], replayed: boolean, restartRequired = false): SettingsSaveNotice {
   return { key: SETTINGS_TOAST_KEY, title: `${replayed ? "Already saved" : "Saved"} ${labels.length === 1 ? labels[0] : "settings"}${restartRequired ? ", restart to use them" : ""}` };

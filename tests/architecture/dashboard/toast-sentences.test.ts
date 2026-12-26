@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "vitest";
 import { TOAST_SENTENCE_MAX, toastSentence } from "../../../src/dashboard/ds/primitives/toast-model.js";
-import { settingsProblemToast, settingsSaveFailure, settingsSaveProblem } from "../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
+import { settingsSaveFailure, settingsSaveProblem } from "../../../src/dashboard/surfaces/settings/editor/settings-attempt-model.js";
 import { DASHBOARD_ROOTS, dashboardFiles, readRepoFile } from "./helpers/design-rules.js";
 import { toastSentenceProblems, toastSentencesIn } from "./helpers/toast-sentences.js";
 
@@ -23,14 +23,14 @@ describe("toast sentences", () => {
   });
 
   it.each([
-    ["a failed save", settingsSaveFailure()],
-    ["a changed setting", settingsSaveProblem({ state: "conflict" } as Parameters<typeof settingsSaveProblem>[0])],
-    ["a refused credential save", settingsSaveProblem({ state: "refused" } as Parameters<typeof settingsSaveProblem>[0], true)],
-  ])("turns the Settings row for %s into one line that stays until closed", (_name, problem) => {
+    ["Settings not saved", settingsSaveFailure()],
+    ["Could not confirm the save", settingsSaveFailure(true)],
+    ["Settings changed, your draft is kept", settingsSaveProblem({ state: "conflict", message: "changed" })],
+    ["Credentials not saved, your draft is kept", settingsSaveProblem({ state: "refused", message: "refused" }, true)],
+  ] as const)("keeps the Settings failure row to one line: %s", (title, problem) => {
     assert.ok(problem);
-    const toast = settingsProblemToast(problem);
-    assert.equal(toast.sticky, true);
-    assert.deepEqual(toastSentenceProblems({ where: "settings", text: toast.title }, TOAST_SENTENCE_MAX), []);
+    assert.equal(problem.title, title);
+    assert.deepEqual(toastSentenceProblems({ where: "settings", text: problem.title }, TOAST_SENTENCE_MAX), []);
   });
 
   it("takes the first sentence of a catalog text, or the caller's own when it is too long", () => {

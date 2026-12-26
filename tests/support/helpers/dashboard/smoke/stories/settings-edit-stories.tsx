@@ -1,9 +1,12 @@
+import { StorageNotice } from "../../../../../../src/dashboard/surfaces/settings/storage/storage-settings.js";
+import { StoryFrame } from "./story-frame.js";
 import type { Page } from "@playwright/test";
 import { settingsStoryServer } from "../../../../fixtures/dashboard/settings-story-fixtures.js";
 import type { Story } from "../story-catalogue.js";
 import { DUO_WORK_KEY, SettingsHost, type SettingsHostProps } from "./settings-story-host.js";
 
-type EditState = "long-account" | "long-keys" | "pending-name" | "pending-initials" | "pending-username" | "pending-password"
+type EditState = "account-loading" | "keyboard-failed" | "performance" | "performance-loading" | "mac" | "password-refused"
+  | "storage-unavailable" | "university-search" | "performance-open" | "long-account" | "long-keys" | "pending-name" | "pending-initials" | "pending-username" | "pending-password"
   | "pending-key" | "pending-removal" | "pending-rename" | "pending-duo-removal" | "pending-shortcut" | "pending-date" | "leave-tab" | "send-menu"
   | "pending-send" | "disabled-edit" | "disabled-delete" | "date-menu" | "search-focus";
 const longName = "Sample ".repeat(14).trim();
@@ -24,7 +27,48 @@ function saveField(label: string, value: string, credential = false): Story {
 }
 const keys = [DUO_WORK_KEY, { ...DUO_WORK_KEY, id: "b".repeat(64), shortId: "bC34de56" }];
 
+function reading(section: string): Story {
+  return {
+    title: `Reading ${section}`,
+    render: () => <SettingsHost section={section} server={settingsStoryServer({ read: "never" })} />,
+    ready: '[data-loading-layout]:not(.invisible)',
+    slowFetch: { region: ".settings-content" },
+  };
+}
+
 export const EDIT_STORIES = {
+  "account-loading": reading("account"),
+  "performance-loading": reading("performance"),
+  performance: edit("Performance", { section: "performance" }, 'text="Additional limits"'),
+  "performance-open": edit("Additional limits expanded", { section: "performance" }, ".settings-performance-disclosure-content", async page => {
+    await page.locator(".settings-performance-disclosure button").first().click();
+    await page.locator(".settings-performance-disclosure-content").first().scrollIntoViewIfNeeded();
+  }),
+  mac: edit("Settings in a Mac window", { section: "account", mac: true }, '[aria-label="UCSD sign-in"]'),
+  "keyboard-failed": {
+    title: "Keyboard with a failed settings read",
+    render: () => <SettingsHost section="keyboard" server={settingsStoryServer({ read: "fail" })} />,
+    ready: 'text="Could not load settings"',
+  },
+  "storage-unavailable": {
+    title: "Storage unavailable",
+    render: () => <StoryFrame><StorageNotice storage={{ authority: "unavailable" }} /></StoryFrame>,
+    ready: 'text="Storage unavailable, see Notifications"',
+  },
+  "university-search": edit("Find University access", { section: "account" }, '[aria-label="UCSD sign-in"]', async page => {
+    await page.getByLabel("Search settings").fill("university access");
+    await page.keyboard.press("ArrowDown");
+  }),
+  "password-refused": {
+    title: "Password refused with a retained draft",
+    render: () => <SettingsHost section="account" server={settingsStoryServer({ save: "rejected" })} />,
+    ready: 'text="Credentials not saved, your draft is kept"',
+    play: async page => {
+      await click(page, "Edit UCSD password");
+      await page.getByRole("dialog").locator('input[name="ucpathPassword"]').fill("synthetic-input");
+      await click(page, "Save");
+    },
+  },
   "long-account": edit("Long account name and address", { section: "general", chatGpt: connected }, 'button[aria-label="Disconnect"]'),
   "long-keys": edit("Long names in Account and Duo", { section: "account", account: { values: { name: longName, timekeeper: longName },
     duoKeys: keys.map((key, index) => ({ ...key, name: `${index + 1} ${"Sample".repeat(20)}` })) } }, 'button[aria-label^="Rename 2"]'),

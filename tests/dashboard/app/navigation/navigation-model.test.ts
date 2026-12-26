@@ -153,9 +153,10 @@ function accountButton(label: string) {
   return control;
 }
 
-async function editUsername() {
-  await act(async () => accountButton("Edit UCSD username").click());
-  const input = document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathUserId"]');
+async function editCredential(field: "username" | "password") {
+  await act(async () => accountButton(`Edit UCSD ${field}`).click());
+  const name = field === "username" ? "ucpathUserId" : "ucpathPassword";
+  const input = document.querySelector<HTMLInputElement>(`[role="dialog"] input[name="${name}"]`);
   assert.ok(input);
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(input, "synthetic-draft");
@@ -164,13 +165,52 @@ async function editUsername() {
   return input;
 }
 
+it("keeps a refused password warning until discard and reopens Account without the password", async () => {
+  const story = settingsStoryServer({ save: "rejected" });
+  const fallback = dashboardServer();
+  const app = await start({
+    "/api/v1/profile/state": () => Response.json({ ...active, duoState: "not-set-up" }),
+    "/api/v1/settings/editable": () => story.fetchImpl("http://fixture.test/api/v1/settings/editable"),
+  }, (url, init) => new URL(url).pathname === "/api/v1/commands" ? story.fetchImpl(url, init) : fallback(url, init), "/?settings=account");
+  const click = (label: string) => act(async () => accountButton(label).click());
+  const password = () => document.querySelector<HTMLInputElement>('[role="dialog"] input[name="ucpathPassword"]');
+  try {
+    await loadLazyPages();
+    await vi.waitFor(() => assert.equal(accountButton("Edit UCSD password").disabled, false));
+    await editCredential("password");
+    await click("Save");
+    const warning = () => app.host.querySelector(".settings-save-problem")?.textContent;
+    await vi.waitFor(() => assert.equal(warning(), "Credentials not saved, your draft is kept"));
+    await click("Close settings");
+    await click("Keep editing");
+    assert.equal(warning(), "Credentials not saved, your draft is kept");
+    await click("Close settings");
+    await click("Discard changes");
+    await vi.waitFor(() => assert.ok(!app.host.querySelector(".settings-takeover")));
+    await click("Settings");
+    const account = await vi.waitFor(() => {
+      const link = app.host.querySelector<HTMLAnchorElement>('a[href="?settings=account"]');
+      assert.ok(link);
+      return link;
+    });
+    await act(async () => account.click());
+    await vi.waitFor(() => assert.equal(accountButton("Edit UCSD password").disabled, false));
+    await click("Edit UCSD password");
+    assert.equal(password()?.value, "");
+    assert.equal(warning(), undefined);
+    assert.equal(story.commands.length, 1);
+  } finally {
+    await app.stop();
+  }
+});
+
 async function editAndRejectUsername(late: boolean, setupLabel: string, commands: readonly unknown[]) {
   if (late) await act(async () => accountButton(setupLabel).click());
-  const input = await editUsername();
+  const input = await editCredential("username");
   await act(async () => accountButton("Save").click());
   await vi.waitFor(() => assert.equal(commands.length, 1));
   await vi.waitFor(() => {
-    assert.match(document.body.textContent ?? "", /Credentials weren't saved\. Your draft is kept\./u);
+    assert.match(document.body.textContent ?? "", /Credentials not saved, your draft is kept/u);
     assert.equal(accountButton("Edit UCSD username").disabled, false);
   });
   if (!late) await act(async () => accountButton(setupLabel).click());
@@ -215,7 +255,7 @@ it.each([
       await act(async () => accountButton(setupLabel).click());
       await vi.waitFor(() => assert.ok(reads > before));
       assert.equal(app.paths.includes(prefix + "begin"), false);
-      input = await editUsername();
+      input = await editCredential("username");
       await act(async () => fresh.resolve());
     } else {
       input = await editAndRejectUsername(late, setupLabel, story.commands);
