@@ -82,7 +82,7 @@ export function detailHeader(facts: DetailFacts, admission: ReturnType<RunDetail
     ...(admission === undefined ? {} : { actorId: admission.actorId }),
 
     title: privateRunTitle(authority, workflow => deps.canonical?.descriptors.resolve(workflow),
-      id => deps.authority.getRun(id), deps.privacyDescriptor)
+      id => deps.authority.getRun(id), deps.privacyDescriptor?.bind(deps))
       ?? readStoredRunTitle(storedWorkflow, authority, () => (retainedRunProtectedBindings(authority).length > 0 ? undefined : authority.displayName)
       ?? (descriptorView?.titleProjection === undefined ? undefined : deps.projection.queueSurface(runId)?.title)
       ?? resolveSubjectTitle(

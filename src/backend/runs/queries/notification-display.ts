@@ -129,7 +129,7 @@ function projectDisplayContext(run: RunRecord, deps: DisplayDependencies): Notif
   const title = privateRunTitle(run, id => id === workflow ? descriptor : deps.descriptor(id), id => {
     const parent = deps.read(id);
     return parent.state === "present" ? parent.run : undefined;
-  }, deps.privacyDescriptor);
+  }, deps.privacyDescriptor?.bind(deps));
   if (title !== undefined) return { state: "workflow-only", workflow: title };
   if (descriptor === undefined) return unavailableDisplay(run);
   const workflowOnly = { state: "workflow-only", workflow: descriptor.label } as const;
