@@ -13,10 +13,8 @@ import { addedClaim, cleanup, fixture, replacement } from "../../support/helpers
 afterEach(cleanup);
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
-type Review = Pick<Fixture, "command" | "approval">;
 
-function assertHeld(f: Fixture, review: Review, recordId: string) {
-  const command = review.approval([recordId]);
+function assertHeld(f: Pick<Fixture, "database" | "canonical">, command: ReturnType<Fixture["approval"]>) {
   const { runId, gateId } = command.target;
   const { ocrReviews, gateResults, runs } = f.database.authority;
   const result = f.canonical.kernel.execute(command);
@@ -31,8 +29,8 @@ it("holds a single selected claimant until the competing extracted record is dis
   const added = addedClaim(f, f, 1);
   const first = f.review.records[0];
   assert.ok(first);
-  assertHeld(f, f, added.recordId);
-  assertHeld(f, f, first.recordId);
+  assertHeld(f, f.approval([added.recordId]));
+  assertHeld(f, f.approval([first.recordId]));
   assert.equal(f.canonical.kernel.execute(f.command("discard-ocr-record", 4)).state, "applied");
   assert.equal(f.canonical.kernel.execute(f.approval([added.recordId])).state, "applied");
   assert.equal(f.filing.imports(), 0);
@@ -45,7 +43,7 @@ it("checks the moved operator claim at its current page and releases the vacated
   assert.equal(f.canonical.kernel.execute({ ...f.command("correct-ocr-record", 4), payload }).state, "applied");
   const [first, second] = f.review.records;
   assert.ok(first && second);
-  assertHeld(f, f, first.recordId);
+  assertHeld(f, f.approval([first.recordId]));
   assert.equal(f.canonical.kernel.execute(f.approval([second.recordId])).state, "applied");
 });
 
@@ -55,11 +53,16 @@ function approveFirst(f: Fixture) {
   assert.equal(f.canonical.kernel.execute(f.approval([first.recordId])).state, "applied");
 }
 
-async function assertReplacementHeld(f: Fixture, imports: number) {
+async function assertReplacementHeld(f: Fixture) {
+  const intents = () => f.database.authority.writeIntents.listBySystem("onbase", "recorded");
+  const before = intents();
+  assert.equal(before.length, 1);
+  assert.equal(f.filing.imports(), 1);
   const { next, recordId } = await replacement(f);
-  assertHeld(f, next, recordId);
+  assertHeld(f, next.approval([recordId]));
   assert.deepEqual(f.database.authority.runs.listChildren(next.restart.envelope.runId).map(run => run.envelope.workflow), ["ocr"]);
-  assert.equal(f.filing.imports(), imports);
+  assert.deepEqual(intents(), before);
+  assert.equal(f.filing.imports(), 1);
 }
 
 it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replacement after a %s filing of the same PDF", async owner => {
@@ -83,7 +86,7 @@ it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replac
     assert.equal(runs.get(filing.envelope.runId), undefined);
   }
   assert.deepEqual(writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"]);
-  await assertReplacementHeld(f, 1);
+  await assertReplacementHeld(f);
 });
 
 it("holds the durable approval after interruption before any filing child starts", async () => {
@@ -99,17 +102,21 @@ it("holds the durable approval after interruption before any filing child starts
     { clock: f.clock, credentials: boundProfileCredentials(f.admission) });
   f.harness.authority.replaceClosedDatabase(database);
   const canonical = canonicalChildExecution(f.harness.deps, database, f.path, f.resolve);
-  assertHeld({ ...f, canonical, database }, { ...next, approval: () => command }, recordId);
+  assertHeld({ canonical, database }, command);
+  assert.deepEqual(database.authority.runs.listChildren(next.restart.envelope.runId).map(run => run.envelope.workflow), ["ocr"]);
+  assert.deepEqual(database.authority.writeIntents.listBySystem("onbase", "recorded"), []);
   assert.equal(f.filing.imports(), 0);
 });
 
-it("holds a replacement while Import confirmation is unresolved", async () => {
-  const f = await fixture(false, true);
+it.each(["members", "emergency-contact"] as const)("holds a replacement while %s Import confirmation is unresolved", async owner => {
+  const f = await fixture(false, owner === "members", owner === "emergency-contact" ? owner : undefined);
+  if (owner === "emergency-contact") assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
   f.filing.next.page = { lostClick: true };
   approveFirst(f);
   const result = await f.canonical.execute(f.parentRun, new AbortController().signal);
   assert.equal(result.outcomes.at(-1)?.state, "parked-write");
-  await assertReplacementHeld(f, 1);
+  assert.deepEqual(f.database.authority.writeIntents.listBySystem("onbase", "recorded").map(intent => intent.status), ["parked"]);
+  await assertReplacementHeld(f);
 });
 
 it.each(["preview", "failure before save"])("allows reassignment after %s", async outcome => {

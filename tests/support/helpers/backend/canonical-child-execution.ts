@@ -197,5 +197,6 @@ export function canonicalChildExecution(deps: RunExecutorDependencies, database:
   const input = typeof configuration === "function" ? { resolve: configuration } : configuration;
   const prepare = workerBinding(deps, database, path, input);
   const freshExecutor = () => childExecution(deps, database, input, prepare);
-  return { ...freshExecutor(), freshExecutor };
+  const freshWorker = () => childExecution(deps, database, input, workerBinding(deps, database, path, input));
+  return { ...freshExecutor(), freshExecutor, freshWorker };
 }

@@ -81,9 +81,10 @@ export async function reopenReview(f: Awaited<ReturnType<typeof fixture>>, uploa
   assert.equal(document.sha256, original.document.sha256);
   assert.ok(f.workbookReferences);
   const input = uploadAgain ? { document, reading: original.reading } : original;
-  const restart = f.canonical.start(root.descriptor, { ...input, roster: null, readingId: randomUUID() },
+  const worker = f.parentRun.envelope.workflow === root.descriptor.id ? f.canonical : f.canonical.freshWorker();
+  const restart = worker.start(root.descriptor, { ...input, roster: null, readingId: randomUUID() },
     { dryRun: false, workbookReferences: f.workbookReferences });
-  const waiting = await f.canonical.execute(restart, new AbortController().signal);
+  const waiting = await worker.execute(restart, new AbortController().signal);
   assert.equal(waiting.outcomes.at(-1)?.state, "parked-gate");
   const ocr = f.database.authority.runs.listChildren(restart.envelope.runId).find(child => child.envelope.workflow === "ocr");
   assert.ok(ocr);
@@ -121,6 +122,7 @@ export function addedClaim(f: Fixture, review: Pick<Fixture, "command">, sourceP
 export async function replacement(f: Fixture) {
   const next = await reopenReview(f, true);
   const added = addedClaim(f, next, 1);
+  assert.notEqual(added.assertedEid, f.review.records[0]?.assertedEid);
   assert.equal(f.canonical.kernel.execute(next.command("discard-ocr-record", 4)).state, "applied");
   return { next, recordId: added.recordId };
 }
