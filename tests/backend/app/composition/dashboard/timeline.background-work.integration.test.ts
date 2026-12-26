@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { DatabaseSync, StatementSync } from "node:sqlite";
 import { Worker } from "node:worker_threads";
 import { expect, it, vi } from "vitest";
 import { IsoInstantSchema, LOCAL_OPERATOR_ACTOR_ID } from "../../../../../src/rules/identity/ids.js";
@@ -406,6 +406,80 @@ it("recovers after a background worker exits and stops cleanly after the replace
     intercept.mockRestore();
     vi.useRealTimers();
     await f.dispose();
+  }
+});
+
+function countPositionReads() {
+  const get = vi.spyOn(StatementSync.prototype, "get");
+  return {
+    counts() {
+      const statements = get.mock.contexts.filter(statement => statement instanceof StatementSync).map(statement => statement.sourceSQL);
+      return {
+        data: statements.filter(sql => sql === "PRAGMA data_version").length,
+        cursor: statements.filter(sql => sql === "SELECT seq FROM sqlite_sequence WHERE name=?").length,
+        schema: statements.filter(sql => sql === "PRAGMA schema_version").length,
+      };
+    },
+    reset: () => get.mockClear(),
+    restore: () => get.mockRestore(),
+  };
+}
+
+it("counts timeline position reads through the first idle minute including the safety tick", async () => {
+  const f = await trustWorld();
+  const startupCleanups: StartupCleanup[] = [];
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  try {
+    const runtime = await startFixtureTimeline(f, fixtureProjection(f), startupCleanups);
+    await runtime.settled();
+    const reads = countPositionReads();
+    try {
+      vi.advanceTimersByTime(59_750);
+      expect(reads.counts()).toEqual({ data: 239, cursor: 239, schema: 239 });
+      f.world.clock.advanceMonotonic(60_000);
+      vi.advanceTimersByTime(250);
+      expect(reads.counts()).toEqual({ data: 241, cursor: 242, schema: 242 });
+    } finally {
+      reads.restore();
+    }
+    await runtime.settled();
+  } finally {
+    for (const cleanup of startupCleanups.reverse()) await cleanup();
+    vi.useRealTimers();
+    await f.dispose();
+  }
+});
+
+it.each([true, false])("counts notification position reads over an idle minute and one change with lane ownership %s", async sourceReadOnLane => {
+  const { fixture, seedRun } = createNotificationCompositionTestWorld();
+  const f = await fixture();
+  const read = vi.fn(() => ({ observations: [], diagnostics: [] }));
+  const observer = createNotificationObserver({ inbox: f.inbox, read, health: async () => {} });
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  const timer = startNotificationPolling(f.db, f.clock, { ...observer, sourceReadOnLane, healthDueAt: () => Infinity });
+  const reads = countPositionReads();
+  try {
+    await vi.advanceTimersByTimeAsync(0);
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(59_000);
+    f.clock.advanceMonotonic(60_000);
+    await vi.advanceTimersByTimeAsync(1000);
+    const idle = sourceReadOnLane ? 0 : 59;
+    expect(reads.counts()).toEqual({ data: idle, cursor: idle, schema: idle });
+    expect(read).toHaveBeenCalledTimes(sourceReadOnLane ? 60 : 1);
+    seedRun(f, runRecordOf({ seed: 7, lifecycle: { state: "queued" } }));
+    reads.reset();
+    read.mockClear();
+    await vi.advanceTimersByTimeAsync(1000);
+    const changed = sourceReadOnLane ? 0 : 2;
+    expect(reads.counts()).toEqual({ data: changed, cursor: changed, schema: changed });
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally {
+    reads.restore();
+    clearInterval(timer);
+    await observer.stop();
+    vi.useRealTimers();
+    await f.close();
   }
 });
 
