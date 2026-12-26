@@ -500,6 +500,7 @@ it.each(["empty", "records"] as const)("hides the %s snapshot and export choices
     assert.ok(exportReason() === null);
     assert.ok(host.querySelector('[aria-label="Daily record worksheet"]') === null);
     assert.ok(button("Export")[0]?.disabled);
+    assert.ok(button("Export")[0]?.closest('[aria-label="Wait for records to load"]'));
     await act(async () => button("Export")[0]?.click());
     assert.ok(document.querySelector('[aria-label="Export records"]') === null);
     await act(async () => retry.resolve());

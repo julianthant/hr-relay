@@ -4,7 +4,6 @@ import { WorkflowExplorer } from "../../../../../../src/dashboard/surfaces/explo
 import type { SpecBlock } from "../../../../../../src/dashboard/surfaces/explorer/explorer-spec.js";
 import { DashboardClientProvider } from "../../../../../../src/dashboard/state/client-context.js";
 import { EXPLORER_STORY_CATALOG, explorerStoryClient, type ExplorerStoryServerOptions } from "../../../../fixtures/dashboard/explorer-story-fixtures.js";
-import { withKnownBreaks } from "../known-breaks.js";
 import { defineSurface, type Story } from "../story-catalogue.js";
 import { StoryFrame } from "./story-frame.js";
 
@@ -52,7 +51,7 @@ const LOAD = {
 
 type LoadCombo = "workflow-missing" | "picker";
 const LOAD_COMBO = {
-  picker: scene("Workflow picker", { play: async page => page.getByRole("combobox").first().click(), story: { ready: "role=listbox" } }),
+  picker: scene("Workflow picker", { play: async page => page.getByRole("combobox", { name: "Explorer workflow" }).press("Enter"), story: { ready: "role=listbox" } }),
   "workflow-missing": scene("The served list no longer holds the workflow", { server: { read: "empty" }, story: { ready: 'text="Workflow unavailable"' } }),
 } satisfies Record<LoadCombo, Story>;
 
@@ -87,15 +86,4 @@ const SOURCE = {
   jumped: scene("The page after Go to source step", { play: then(reveal("Smart HR person search"), openSource("First name"), async page => { await page.getByRole("link", { name: "Go to source step" }).first().click(); }), story: { ready: READY } }),
 } satisfies Record<SourceView, Story>;
 
-const AUDIT_FIXES = "#532";
-const PAGE = ["no-banned-text"] as const;
-const KNOWN_BREAKS = {
-  "load/ready": PAGE, "block/card": PAGE, "block/click": PAGE, "block/starts": PAGE, "block/pick": PAGE, "block/decision": PAGE,
-  "card/fill": PAGE, "card/read": PAGE, "decision/continues": PAGE,
-  "option/rehire": PAGE, "option/dry-run-on": PAGE,
-  "source/with-reads": PAGE, "source/single-read": PAGE, "source/jumped": PAGE,
-} as const;
-
-export const EXPLORER_STORIES = withKnownBreaks(
-  defineSurface("explorer", { load: LOAD, "load-combo": LOAD_COMBO, block: BLOCK, card: CARD, decision: DECISION, option: OPTION, source: SOURCE }),
-  "explorer", AUDIT_FIXES, KNOWN_BREAKS);
+export const EXPLORER_STORIES = defineSurface("explorer", { load: LOAD, "load-combo": LOAD_COMBO, block: BLOCK, card: CARD, decision: DECISION, option: OPTION, source: SOURCE });

@@ -149,7 +149,7 @@ it('selects and extends cells with arrows without starting a pointer drag', asyn
   assert.ok(document.activeElement === cellAt(1, 1));
   assert.equal(box.scrollLeft, 0);
   assert.equal(box.scrollTop, 0);
-  assert.equal(box.querySelector('[aria-live="polite"]')?.textContent, 'A1 to B2 selected');
+  assert.equal(box.closest('[aria-label="Preview"]')?.querySelector('[aria-live="polite"]')?.textContent, 'A1 to B2 selected');
   await act(async () => cellAt(3, 3).dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
   assert.equal(host.querySelectorAll('td[data-selected]').length, 4);
   await press('ArrowUp', true);

@@ -165,10 +165,10 @@ export function MappingGrid({ fields, dataset, mapping: workflowMapping, columnF
         onScroll={windowed ? onScroll : undefined} onBlur={event => { event.currentTarget.tabIndex = 0; }}
         onKeyDown={event => moveCell(event, selection, { rowCount, columnCount, columnWidth }, onScroll)}
         className={`max-h-[min(70vh,640px)] overflow-auto sv2-card border border-ui-stroke ${windowed ? '[overflow-anchor:none]' : ''} ${dsFocus}`}>
-        <span className="sr-only" aria-live="polite">{selectedRange(box, rowIndex)}</span>
         <GridTable grid={{ ...view, dataset, windowed, rowCount, columnWidth, marked, rowIndex, viewport: wrap, pick, query: q, headerReview }} />
       </div>
-    </ColumnsLayout></section>;
+    </ColumnsLayout>
+    <span className="sr-only" aria-live="polite">{selectedRange(box, rowIndex)}</span></section>;
 }
 function SpacerRow({ height, columns }: { height: number; columns: number }) {
   return height > 0 && <tr aria-hidden="true"><td colSpan={columns} className="p-0" style={{ height }} /></tr>;

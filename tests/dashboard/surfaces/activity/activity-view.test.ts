@@ -114,6 +114,7 @@ it('draws the Runs chart and the Workflows table', async () => {
   await render(withAssistant([1], [1]));
   assert(figure('Runs') > 0);
   assert(document.querySelector('figure[aria-label="Runs per day"]'));
+  assert(document.querySelector('[role="grid"][aria-label="Runs per day"] [role="row"] [role="gridcell"][tabindex="0"]'));
   assert(document.querySelector('table[aria-label="Workflows"]'));
 });
 

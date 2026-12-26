@@ -87,6 +87,9 @@ const OUTCOME = {
   synced: scene("A linked spreadsheet synced", { play: done(menu("Retry sync", "Hiring tracker.xlsx")), story: { ready: 'text=/Spreadsheet synced/' } }),
 } satisfies Record<Outcome, Story>;
 
+const openMenu = (name: string | RegExp) => async (page: Page): Promise<void> => {
+  await page.getByRole("button", { name, exact: typeof name === "string" }).press("Enter");
+};
 const openWorksheets = async (page: Page): Promise<void> => page.getByRole("button", { name: "Worksheet", exact: true }).press("Enter");
 const OPEN = (play = then(loaded, openRow(SHEET))): Pick<Scene, "play"> => ({ play });
 type Detail = "keyboard" | "grid" | "sample" | "formulas" | "columns" | "opening" | "open-failed" | "mapping-menu"
@@ -127,7 +130,7 @@ const pickCsv = (csv: string) => then(loaded, async page => {
 });
 const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
-const addFile = then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library"));
+const addFile = then(pickFile, async page => { await page.locator('[aria-label="Preview"]').waitFor(); }, click("Add to library"), still);
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
@@ -239,21 +242,26 @@ const interactions = {
     await lastRow(page).focus();
   }), story: { ready: "li[data-sheet]:focus" } }),
   hover: scene("Last workbook hovered", { play: then(loaded, async page => lastRow(page).hover()) }),
-  actions: scene("Workbook actions", { play: then(loaded, click(`Actions for ${SHEET}`)), story: { ready: "role=menu" } }),
+  actions: scene("Workbook actions", { play: then(loaded, openMenu(`Actions for ${SHEET}`)), story: { ready: "role=menu" } }),
   "pin-label": scene("Pin label", { play: then(loaded, async page => page.getByRole("button", { name: `Pin ${SHEET}` }).hover()), story: { ready: "role=tooltip" } }),
   "empty-search": scene("No worksheet rows match", { ...OPEN(then(loaded, openRow(SHEET), fill("Search this sheet", "nomatch"))), story: { ready: 'text="No rows match"' } }),
   "worksheet-filter": scene("Filtered worksheet list", { sample: true, server: { seed: "many" },
-    ...OPEN(then(loaded, openRow(SHEET), openWorksheets, async page => page.getByRole("menu").locator("input").fill("2"))), story: { ready: "role=menu" } }),
+    ...OPEN(then(loaded, openRow(SHEET), openWorksheets, async page => {
+      await page.getByRole("searchbox", { name: "Find a worksheet" }).press("2");
+    })), story: { ready: 'role=menu >> text="Sheet20"' } }),
   "back-unsaved": scene("Back with unsaved column changes", { server: { save: "refused" },
-    ...OPEN(then(loaded, openRow(TAGLESS), pickColumn, async page => page.locator("[data-column-save]").waitFor(), backToLibrary)), story: { ready: "role=dialog" } }),
+    ...OPEN(then(loaded, openRow(TAGLESS), pickColumn, async page => {
+      await page.locator("[data-column-save]").waitFor();
+      await page.getByRole("navigation", { name: "Breadcrumb" }).getByRole("button").press("Enter");
+    })), story: { ready: "role=dialog" } }),
   "disabled-export": { ...RECORDS.empty, title: "Disabled Export label", ready: "role=tooltip",
     play: async (page: Page) => page.getByRole("group", { name: "No records yet" }).hover() },
   "record-focus": recordsScene("loaded", "tbody button:focus", async page => page.locator("tbody button").first().focus()),
-  dates: recordsScene("loaded", "role=menu", click(/ Dates$/u)),
+  dates: recordsScene("loaded", "role=menu", openMenu(/ Dates$/u)),
   custom: recordsScene("loaded", 'button[aria-label^="Choose end date"]', then(click(/ Dates$/u), click("Custom date", "menuitemradio"))),
-  workflows: recordsScene("loaded", "role=menu", click("All workflows Workflow")),
-  results: recordsScene("loaded", "role=menu", click("All results Result")),
-  export: recordsScene("loaded", "role=menu", click("Export")),
+  workflows: recordsScene("loaded", "role=menu", openMenu("All workflows Workflow")),
+  results: recordsScene("loaded", "role=menu", openMenu("All results Result")),
+  export: recordsScene("loaded", "role=menu", openMenu("Export")),
 } satisfies Record<string, Story>;
 
 const KNOWN_BREAKS = {

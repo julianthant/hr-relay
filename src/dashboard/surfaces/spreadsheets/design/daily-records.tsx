@@ -72,14 +72,14 @@ function RecordExport({ model }: { model: DailyRecordsViewModel }) {
   const { snapshot: { exporting, failure, loading, value }, readOnly, query } = model;
   const nothingKept = !loading && !failure && value?.coverage.firstDay === null;
   const unavailable = !query.workflow && (loading || !!failure || !value?.workflows.length);
+  const reason = nothingKept ? NOTHING_KEPT : unavailable ? loading ? "Wait for records to load" : "No records to export" : readOnly;
   const trigger = <DropdownMenuTrigger asChild>
     <Button className="ds-menu-trigger" disabled={unavailable || exporting || readOnly !== undefined || nothingKept}
       iconAfter={exporting ? <Spinner /> : <ChevronDown aria-hidden className={dsIcon.md} />}>Export</Button>
   </DropdownMenuTrigger>;
   return <DropdownMenu key={String(unavailable)}>
-    {nothingKept
-      ? <Tooltip content={NOTHING_KEPT}><span role="group" aria-label={NOTHING_KEPT} className="inline-flex">{trigger}</span></Tooltip>
-      : <Tooltip content={readOnly === READ_ONLY_REASONS.sample ? undefined : readOnly} variant="wrap"><span className="inline-flex">{trigger}</span></Tooltip>}
+    <Tooltip content={reason === READ_ONLY_REASONS.sample ? undefined : reason}>
+      <span role={reason ? "group" : undefined} aria-label={reason} className="inline-flex">{trigger}</span></Tooltip>
     <DropdownMenuContent align="end" aria-label="Export records" className="min-w-[220px]"><ExportChoices model={model} /></DropdownMenuContent>
   </DropdownMenu>;
 }

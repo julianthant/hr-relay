@@ -140,7 +140,11 @@ export function SheetsV2({ onOpenRun, leaveSheet }: { onOpenRun?: (runId: string
     ? <DraftDetail bank={bank} fields={fields} {...importDraft} />
     : <div ref={element => focus.list(element)}><SheetLibrary unconfirmed={unconfirmed} status={status} filter={filter} actions={rows} /></div>}
     <ConfirmDialog open={discardOnBack.open} onOpenChange={open => { if (!open) discardOnBack.close(); }} title="Discard unsaved column edits?"
-      description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm} />
+      description="Your unsaved column edits will be lost." confirmLabel="Discard edits" destructive onConfirm={discardOnBack.confirm}
+      onCloseAutoFocus={event => {
+        event.preventDefault();
+        if (document.activeElement === document.body) focus.hold();
+      }} />
     {dialog && <SheetDialog {...dialog} />}
     {renderDiscardConfirmation(open, discard, focus.columnSave)}
     {sharePoint && <SharePointImport {...sharePoint} />}
