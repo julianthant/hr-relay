@@ -113,6 +113,8 @@ it("upgrades schema 65 to the fresh save decision index without changing command
     }
   }
   const index = "commands_target_write_attempt_idx";
+  assert.deepEqual(SQLITE_MIGRATIONS.find(migration => migration.version === 66)?.statements,
+    [`CREATE INDEX ${index} ON ${QUERY_INDEXES[index].on}`]);
   assert.equal(indexNames(prior).includes(index), false);
   const evidence = () => prior.prepare("SELECT rowid,* FROM commands ORDER BY rowid").all();
   const before = evidence();

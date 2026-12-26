@@ -56,7 +56,7 @@ describe("atomic write authority commit", () => {
   it("keeps standalone attempt/outbox mutation private and routes the commit through one authority transaction", async () => {
     const database = open(await databasePath());
 
-    assert.deepEqual(Object.keys(database.authority.writeAttempts), ["get", "listByIntent"]);
+    assert.deepEqual(Object.keys(database.authority.writeAttempts), ["get", "latestForIntent", "listByIntent"]);
     assert.equal("durableOutbox" in database.authority, false);
 
     const adapterPath = join(REPO_ROOT, "src/backend/storage/sqlite/authority-database.ts");
