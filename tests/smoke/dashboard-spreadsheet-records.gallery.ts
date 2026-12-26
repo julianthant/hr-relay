@@ -1,22 +1,18 @@
 import type { Page } from "@playwright/test";
-import { expect, test as gallery } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
+import { expect, test } from "../support/helpers/dashboard/smoke/gallery-fixtures.js";
 import { LONG_RECORD_NAME, UNBROKEN_RECORD_NAME } from "../support/fixtures/dashboard/daily-records-fixture.js";
 
-const test = gallery.extend<{ mount: (story: string) => Promise<void> }>({
-  mount: async ({ page }, use) => {
-    await use(async story => {
-      await page.goto("/");
-      await page.evaluate(id => {
-        const mount: unknown = Reflect.get(window, "mount");
-        if (typeof mount !== "function") throw new Error("The gallery has no mount function");
-        Reflect.apply(mount, window, [{ story: id }]);
-      }, story);
-    });
-  },
-});
+async function mountStory(page: Page, story: string): Promise<void> {
+  await page.goto("/");
+  await page.evaluate(id => {
+    const mount: unknown = Reflect.get(window, "mount");
+    if (typeof mount !== "function") throw new Error("The gallery has no mount function");
+    Reflect.apply(mount, window, [{ story: id }]);
+  }, story);
+}
 
-async function openRecords(page: Page, mount: (story: string) => Promise<unknown>, story: string) {
-  await mount(`spreadsheets/records/${story}`);
+async function openRecords(page: Page, story: string) {
+  await mountStory(page, `spreadsheets/records/${story}`);
   await expect(page.getByRole("table", { name: "Daily record worksheet" })).toBeVisible();
 }
 
@@ -39,17 +35,17 @@ function brokenWords(cell: Element, name: string) {
   return [...name.matchAll(/\S+/gu)].filter(word => lines(word) > 1).map(([word]) => word);
 }
 
-test("keeps the column names in view and names the person on every one of 96 records", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+test("keeps the column names in view and names the person on every one of 96 records", async ({ page }) => {
+  await openRecords(page, "loaded");
   await expect(page.locator(".records-person").filter({ hasText: "Synthetic person" })).toHaveCount(96);
   await page.locator("main").evaluate(main => { main.scrollTop = 1_800; });
   const head = await place(page, ".records-frame thead th");
   expect(head.top).toBe(0);
 });
 
-test("opens a row as one surface over the full table without moving a column", async ({ mount, page }) => {
+test("opens a row as one surface over the full table without moving a column", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openRecords(page, mount, "people");
+  await openRecords(page, "people");
   await expect(page.getByRole("button", { name: "Show evidence for Sample Avery Lin", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Show evidence for Sample Avery Lin, record 2", exact: true })).toBeVisible();
   const frame = await page.locator(".records-frame").boundingBox();
@@ -71,25 +67,25 @@ test("opens a row as one surface over the full table without moving a column", a
   expect(Math.max(...paint.map(({ right }) => right))).toBeCloseTo(frame.x + frame.width, 0);
 });
 
-test("keeps every column in place from loading to the rows and to a search", async ({ mount, page }) => {
+test("keeps every column in place from loading to the rows and to a search", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   const columns = () => page.locator(".records-frame thead th").evaluateAll(cells => cells.map(cell => {
     const { x, width } = cell.getBoundingClientRect();
     return { x, width };
   }));
-  await mount("spreadsheets/records/loading");
+  await mountStory(page, "spreadsheets/records/loading");
   await expect(page.getByLabel("Loading records", { exact: true })).toBeVisible();
   const loading = await columns();
   expect(loading).toHaveLength(5);
-  await openRecords(page, mount, "people");
+  await openRecords(page, "people");
   expect(await columns()).toEqual(loading);
   await page.getByRole("searchbox", { name: "Search records" }).fill("avery");
   await expect(page.getByText("3 records · 2 people")).toBeVisible();
   expect(await columns()).toEqual(loading);
 });
 
-test("opens the next page at its first rows with the focus on the pager", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+test("opens the next page at its first rows with the focus on the pager", async ({ page }) => {
+  await openRecords(page, "loaded");
   const next = page.getByRole("button", { name: "Next", exact: true });
   await next.press("Enter");
   await expect(page.getByText("101–101 of 101")).toBeVisible();
@@ -99,16 +95,16 @@ test("opens the next page at its first rows with the focus on the pager", async 
   expect(section.top).toBeLessThan(section.height);
 });
 
-test("shows a failed page change without scrolling", async ({ mount, page }) => {
-  await openRecords(page, mount, "stale");
+test("shows a failed page change without scrolling", async ({ page }) => {
+  await openRecords(page, "stale");
   await page.getByRole("button", { name: "Next", exact: true }).press("Enter");
   await expect(page.getByRole("alert")).toContainText("Records changed");
   await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
 });
 
-test("breaks a long name between words and lets the keyboard reach a wide table", async ({ mount, page }) => {
+test("breaks a long name between words and lets the keyboard reach a wide table", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 768 });
-  await openRecords(page, mount, "long-names");
+  await openRecords(page, "long-names");
   const split = await page.locator(".records-person > span").first().evaluate(brokenWords, LONG_RECORD_NAME);
   expect(split).toEqual([]);
   const frame = page.locator(".records-frame");
@@ -127,9 +123,9 @@ test("breaks a long name between words and lets the keyboard reach a wide table"
   await expect.poll(() => frame.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
 });
 
-test("keeps the filters, Export and the table in place when Custom date opens", async ({ mount, page }) => {
+test("keeps the filters, Export and the table in place when Custom date opens", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await openRecords(page, mount, "loaded");
+  await openRecords(page, "loaded");
   const exported = page.getByRole("button", { name: "Export", exact: true });
   const frame = page.locator(".records-frame");
   const before = [await exported.boundingBox(), await frame.boundingBox()];
@@ -146,9 +142,9 @@ test("keeps the filters, Export and the table in place when Custom date opens", 
   expect(label.y + label.height).toBeLessThanOrEqual(table.y);
 });
 
-test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ mount, page }) => {
+test("keeps the custom dates on their own line between the filters and the table on a narrow window and keeps a typed date that cannot be used", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 768 });
-  await openRecords(page, mount, "loaded");
+  await openRecords(page, "loaded");
   await page.getByRole("button", { name: / Dates$/u }).click();
   await page.getByRole("menuitemradio", { name: "Custom date", exact: true }).click();
   const fields = page.getByRole("group", { name: "Custom dates" });
@@ -174,8 +170,8 @@ test("keeps the custom dates on their own line between the filters and the table
   await expect(page.getByRole("button", { name: "Custom date Dates" })).toBeVisible();
 });
 
-test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ mount, page }) => {
-  await mount("spreadsheets/table/Spreadsheets");
+test("shows the pin of an unpinned spreadsheet on hover and focus only", async ({ page }) => {
+  await mountStory(page, "spreadsheets/table/Spreadsheets");
   const pin = page.getByRole("button", { name: "Pin Onboarding list.xlsx" });
   await page.mouse.move(1, 1);
   await expect(page.getByRole("button", { name: "Unpin Department roster.xlsx" })).toHaveCSS("opacity", "1");
@@ -188,8 +184,8 @@ test("shows the pin of an unpinned spreadsheet on hover and focus only", async (
   await expect(pin).toHaveCSS("opacity", "1");
 });
 
-test("keeps a tag visible on the row under the pointer", async ({ mount, page }) => {
-  await mount("spreadsheets/table/Spreadsheets");
+test("keeps a tag visible on the row under the pointer", async ({ page }) => {
+  await mountStory(page, "spreadsheets/table/Spreadsheets");
   const row = page.locator('li[aria-label="Onboarding list.xlsx"]');
   await row.hover();
   const fill = (element: Element) => getComputedStyle(element).backgroundColor;
@@ -198,16 +194,16 @@ test("keeps a tag visible on the row under the pointer", async ({ mount, page })
   expect(await tag.evaluate(fill)).not.toBe(await row.evaluate(fill));
 });
 
-test("draws the line under a person's last record without a gap", async ({ mount, page }) => {
-  await openRecords(page, mount, "loaded");
+test("draws the line under a person's last record without a gap", async ({ page }) => {
+  await openRecords(page, "loaded");
   await page.mouse.move(1, 1);
   const last = page.locator(".records-frame tbody tr:last-child:not(:first-child) > .ds-table-cell:first-child").first();
   await expect(last).toHaveCSS("border-bottom-left-radius", "0px");
 });
 
-test("keeps the failed download toast clear of the Records heading at minimum width", async ({ mount, page }) => {
+test("keeps the failed download toast clear of the Records heading at minimum width", async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 720 });
-  await openRecords(page, mount, "export-failed");
+  await openRecords(page, "export-failed");
   await page.getByRole("button", { name: "All workflows Workflow" }).press("Enter");
   await page.getByRole("menuitemradio", { name: "Person Lookup" }).press("Enter");
   await page.getByRole("button", { name: "Export", exact: true }).click();
