@@ -97,7 +97,7 @@ async function settingsClient(applied: unknown[], mode: "confirmed" | "held" | "
     }
     throw new Error("unexpected-settings-editor-request");
   } });
-  return { client, authority, release: () => { release(); } };
+  return { client, authority, rows, release: () => { release(); } };
 }
 
 type MountOptions = Partial<SettingsPageProps["navigation"] & SettingsPageProps["profile"]>;
