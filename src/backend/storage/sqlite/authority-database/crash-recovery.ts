@@ -140,7 +140,7 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
   const row = rows[0];
   if (rows.length !== 1 || typeof row?.payload_json !== "string" || row.payload_json !== row.outcome_json) return undefined;
   const audit = RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(row.payload_json));
-  if (row.id !== audit.auditId || row.created_at !== audit.completedAt || row.code !== null || audit.request.commandId !== commandId) return undefined;
+  if (audit.auditId !== commandId || row.id !== audit.auditId || row.created_at !== audit.completedAt || row.code !== null || audit.request.commandId !== commandId) return undefined;
   return audit.result.kind === "run" && audit.result.terminal === undefined ? audit.result : undefined;
 }
 
