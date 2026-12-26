@@ -24,7 +24,6 @@ for (const width of [1024, 1440]) {
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     const before = await title.boundingBox();
     expect(before).not.toBeNull();
-    await page.getByRole("button", { name: "Start run" }).focus();
     await page.keyboard.press("Tab");
     await expect(title).toBeFocused();
     await expect(page.getByRole("tooltip")).toHaveText(names);

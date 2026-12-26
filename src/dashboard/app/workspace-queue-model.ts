@@ -2,7 +2,6 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useQueueWiring } from "../state/queue-wiring-adapter.js";
 import { groupChoices, shownGrouping } from "../surfaces/queue/queue-grouping-model.js";
 import { queueKeyboardOrder } from "../surfaces/queue/queue-keyboard-model.js";
-import { memberTarget } from "../surfaces/queue/queue-members-fold-model.js";
 import { queueMemberKey } from "../surfaces/queue/queue-members-model.js";
 import { useGlobalKeys } from "./navigation/global-keys.js";
 import { activeTakeover, type AppRouteState } from "./navigation/url-state.js";
@@ -54,7 +53,7 @@ export function useWorkspaceQueue({ route, dayView, rows, navigation, launch }: 
     setKeyMoves(count => count + 1);
     const entry = entries.get(key);
     if (entry === undefined) throw new Error("queue-keyboard-target-unavailable");
-    if (entry.kind === "record") openQueueMember(memberTarget(entry.member));
+    if (entry.kind === "record") openQueueMember(entry.member);
     else selectRun(entry.runId);
   }, [entries, openQueueMember, selectRun]);
   useGlobalKeys({

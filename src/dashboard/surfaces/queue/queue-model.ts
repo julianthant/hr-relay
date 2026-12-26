@@ -82,6 +82,7 @@ export function queuePauseLabel(surface: QueueSurfaceWire): "Paused" | "Pausing"
 }
 
 export function queueRowAccessibleName(surface: QueueSurfaceWire, nowIso: string, shown: ProposedStatus = dsStatusOf(surface.status), title = queueRowTitle(surface)): string {
+  if (surface.needsSaveAnswer) return `${title} — unclear save`;
   const label = isNeedsDuo(surface) ? NEEDS_DUO_LABEL : isStarting(surface) ? STARTING_LABEL : queuePauseLabel(surface);
   const age = queueGateAge(surface, nowIso);
   const status = label ?? statusAccessibleName(shown);

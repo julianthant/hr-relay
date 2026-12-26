@@ -88,11 +88,12 @@ it.each(["none", "damaged", "failed", "retrying"])("puts an approved save before
       title, status, statusLabel: index ? "Cancelled" : "Saved", target, childRunIds: index ? [runId, current.runId] : [runId],
       filing: index && state !== "none" ? { state, current } : undefined };
   });
-  const card = QueueSurfaceWireSchema.parse({ ...parent, memberRunIds: [first.runId, second.runId, uuid(23)],
+  const card = QueueSurfaceWireSchema.parse({ ...parent, memberRollup: { total: 3, terminal: 3, failed: 0 }, memberRunIds: [first.runId, second.runId, uuid(23)],
     recordMembers: { members, runIds: [first.runId, second.runId, uuid(23)] } });
   const rows = [card, first, QueueSurfaceWireSchema.parse({ ...second, needsSaveAnswer: true })];
   await render(rows);
   assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Needs you1");
+  assert.equal(host.querySelector("[data-queue-line]")?.textContent, "Save unclear · 2 of 2 ended · 1 cancelled");
   assert.equal(host.querySelector("tbody")?.textContent, "BenUnclear save");
   assert.equal(host.querySelector("tbody button")?.getAttribute("aria-label"), "Ben, Sections fixture, unclear save");
   const order = queueKeyboardOrder(rows);
@@ -100,16 +101,24 @@ it.each(["none", "damaged", "failed", "retrying"])("puts an approved save before
   const entry = order.entries.get(order.attentionKeys[0]);
   assert.ok(entry?.kind === "record");
   assert.equal(entry.member.target.runId, second.runId);
-  const { counts, hidden } = filterQueueSurfaces(rows, ["done"]);
+  const { counts, hidden } = filterQueueSurfaces(rows, ["queued"]);
   assert.equal(hidden, 1);
   assert.equal(counts.get("needsYou"), 1);
   assert.equal(counts.get("cancelled"), 1);
   assert.equal(counts.get("failed"), undefined);
-  if (state !== "none") return;
+  assert.equal(counts.get("running"), undefined);
   const answered = [card, first, second];
   await render(answered);
+  if (state === "damaged") {
+    assert.equal(host.querySelector("[data-queue-member-word]")?.textContent, "Mark as failed record is damaged");
+    const restored = queueKeyboardOrder(answered);
+    const filing = restored.entries.get(entry.key);
+    assert.ok(filing?.kind === "record");
+    assert.equal(filing.member.target.runId, uuid(23));
+  }
+  if (state !== "none") return;
   assert.equal(host.querySelector("[data-queue-band]")?.textContent, "Cancelled1");
-  assert.equal(host.querySelector("tbody"), null);
+  assert.ok(host.querySelector("tbody") === null);
   assert.deepEqual(attentionQueueKeys(answered), []);
   assert.deepEqual(Object.fromEntries(filterQueueSurfaces(answered, ["all"]).counts), { all: 1, done: 1, cancelled: 1 });
 });

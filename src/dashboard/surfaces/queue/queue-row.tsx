@@ -66,7 +66,7 @@ type RowLine = Readonly<{ line: string; rollup?: CardRollup }>;
 const COUNTED: ReadonlySet<ProposedStatus> = new Set(["failed", "interrupted", "parked"]);
 
 function soloLine({ surface, membersOf }: QueueRowProps, members: readonly QueueSurfaceWire[], solo: QueueMemberLine, view: RowView): RowLine {
-  const stated = view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
+  const stated = !view.pending && view.memberStatus !== undefined && recordOf(solo)?.filing !== undefined && surface.warnings.state !== "present";
   const line = stated ? "" : view.line;
   if (surface.surfaceKind !== "operation" || !COUNTED.has(view.status)) return { line };
   const { done } = rollupLine(queueMemberRollup(surface, members, membersOf));
@@ -81,10 +81,7 @@ function rowLine(row: QueueRowProps, members: readonly QueueSurfaceWire[], solo:
   if (group === undefined) return { line: view.line };
   const counts = queueMemberRollup(group, members, membersOf);
   if (counts.total === 0) return { line: view.line };
-  if (batch !== undefined) {
-    const save = [...batch.members, ...batch.history].find(member => member.needsSaveAnswer);
-    return { line: save?.cardLine ?? "", rollup: rollupLine(counts) };
-  }
+  if (batch !== undefined) return { line: view.line, rollup: rollupLine(counts) };
   const keeps = surface.cardLine !== undefined || view.badge.status === "waiting" || view.badge.status === "parked" || view.badge.paused;
   const { done, rest } = rollupLine(counts);
   const reasoned = !keeps && reasonedGroup(row, view);
@@ -117,7 +114,7 @@ function deriveRow(row: QueueRowProps): RowDerived {
   });
   const title = batch === undefined ? cardTitle(surface, solo, row.state.selectedRunId) : workflowLabel;
   const sentence = rowSentence(row, view, rowLine(row, members, solo, view), workflowLabel);
-  const damage = hasDamagedFiling(solo) ? DAMAGED_ENDING : "";
+  const damage = !view.pending && hasDamagedFiling(solo) ? DAMAGED_ENDING : "";
   return { members, actionsOf, actions, view, title, solo, damage, sentence, selected: rowSelected(row, solo), group: rowGroup(row, solo) };
 }
 
@@ -129,7 +126,7 @@ function rowGroup({ surface, batch, itemGroup, state: { openWells } }: QueueRowP
 }
 
 function openRow({ surface, handlers }: QueueRowProps, solo: QueueMemberLine | undefined): void {
-  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(memberTarget(solo.member));
+  if (solo?.kind === "record" && handlers.onOpenMember !== undefined) handlers.onOpenMember(memberTarget(solo.member, solo.needsSaveAnswer));
   else handlers.onSelect(surface.runId);
 }
 
@@ -164,7 +161,7 @@ export function QueueRow(row: QueueRowProps) {
         }}
         role="group"
         surface={surface} nowIso={state.nowIso} status={derived.view.memberStatus} shownTitle={derived.title}
-        {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${statusText(derived.view.badge.status).toLowerCase()}` })}
+        {...(batch === undefined ? {} : { "aria-label": `${derived.title} batch — ${(derived.view.badge.label ?? statusText(derived.view.badge.status)).toLowerCase()}` })}
         data-demo-row-id={batch === undefined ? surface.runId : undefined}
         data-queue-batch-id={batch?.id}
         data-queue-record-id={recordOf(solo)?.record.recordId}

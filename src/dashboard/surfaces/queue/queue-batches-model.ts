@@ -10,6 +10,7 @@ type BatchEnd = QueueSurfaceWire["endedAt"];
 
 export interface QueueBatch extends QueueSortRow {
   readonly kind: "batch";
+  readonly needsSaveAnswer: boolean;
   readonly key: string;
   readonly id: string;
   readonly version: number;
@@ -88,7 +89,7 @@ function buildBatch(id: string, rows: readonly QueueSurfaceWire[]): QueueBatch {
       && (latest.state === "absent" || Date.parse(row.endedAt.value) > Date.parse(latest.value)) ? row.endedAt : latest, absentEnd)
     : absentEnd;
   return { kind: "batch", key: `batch:${id}`, id, ...presentation, workflowId: first.workflowId, origin: first.session.origin,
-    representative: first, items, members, history, band, status, endedAt,
+    representative: first, items, members, history, band, status, endedAt, needsSaveAnswer: rows.some(row => row.needsSaveAnswer),
     ...(paused === undefined ? {} : { pauseControl: paused.pauseControl }) };
 }
 

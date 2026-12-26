@@ -25,8 +25,8 @@ export function queueBands(
   { sort, order = "newest", group = "status", nowIso }: { sort: QueueSortKey; order?: QueueOrder; group?: QueueGrouping; nowIso: string },
 ): readonly QueueBandGroup[] {
   const placeOf = (row: DisplayRow) => {
-    if ("kind" in row) return row.members.some(member => member.needsSaveAnswer) || row.history.some(member => member.needsSaveAnswer) ? "attention" : row.band;
-    return row.needsSaveAnswer ? "attention" : rowBand(row, memberNeed(row, membersOf.get(row.runId) ?? NO_MEMBERS, membersOf));
+    if (row.needsSaveAnswer) return "attention";
+    return "kind" in row ? row.band : rowBand(row, memberNeed(row, membersOf.get(row.runId) ?? NO_MEMBERS, membersOf));
   };
   if (group === "status") return statusGroups(rows, { sort, order, nowIso }, placeOf);
   const placing = { order: sort === "attention" ? order : sort, nowIso, needsYou: (row: DisplayRow) => sort === "attention" && placeOf(row) === "attention" };

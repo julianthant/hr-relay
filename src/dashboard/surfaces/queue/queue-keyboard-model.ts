@@ -5,6 +5,7 @@ import type { QueueGrouping } from "./queue-grouping-model.js";
 import type { QueueOrder, QueueSortKey } from "./queue-bands-model.js";
 import { partition } from "./queue-items-model.js";
 import { queueBands } from "./queue-lines-model.js";
+import { memberTarget } from "./queue-members-fold-model.js";
 import { memberLineStatus, queueMemberLines } from "./queue-members-model.js";
 import type { QueueItemGroup, QueueSurfaceWire } from "./queue-model.js";
 
@@ -20,7 +21,7 @@ function runEntries(surface: QueueSurfaceWire, item: QueueItemGroup, membersOf: 
   if (surface.surfaceKind !== "operation") return own;
   return [...own, ...queueMemberLines(surface, membersOf.get(surface.runId) ?? [], membersOf).flatMap((line): QueueKeyboardEntry[] =>
     line.kind === "run" ? runEntries(line.item.representative, line.item, membersOf)
-      : [{ kind: "record", key: line.key, member: line.member, attention: NEEDS_YOU_STATUSES.includes(memberLineStatus(line)) }])];
+      : [{ kind: "record", key: line.key, member: memberTarget(line.member, line.needsSaveAnswer), attention: NEEDS_YOU_STATUSES.includes(memberLineStatus(line)) }])];
 }
 
 function displayEntries(surface: QueueSurfaceWire | QueueBatch, itemByRunId: ReadonlyMap<string, QueueItemGroup>, membersOf: MembersOf): QueueKeyboardEntry[] {

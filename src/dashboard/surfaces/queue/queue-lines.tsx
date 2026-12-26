@@ -80,7 +80,9 @@ function queueLineView(line: QueueLine, ctx: QueueLineContext) {
       <div data-queue-body className="queue-row-body flex min-w-0 flex-col gap-[var(--ds-space-tight)] px-[var(--ds-space-cozy)] py-2.5">
         <div className="queue-row-lines relative flex min-h-5 min-w-0 items-center gap-[var(--ds-space-base)]">
           <QueueMark status="failed" paused={false} />
-          <Tooltip content={title} whenCut variant="wrap"><span data-demo-row-title className={cn(dsText.title, "min-w-0 truncate font-medium")}>{title}</span></Tooltip>
+          <Tooltip content={title} whenCut variant="wrap">
+            <span data-demo-row-title tabIndex={0} className={cn(dsText.title, dsFocus, "min-w-0 truncate font-medium")}>{title}</span>
+          </Tooltip>
         </div>
         <span className={dsText.meta}>{ctx.workflowLabelOf(line.start.workflowId)} · No run was created</span>
       </div>

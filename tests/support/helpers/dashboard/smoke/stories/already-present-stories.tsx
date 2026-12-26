@@ -44,7 +44,7 @@ const LIVE_FILING_STATES = Object.keys(FILING_PEOPLE) as LiveFilingState[];
 const livePeople = (states: readonly LiveFilingState[]): readonly Person[] =>
   states.map(state => ({ ...FILING_PEOPLE[state], filing: { state, saveLabel: "Saved" } }));
 
-function batch(people: readonly Person[], status: "done" | "running", overrides: Record<string, unknown> = {}): QueueSurfaceWire {
+function batch(people: readonly Person[], status: "done" | "running" | "cancelled", overrides: Record<string, unknown> = {}): QueueSurfaceWire {
   const base = queueStoryRow(status, 60);
   const records = people.map((person, index) => {
     const save = uuid(61 + index * 2), filed = uuid(62 + index * 2);
@@ -62,19 +62,29 @@ function batch(people: readonly Person[], status: "done" | "running", overrides:
     recordMembers: { runIds, members: records }, actions: [], ...overrides });
 }
 
-function queueStory(title: string, surface: QueueSurfaceWire, open = false): Story {
+function queueStory(title: string, surface: QueueSurfaceWire, open = false, children: QueueSurfaceWire[] = []): Story {
   const outcomes = surface.outcome === undefined ? undefined : new Map([[String(surface.runId), surface.outcome]]);
   const openWells = open ? new Set([queueItemKey(surface)]) : NO_WELLS;
   return { title, render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns">
     <div className="dashboard-queue-column">
       <h1 className="sr-only">{LABEL} queue</h1>
-      <QueuePanel surfaces={[surface]} panel={{ panelLabel: LABEL }}
+      <QueuePanel surfaces={[surface, ...children]} panel={{ panelLabel: LABEL }}
         state={{ openWells, nowIso: QUEUE_STORY_NOW, panelWorkflowId: "emergency-contact" }}
         handlers={{ onSelect: () => undefined, onOpenMember: () => undefined, onToggleWell: () => undefined }}
         outcomes={outcomes} actionsOf={row => row.actions} workflowLabelOf={() => LABEL} />
     </div>
     <div className="dashboard-log-column" />
   </div></main></StoryFrame> };
+}
+
+function approvedSave(pending: boolean, damaged = false): Story {
+  const person: Person = { title: "Sample, Robin", status: "cancelled", statusLabel: "Cancelled", filing: { state: damaged ? "damaged" : "cancelled" } };
+  const surface = batch([...livePeople(["filed"]), person], "cancelled");
+  const child = queueStoryRow("cancelled", 63, { title: person.title, workflowId: "emergency-contact-member", actions: [],
+    parent: { runId: surface.runId, visibility: "inline", partitionDay: QUEUE_STORY_DAY, workflowId: surface.workflowId,
+      label: LABEL, title: surface.title, panelKind: "group", status: surface.status },
+    ...(pending ? { needsSaveAnswer: true, cardLine: "Save unclear" } : {}) });
+  return queueStory(pending ? "An approved record with an unanswered save" : "The approved save after the answer", surface, false, [child]);
 }
 
 const UCPATH: DryRunPreviewStage = { id: "ucpath-save", label: "Save the contact set", state: "done", detail: "Already in UCPath; the form was not staged." };
@@ -88,6 +98,9 @@ const preview = (title: string, stages: readonly DryRunPreviewStage[]): Story =>
 
 export const ALREADY_PRESENT_STORIES = defineSurface("already-present", {
   queue: {
+    unanswered: approvedSave(true),
+    answered: approvedSave(false),
+    "unanswered-damaged": approvedSave(true, true),
     people: queueStory("Emergency Contact dry run with every person previewed", batch(DRY_RUN_PEOPLE, "done", { dryRun: true })),
     "filing-waiting": queueStory("Two saved records with a filing waiting", batch(livePeople(["filed", "retry-queued"]), "done"), true),
     "filing-damaged": queueStory("One saved record with damaged filing evidence", batch(livePeople(["damaged"]), "done")),

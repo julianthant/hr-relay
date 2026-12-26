@@ -66,14 +66,14 @@ function cardStatus(row: QueueSurfaceWire | QueueBatch, members: ReturnType<type
   return row.pauseControl?.state === 'paused' && (row.status === 'running' || row.status === 'cancelling') ? 'queued' : row.status;
 }
 
-function cardFilters(status: Card['status'], rows: readonly QueueSurfaceWire[]): Card {
+function cardFilters(status: Card['status'], rows: readonly QueueSurfaceWire[], members?: ReturnType<typeof partition>['membersOf']): Card {
   const filters = new Set<StatusBucket>(['all', status]);
   let waiting = status === 'blocked' || status === 'awaiting-approval';
   for (const row of rows) {
     if (row.needsSaveAnswer) waiting = true;
     if (!isQueueTopLevel(row) && !isQueueMember(row)) continue;
     filters.add(row.status);
-    for (const state of openPersonStatuses(row)) filters.add(state);
+    for (const state of openPersonStatuses(row, members?.get(row.runId) ?? [])) filters.add(state);
     if (row.surfaceKind === 'operation' && row.memberRollup.failed > 0) filters.add('failed');
   }
   if (waiting || NEEDS_YOU_STATUSES.some(state => filters.has(state))) filters.add('needsYou');
@@ -93,7 +93,7 @@ export function queueCards(rows: readonly QueueSurfaceWire[]) {
       for (const child of children.get(row.runId) ?? []) family.push(child);
     }
     const status = cardStatus(card, membersOf);
-    const match = cardFilters(status, family);
+    const match = cardFilters(status, family, membersOf);
     for (const row of family) byRun.set(row.runId, match);
     const id = source.workflowUnavailable ? UNAVAILABLE_WORKFLOW_ID : source.workflowId;
     if (status === 'running') running.set(id, (running.get(id) ?? 0) + 1);
