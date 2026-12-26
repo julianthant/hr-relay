@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createPrivateDirectory } from "../private-path.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
-import { loadNative } from "../windows-native-path.js";
+import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 import { publishWindowsPrivateFile } from "../windows-private-path.js";
 import { removeExactPath } from "../configuration/credential-safe-file.js";
 import { hasUnprovedSourceClosure } from "../source-closure.js";
@@ -11,7 +11,7 @@ import { backupIdentity, recoverWindowsAttempts, windowsAttempt } from "./window
 import { windowsClosureCensus } from "./windows-root-custody.js";
 
 export function removeBackupEntry(path: string, expected: { device: string | number | bigint; inode: string | number | bigint }) {
-  if (process.platform === "win32") loadNative().removeBackup(path, [expected.device, expected.inode].join("/"));
+  if (process.platform === "win32") loadCustodyNative().removeBackup(path, [expected.device, expected.inode].join("/"));
   else removeExactPath(path, expected, false, "shutdown-backup-retirement-changed");
 }
 
@@ -90,7 +90,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     scope.verify();
     for (const check of scope.sources.values()) check();
     check(stage);
-    return loadNative().publishBackupLog(stage, path);
+    return loadCustodyNative().publishBackupLog(stage, path);
   }
   verifyWindowsBackup();
   let moved: string | undefined;
@@ -106,8 +106,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
     return source;
   };
   const state = hold("state.db");
-  const timeline = hold("timeline.db");
-  const dashboard = hold("dashboard.db");
+  const [timeline, dashboard] = backupLogNames.map(hold);
   const commit = () => {
     for (const verify of scope.sources.values()) verify();
     publish();
@@ -115,7 +114,7 @@ function publishBackupFile(stage: string, path: string, check: (path: string) =>
   try { state(() => timeline(() => dashboard(commit))); }
   catch (error) {
     if (moved && !hasUnprovedSourceClosure(error)) {
-      try { loadNative().removeBackup(path, moved); }
+      try { loadCustodyNative().removeBackup(path, moved); }
       catch (cleanup) { throw new AggregateError([error, cleanup], "windows-backup-rollback-failed", { cause: error }); }
     }
     throw error;
@@ -144,7 +143,7 @@ function ownedFiles(owned: Map<string, string>) {
   };
   const remove = (path: string, directory = false) => {
     if (process.platform !== "win32") return rmSync(path);
-    loadNative().removeBackup(path, check(path), directory);
+    loadCustodyNative().removeBackup(path, check(path), directory);
     owned.delete(path);
   };
   return { check, remove };
@@ -166,8 +165,8 @@ export function backupPublication() {
       current.create(state, "sqlite.tmp");
       scope.createLog = path => {
         check(root);
-        const name = basename(path);
-        if (dirname(path) !== root || (name !== "timeline.db" && name !== "dashboard.db")) throw new Error("windows-backup-stage-changed");
+        const name = backupLogNames.find(file => file === basename(path));
+        if (dirname(path) !== root || !name) throw new Error("windows-backup-stage-changed");
         current.create(path, name);
       };
     },

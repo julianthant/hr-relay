@@ -1,12 +1,15 @@
 import { lstatSync } from "node:fs";
 import { dirname, win32 } from "node:path";
-import type { NativePathTools } from "./windows-native-path.js";
+import { LOG_DATABASE_NAMES } from "./events/log-mutations.js";
+import { loadNative } from "./windows-native-path.js";
 import { requireFact } from "./windows-path-security.js";
 
+export const backupLogNames = Object.freeze(LOG_DATABASE_NAMES.map(name => `${name}.db` as const));
+type NativePathTools = ReturnType<typeof loadNative>["tools"];
 type Bindings = NativePathTools["bindings"];
 type Handles = NativePathTools["handles"];
 
-export function custodyProbe({ kernel, create }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
+function custodyProbe({ kernel, create }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
   const lastError = kernel.func("uint32 __stdcall GetLastError()");
   return (path: string, exclusive: boolean) => {
     handles.assertNativePath(path);
@@ -21,7 +24,7 @@ export function custodyProbe({ kernel, create }: Bindings, handles: Handles, fac
   };
 }
 
-export function backupReader({ create, kernel }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
+function backupReader({ create, kernel }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
   const read = kernel.func("int __stdcall ReadFile(void *, void *, uint32, _Out_ uint32 *, void *)");
   return (path: string, expected: { dev: bigint; ino: bigint; isDirectory(): boolean }, use: (next: (chunk: Buffer) => number) => void) => {
     handles.assertNativePath(path);
@@ -45,18 +48,18 @@ export function backupReader({ create, kernel }: Bindings, handles: Handles, fac
   };
 }
 
-export function logPublisher({ move }: Bindings, inspect: NativePathTools["inspect"]) {
+function logPublisher({ move }: Bindings, inspect: NativePathTools["inspect"]) {
   return function publishBackupLog(stage: string, path: string): void {
     const folder = dirname(stage);
     requireFact(dirname(folder) === dirname(path) && /^\.authority-[0-9a-f-]{36}\.logs\.tmp$/u.test(win32.basename(folder))
-      && ["dashboard.db", "timeline.db"].includes(win32.basename(stage)) && path.endsWith("." + win32.basename(stage)), "native-backup-path-invalid");
+      && backupLogNames.some(name => name === win32.basename(stage)) && path.endsWith("." + win32.basename(stage)), "native-backup-path-invalid");
     requireFact(!inspect(folder, lstatSync(folder, { bigint: true }), "directory-0700")
       && !inspect(stage, lstatSync(stage, { bigint: true }), "file-0600"), "native-publication-source-unsafe");
     requireFact(move(stage, path, 8) !== 0, "native-private-publication-failed");
   };
 }
 
-export function backupRemover({ create, kernel }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
+function backupRemover({ create, kernel }: Bindings, handles: Handles, facts: NativePathTools["facts"]) {
   const dispose = kernel.func("int __stdcall SetFileInformationByHandle(void *, int, void *, uint32)");
   return (path: string, expected: string, directory = false) => {
     handles.assertNativePath(path);
@@ -67,5 +70,17 @@ export function backupRemover({ create, kernel }: Bindings, handles: Handles, fa
         && [observed.device, observed.inode].join("/") === expected, "native-backup-identity-changed");
       requireFact(dispose(handle, 4, Buffer.from([1]), 1) !== 0, "native-backup-delete-failed");
     });
+  };
+}
+
+export function loadCustodyNative() {
+  const native = loadNative();
+  const { bindings, handles, facts, inspect } = native.tools;
+  return {
+    ...native,
+    removeBackup: backupRemover(bindings, handles, facts),
+    readBackup: backupReader(bindings, handles, facts),
+    custodyProbe: custodyProbe(bindings, handles, facts),
+    publishBackupLog: logPublisher(bindings, inspect),
   };
 }

@@ -1,4 +1,3 @@
-import { backupReader, backupRemover, custodyProbe, logPublisher } from "./windows-backup-handles.js";
 import { lstatSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, win32 } from "node:path";
@@ -236,13 +235,6 @@ function directoryCreator({ kernel, convert, free, createDirectory }: Bindings, 
   };
 }
 
-export type NativePathTools = {
-  bindings: Bindings;
-  handles: Handles;
-  facts: ReturnType<typeof nativeFacts>;
-  inspect: ReturnType<typeof pathInspection>["inspect"];
-};
-
 export function loadNative() {
   const bindings = loadBindings();
   const { koffi, kernel, flush, move } = bindings;
@@ -254,9 +246,8 @@ export function loadNative() {
   const { inspect, ancestry } = pathInspection(handles, facts, security.currentUser);
   const securityWitness = nativeWitness(bindings, handles, parseSecurity);
   return {
-    removeBackup: backupRemover(bindings, handles, facts),
-    readBackup: backupReader(bindings, handles, facts),
-    inspect, securityWitness, custodyProbe: custodyProbe(bindings, handles, facts),
+    tools: { bindings, handles, facts, inspect },
+    inspect, securityWitness,
     koffi, kernel,
     pinIdentity(path: string, resources: DisposableStack) {
       const item = open(path);
@@ -277,7 +268,6 @@ export function loadNative() {
         requireFact(after.dev === observed.device && after.ino === observed.inode, "native-flush-identity-changed");
       });
     },
-    publishBackupLog: logPublisher(bindings, inspect),
     publish(stage: string, path: string): void {
       requireFact(dirname(stage) === dirname(path), "native-publication-parent-mismatch");
       requireFact(!inspect(stage, lstatSync(stage, { bigint: true }), "file-0600"), "native-publication-source-unsafe");

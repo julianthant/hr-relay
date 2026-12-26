@@ -4,10 +4,10 @@ import { z } from "zod";
 import { noSymlinkAncestry, readPrivateFile, statDirectory } from "../configuration/credential-safe-file.js";
 import { fsyncPath, privatePathRejects } from "../private-path.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure } from "../source-closure.js";
-import { loadNative } from "../windows-native-path.js";
+import { backupLogNames, loadCustodyNative } from "../windows-backup-handles.js";
 
 const entry = z.strictObject({
-  kind: z.enum(["logs.tmp", "sqlite.tmp", "manifest.json.tmp", "timeline.db", "dashboard.db"]),
+  kind: z.enum(["logs.tmp", "sqlite.tmp", "manifest.json.tmp", ...backupLogNames]),
   id: z.string().regex(/^\d+\/\d+$/u),
   note: z.string().regex(/^\d+\/\d+$/u),
 });
@@ -58,7 +58,7 @@ export function windowsAttempt(root: string, owned: Map<string, string>) {
     },
     finish() {
       if (!expected) throw changed();
-      loadNative().removeBackup(note, expected);
+      loadCustodyNative().removeBackup(note, expected);
       fsyncPath(dirname(note));
     },
   };
@@ -88,7 +88,7 @@ function recover(directory: string, token: string, held: () => void, { note, ids
   const prefix = join(directory, ".authority-" + token);
   const path = prefix + ".attempt";
   const root = prefix + ".logs.tmp";
-  const native = loadNative();
+  const native = loadCustodyNative();
   const remove = (file: string, kind: Kind) => {
     if (!lstatSync(file, { throwIfNoEntry: false })) return;
     held();
@@ -99,16 +99,16 @@ function recover(directory: string, token: string, held: () => void, { note, ids
   if (lstatSync(root, { throwIfNoEntry: false })) {
     if (backupIdentity(root) !== ids.get("logs.tmp")) throw changed();
     for (const name of readdirSync(root)) {
-      if (name !== "timeline.db" && name !== "dashboard.db") throw changed();
-      remove(join(root, name), name);
+      const kind = backupLogNames.find(file => file === name);
+      if (!kind) throw changed();
+      remove(join(root, name), kind);
     }
     remove(root, "logs.tmp");
   }
   remove(prefix + ".manifest.json.tmp", "manifest.json.tmp");
   remove(prefix + ".sqlite.tmp", "sqlite.tmp");
   for (const stem of unpublished(directory, token)) {
-    remove(stem + ".timeline.db", "timeline.db");
-    remove(stem + ".dashboard.db", "dashboard.db");
+    for (const name of backupLogNames) remove(stem + "." + name, name);
     remove(stem, "sqlite.tmp");
   }
   held();
@@ -120,7 +120,8 @@ function unpublished(directory: string, token: string) {
   const names = new Set(readdirSync(directory));
   const stems = new Set<string>();
   for (const name of names) {
-    const stem = name.replace(/\.(?:timeline|dashboard)\.db$/u, "");
+    const log = backupLogNames.find(file => name.endsWith("." + file));
+    const stem = log ? name.slice(0, -log.length - 1) : name;
     if (!/^authority-g\d+-\d{17}-/u.test(stem) || !stem.endsWith("-" + token + ".shutdown.sqlite")) continue;
     if (!names.has(stem + ".manifest.json") && !names.has(stem + ".manifest.json.retiring")) stems.add(join(directory, stem));
   }

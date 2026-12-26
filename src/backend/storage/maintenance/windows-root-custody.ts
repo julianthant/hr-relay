@@ -3,10 +3,10 @@ import { dirname, join, resolve } from "node:path";
 import type { OfflineMaintenanceOperation } from "../admission/lifetime-lock.js";
 import type { RuntimeAdmission } from "../admission/admission.js";
 import { hasUnprovedSourceClosure, retainAuthoritySourceClosure, retainUnprovedSourceOwners } from "../source-closure.js";
-import { loadNative } from "../windows-native-path.js";
+import { loadCustodyNative } from "../windows-backup-handles.js";
 import { windowsCommandState } from "./process-closure.js";
 
-type Native = ReturnType<typeof loadNative>;
+type Native = ReturnType<typeof loadCustodyNative>;
 type Reason = "busy" | "changed" | "command" | "unproved";
 
 class CustodyError extends Error {
@@ -126,7 +126,7 @@ function pinEntries(native: Native, entries: Map<string, string>, pins: Disposab
 }
 
 function census(root: string) {
-  const native = loadNative();
+  const native = loadCustodyNative();
   const hasUsers = restartManager(native);
   const checks = rootChecks(native);
   let baseline: Map<string, string> | undefined;

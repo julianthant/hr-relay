@@ -2,7 +2,7 @@ import { closeSync, lstatSync, openSync, readdirSync, writeSync, type BigIntStat
 import { basename, dirname } from "node:path";
 import { privatePathRejects } from "../private-path.js";
 import { retainAuthoritySourceClosure } from "../source-closure.js";
-import { loadNative } from "../windows-native-path.js";
+import { loadCustodyNative } from "../windows-backup-handles.js";
 import type { copyAuthorityFilesSync } from "./readonly-authority-copy.js";
 
 type Copy = Parameters<typeof copyAuthorityFilesSync>[0];
@@ -22,6 +22,15 @@ function inspect({ path, expected, suffix }: Copy["sources"][number]) {
   return stat;
 }
 
+function writeChunk(descriptor: number, chunk: Buffer, length: number) {
+  let offset = 0;
+  while (offset < length) {
+    const written = writeSync(descriptor, chunk, offset, length - offset);
+    if (written === 0) throw new Error("authority-readonly-snapshot-write-stalled");
+    offset += written;
+  }
+}
+
 function copyHeld({ target, size, read }: Held) {
   const chunk = Buffer.alloc(64 * 1024);
   const descriptor = openSync(target, "wx", 0o600);
@@ -33,12 +42,7 @@ function copyHeld({ target, size, read }: Held) {
       if (length === 0) break;
       total += BigInt(length);
       if (total > size) throw new Error("authority-readonly-source-changed");
-      let offset = 0;
-      while (offset < length) {
-        const written = writeSync(descriptor, chunk, offset, length - offset);
-        if (written === 0) throw new Error("authority-readonly-snapshot-write-stalled");
-        offset += written;
-      }
+      writeChunk(descriptor, chunk, length);
     }
     if (total !== size) throw new Error("authority-readonly-source-changed");
   } catch (error) { failure = { error }; }
@@ -48,7 +52,7 @@ function copyHeld({ target, size, read }: Held) {
 }
 
 export function copyWindowsBackup({ path, sources }: Copy) {
-  const native = loadNative();
+  const native = loadCustodyNative();
   const root = dirname(sources[0].path);
   const directory = lstatSync(root, { bigint: true });
   if (!directory.isDirectory() || privatePathRejects(root, directory, "directory-0700")) throw new Error("authority-readonly-source-unsafe");
