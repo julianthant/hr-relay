@@ -13,14 +13,8 @@ import {
   SecretMissingError, SecretSourceError, registeredSecretSpec, readProtectedStore,
 } from "./secret-source.js";
 
-export {
-  EnvironmentSecretNameSchema,
-  SecretNameSchema,
-} from "./secret-names.js";
-export type {
-  EnvironmentSecretName,
-  SecretName,
-} from "./secret-names.js";
+export { EnvironmentSecretNameSchema, SecretNameSchema } from "./secret-names.js";
+export type { EnvironmentSecretName, SecretName } from "./secret-names.js";
 const MIGRATED_ENVIRONMENT_KEY_SET: ReadonlySet<string> = new Set(
   MIGRATED_SETTINGS_ENVIRONMENT_KEYS,
 );
@@ -187,6 +181,10 @@ export function workerBootstrapEnvironment(env: NodeJS.ProcessEnv = process.env,
     if (localAppData !== undefined) result.LOCALAPPDATA = localAppData;
   }
   return Object.freeze(result);
+}
+
+export function windowsJobEnvironment(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key.toUpperCase() !== "NODE_OPTIONS"));
 }
 
 export function windowsLocalApplicationData(env: NodeJS.ProcessEnv = process.env): string | undefined {

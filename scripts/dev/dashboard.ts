@@ -69,12 +69,14 @@ export async function launchDashboard(options: DashboardLauncherOptions): Promis
   try { return await runDevDashboard(options); }
   finally { await closeServer(lock); }
 }
-
 function frontendOwnerPath(options: DashboardLauncherOptions, profile: RuntimeProfile) {
   return options.frontendOwnerFile ?? join(repositoryRoot, "node_modules", ".cache", "relay-dashboard",
     profile === "production" ? "frontend-owner" : `frontend-owner-${options.branch?.binding.folder ?? profile}`);
 }
 
+function launchWorkspace(options: DashboardLauncherOptions) {
+  return options.branch?.workspace ?? options.copySignin?.fixtureWorkspace ?? readDisposableProfileWorkspace();
+}
 function launchConfig(options: DashboardLauncherOptions) {
   const seededEnvironment = seededChildEnvironment(options);
   const mode = options.mode ?? "dashboard";
@@ -88,7 +90,7 @@ function launchConfig(options: DashboardLauncherOptions) {
   const writeError = options.writeError ?? ((message: string) => { process.stderr.write(message); });
   const marker = mode === "web" ? `${frontendOwnerFile}.web.stop-incomplete` : undefined;
   if (marker !== undefined) reportIncompleteStop(marker, message => writeError(`${message}\n`));
-  const workspace = options.branch?.workspace ?? copySignin?.fixtureWorkspace ?? readDisposableProfileWorkspace();
+  const workspace = launchWorkspace(options);
   return { seededEnvironment, mode, profile, copySignin, frontendOwnerFile, writeError, marker, workspace };
 }
 
@@ -123,9 +125,7 @@ type SessionConfig = ReturnType<typeof launchConfig> & {
   releaseSeeded: () => void;
   signals: EventEmitter;
 };
-
 class DashboardSession {
-  private readonly config: SessionConfig;
   private readonly managed: Managed[] = [];
   private stopping = false;
   private finished = false;
@@ -139,7 +139,7 @@ class DashboardSession {
   private readonly onTerminate = () => this.stop("SIGTERM", 0);
   private readonly onTerminalClose = () => this.stop("SIGHUP", 0);
 
-  constructor(config: SessionConfig) { this.config = config; }
+  constructor(private readonly config: SessionConfig) {}
 
   private stopProgress(): void {
     if (this.progress === undefined) return;
@@ -175,7 +175,7 @@ class DashboardSession {
       const open = this.managed.filter(item => !item.closed);
       const backend = seededEnvironment ? undefined : open.find(item => item.name === "bff")?.child;
       void forceLauncherStop(open.map(item => item.child), backend, { marker, workspace, profile }, message => writeError(`${message}\n`))
-        .finally(() => this.completeIfClosed(true));
+        .finally(() => this.completeIfClosed(process.platform !== "win32"));
     }, LAUNCHER_STOP_MS);
     this.stopProgress();
     for (const item of this.managed) {

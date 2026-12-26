@@ -9,7 +9,7 @@ import { RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetim
 import { defineSeededLaunch, type SeededLaunch } from "../../src/models/config/define-runtime-isolation.js";
 import { DISPOSABLE_PROFILE_WORKSPACE_ENV, RUNTIME_PROFILE_ENV, workerBootstrapEnvironment } from "../../src/models/config/secrets.js";
 import { npmCommand } from "../ci/npm-command.js";
-import { checkedLocalAppData, spawnDevelopmentChild } from "./windows-launch.js";
+import { checkedLocalAppData, forceDevelopmentChild, onDevelopmentChildClose, spawnDevelopmentChild } from "./windows-launch.js";
 
 const BUILD = `
 import { build } from "vite";
@@ -86,6 +86,26 @@ function stopPreparation(child: ChildProcess): void {
   catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error; }
 }
 
+function waitForStep(child: ChildProcess) {
+  return new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
+    if (process.platform !== "win32") {
+      child.once("error", reject);
+      child.once("close", (code, signal) => resolve({ code, signal }));
+      return;
+    }
+    let failure: Error | undefined;
+    child.on("error", error => {
+      if (failure) return;
+      failure = error;
+      if (child.pid !== undefined && child.exitCode === null && child.signalCode === null) forceDevelopmentChild(child);
+    });
+    onDevelopmentChildClose(child, (code, signal) => {
+      if (failure) reject(failure);
+      else resolve({ code, signal });
+    });
+  });
+}
+
 async function runStep(command: string, args: readonly string[], step: Step): Promise<void> {
   if (step.signal.aborted) return;
   const child = spawnDevelopmentChild(command, args, {
@@ -99,10 +119,7 @@ async function runStep(command: string, args: readonly string[], step: Step): Pr
   };
   step.signal.addEventListener("abort", stop, { once: true });
   try {
-    const { code, signal } = await new Promise<{ code: number | null; signal: NodeJS.Signals | null }>((resolve, reject) => {
-      child.once("error", reject);
-      child.once("close", (code, signal) => resolve({ code, signal }));
-    });
+    const { code, signal } = await waitForStep(child);
     if (code !== 0 && !(step.signal.aborted && signal === "SIGTERM")) {
       throw new Error(`seeded-child-failed: ${String(code ?? signal)}`);
     }

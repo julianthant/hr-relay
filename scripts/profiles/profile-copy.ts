@@ -8,7 +8,7 @@ import { z } from "zod";
 import { RuntimeAlreadyRunningError, acquireRuntimeLifetimeLock, type RuntimeLifetimeLock } from "../../src/backend/storage/admission/lifetime-lock.js";
 import { hasUnprovedSourceClosure } from "../../src/backend/storage/source-closure.js";
 import { runtimeProfiles } from "../../src/models/config/define-runtime-isolation.js";
-import { RUNTIME_PROFILE_ENV } from "../../src/models/config/secrets.js";
+import { RUNTIME_PROFILE_ENV, windowsJobEnvironment } from "../../src/models/config/secrets.js";
 import { systemClock } from "../../src/rules/time/clock.js";
 import { currentApplicationDataHostFacts, overlapsBranchProfiles } from "../../src/backend/app/config/launch-workspace.js";
 import { npmCommand } from "../ci/npm-command.js";
@@ -162,7 +162,8 @@ export async function runProfileCopy(options: ProfileCopyOptions): Promise<strin
     recordCheckoutBranch(copyGit(options.copyPath), profile);
     const install = options.install ?? (directory => {
       const { command, args } = npmCommand(["ci"]);
-      execFileSync(command, ownedNodeArgs(args), { cwd: directory, stdio: "inherit" });
+      const options = process.platform === "win32" ? { env: windowsJobEnvironment() } : {};
+      execFileSync(command, ownedNodeArgs(args), { cwd: directory, stdio: "inherit", ...options });
     });
     install(options.copyPath);
     const imported = sourceProfile === undefined ? undefined : await importProfileLibrary({ ...options, sourceProfile }, lock);

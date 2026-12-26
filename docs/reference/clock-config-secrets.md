@@ -623,7 +623,9 @@ the seeded flag.
 
 The launcher creates a fresh temporary store and reserves three distinct free ports for the backend,
 lifetime lock and frontend. It passes their validated values to the backend and Vite through
-`RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store.
+`RELAY_SEEDED_LAUNCH`. Installed ports stay reserved. Ctrl-C removes the temporary store after shutdown.
+On Windows, a stop deadline forces the owned jobs and marks the stop as failed. The launcher
+keeps the folders and launcher port until the children exit and their job handles close.
 
 The launcher marks each folder it owns with a file named for its role, `.relay-seeded-store` in the
 store, `.relay-seeded-vite-cache` in its Vite cache and `.relay-seeded-reservation` in its
@@ -682,6 +684,8 @@ refusal with removal as the remedy. Other migrated names receive the Settings re
 `COMSPEC`, `PATHEXT`, `LANG`, `LC_ALL`, and `TZ`. `NODE_OPTIONS` and arbitrary parent bindings are
 excluded. Development worker launches add `RELAY_DEV_DEBUG_MIRROR=1` explicitly after filtering;
 production worker launches omit it even when the parent has it. Workers read operational credentials from the store themselves.
+Windows development children, profile npm installs and browser launchers use `windowsJobEnvironment`
+to remove every spelling of `NODE_OPTIONS` before Node can run a preload ahead of job assignment.
 The `secrets-single-source` architecture guard owns registered credential and environment access.
 `windowsLocalApplicationData()` in `secrets.ts` alone reads `LOCALAPPDATA`, registered as a
 direct-identifier `host-storage` authority. It is read only by Windows host selection and reaches workers only for disposable or branch launches. Workers receive the admitted workspace over genuine IPC. Config paths

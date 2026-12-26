@@ -33,8 +33,8 @@ function trackChildren() {
     child.once("close", (code, signal) => events.push(id + " closed " + String(signal ?? code)));
     child.once("error", error => events.push(id + " " + error.message));
   };
-  trace.end.subscribe(record);
-  onTestFinished(() => { trace.end.unsubscribe(record); });
+  trace.subscribe({ end: record });
+  onTestFinished(() => { trace.unsubscribe({ end: record }); });
   onTestFailed(() => {
     let text = events.join(", ");
     for (const root of paths) text = text.replaceAll(root, "<fixture>");

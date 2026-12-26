@@ -2,6 +2,7 @@ import type { SpawnOptions } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { afterEach, expect, it, vi } from "vitest";
+import { launchDashboard } from "../../../scripts/dev/dashboard.js";
 import { runNode } from "../../../scripts/dev/seeded.js";
 import { dashboardProcesses, haltDashboard, launch } from "../../../scripts/profiles/headless-copy-signin.js";
 import { LAUNCHER_STOP_MS } from "../../../src/backend/app/bootstrap/stop-limit.js";
@@ -11,11 +12,18 @@ import { forceLauncherStop } from "../../../scripts/dev/launcher-stop.js";
 
 const mocks = vi.hoisted(() => ({
   spawn: vi.fn<(_command: string, _args: readonly string[], _options: SpawnOptions) => Child>(),
-  create: vi.fn(),
+  create: vi.fn(), release: vi.fn(), unlock: vi.fn(),
 }));
 vi.mock("node:child_process", async original => ({ ...await original<typeof import("node:child_process")>(), spawn: mocks.spawn }));
 vi.mock("../../../src/backend/runtime/windows-job.js", async original => ({
   ...await original<typeof import("../../../src/backend/runtime/windows-job.js")>(), createWindowsJob: mocks.create,
+}));
+
+vi.mock("../../../scripts/dev/launcher-bind.js", () => ({ bindLauncherLock: async () => ({}), closeServer: mocks.unlock }));
+vi.mock("../../../src/backend/app/config/windows-local-data.js", () => ({ existingWindowsLocalFolder: () => true }));
+vi.mock("../../../src/backend/app/config/launch-workspace.js", async original => ({
+  ...await original<typeof import("../../../src/backend/app/config/launch-workspace.js")>(),
+  validateSeededLaunch: (value: unknown) => value, reserveSeededFolders: () => mocks.release,
 }));
 
 class Child extends EventEmitter {
@@ -87,6 +95,17 @@ it("holds the caller through persistent close failure and retains the job for an
   expect(await backend.closed).toBe(false);
 });
 
+it("retries a failed forced close without releasing a running preparation", async () => {
+  const { child, close } = fixture();
+  close.mockImplementationOnce(() => { throw new Error("job busy"); });
+  const first = new Error("pipe failed");
+  const done = prepare();
+  child.emit("error", first);
+  expect(close).toHaveBeenCalledTimes(2);
+  child.finish();
+  await expect(done).rejects.toBe(first);
+});
+
 it("stops a failed preparation once and waits through later errors for exit", async () => {
   const { child, close } = fixture();
   const failed = vi.fn();
@@ -117,7 +136,7 @@ it("finishes a Windows spawn failure without waiting for a nonexistent exit", as
 it("forces the job at one deadline and waits for exit even when its status is zero", async () => {
   vi.useFakeTimers();
   const { child, close, processes } = fixture();
-  launch(processes, []);
+  const backend = launch(processes, []);
   const stopped = haltDashboard(processes);
   const settled = vi.fn();
   void stopped.then(settled);
@@ -128,6 +147,7 @@ it("forces the job at one deadline and waits for exit even when its status is ze
   expect(vi.getTimerCount()).toBe(0);
   child.finish();
   expect(await stopped).toBe(false);
+  expect(await backend.closed).toBe(false);
 });
 
 it.each([["darwin", true], ["win32", false]] as const)("handles a late error followed by successful exit on %s", async (platform, expected) => {
@@ -151,4 +171,26 @@ it("removes every case of inherited Node options from Windows development and br
   const browser = mocks.spawn.mock.calls[1][2].env;
   expect(browser).toBeDefined();
   expect(Object.keys(browser ?? {}).some(key => key.toUpperCase() === "NODE_OPTIONS")).toBe(false);
+});
+
+it("holds the seeded folders and launcher port after the deadline until job and child closure", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("LOCALAPPDATA", "C:\\Synthetic");
+  const { child, close } = fixture();
+  const signals = new EventEmitter();
+  const done = launchDashboard({
+    profile: "development", signals, webArgs: [], writeError: vi.fn(),
+    seeded: { storeDirectory: "synthetic", backendPort: 18001, lockPort: 18002, frontendPort: 18003 },
+  });
+  await Promise.resolve();
+  expect(mocks.spawn).toHaveBeenCalledOnce();
+  signals.emit("SIGTERM");
+  await vi.advanceTimersByTimeAsync(LAUNCHER_STOP_MS);
+  expect(close).toHaveBeenCalledOnce();
+  expect(mocks.release).not.toHaveBeenCalled();
+  expect(mocks.unlock).not.toHaveBeenCalled();
+  child.finish();
+  expect(await done).toBe(1);
+  expect(mocks.release).toHaveBeenCalledOnce();
+  expect(mocks.unlock).toHaveBeenCalledOnce();
 });

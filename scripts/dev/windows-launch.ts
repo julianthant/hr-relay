@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { createWindowsJob, spawnInWindowsJob } from "../../src/backend/runtime/windows-job.js";
+import { backendEntry } from "../../src/backend/app/host/backend-entry.js";
 import { existingWindowsLocalFolder } from "../../src/backend/app/config/windows-local-data.js";
-import { windowsLocalApplicationData } from "../../src/models/config/secrets.js";
+import { windowsJobEnvironment, windowsLocalApplicationData } from "../../src/models/config/secrets.js";
 
 export function checkedLocalAppData(parent?: NodeJS.ProcessEnv) {
   const localAppData = windowsLocalApplicationData(parent);
@@ -17,22 +18,49 @@ export function ownedNodeArgs(args: readonly string[]) {
   return [`--import=${new URL("./windows-child-job.ts", import.meta.url).href}`, ...args];
 }
 
+type Owner = { job: ReturnType<typeof createWindowsJob>; resume?: () => void };
+const owners = new Map<ChildProcess, Owner>();
+
+function closeOwnedJob(child: ChildProcess, owner: Owner) {
+  try {
+    owner.job.close();
+  } catch (error) {
+    child.emit("error", error);
+    return;
+  }
+  owner.resume?.();
+}
+
+export function forceDevelopmentChild(child: ChildProcess) {
+  const owner = owners.get(child);
+  if (!owner) {
+    if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    return;
+  }
+  closeOwnedJob(child, owner);
+  if (!owner.job.closed()) closeOwnedJob(child, owner);
+}
+
 export function spawnDevelopmentChild(command: string, args: readonly string[], options: SpawnOptions, owned = true) {
   if (process.platform !== "win32" || !owned) return spawn(command, args, options);
-  const gate = new URL("../../src/backend/app/host/windows-worker-job.ts", import.meta.url);
+  const gate = backendEntry(new URL("../../src/backend/app/host/windows-worker-job.js", import.meta.url));
   const ipc = Array.isArray(options.stdio) && options.stdio[3] === "ipc";
   const input = Array.isArray(options.stdio) && options.stdio[0] === "ignore" ? "ignore" : "inherit";
-  const job = spawnInWindowsJob(createWindowsJob(), () => spawn(command, [`--import=${gate.href}`, ...args], {
-    ...options, stdio: [input, "inherit", "inherit", ipc ? "ipc" : "ignore", "pipe"],
+  const job = createWindowsJob();
+  const { child, reconcileExit } = spawnInWindowsJob(job, () => spawn(command, [`--import=${gate.href}`, ...args], {
+    ...options, env: windowsJobEnvironment(options.env), stdio: [input, "inherit", "inherit", ipc ? "ipc" : "ignore", "pipe"],
   }), "worker");
-  job.child.once("exit", () => {
+  const owner = { job };
+  owners.set(child, owner);
+  child.once("exit", () => {
     try {
-      job.reconcileExit();
+      reconcileExit();
     } catch (error) {
-      job.child.emit("error", error);
+      child.emit("error", error);
+      if (!job.closed()) closeOwnedJob(child, owner);
     }
   });
-  return job.child;
+  return child;
 }
 
 export function stopDevelopmentChild(child: ChildProcess, signal: NodeJS.Signals, backend: boolean) {
@@ -44,18 +72,27 @@ export function stopDevelopmentChild(child: ChildProcess, signal: NodeJS.Signals
 }
 
 export function onDevelopmentChildClose(child: ChildProcess, done: (code: number | null, signal: NodeJS.Signals | null) => void) {
-  if (process.platform !== "win32" || !child.connected) {
-    child.once("close", done);
+  function finish(code: number | null, signal: NodeJS.Signals | null) {
+    const owner = owners.get(child);
+    if (owner && !owner.job.closed()) {
+      owner.resume = () => finish(code, signal);
+      return;
+    }
+    owners.delete(child);
+    done(code, signal);
+  }
+  if (process.platform !== "win32" || !child.connected || child.pid === undefined) {
+    child.once("close", finish);
     return;
   }
   function disconnected() {
     child.off("close", closed);
-    if (child.exitCode !== null || child.signalCode !== null) done(child.exitCode, child.signalCode);
-    else child.once("exit", done);
+    if (child.exitCode !== null || child.signalCode !== null) finish(child.exitCode, child.signalCode);
+    else child.once("exit", finish);
   }
   function closed(code: number | null, signal: NodeJS.Signals | null) {
     child.off("disconnect", disconnected);
-    done(code, signal);
+    finish(code, signal);
   }
   child.once("close", closed);
   child.once("disconnect", disconnected);

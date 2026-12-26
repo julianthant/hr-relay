@@ -118,7 +118,7 @@ export function dashboardProcesses(checkout: string, { branch, ports, workspace 
   const nonce = randomBytes(32).toString("hex");
   const env = headlessChildEnvironment(undefined, branch, nonce);
   const children: { process: ChildProcess; ipc: boolean; closed: Promise<boolean> }[] = [];
-  return { checkout, ports, workspace, env, children, signal, stop, nonce, stopping: false, closed: Promise.withResolvers<boolean>() };
+  return { checkout, ports, workspace, env, children, signal, stop, nonce, stopping: false, expired: false, closed: Promise.withResolvers<boolean>() };
 }
 
 type Processes = ReturnType<typeof dashboardProcesses>;
@@ -134,13 +134,13 @@ export function haltDashboard(processes: Processes) {
   const completion = Promise.all(children.map(child => child.closed)).then(results => results.every(Boolean));
   if (process.platform !== "win32") return completion;
   const deadline = setTimeout(() => {
+    processes.expired = true;
     const backend = children.find(child => child.ipc)?.process;
-    void forceLauncherStop(children.map(child => child.process), backend, { workspace }, message => process.stderr.write(`${message}\n`))
-      .finally(() => closed.resolve(false));
+    void forceLauncherStop(children.map(child => child.process), backend, { workspace }, message => process.stderr.write(`${message}\n`));
   }, LAUNCHER_STOP_MS);
   void completion.then(success => {
     clearTimeout(deadline);
-    closed.resolve(success);
+    closed.resolve(!processes.expired && success);
   });
   return closed.promise;
 }
@@ -156,13 +156,15 @@ export function launch(processes: Processes, args: readonly string[], ipc = fals
   const closed = new Promise<boolean>(resolve => {
     onDevelopmentChildClose(child, (code, childSignal) => {
       if (!processes.stopping) stop.abort(stopped());
-      resolve(!failed && (code === 0 || childSignal === "SIGTERM"));
+      resolve(!processes.expired && !failed && (code === 0 || childSignal === "SIGTERM"));
     });
   });
-  child.on("error", () => {
-    failed = true;
-    stop.abort(stopped());
-  });
+  if (process.platform === "win32") {
+    child.on("error", () => {
+      failed = true;
+      stop.abort(stopped());
+    });
+  } else child.once("error", () => { stop.abort(stopped()); });
   children.push({ process: child, ipc, closed });
   return { child, closed };
 }

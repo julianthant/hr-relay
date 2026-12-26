@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import type { RuntimeProfile } from "../../src/models/config/define-runtime-isolation.js";
 import { noteIncompleteStop, STOP_RECORD_FAILURE } from "../../src/backend/app/bootstrap/stop-limit.js";
+import { forceDevelopmentChild } from "./windows-launch.js";
 
 interface StopTarget {
   readonly workspace?: string;
@@ -24,6 +25,6 @@ export async function forceLauncherStop(
   } catch {
     write(STOP_RECORD_FAILURE);
   } finally {
-    for (const child of children) if (live(child)) child.kill("SIGKILL");
+    for (const child of children) forceDevelopmentChild(child);
   }
 }
