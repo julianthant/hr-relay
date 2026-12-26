@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { Writable } from "node:stream";
 import { once } from "node:events";
 import * as jobsApi from "../../../src/backend/runtime/windows-job.js";
 import { reconcileExitEffects, settleWorkerExit } from "../../../src/backend/runtime/workers/worker-pool-settlement.js";
@@ -10,7 +11,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { isNativeKoffi } from "../../../src/backend/native-koffi.js";
 import { systemClock } from "../../../src/rules/time/clock.js";
-import { spawnWorkerProcess } from "../../../src/backend/app/composition/dashboard/worker-spawner.js";
+import { spawnBrowserLauncher } from "../../../src/backend/runtime/browser/windows-browser.js";
+import { ownWorkerChild } from "../../support/helpers/owned-child.js";
 import { createWorkerPool } from "../../../src/backend/runtime/workers/worker-pool.js";
 import { createTimeoutDeadlineScheduler } from "../../../src/backend/runtime/scheduling/timeout-deadline-scheduler.js";
 import { member } from "../../support/helpers/backend/worker-pool-world.js";
@@ -42,7 +44,7 @@ it("retains launch and close errors while retrying an unassigned job once", () =
   const first = new Error("first close");
   const second = new Error("second close");
   const close = vi.fn(() => { throw second; }).mockImplementationOnce(() => { throw first; });
-  const job = { assign() { assert.fail(); }, closed: () => false, close };
+  const job = { activeProcesses: () => 0, assign() { assert.fail(); }, closed: () => false, close };
   assert.throws(() => jobsApi.spawnInWindowsJob(job, () => { throw launch; }, "worker"), error => {
     assert.ok(error instanceof AggregateError);
     assert.deepEqual(error.errors, [launch, first, second]);
@@ -52,15 +54,85 @@ it("retains launch and close errors while retrying an unassigned job once", () =
 });
 
 describe.skipIf(process.platform !== "win32")("Windows worker jobs", () => {
-  it("refuses launch before spawning if the job API is unavailable", () => {
+  it("refuses launch before spawning if the job API is unavailable", async () => {
     const native: unknown = createRequire(import.meta.url)("koffi");
     assert.ok(isNativeKoffi(native));
     const failure = new Error("job API unavailable");
+    const jobs = ownJobs();
     const load = vi.spyOn(native, "load").mockImplementationOnce(() => { throw failure; });
     try {
-      assert.throws(() => spawnWorkerProcess(jobRequest(tmpdir(), "idle")), failure);
+      assert.throws(() => jobs.start(tmpdir(), "idle"), failure);
     } finally {
       load.mockRestore();
+      await jobs.stop();
+    }
+  });
+
+  it.each(["disconnect", "launcher"])("ends the browser tree after launcher-only loss during %s", async mode => {
+    const root = mkdtempSync(join(tmpdir(), "relay launcher "));
+    const jobs = ownJobs();
+    try {
+      const backend = await startJobFixture(root, mode, jobs);
+      jobs.add(backend.stop);
+      const launcher = Number(readFileSync(join(root, "launcher"), "utf8"));
+      assert.ok(Number.isSafeInteger(launcher) && launcher > 0 && alive(launcher));
+      const pids = descendants(root);
+      const reply = workerReply(backend.child);
+      backend.child.send("end-launcher");
+      assert.equal(await reply, "ready");
+      await gone([launcher, ...pids]);
+      assert.ok(backend.child.pid && alive(backend.child.pid));
+    } finally {
+      await jobs.stop();
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("closes the gate and retries failed admission cleanup when the launcher exits", async () => {
+    const jobs = ownJobs();
+    const job = jobsApi.createWindowsJob();
+    try {
+      const child = spawnBrowserLauncher(process.execPath, ["-e", "process.exit(0)"]);
+      jobs.add(ownWorkerChild(child));
+      const exit = once(child, "exit", { signal: AbortSignal.timeout(8_000) });
+      const assign = job.assign;
+      job.assign = pid => {
+        assign(pid);
+        throw new Error("membership unproved");
+      };
+      vi.spyOn(child, "kill").mockReturnValueOnce(false);
+      const fail = () => { throw new Error("close failed"); };
+      vi.spyOn(job, "close").mockImplementationOnce(fail).mockImplementationOnce(fail);
+      assert.throws(() => jobsApi.spawnInWindowsJob(job, () => child, "browser"), jobsApi.WindowsBrowserContainmentError);
+      const gate = child.stdio.at(5);
+      assert.ok(gate instanceof Writable && gate.destroyed);
+      await exit;
+      assert.ok(job.closed());
+    } finally {
+      job.close();
+      await jobs.stop();
+    }
+  });
+
+  it.each([0, 1, undefined])("checks the active count again on a force retry with %s processes", async count => {
+    const jobs = ownJobs();
+    const job = jobsApi.createWindowsJob();
+    const factory = vi.spyOn(jobsApi, "createWindowsJob").mockReturnValueOnce(job);
+    try {
+      const worker = jobs.start(tmpdir(), "idle");
+      assert.equal(await workerReply(worker.child), "ready");
+      assert.equal(job.activeProcesses(), 1);
+      const active = vi.spyOn(job, "activeProcesses").mockReturnValueOnce(1).mockReturnValueOnce(count);
+      vi.spyOn(job, "close").mockImplementationOnce(() => { throw new Error("close failed"); });
+      assert.equal(worker.kill(), false);
+      assert.equal(worker.wasForced(), false);
+      assert.equal(worker.kill(), true);
+      assert.equal(active.mock.calls.length, 2);
+      assert.equal(worker.wasForced(), count !== 0);
+    } finally {
+      factory.mockRestore();
+      await jobs.stop();
+      job.close();
     }
   });
 

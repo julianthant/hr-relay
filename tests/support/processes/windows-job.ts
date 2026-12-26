@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { existsSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, existsSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { randomUUID } from "node:crypto";
@@ -38,11 +38,16 @@ async function detachedTree() {
   middle.child.send("exit");
   assert.equal((await exit)[0], 0);
   writeSync(4, Buffer.of(1));
+  if (mode === "close-pipe") {
+    closeSync(3);
+    closeSync(4);
+  }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0);
 }
 
 async function stalledBrowser() {
-  const { child, job } = spawnBrowserProcess(process.execPath, jobRequest(root, "ignore-pipe").args, true);
+  const browserMode = mode === "disconnect" ? "close-pipe" : "ignore-pipe";
+  const { child, job } = spawnBrowserProcess(process.execPath, jobRequest(root, browserMode).args, true);
   const confirm = ownWorkerChild(child);
   jobs.add(async () => {
     job?.kill();
@@ -52,10 +57,24 @@ async function stalledBrowser() {
   const pipe = child.stdio[4];
   assert.ok(pipe instanceof Readable);
   const signal = AbortSignal.timeout(8_000);
+  const disconnected = mode === "disconnect" ? once(pipe, "close", { signal }) : undefined;
   await Promise.race([
     once(pipe, "data", { signal }),
     once(child, "exit", { signal }).then(() => { throw new Error("browser fixture exited"); }),
   ]);
+  if (mode !== "ignore-closed-pipe") {
+    if (disconnected) await disconnected;
+    assert.ok(child.pid && job);
+    writeFileSync(join(root, "launcher"), String(child.pid));
+    const command = once(process, "message", { signal });
+    process.send?.("ready");
+    await command;
+    const exit = once(child, "exit", { signal });
+    assert.ok(child.kill("SIGKILL"));
+    await exit;
+    assert.ok(job.closed());
+    return;
+  }
   pipe.destroy();
   child.stdio[3]?.destroy();
 }
@@ -97,7 +116,7 @@ async function backend() {
   try {
     await once(process, "message", { signal: AbortSignal.timeout(8_000) });
     if (mode === "before-byte") await beforeByte();
-    else if (mode === "ignore-closed-pipe") await stalledBrowser();
+    else if (["ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await stalledBrowser();
     else if (mode === "shared") await sharedBrowser();
     else {
       const worker = jobs.start(root, mode === "backend" ? "browser" : "stalled");
@@ -136,9 +155,9 @@ async function workerTree() {
     sessionGeneration: 3, browserSystems: [], activity: { state: "idle" } });
 }
 
-if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe"].includes(mode)) await backend();
+if (["backend", "shared", "before-ready", "before-byte", "ignore-closed-pipe", "disconnect", "launcher"].includes(mode)) await backend();
 else if (mode === "forbidden") writeFileSync(join(root, "started"), "escaped");
-else if (mode === "ignore-pipe") await detachedTree();
+else if (mode === "ignore-pipe" || mode === "close-pipe") await detachedTree();
 else if (mode === "middle") {
   const first = await startJobFixture();
   jobs.add(first.stop);

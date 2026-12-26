@@ -91,6 +91,29 @@ describe("stopped worker toast", () => {
     assert.deepEqual(stoppedWorkerToasts(day("operator", queued.slice(0, 1)), label), [{ tone: "warning", name: "Person Lookup", title: "Person Lookup worker stopped by you, open Sessions" }]);
   });
 
+  it.each([
+    ["operator", "forced"],
+    ["forced", "operator"],
+    ["forced", "setup-refused"],
+    ["setup-refused", "forced"],
+  ])("shows a forced stop alongside %s and %s without hiding setup refusal", (first, second) => {
+    const failed = day("forced");
+    const workerCards = [first, second].map((stopReason, index) => {
+      const ordinal = index + 1;
+      const workerId = `person-lookup-sample-${String(ordinal)}`;
+      return {
+        ...failed.workerCards[0], workerId, stopReason, sample: true,
+        member: { workflowId: "person-lookup", workerId, ordinal, poolIndex: ordinal },
+        ...(stopReason === "setup-refused" ? { failureCode: "DUO_READY_CREDENTIAL_REQUIRED" } : {}),
+      };
+    });
+    const warnings = stoppedWorkerToasts(DashboardDayWireSchema.parse({ ...failed, workerCards }), label);
+    assert.deepEqual(warnings.map(warning => warning.title), [
+      "Person Lookup worker was forced to stop, open Sessions",
+      ...([first, second].includes("setup-refused") ? ["Duo isn't set up"] : []),
+    ]);
+  });
+
   it("stays quiet while a worker can still take the run, or nothing waits", () => {
     assert.deepEqual(stoppedWorkerToasts(day(undefined), label), []);
     assert.deepEqual(stoppedWorkerToasts(day("crashed", []), label), []);
