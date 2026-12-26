@@ -11,7 +11,7 @@ import type { Sidecar } from "./profile-local-databases.js";
 export const LogPositionSchema = z.strictObject({ cursor: z.number().int().nonnegative() });
 export const LogStateSchema = z.strictObject({ cursor: z.number().int().nonnegative(), history: z.string() });
 const HistoryThroughSchema = z.strictObject({ history_through: z.number().int().nonnegative() });
-const TerminalRunSchema = z.strictObject({ id: z.string() });
+const OwnerIdSchema = z.string();
 export const rowKeySchema = z.strictObject({ cursor: z.number().int().positive(), id: z.uuid(), payload_json: z.string() });
 
 export function inTransaction<T>(db: DatabaseSync, begin: "BEGIN" | "BEGIN IMMEDIATE", work: () => T): T {
@@ -115,23 +115,40 @@ export function writeLogBatch(mutations: readonly LogMutation[], commit: () => v
   try { commit(); }
   catch (error) {
     if (!(error instanceof PruneOwnerChanged) || mutations.some(mutation => mutation.kind !== "prune")) throw error;
-    commit();
+    return "deferred";
   }
+  return "committed";
 }
 
 function pruneTerminalRuns(state: DatabaseSync, db: DatabaseSync, remove: () => void) {
-  const version = readIntPragma(state, "data_version");
-  const terminal = state.prepare(`SELECT id FROM main.runs WHERE state='terminal'
-    AND json_extract(lifecycle_json,'$.lifecycle.state')='terminal'`);
-  db.exec("CREATE TEMP TABLE IF NOT EXISTS terminal_runs(id TEXT PRIMARY KEY) STRICT; DELETE FROM temp.terminal_runs");
-  const insert = db.prepare("INSERT INTO temp.terminal_runs(id) VALUES(?)");
-  for (const raw of terminal.iterate()) insert.run(TerminalRunSchema.parse(raw).id);
-  remove();
-  if (version === readIntPragma(state, "data_version")) return;
-  const confirm = db.prepare("DELETE FROM temp.terminal_runs WHERE id=?");
-  for (const raw of terminal.iterate()) confirm.run(TerminalRunSchema.parse(raw).id);
-  if (db.prepare("SELECT id FROM temp.terminal_runs LIMIT 1").get()) throw new PruneOwnerChanged("log-prune-owner-changed");
+  const owners = new Map<string, boolean>();
+  const lookup = () => ({
+    version: readIntPragma(state, "data_version"),
+    terminal: state.prepare(`SELECT runs.id FROM json_each(?) ids CROSS JOIN main.runs
+      WHERE runs.id=ids.value AND runs.state='terminal' AND json_extract(runs.lifecycle_json,'$.lifecycle.state')='terminal'`),
+  });
+  let check: ReturnType<typeof lookup> | undefined;
+  db.function("terminal_owner", { directOnly: true }, value => {
+    if (value === null) return 1;
+    const id = OwnerIdSchema.parse(value);
+    if (!owners.has(id)) {
+      check ??= lookup();
+      owners.set(id, check.terminal.get(JSON.stringify([id])) !== undefined);
+    }
+    return owners.get(id) ? 1 : 0;
+  });
+  try {
+    remove();
+    if (check === undefined || check.version === readIntPragma(state, "data_version")) return;
+    const deleted = [...owners].filter(([, terminal]) => terminal).map(([id]) => id);
+    const confirmed = check.terminal.all(JSON.stringify(deleted));
+    if (confirmed.length !== deleted.length) throw new PruneOwnerChanged("log-prune-owner-changed");
+  } finally {
+    owners.clear();
+    check = undefined;
+  }
 }
+
 export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before: string) => {
   pruneTerminalRuns(state, timelineLog.db, () => {
     const { history_through: through } = HistoryThroughSchema.parse(timelineLog.db.prepare("SELECT history_through FROM log_position WHERE id=1").get());
@@ -159,10 +176,10 @@ export const pruneTimeline = (state: DatabaseSync, timelineLog: Sidecar, before:
           json_extract(payload_json,'$.payload.event.claimGeneration')
           ORDER BY cursor)
       )
-      DELETE FROM timeline_events WHERE retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
+      DELETE FROM timeline_events WHERE CASE WHEN retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2
         AND kind <> 'gate.resolved'
-        AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))
-        AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)`).run(before, through);
+        AND cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)
+        THEN terminal_owner(run_id) ELSE 0 END`).run(before, through);
     } finally { timelineLog.db.exec("DROP TRIGGER temp.remember_expired_run_evidence"); }
   });
 };
@@ -176,7 +193,7 @@ export const pruneDebug = (state: DatabaseSync, dashboardLog: Sidecar, before: s
           json_extract(payload_json,'$.payload.event.correlationId'))
       )
       DELETE FROM debug_events WHERE pinned = 0 AND retention_date < ?1
-        AND COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
-        AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs))`).run(before);
+        AND CASE WHEN COALESCE((SELECT expires FROM sse_expiry WHERE cursor = debug_events.cursor), 1)
+        THEN terminal_owner(run_id) ELSE 0 END`).run(before);
   });
 };

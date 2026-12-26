@@ -53,9 +53,9 @@ export const WHOLE_TABLE_READS: Readonly<Record<string, string>> = Object.freeze
     + "AS expires FROM timeline_events WHERE kind IN ('span.started', 'span.ended', 'run.claimed') ) WINDOW span AS (PARTITION BY run_id, worker_id, workflow, CASE WHEN kind = "
     + "'run.claimed' THEN 'run' ELSE json_extract(payload_json,'$.payload.event.kind') END, json_extract(payload_json,'$.payload.event.pid'), "
     + "json_extract(payload_json,'$.payload.event.attempt'), json_extract(payload_json,'$.payload.event.traceId'), json_extract(payload_json,'$.payload.event.spanPath'), "
-    + "json_extract(payload_json,'$.payload.event.workerId'), json_extract(payload_json,'$.payload.event.claimGeneration') ORDER BY cursor) ) DELETE FROM timeline_events WHERE "
-    + "retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2 AND kind <> 'gate.resolved' AND (run_id IS NULL OR run_id IN (SELECT id FROM temp.terminal_runs)) AND"
-    + " cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires)"]:
+    + "json_extract(payload_json,'$.payload.event.workerId'), json_extract(payload_json,'$.payload.event.claimGeneration') ORDER BY cursor) ) DELETE FROM timeline_events WHERE CASE WHEN "
+    + "retention_class = 'ordinary' AND retention_date < ?1 AND cursor > ?2 AND kind <> 'gate.resolved' AND"
+    + " cursor NOT IN (SELECT cursor FROM span_peers WHERE NOT peer_expires) THEN terminal_owner(run_id) ELSE 0 END"]:
     "the log writer's daily retention pairs every expiring span boundary in timeline.db before deleting either side",
   "SELECT r.* FROM runs r WHERE r.state IN ('parked-gate','parked-write') OR (r.state='terminal' AND r.outcome='done' AND r.dry_run=0) OR EXISTS (SELECT 1 FROM run_failures f WHERE f.run_id=r.id) OR EXISTS (SELECT 1 FROM run_receipts x WHERE x.run_id=r.id) ORDER BY CASE r.priority WHEN 'interactive' THEN 0 ELSE 1 END,julianday(r.enqueued_at),r.id LIMIT ? OFFSET ?":
     "the notification scan reads every run that can notify, filtered by state and by failure and receipt rows",
@@ -220,6 +220,7 @@ export async function auditStoreQueryPlans(): Promise<PlanAudit> {
       for (const [file, schema] of [["timeline.db", "timeline"], ["dashboard.db", "dashboard"]] as const) {
         database.prepare("ATTACH ? AS " + schema).run(join(profile.stateRoot, file));
       }
+      database.function("terminal_owner", { directOnly: true }, owner => Number(owner === null));
       for (const statement of tempDdl) database.exec(statement);
       return auditPlans(database, collected);
     } finally {

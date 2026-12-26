@@ -69,6 +69,7 @@ function writerState(input: LogWriterOptions, maxWaitMs: number, statePath: stri
 }
 
 type State = ReturnType<typeof writerState> & {
+  retentionFailure?: (() => void) | undefined;
   failure?: Error; closure?: Promise<void>; pausedThrough?: number | undefined; ownedWorker?: Worker | undefined;
   cancelReplyDeadline?: () => void; cancelShutdownDeadline?: () => void;
   post?: SendLogRequest | undefined; stop?: ((error: unknown) => void) | undefined;
@@ -132,6 +133,10 @@ function startThread(state: State, deadlines: Deadlines): void {
     watchReplies("startup");
     state.stop = observeWriterThread(worker, {
       onFault() { state.post = undefined; },
+      onPruneDeferred() {
+        if (state.retentionFailure === undefined) input.onFault(new Error("log-prune-owner-changed"));
+        else state.retentionFailure();
+      },
       onReconcile() { if (epoch === 1) state.cancelReplyDeadline?.(); },
       onReady(send) {
         state.post = send;
@@ -205,6 +210,10 @@ function writerReads(state: State, { enqueue, publish }: Queue, { fail }: Deadli
     committedRevision: () => {
       if (state.failure !== undefined) throw state.failure;
       return state.through;
+    },
+    onPruneDeferred(report: () => void): () => void {
+      state.retentionFailure = report;
+      return () => { if (state.retentionFailure === report) state.retentionFailure = undefined; };
     },
     onTimelineCommitted(listener: TimelineListener): () => void {
       timelineListeners.add(listener);

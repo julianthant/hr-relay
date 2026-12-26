@@ -640,9 +640,17 @@ function requireLogStateSchema(state: DatabaseSync, stoppedUpgrade: boolean): vo
     || state.prepare("SELECT schema_version FROM database_states WHERE id=1").get()?.schema_version !== version) throw new Error("log-database-state-schema-mismatch");
 }
 
+function appendOutcome(append: () => LogAppendResult): LogAppendResult {
+  try { return append(); }
+  catch (error) {
+    const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
+    if (refusal.success) return refusal.data;
+    throw error;
+  }
+}
+
 export function openLogDatabases(statePath: string, root: string, mode: "existing" | "initialize" | "live" | "stopped-upgrade" = "existing") {
-  const liveWriter = mode === "live";
-  if (liveWriter && isMainThread) throw new Error("debug-log-writer-thread-required");
+  if (mode === "live" && isMainThread) throw new Error("debug-log-writer-thread-required");
   const directory = fileStatus(root);
   if (!directory.isDirectory() || privatePathRejects(root, directory, "owner")) throw new Error("log-database-root-unsafe");
   validateFile(statePath, true);
@@ -667,7 +675,6 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
     const [timelineLog, dashboardLog] = opened;
     if (timelineLog === undefined || dashboardLog === undefined) throw new Error("log-database-open-failed");
     const runOwner = state.prepare("SELECT * FROM main.runs WHERE id=?");
-
     const appendDebug = (record: DebugTimelineAppend): Readonly<{ state: "inserted" | "existing" }> | "budget-full" => {
       if (record.scope.kind === "run") {
         const row = runOwner.get(record.scope.runId);
@@ -691,7 +698,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
       stateVersion: () => readIntPragma(state, "data_version"),
       pragmas: () => opened.map(({ db }) => ({ journalMode: journalMode(db), synchronous: pragmaInteger(db, "synchronous"),
         secureDelete: pragmaInteger(db, "secure_delete"), userVersion: pragmaInteger(db, "user_version") })),
-      reconcile: (replay = liveWriter) => {
+      reconcile: (replay = mode === "live") => {
         reconcileHistory(state, timelineLog, archive !== undefined, archiveIdentity);
         purgeDeletedRuns(state, opened);
         if (replay) replayRunEvidence(state, timelineLog);
@@ -714,21 +721,14 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
         const results: (LogAppendResult | undefined)[] = [];
         const timelineEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind !== "debug");
         const debugEntries = [...mutations.entries()].filter(([, mutation]) => mutation.kind !== "append" || mutation.record.payload.kind === "debug");
-        const pruning = mutations.some(mutation => mutation.kind === "prune");
-        const writeBatch = (sidecar: Sidecar, write: () => void) =>
-          writeLogBatch(mutations, () => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write));
-        const outcome = (append: () => LogAppendResult): LogAppendResult => {
-          try { return append(); }
-          catch (error) {
-            const refusal = LogAppendRefusalSchema.safeParse(error instanceof Error ? error.message : undefined);
-            if (refusal.success) return refusal.data;
-            throw error;
-          }
+        let pruneDeferred = false;
+        const writeBatch = (sidecar: Sidecar, write: () => void) => {
+          if (writeLogBatch(mutations, () => inTransaction(sidecar.db, "BEGIN IMMEDIATE", write)) === "deferred") pruneDeferred = true;
         };
         const writeLogs = () => {
           if (timelineEntries.length > 0) writeBatch(timelineLog, () => {
             for (const [index, mutation] of timelineEntries) {
-              if (mutation.kind === "append") results[index] = outcome(() => {
+              if (mutation.kind === "append") results[index] = appendOutcome(() => {
                 const { scope } = mutation.record;
                 if (scope.kind === "run") {
                   const row = runOwner.get(scope.runId);
@@ -745,7 +745,7 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
           });
           if (debugEntries.length > 0) writeBatch(dashboardLog, () => {
             for (const [index, mutation] of debugEntries) {
-              if (mutation.kind === "append") results[index] = outcome(() => {
+              if (mutation.kind === "append") results[index] = appendOutcome(() => {
                 const appended = appendDebug(DebugTimelineAppendSchema.parse(mutation.record));
                 return appended === "budget-full" ? appended : appended.state;
               });
@@ -755,9 +755,9 @@ export function openLogDatabases(statePath: string, root: string, mode: "existin
             }
           });
         };
-        if (pruning) writeLogs();
+        if (mutations.some(mutation => mutation.kind === "prune")) writeLogs();
         else inTransaction(state, "BEGIN", writeLogs);
-        return { notes: notes.length <= LOG_BATCH_SIZE ? notes : [], results };
+        return { notes: notes.length <= LOG_BATCH_SIZE ? notes : [], results, pruneDeferred };
       },
       close,
     };

@@ -202,7 +202,7 @@ it.each([1, 1000])("reads only the expired owner by key with %i unrelated termin
     state.exec("DROP VIEW runs; CREATE TABLE runs(id TEXT PRIMARY KEY, state TEXT, lifecycle_json TEXT)");
     for (const sql of statements) {
       const plan = state.prepare(`EXPLAIN QUERY PLAN ${sql}`).all().map(row => row.detail);
-      expect(plan).toContainEqual(expect.stringMatching(/SEARCH runs USING INDEX .*\(id=\?\)/u));
+      expect(plan).toContainEqual(expect.stringMatching(/SEARCH (?:main\.)?runs USING INDEX sqlite_autoindex_runs_1 \(id=\?\)/u));
     }
   } finally { prepare.mockRestore(); }
 });
