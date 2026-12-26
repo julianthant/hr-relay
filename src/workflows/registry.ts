@@ -12,6 +12,7 @@ import { registration as onbaseLookup } from "./onbase-lookup/index.js";
 import { registration as onbase } from "./onbase/index.js";
 import { registration as onboarding } from "./onboarding/index.js";
 import { registration as personLookup } from "./person-lookup/index.js";
+import { registration as salaryCostTransfer } from "./salary-cost-transfer/index.js";
 import { registration as separations } from "./separations/index.js";
 import { registration as ucpathCheck } from "./ucpath-check/index.js";
 import { registration as ucpathTransactionLookup } from "./ucpath-transaction-lookup/index.js";
@@ -26,6 +27,7 @@ export const PUBLIC_WORKFLOWS = Object.freeze([
   separations,
   onboarding,
   workStudy,
+  salaryCostTransfer,
   i9CheckStart,
   crmDocDownload,
   emergencyContact,

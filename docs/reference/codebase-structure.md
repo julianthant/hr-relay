@@ -172,12 +172,12 @@ src/
 │           ui,validation,workflow,workflows,write-safety}/
 ├── rules/{activity,commands,crm-doc-download,i9-check,identity,intake,kronos,matching,normalization,
 │          notifications,onboarding,preflight,redaction,runs,separations,sessions,spreadsheets,
-│          storage,time,ucpath,validation,work-study,workflow,write-safety}/
+│          salary-cost-transfer,storage,time,ucpath,validation,work-study,workflow,write-safety}/
 ├── workflow-kit/validation/
 ├── workflows/{crm-doc-download,emergency-contact,emergency-contact-member,i9-check,
 │              i9-check-start,i9-lookup,ocr,ocr-page,onbase,onbase-lookup,onboarding,person-lookup,
 │              oath-signature,oath-upload,separations,ucpath-check,ucpath-transaction-lookup,
-│              work-study}/
+│              salary-cost-transfer,work-study}/
 └── cli.ts
 ```
 
@@ -452,6 +452,12 @@ protected Person Profile Save. The signer input contract and delegated-input bui
 `src/rules/ucpath/oath-signature.ts`. The browser readers live in
 `src/backend/systems/{crm,ucpath}/driver/oath-operation.ts`; the UCPath profile and selector recipes
 live in the adjacent oath files.
+
+`src/workflows/salary-cost-transfer/` checks Job Summary and payroll. The rules in
+`src/rules/salary-cost-transfer/` bind the exact member set to the phase schemas in
+`src/models/ui/ucpath-salary-cost-transfer.ts`. Explorer links the four
+[protected actions](write-safety.md#current-write-keys) to `save-sct-phase.ts` in
+`src/models/systems/ucpath/` and `src/backend/systems/ucpath/tasks/`.
 
 `src/workflows/work-study/` opens UCPath PayPath Actions for one Employee ID, plans the work-study
 transaction (effective date, reason JRL, pool F, matching comments) and files it through one stop-after-prepare

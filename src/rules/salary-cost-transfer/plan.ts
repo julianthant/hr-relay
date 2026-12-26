@@ -1,0 +1,60 @@
+import type { z } from "zod";
+import { FingerprintSchema } from "../identity/ids.js";
+import { canonicalJsonStringify } from "../validation/canonical-json.js";
+import { sha256Hex } from "../validation/sha256.js";
+import { SctSelection, type SctPayrollSnapshot, type SctTarget, SctProof } from "../../models/ui/ucpath-salary-cost-transfer.js";
+import type { SalaryCostTransferRequest } from "../../models/workflows/salary-cost-transfer/input.js";
+import type { UcpathJobSummarySchema } from "../../models/ui/ucpath-job-summary.js";
+import { sctUsDate, selectSctPayroll, sctSelectionDigest } from "./selection.js";
+
+export function planSctSelection(request: z.output<typeof SalaryCostTransferRequest>, job: z.output<typeof UcpathJobSummarySchema>, payroll: z.output<typeof SctPayrollSnapshot>) {
+  if (job.emplId !== request.emplId || canonicalJsonStringify(payroll.request) !== canonicalJsonStringify(request)
+    || payroll.fromDate !== sctUsDate(request.effectiveDate)) throw new Error("SCT_SELECTION_INVALID: employee or date range differs from the request");
+  const jobs = job.jobRows.filter(row => row.positionNumber.state === "present" && row.positionNumber.value === request.positionNumber);
+  if (jobs.length !== 1 || jobs[0].emplRecord !== payroll.emplRecord) throw new Error("SCT_SELECTION_INVALID: position does not identify one resolved employment record");
+  const selectedRows = selectSctPayroll(payroll.rows, { positionNumber: request.positionNumber, fromDate: payroll.fromDate, thruDate: payroll.thruDate }, true);
+  const selectionDigest = sctSelectionDigest(payroll);
+  return SctSelection.parse({ request, expectedName: job.displayedName.trim(), payroll, selectedRows, selectionDigest });
+}
+export function sctSelectionOf(target: z.output<typeof SctTarget>) {
+  switch (target.phase) {
+    case "draft": return target.selection;
+    case "run": return target.draft.selection;
+    case "validate": return target.run.draft.selection;
+    case "submit": return target.validation.run.draft.selection;
+  }
+}
+function sctDraftIdOf(target: z.output<typeof SctTarget>) {
+  switch (target.phase) {
+    case "draft": return undefined;
+    case "run": return target.draft.draftId;
+    case "validate": return target.run.draft.draftId;
+    case "submit": return target.validation.run.draft.draftId;
+  }
+}
+export function sctIdempotencyKey(target: z.output<typeof SctTarget>) {
+  const { request } = sctSelectionOf(target);
+  return target.phase === "draft" ? ["ucpath:sct", request.emplId, request.positionNumber, request.effectiveDate, "draft"].join("|")
+    : ["ucpath:sct", sctDraftIdOf(target), target.phase].join("|");
+}
+function protectedInput(value: z.output<typeof SctTarget> | z.output<typeof SctProof>) {
+  if (value.phase === "draft") {
+    const { observedAt: _observedAt, ...payroll } = value.selection.payroll;
+    return { ...value.selection, payroll };
+  }
+  return value.phase === "run" ? value.draft : value.phase === "validate" ? value.run : value.validation;
+}
+export function matchesSctProofTarget(target: z.output<typeof SctTarget>, proof: z.output<typeof SctProof>) {
+  return target.phase === proof.phase
+    && canonicalJsonStringify(protectedInput(target)) === canonicalJsonStringify(protectedInput(proof))
+    && (target.phase !== "validate" || proof.phase === "validate" && proof.comments === target.comments && proof.reasonCode === target.reasonCode);
+}
+
+export function assertSctProofTarget(target: z.output<typeof SctTarget>, proof: z.output<typeof SctProof>) {
+  if (!matchesSctProofTarget(target, proof)) throw new Error("SCT_RECEIPT_MISMATCH: receipt identifies a different protected target");
+  SctProof.parse(proof);
+}
+
+export function sctTargetDigest(target: z.output<typeof SctTarget>) {
+  return FingerprintSchema.parse(sha256Hex(canonicalJsonStringify(target)));
+}

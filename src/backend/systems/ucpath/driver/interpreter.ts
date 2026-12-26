@@ -1,3 +1,4 @@
+import { createSctOperations } from "./salary-cost-transfer-operation.js";
 import { createUcpathHireOperations } from "./hire-operation.js";
 import { createUcpathOathOperations } from "./oath-operation.js";
 import { createUcpathPayPathOperations } from "./paypath-operation.js";
@@ -145,11 +146,13 @@ export function createUcpathPersonOrgDriver(
 ): UcpathStoreDriver {
   const sweep: { emplId?: Eid } = {};
   const hire = createUcpathHireOperations(assertCurrent, page, clock);
+  const sct = createSctOperations(assertCurrent, page, clock);
   const paypath = createUcpathPayPathOperations(assertCurrent, page, clock);
   return {
     ...hire,
     ...createUcpathOathOperations({ assertCurrent, page, clock }),
     ...paypath,
+    ...sct,
     ...createUcpathContactOperations(assertCurrent, page, clock),
     system: "ucpath",
     searchPersonMatch: async (input) => {
@@ -174,6 +177,6 @@ export function createUcpathPersonOrgDriver(
       assertCurrent();
       return result;
     },
-    ...navigation(assertCurrent, page, subjectReader(assertCurrent, page, { hire, paypath, sweep })),
+    ...navigation(assertCurrent, page, subjectReader(assertCurrent, page, { hire, paypath, sweep, sct })),
   };
 }

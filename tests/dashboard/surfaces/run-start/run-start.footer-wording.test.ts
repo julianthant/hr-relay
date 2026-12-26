@@ -24,7 +24,7 @@ describe("Run dialog footer and priority wording", () => {
   it("names every operator-startable workflow in the footer", async () => {
     assert.deepEqual(STARTABLE.map(flow => flow.label).sort(), [
       "CRM Document Download", "Oath Signature", "OnBase Document Lookup", "Onboarding", "Person Lookup",
-      "Search Smart HR Transactions", "Separations", "Work-Study",
+      "Salary Cost Transfer", "Search Smart HR Transactions", "Separations", "Work-Study",
     ]);
     for (const workflow of STARTABLE) {
       const dialog = await h.openDialog(h.stubClient({}), { workflows: SERVED, panelWorkflowId: workflow.workflowId });

@@ -9,6 +9,7 @@ import { acquireSharedRuntimeAdmission } from "../../../src/backend/storage/admi
 import { WorkerRuntimeLifetimeLock } from "../../../src/backend/storage/admission/lifetime-lock.js";
 import { createCredentialStore } from "../../../src/backend/storage/configuration/credential-store.js";
 import { AuthorityDatabase } from "../../../src/backend/storage/sqlite/authority-database.js";
+import { sctDriver } from "../fixtures/salary-cost-transfer/driver.js";
 import { SearchPersonOrg } from "../../../src/models/systems/ucpath/search-person-org.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { PositiveIntSchema } from "../../../src/rules/identity/ids.js";
@@ -50,6 +51,7 @@ try {
   try {
     const failing = () => existsSync(join(barrier, "fail-ucpath"));
     const ucpath = () => {
+      if (args[0] === "salary-cost-transfer" && barrier !== "-") return sctDriver({ wrongRecord: failing() }).driver;
       if (args[0] === "emergency-contact" && barrier !== "-") return contactJourneyDriver(barrier);
       const earlierWriteIntentId = failing() ? readFileSync(join(barrier, "fail-ucpath"), "utf8") : "";
       if (earlierWriteIntentId) throw new TaskError(SearchPersonOrg.id, "EARLIER_SAVE_UNRESOLVED", "An earlier save is unresolved.", { earlierWriteIntentId });

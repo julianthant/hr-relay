@@ -1,0 +1,11 @@
+<!doctype html>
+<a href="#tasks">General Ledger Tasks</a>
+<a href="#process">Process Salary Cost Transfer</a>
+<iframe id="main_target_win0" src="/form" width="900" height="600"></iframe>
+<iframe id="ptModFrame_0" hidden srcdoc='<table><tr><th>Empl Record</th><th>Position Number</th></tr><tr><td><a href="#" onclick="parent.chooseRecord()">0</a></td><td>00012345</td></tr></table>'></iframe>
+<script>
+function chooseRecord() {
+  document.querySelector("#main_target_win0").contentDocument.querySelector("#record").value = "0";
+  document.querySelector("#ptModFrame_0").hidden = true;
+}
+</script>

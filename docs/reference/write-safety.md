@@ -111,6 +111,10 @@ Natural keys remain private authority data. Public projections use digest refere
 | --- | --- | --- | --- | --- |
 | `ucpath/create-hire` | `ucpath:hire\|<email-lowercase>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-hire` | `ucpath/verify-hire` | `operator-only` |
 | `ucpath/create-termination` | `ucpath:termination\|<emplId>\|<effectiveDate>` | `ucpath/match-existing-termination` | `ucpath/verify-termination` | `operator-only` |
+| `ucpath/save-sct-draft` | `ucpath:sct\|<emplId>\|<positionNumber>\|<effectiveDate>\|draft` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/create-sct-redistribution` | `ucpath:sct\|<draftId>\|run` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/save-sct-validation` | `ucpath:sct\|<draftId>\|validate` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
+| `ucpath/submit-sct` | `ucpath:sct\|<draftId>\|submit` | `ucpath/match-sct-phase` | `ucpath/verify-sct-phase` | `unprovable` |
 | `ucpath/submit-paypath-work-study` | `ucpath:paypath-work-study\|<emplId>\|<effectiveDate>\|<positionNumber>` | `ucpath/match-paypath-work-study` | `ucpath/verify-paypath-work-study` | `operator-only` |
 | `ucpath/delete-pending-terminations` | `ucpath:pending-terminations-clear:v2\|<emplId>\|<set-digest>` | `ucpath/match-pending-terminations` | `ucpath/verify-pending-terminations-cleared` | `operator-only` |
 | `kuali/save-separation-finalization` | `kuali:<documentNumber>\|finalization\|<transactionNumber>` | `kuali/match-separation-finalization` | `kuali/verify-separation-finalization` | `stabilized`: 30,000 ms after fence, two reads at least 5,000 ms apart, same source state |
@@ -121,11 +125,26 @@ Natural keys remain private authority data. Public projections use digest refere
 | `i9/create-profile` | `i9:profile\|<first-name-lower>\|<last-name-lower>\|<dob>` | `i9/match-profile` | `i9/verify-profile` | `operator-only` |
 | `i9/create-remote-record` | `i9:remote\|<profile-id>\|<start-date>` | `i9/match-remote-record` | `i9/verify-remote-record` | `operator-only` |
 
-These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,submit-paypath-work-study}.ts`,
+These declarations live in `src/models/systems/ucpath/{create-hire,create-termination,delete-pending-terminations,save-emergency-contact,save-oath-signature,save-sct-phase,submit-paypath-work-study}.ts`,
 `src/models/systems/kuali/save-separation-finalization.ts`,
 `src/models/systems/onbase/upload-import.ts`,
 `src/models/systems/servicenow/submit-inquiry.ts`, and
 `src/models/systems/i9/{create-profile,create-remote-record}.ts`.
+
+Salary Cost Transfer admits only dry runs at planning and Start. The UCPath driver refuses
+staging and commitment. It returns unknown for a draft lookup. The first Save would create
+a draft, so it requires a write intent just like redistribution, validation and submission.
+Each phase forbids repetition. An empty search cannot establish absence.
+
+In synthetic execution the draft binds the employee, position, employment record and every
+selected payroll member. Each redistribution group retains its own member IDs and period
+end dates. Validation binds the group choices and comments. Submission requires the same
+draft and pending approval. Each later proof contains its predecessor.
+
+Run Detail describes structured fields by kind and path. The command accepts no proof
+fields. Check again leaves an unclear save parked. The operator's Saved answer requires
+a fresh matching read and the existing saved-record checks for the draft ID and phase.
+Cancellation preserves the unresolved attempt. Reopening the store cannot authorize a retry.
 
 The PayPath work-study probe and verifier fold the SS Smart HR transaction findings for the EID in
 `src/rules/work-study/transaction-verdict.ts`. Before any Save the probe is absent only when no transaction of any

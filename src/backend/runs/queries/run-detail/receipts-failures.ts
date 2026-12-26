@@ -14,7 +14,6 @@ import {
 import type { RunDecisionWire } from "../../../../models/dashboard/run-decision.js";
 import { projectDecision } from "../../decisions/project-decision.js";
 import type { FailureRecord } from "../../../../models/trust/failure.js";
-import { projectReceiptForOperator } from "../../../../models/trust/evidence.js";
 import type { RunRecord } from "../../../../models/run/record.js";
 import type { AnyWorkflowDescriptor } from "../../../../workflow-kit/workflow.js";
 import type { RunDetailQueryDeps, RunDetailTrustDeps } from "../run-detail-types.js";
@@ -24,6 +23,7 @@ import { UNAVAILABLE_WORKFLOW_LABEL } from "../../../../models/dashboard/project
 import { failureDetailWire } from "./failure-evidence.js";
 import { failureDisplayFacts } from "./failure-progress.js";
 import { earlierSaveBlocksRetry, earlierSaveContext, earlierSaveOf, failureRetry, type EarlierSave } from "./failure-retry.js";
+import { projectRunDetailReceipt } from "./receipt-projection.js";
 
 export type ReceiptFailureSection = "receipt" | "failure";
 
@@ -60,7 +60,7 @@ export function buildReceiptFailureSection(
   if (section === "receipt") {
     const storedReceipt = trust.ensureReceipt(runId);
     assertTrustEvidenceIdentity(authority, storedReceipt, "receipt");
-    const receipt = projectReceiptForOperator(storedReceipt);
+    const receipt = projectRunDetailReceipt(storedReceipt);
     return RunDetailSectionResponseSchema.parse({
       section,
       payload: { state: "available", value: receipt.value },

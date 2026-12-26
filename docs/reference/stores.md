@@ -90,11 +90,11 @@ neither proves a live session, successful dry run, or operator sign-off.
 
 Update the entry when you add or change a store task.
 
-_32 registered stores · 128 bound tasks · 0 pending contracts._
+_33 registered stores · 138 bound tasks · 0 pending contracts._
 
 ### `ucpath`
 
-**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 39 (27 read · 6 prepare · 6 commit)
+**Kind:** browser store · **Browser system:** `ucpath` · **Driver declaration:** `semantic-ready` · **Tasks:** 47 (30 read · 7 prepare · 10 commit)
 
 | Contract id | Title | Effect | Verb | Session | Capability | Inputs | Outputs | Freshness | Status |
 |---|---|---|---|---|---|---|---|---|---|
@@ -120,6 +120,14 @@ _32 registered stores · 128 bound tasks · 0 pending contracts._
 | `ucpath/search-person-org-assignments` | Search employee assignments | read | search | `ucpath` (read) | — | `kind="by-eid"`, `emplId` | `results`, `selection` | 4h | bound |
 | `ucpath/read-job-summary` | Job Summary | read | read | `ucpath` (read) | — | `emplId`, `asOf` | `pageStateId`, `emplId`, `displayedName`, `jobRows`, `rowCount`, `renderContext`, `observedAt` | 4h | bound |
 | `ucpath/read-paypath-position` | Read PayPath position data | read | read | `ucpath` (read) | — | `emplId` | `pageStateId`, `emplId`, `displayedName`, `position`, `observedAt` | 0 (re-read every run) | bound |
+| `ucpath/read-sct-payroll` | Select payroll rows | read | read | `ucpath` (read) | — | `emplId`, `effectiveDate`, `positionNumber` | `request`, `fromDate`, `thruDate`, `emplRecord`, `mode`, `pagination`, `rows`, `observedAt` | 0 | bound |
+| `ucpath/stage-sct-phase` | Check transfer before saving | prepare | stage | `ucpath` (transaction) | — | `expectedName`, `target` | `stagedPageState`, `phase`, `targetDigest` | — | bound |
+| `ucpath/save-sct-draft` | Save transfer draft | commit | save | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/create-sct-redistribution` | Run redistribution | commit | create | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/save-sct-validation` | Validate and Save | commit | save | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/submit-sct` | Submit transfer | commit | submit | `ucpath` (transaction) | — | `expectedName`, `target` | `receipt` | — | bound |
+| `ucpath/match-sct-phase` | Check for an existing transfer action | read | match | `ucpath` (read) | — | `expectedName`, `target` | `present`, `absent`, `ambiguous` or `unknown` | 0 | bound |
+| `ucpath/verify-sct-phase` | Verify the saved transfer action | read | verify | `ucpath` (read) | — | `expectedName`, `target` | `present`, `absent`, `ambiguous` or `unknown` | 0 | bound |
 | `ucpath/match-paypath-work-study` | Probe PayPath work-study transaction | read | match | `ucpath` (read) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `state="present"` + `proof` / `state="absent"` + `evidence` / `state="ambiguous"` + `matches`, `observedAt`, `queryDigest`, `evidence` / `state="unknown"` + `reason`, `observedAt` | 0 (re-read every run) | bound |
 | `ucpath/stage-paypath-work-study` | Stage PayPath work-study transaction | prepare | stage | `ucpath` (transaction) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `staged`, `stagedPageState` | — | bound |
 | `ucpath/submit-paypath-work-study` | Submit PayPath work-study transaction | commit | submit | `ucpath` (transaction) | — | `emplId`, `expectedName`, `positionNumber`, `effectiveDate`, `positionChangeReason`, `positionPool`, `comments` | `receipt` | — | bound |
@@ -432,6 +440,11 @@ _No tasks registered._
 |---|---|---|---|---|---|---|---|---|---|
 | `workflow:person-lookup/read-resolved-identity` | Identity cross-check | read | read | — (sessionless) | — | `input`, `person`, `match`, `crm` | `shouldCheckCrm`, `ucpathFound`, `crmErrorCode`, `state`, `crmIdentity`, `unselectedCrmRecords`, `selected`, `crmRecord`, `candidateEids`, `recoveryEid`, `crmState`, `method` | ∞ | bound |
 | `workflow:person-lookup/read-active-status` | Read employment status | read | read | — (sessionless) | — | `input`, `identity`, `verifiedCrm`, `recovered`, `match` | `ucpathSelection`, `datesEid`, `state`, `reason`, `code`, `hdh`, `candidateEids`, `details` | ∞ | bound |
+
+### `workflow:salary-cost-transfer`
+
+`workflow:salary-cost-transfer/read-selection` compares the request, Job Summary and complete
+payroll selection before the [first Save](write-safety.md#current-write-keys).
 
 ### `workflow:separations`
 

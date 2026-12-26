@@ -44,7 +44,8 @@ function addRuntimeCapabilities(capabilities: Set<RuntimeCapability>, descriptor
   }
 }
 
-export function assertInquiryStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
+export function assertWorkflowStart(descriptor: AnyWorkflowDescriptor, dryRun: boolean, reader: InquiryReceiptReader | undefined): void {
+  if (!dryRun && descriptor.capabilities?.dryRunOnly) throw new PreflightAdmissionRefusal("blocked", `${descriptor.label} requires a dry run`);
   const hold = inquiryHold(descriptor, dryRun, reader);
   if (hold !== undefined) throw new PreflightAdmissionRefusal("blocked", hold);
 }
