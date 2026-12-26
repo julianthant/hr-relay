@@ -149,7 +149,7 @@ describe("served workspace startup", () => {
 
   it.each([["sample", "/"], ["sample", "/?onboarding=signup"], ["installed", "/"], ["unavailable", "/"]] as const)("settles headerless same-origin startup for %s access at %s", async (access, route) => {
     window.history.replaceState(null, "", route);
-    vi.stubGlobal("navigator", Object.assign(Object.create(navigator), { locks: { request: (_key: string, run: () => unknown) => run() } }));
+    const locks = Object.getOwnPropertyDescriptor(navigator, "locks");
     let reads = 0;
     const environment = Promise.withResolvers<Response>();
     const active = { state: "active", profileId: "00000000-0000-4000-8000-000000000002", duoState: "ready", epoch: 1, account: { } };
@@ -168,6 +168,7 @@ describe("served workspace startup", () => {
     } });
     const client = { ...appClient(), bootstrap: (signal?: AbortSignal) => live.bootstrap(signal), readProfileSession: (signal?: AbortSignal) => live.readProfileSession(signal) };
     try {
+      Object.defineProperty(navigator, "locks", { configurable: true, value: { request: (_key: string, run: () => unknown) => run() } });
       await mountSurface(client, createElement(DashboardApp, { workflowComposition: MOCK_WORKFLOW_COMPOSITION }));
       assert.equal(document.querySelector(".dashboard-shell") === null, true);
       await act(async () => environment.resolve(Response.json(access === "sample" ? { kind: "installed", profile: "development", scenario: "everyday" }
@@ -177,7 +178,10 @@ describe("served workspace startup", () => {
       assert.equal(reads, 1);
       assert.equal(document.querySelector(".dashboard-shell") !== null, access === "sample");
       assert.equal(document.querySelector(".hub-onboarding") === null, true);
-    } finally { vi.unstubAllGlobals(); }
+    } finally {
+      if (locks) Object.defineProperty(navigator, "locks", locks);
+      else Reflect.deleteProperty(navigator, "locks");
+    }
   });
 
   it("keeps a fresh Run draft mounted when an old protected response arrives after reopening", async () => {
