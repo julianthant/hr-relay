@@ -106,13 +106,18 @@ export function createRunJourneyWorld() {
       disconnect() {}
     });
     const dashboard = await startDashboardJourneyProcess(cleanups, fault);
-    const { origin } = dashboard;
+    let { origin } = dashboard;
     let shown: Readonly<{ client: DashboardClient; runId: string }> | undefined;
     const diagnostics = () => JSON.stringify({ screen: document.body.textContent, runs: dashboard.stored.runs(), failures: dashboard.stored.failures(), parkedWrites: dashboard.stored.parkedWrites(),
       output: dashboard.output().slice(-6_000) });
     const waitFor: WaitFor = (read, what) => seen(read, what, async () =>
       `logs read again: ${shown === undefined ? "no run is open" : await rereadLogs(shown.client, shown.runId)}\n${diagnostics()}`);
-    return { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+    const relay = { ...dashboard, waitFor, ...screenActions(waitFor), ...journeyRequests(origin),
+      async crashAndRestart() {
+        await screen.dispose();
+        origin = await dashboard.crashAndRestart();
+        Object.assign(relay, { origin }, journeyRequests(origin));
+      },
       waitingOnAnswer: (runId: string, state: "parked-gate" | "parked-write" = "parked-gate") =>
         waitFor(() => dashboard.stored.runs().find(run => run.runId === runId && run.state === state), `run ${runId} to reach ${state}`),
       async ends(runId: string, outcome: string) {
@@ -132,6 +137,7 @@ export function createRunJourneyWorld() {
         await screen.mountSurface(client, createElement(DashboardApp));
         await loadLazyPages();
       } };
+    return relay;
   }
 
   async function cleanup() {

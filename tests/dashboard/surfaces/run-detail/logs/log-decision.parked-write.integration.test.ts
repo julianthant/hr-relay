@@ -26,6 +26,11 @@ async function runWithLostSubmit(lost: LostSubmit) {
     stepOmissions: [KRONOS_DONE_BY_HAND],
     selectedStepKeys: separationsDescriptor.timeline.map(step => step.key).filter(key => key !== KRONOS_DONE_BY_HAND.step),
   });
+  if (lost === "crash") {
+    await relay.waitFor(() => relay.ucpath.transactions().find(id => id === COMPOSITION_RECEIPT), "the synthetic Submit to land before its receipt");
+    assert.equal(relay.stored.writes().find(write => write.task === "ucpath/create-termination")?.status, "attempting");
+    await relay.crashAndRestart();
+  }
   await relay.waitingOnAnswer(runId, "parked-write");
   await relay.show(runId);
   await relay.waitFor(() => saveCard()?.querySelector("input:not([disabled])"), "the save question to accept an answer");
@@ -36,6 +41,19 @@ async function runWithLostSubmit(lost: LostSubmit) {
 }
 
 describe("a termination whose Submit did not confirm", () => {
+  it("opens Logs after a crash during Submit and accepts the saved transaction without filing again", async () => {
+    const relay = await runWithLostSubmit("crash");
+    assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "parked", tries: 1 });
+    assert.deepEqual(await relay.choose(saveCard, /^Saved in UCPath$/u, "Saved in UCPath"),
+      ["Check again", "Saved in UCPath", "Not saved, file it again", "Mark as failed"]);
+    await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(confirmDialog, /^It saved$/u);
+    await relay.ends(relay.runId, "done");
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
+    assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
+  }, 180_000);
+
   it("shows a damaged Mark as failed record under Needs you without offering Cancel or filing again", async () => {
     const relay = await runWithLostSubmit("not-landed");
     const parked = relay.stored.parkedWrites();

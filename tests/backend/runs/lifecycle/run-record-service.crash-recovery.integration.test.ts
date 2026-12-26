@@ -1,3 +1,4 @@
+import { interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
 import { RuntimeLifetimeLockReleasedError } from "../../../../src/backend/storage/admission/lifetime-lock.js";
 import assert from "node:assert/strict";
 import { afterEach, it } from "vitest";
@@ -39,13 +40,13 @@ it("refuses a stale claim or version before any recovery effect", async () => {
   assert.deepEqual(f.database.authority.failures.listByRun(f.run.envelope.runId), []);
 });
 
-it("parks an unfinished attempt unchanged without a terminal result or a retry", async () => {
+it("parks an unfinished attempt as unknown without a terminal result or a retry", async () => {
   const f = await world.interruptedFixture();
   const intent = await attemptingOwnedWrite({ database: f.database, fence: async input => f.database.authority.writeIntents.fenceAttempt(input) }, f.run);
   const result = f.service.recoverCrash(f.recoveryRequest, f.lock);
   assert.equal(result.state, "applied"); if (result.state !== "applied") throw new Error("recovery-refused");
   assert.equal(result.run.lifecycle.state, "parked-write");
-  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, f.recoveryRequest.now));
   assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
   assert.equal(f.service.recoverCrash(f.recoveryRequest, f.lock).state, "applied-already");
 });

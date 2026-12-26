@@ -1,3 +1,5 @@
+import { interruptedAttempt, interruptedIntent } from "../../../support/helpers/backend/startup-crash.js";
+import { ERROR_CATALOG } from "../../../../src/models/failures/error-catalog.js";
 import { AuthoritySourceClosureUnprovedError } from "../../../../src/backend/storage/source-closure.js";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -125,7 +127,7 @@ for (const mode of ["none", "attempting", "parked"] as const) it(`recovers an in
     assert.equal(f.database.authority.failures.listByRun(f.run.envelope.runId)[0]?.code, "RUN_INTERRUPTED_BY_CRASH");
   } else {
     assert.equal(recovered.lifecycle.state, "parked-write");
-    assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
+    assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, now));
     assert.equal(f.database.authority.runResults.get(f.run.envelope.runId), undefined);
   }
   assert.equal(f.database.authority.duoCeremonyLeases.get(credentialKey)?.state, "released");
@@ -156,8 +158,8 @@ it.each(["attempting", "parked"] as const)("keeps the %s write and its attempt p
 
   assert.deepEqual(f.database.authority.runs.get(runId), recovered);
   assert.equal(f.database.authority.lifecycleJournal.findRunResume(runId), undefined);
-  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), intent);
-  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), attempt);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, recovered.lifecycle.parkedAt));
+  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, recovered.lifecycle.parkedAt));
 });
 
 it.each(["attempting", "parked"] as const)("skips a settled system pause whose durable write is %s", async mode => {
@@ -217,6 +219,25 @@ function assertStartRefused(f: Interrupted) {
   assert.deepEqual(f.database.custody.readProfileResourceCustody(), before);
   assert.deepEqual(f.database.authority.notifications.listByActor(LOCAL_OPERATOR_ACTOR_ID), []);
 }
+
+it("repairs a previous crash park once without changing the run or recording a second park", async () => {
+  const f = await world.interruptedFixture();
+  const intent = await firstSave(f);
+  const attempt = f.database.authority.writeAttempts.get(intent.currentAttemptId);
+  assert.ok(attempt);
+  const { runId, expectedVersion, claim, now } = f.recoveryRequest;
+  const parked = requireLifecycleApplied(f.service.workerTransition({ commandId: randomUUID(), runId, expectedVersion, claim,
+    lifecycle: { state: "parked-write", writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, parkedAt: now,
+      code: "unknown", message: `RUN_CRASH_WRITE_UNRESOLVED: ${ERROR_CATALOG.RUN_CRASH_WRITE_UNRESOLVED.text}` } }));
+  const events = f.database.authority.timelineEvents.page({ runId });
+  f.clock.advanceWall(1000);
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  reconcileStartupCrash({ ...f, lifecycle: f.service });
+  assert.deepEqual(f.database.authority.runs.get(runId), parked);
+  assert.deepEqual(f.database.authority.writeIntents.get(intent.writeIntentId), interruptedIntent(intent, now));
+  assert.deepEqual(f.database.authority.writeAttempts.get(intent.currentAttemptId), interruptedAttempt(attempt, now));
+  assert.deepEqual(f.database.authority.timelineEvents.page({ runId }), events);
+});
 
 it("ends a run whose attempt was settled as safe to retry without claiming a save", async () => {
   const f = await world.interruptedFixture();
