@@ -56,7 +56,7 @@ import { assertMismatchedRunRefusesRowChoices } from "../../support/helpers/back
 import { unexpectedWorkbookSync } from "../../support/helpers/backend/workbook-sync.js";
 import { assertCrmArchive, crmRerunText, CRM_DOCUMENT_RECORDS_FIXTURE, prepareCrmWorkbooks } from "../../support/fixtures/crm-doc-download.js";
 async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing" | "download-failed" | "partial" | "empty" | "search-miss"
-  | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
+  | "all-failed" | "shared-row" | "manual-partial" | "retry-download" | "cancelled" | "split" | "split-blank" | "manual-search" | "manual-package" | "manual-reference",
   descriptor: AnyWorkflowDescriptor = crmDocDownloadModule.descriptor,
   inspect?: (world: { f: Awaited<ReturnType<typeof foundationFixture>>; runId: string; itemId: string }) => void) {
   const f = await foundationFixture(), controller = new AbortController();
@@ -70,7 +70,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
     const manualOmission = mode === "manual-package" || mode === "manual-reference";
     const ambiguous = mode === "ambiguous" || mode === "stale-choice";
     const partial = mode === "partial" || mode === "manual-partial";
-    using files = manualOmission || partial || mode === "shared-row" || mode === "search-miss" ? bindFixtureLogFiles(f.db, f.profile) : undefined;
+    using files = manualOmission || partial || mode === "all-failed" || mode === "shared-row" || mode === "search-miss" ? bindFixtureLogFiles(f.db, f.profile) : undefined;
     using _kernelLogs = files === undefined ? undefined : { [Symbol.dispose]: h.database.bindLogPublisher(files.publish) };
     h.clock.setWall(f.clock.now());
     const library = createWorkbookLibraryService({ repository: h.database.authority.workbooks, clock: f.clock, sync: unexpectedWorkbookSync });
@@ -169,7 +169,7 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         downloads++;
         if (mode === "manual-search") assert.equal(request.recordId, downloads === 1 ? "one" : "two");
         if (mode === "download-failed" || mode === "retry-download" && downloads === 2) throw new CrmSessionLost();
-        if (partial && downloads === 2) throw new Error("fixture download failed");
+        if (mode === "all-failed" || partial && downloads === 2) throw new Error("fixture download failed");
         if (mode === "cancelled" && downloads === 2) {
           controller.abort(new Error("fixture cancellation"));
           throw controller.signal.reason;
@@ -499,17 +499,19 @@ async function runCrm(mode: "complete" | "ambiguous" | "stale-choice" | "missing
         assert.equal(row?.cardLine, "1 search problem");
         assert.deepEqual(row?.personResults, [{ label: "Two@example.test", value: "Not found" }]);
       }
-      if (partial || mode === "empty") {
+      if (partial || mode === "empty" || mode === "all-failed") {
         assert.equal(result.state, "done");
         assert.equal(downloads, 2);
         const terminal = f.db.authority.runResults.get(runId);
         assert.ok(terminal);
         const path = join(f.snapshot.config.paths.onboardingDocsDir, runId, "July 6", "July 6.zip");
         const file = f.db.authority.generatedArtifacts.get(`sink:documents-file-${runId}`);
-        if (mode === "empty") {
+        if (mode === "empty" || mode === "all-failed") {
           assert.equal(file, undefined);
           assert.equal(existsSync(path), false);
-          assert.deepEqual(terminal.result.value, { state: "empty", outcomes: CRM_DOCUMENT_RECORDS_FIXTURE.records.map(({ subject }) => ({ subject, problem: "empty" })) });
+          const problem = mode === "empty" ? "empty" : "download";
+          assert.deepEqual(terminal.result.value, { state: "empty", outcomes: CRM_DOCUMENT_RECORDS_FIXTURE.records.map(({ subject }) => ({ subject, problem })) });
+          if (mode === "all-failed") assert.equal(documentRow()?.cardLine, "Rerun 2 failed downloads");
         } else {
           assert.equal(file?.state, "ready");
           const run = f.db.authority.runs.get(runId);
@@ -568,6 +570,7 @@ it("keeps the gate open after a blank first-sheet name and publishes the second 
 it("publishes nothing and logs Done outside Relay when worksheet packaging is off", () => runCrm("manual-package"));
 it("uses operator-entered CRM records for the workbook lookup and downloads", () => runCrm("manual-search"));
 it("requires dependent omissions when worksheet row resolution is entered by hand", () => runCrm("manual-reference"));
+it("retains both failed downloads without publishing a ZIP", () => runCrm("all-failed"));
 it("names both entries sharing a roster row and stops before downloads", () => runCrm("shared-row"));
 it("reruns only failed downloads after a manual search", () => runCrm("manual-partial"));
 it("names the unmatched entry before any download", () => runCrm("search-miss"));
