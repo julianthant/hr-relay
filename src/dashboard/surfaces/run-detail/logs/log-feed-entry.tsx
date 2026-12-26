@@ -97,7 +97,7 @@ function stepEntry(step: LogStep, entry: LogEntry, first: boolean, { entryTarget
   return <div key={entry.id}
     ref={node => track(entryTargets, JSON.stringify([step.id, entry.id]), node)}
     tabIndex={focusable ? -1 : undefined}
-    className={cn("rounded-lg", answered ? "outline-none" : "focus:outline-2 focus:outline-offset-2 focus:outline-ui-info")}>
+    className={cn("rounded-lg", answered ? "outline-none" : "focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ui-info")}>
     <LogEntryView entry={entry} {...handlers} timeInStep={first && (entry.kind !== "note" || step.header === false)} />
   </div>;
 }

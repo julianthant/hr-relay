@@ -82,8 +82,8 @@ it("leaves out the rows the backend does not serve", async () => {
   } finally { await done(); }
 });
 
-it("names the failed action once when it is already the card title", async () => {
-  const { host, done } = await mount({ ...base, attemptedAction: base.title, served: retry });
+it.each([base.title, base.title.toLowerCase()])("names the failed action once when the title already says %s", async attemptedAction => {
+  const { host, done } = await mount({ ...base, attemptedAction, served: retry });
   try {
     assert.equal(host.textContent?.split("Read timecard").length, 2);
     assert.doesNotMatch(host.textContent ?? "", /While trying to/u);

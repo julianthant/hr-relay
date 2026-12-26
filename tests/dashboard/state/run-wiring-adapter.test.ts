@@ -210,6 +210,7 @@ describe("served Logs wiring", () => {
     await mount(createElement(TipClient, { client, children: createElement(DashboardCommandBindingProvider, { binding: h.binding,
       children: createElement(LogSample, { selection: selection() }) }) }));
     assert.match(document.body.textContent ?? "", /No actions yet/);
+    assert.ok(document.querySelector('[aria-label="Run logs"] svg.lucide-clipboard-list'));
   });
   it("retains supplied notes and locks decision controls when gate/capture authority is omitted", async () => {
     const { gate, selected, open, bind, mount: mountGate } = prepareGate("NAME_MISMATCH");
