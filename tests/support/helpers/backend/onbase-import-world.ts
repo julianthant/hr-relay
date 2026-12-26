@@ -42,8 +42,8 @@ function contactSessions(people: Parameters<typeof lookupDriver>[0]) {
   };
 }
 
-export async function fixture(dryRun = false, proof = false, scenario?: "conflicting" | "emergency-contact") {
-  const emergency = scenario === "emergency-contact";
+export async function fixture(dryRun = false, proof = false, scenario?: "conflicting" | "emergency-contact" | "skip" | "omitted") {
+  const emergency = scenario !== undefined && scenario !== "conflicting";
   const people = [
     { emplId: "10800000", name: scenario === "conflicting" ? "Example, Jamie" : "Example, Avery" },
     { emplId: "10800001", name: "Example, Riley" },
@@ -54,7 +54,8 @@ export async function fixture(dryRun = false, proof = false, scenario?: "conflic
   assert.ok(parent);
   const member = emergency ? childWorkflowModuleOf("emergency-contact", "emergency-contact-member") : childWorkflowModuleOf("onbase-import", "onbase");
   const f = await world.fixture({
-    parent, member, coordinator: emergency, operatorEvidence: emergency, release: true, record: true, pageCount: 2, dryRun, documentBytes: filing.bytes,
+    ...(scenario === "omitted" ? { startSteps: { stepOmissions: [{ workflow: "emergency-contact-member", step: "onbase-filing", facts: {} }] } } : {}),
+    parent, member, onbaseFiling: scenario === "skip" ? "skip" : "file", coordinator: emergency, operatorEvidence: emergency, release: true, record: true, pageCount: 2, dryRun, documentBytes: filing.bytes,
     fileName: "Avery-10800000.pdf", ...(scenario === "conflicting" ? { rosterSheets: scenario } : {}),
     employeeIds: people.map(person => person.emplId), lookupNames: people.map(person => person.name),
     sessions: sessionFactoryHarness({ onbase: filing.session(() => clock()), ucpath: emergency ? contactSessions(people) : () => lookupDriver(people), crm: healthyCrmDriver }),

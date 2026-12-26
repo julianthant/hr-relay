@@ -74,6 +74,7 @@ async function deletedFiling() {
   approveFirst(f);
   const { run } = await f.canonical.execute(f.parentRun, new AbortController().signal);
   assert.ok(run?.lifecycle.state === "terminal" && run.lifecycle.outcome === "done");
+  assert.equal(f.filing.imports(), 1);
   const filing = f.children().find(child => child.envelope.workflow === "onbase");
   assert.ok(filing);
   const { commandId, requestedAt, requestedBy, source } = f.command("discard-ocr-record", 1);
@@ -89,7 +90,7 @@ async function deletedFiling() {
   return { f, intent };
 }
 
-it.each(["shifted digest", "leading zero", "wrong owner", "wrong kind", "missing page", "trailing field", "invalid digest"] as const)(
+it.each(["shifted digest", "leading zero", "wrong owner", "wrong prefix", "wrong kind", "missing page", "trailing field", "invalid digest"] as const)(
   "refuses a retained import key with %s after deletion without exposing evidence", async fault => {
     const { f, intent } = await deletedFiling();
     const { workflowId, itemId, taskId, system, createdAt, completionProof, idempotencyKey: key } = intent;
@@ -97,6 +98,7 @@ it.each(["shifted digest", "leading zero", "wrong owner", "wrong kind", "missing
     const idempotencyKey = {
       "shifted digest": key.replace(digest, `extra|${digest}`), "leading zero": key.replace(/1$/u, "01"),
       "wrong owner": key.replace("10800000", "10800001").replace(/1$/u, "2"),
+      "wrong prefix": key.replace("onbase:", "absent:"),
       "wrong kind": key.replace("emergency-contact", "other"), "missing page": key.slice(0, -2),
       "trailing field": `${key}|extra`, "invalid digest": key.replace(digest, "invalid"),
     }[fault];
@@ -134,6 +136,36 @@ it.each(["standalone", "emergency-contact", "deleted"] as const)("holds a replac
   assert.ok(filing);
   assert.deepEqual(writeIntents.listByRun(filing.envelope.runId).map(intent => intent.status), ["committed"]);
   await assertReplacementHeld(f);
+});
+
+it.each(["emergency-contact", "onbase-import"] as const)("holds the other approval when %s claims the page before filing", async first => {
+  const f = await fixture(false, false, "emergency-contact");
+  const { runs, ocrReviews, writeIntents } = f.database.authority;
+  const { next, recordId } = await replacement(f);
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  const record = f.review.records[0];
+  assert.ok(record);
+  const contact = f.approval([record.recordId]);
+  const standalone = next.approval([recordId]);
+  const [accepted, refused] = first === "emergency-contact" ? [contact, standalone] as const : [standalone, contact] as const;
+  assert.equal(f.canonical.kernel.execute(accepted).state, "applied");
+  assertHeld(f, refused);
+  assert.equal(ocrReviews.snapshots(accepted.target.runId).length, 1);
+  for (const root of [f.parentRun, next.restart]) {
+    assert.deepEqual(runs.listChildren(root.envelope.runId).map(child => child.envelope.workflow), ["ocr"]);
+  }
+  for (const system of ["ucpath", "onbase"]) assert.deepEqual(writeIntents.listBySystem(system, "recorded"), []);
+  assert.equal(f.filing.imports(), 0);
+});
+
+it.each(["preview", "skip", "omitted"] as const)("leaves the page available during an Emergency Contact %s", async mode => {
+  const f = await fixture(mode === "preview", false, mode === "preview" ? "emergency-contact" : mode);
+  const { next, recordId } = await replacement(f);
+  assert.equal(f.canonical.kernel.execute(f.command("correct-ocr-record", 1)).state, "applied");
+  approveFirst(f);
+  assert.equal(f.canonical.kernel.execute(next.approval([recordId])).state, "applied");
+  assert.deepEqual(f.database.authority.writeIntents.listBySystem("onbase", "recorded"), []);
+  assert.equal(f.filing.imports(), 0);
 });
 
 it("holds the durable approval after interruption before any filing child starts", async () => {

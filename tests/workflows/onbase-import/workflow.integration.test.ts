@@ -458,6 +458,47 @@ function parkedFiling(f: Fixture) {
   return { run, intent };
 }
 
+it("holds a replacement during an attempting Import and releases it after a stopped run proves absence", async () => {
+  const f = await fixture(false, true);
+  const { next, recordId } = await replacement(f);
+  const first = f.review.records[0];
+  assert.ok(first);
+  const { writeIntents, ocrReviews, gateResults, runs } = f.database.authority;
+  const approval = next.approval([recordId]);
+  const { runId, gateId } = approval.target;
+  const stop = () => f.canonical.kernel.execute({ ...requestOf(f), family: "run", type: "cancel",
+    reason: "Stop the filing.", target: versionOf(current(f, f.parentRun.envelope.runId)) });
+  let cancelled: ReturnType<typeof stop> | undefined;
+  let refusal: ReturnType<typeof stop> | undefined;
+  let status: string | undefined;
+  f.filing.next.page = { get lostClick() {
+    status = writeIntents.listBySystem("onbase", "recorded")[0]?.status;
+    refusal = f.canonical.kernel.execute(approval);
+    cancelled = stop();
+    return true;
+  } };
+  approve(f, [first.recordId]);
+  const stopped = await stepUntilStopped(f);
+  assert.equal(status, "attempting");
+  assert.ok(refusal?.state === "rejected" && refusal.code === "OCR_REVIEW_REFUSED");
+  assert.equal(cancelled?.state, "applied");
+  assert.equal(stopped.outcome.state, "parked-write");
+  assert.deepEqual(ocrReviews.snapshots(runId), []);
+  assert.equal(gateResults.get(`${runId}:${gateId}`), undefined);
+  assert.deepEqual(runs.listChildren(next.restart.envelope.runId).map(child => child.envelope.workflow), ["ocr"]);
+  const { run, intent } = parkedFiling(f);
+  assert.deepEqual(writeIntents.listBySystem("onbase", "recorded"), [intent]);
+  f.filing.next.page = {};
+  assert.equal(f.canonical.kernel.execute({ ...requestOf(f), source: "run-detail", family: "run",
+    type: "resolve-write-absent", ...writeTarget(run, intent) }).state, "applied");
+  const settled = await f.canonical.step(f.parentRun, signal());
+  assert.deepEqual(settled.outcome, { state: "abandoned", runId: run.envelope.runId, reason: "cancelled" });
+  settleCancellation(f, settled.claim);
+  assert.equal(writeIntents.get(intent.writeIntentId)?.status, "retryable");
+  assert.equal(f.canonical.kernel.execute(next.approval([recordId])).state, "applied");
+  assert.equal(f.filing.imports(), 1);
+});
+
 it("holds a lost Import until an independent recheck reads the exact saved page, then settles the page and the PDF run", async () => {
   const f = await fixture();
   f.filing.next.page = { lostClick: true };
