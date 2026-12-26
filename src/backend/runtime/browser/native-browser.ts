@@ -3,6 +3,8 @@ import { browserOwnerArgument } from "./browser-owner.js";
 import type { BrowserProfileProbeFactory, BrowserProfileProbeOptions } from "../../storage/browser-roots.js";
 import { createTimeoutDeadlineScheduler } from "../scheduling/timeout-deadline-scheduler.js";
 import { z } from "zod";
+import { WindowsBrowserContainmentError } from "../windows-job.js";
+import { spawnSharedWindowsBrowser } from "./windows-browser.js";
 import { spawn } from "node:child_process";
 import { Readable, Writable } from "node:stream";
 import { StringDecoder } from "node:string_decoder";
@@ -79,10 +81,16 @@ function ownerArguments(directory: string) {
   return [browserOwnerArgument(process.pid, owner.identity.startToken, directory)];
 }
 
+export function spawnBrowserProcess(command: string, args: string[], shared: boolean) {
+  if (process.platform === "win32" && shared) return spawnSharedWindowsBrowser(command, args);
+  const child = spawn(command, args, { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: process.platform !== "win32" });
+  return { child, job: undefined };
+}
+
 function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0], chromium: typeof import("playwright").chromium) {
   try {
     const timeoutMs = z.number().positive().parse(input.timeoutMs);
-    const child = spawn(chromium.executablePath(), ["--remote-debugging-pipe", ...ownerArguments(input.profileDirectory),
+    const browser = spawnBrowserProcess(chromium.executablePath(), ["--remote-debugging-pipe", ...ownerArguments(input.profileDirectory),
       `--user-data-dir=${input.profileDirectory}`, "--no-first-run", "--no-default-browser-check", "--no-sandbox",
       "--enable-automation", "--enable-unsafe-extension-debugging", "--disable-dev-shm-usage",
       "--disable-background-networking", "--disable-component-update", "--disable-component-extensions-with-background-pages", "--disable-breakpad", "--disable-sync", "--disable-default-apps",
@@ -90,18 +98,21 @@ function spawnOwnedChromium(input: Parameters<PersistentContextLauncher["launch"
       "--disable-features=PasswordManagerOnboarding,PasswordImport,PasswordManagerEnabled",
       ...(input.nativeOnly ? ["--disable-extensions"] : [`--disable-extensions-except=${input.extensionDirectory}`, `--load-extension=${input.extensionDirectory}`]),
       ...(input.headless ? ["--headless=new", "--no-startup-window"] : ["--no-startup-window"])],
-      { stdio: ["ignore", "ignore", "pipe", "pipe", "pipe"], windowsHide: false, detached: process.platform !== "win32" });
-    return { child, timeoutMs };
-  } catch (error) { throw new ChromiumSpawnRefusedError(error); }
+      input.sharedPipe !== undefined);
+    return { ...browser, timeoutMs };
+  } catch (error) {
+    if (error instanceof WindowsBrowserContainmentError) throw new BrowserLaunchUncertainError([error], error.message, { cause: error });
+    throw new ChromiumSpawnRefusedError(error);
+  }
 }
 
 type OwnedLaunch = Parameters<PersistentContextLauncher["launch"]>[0];
 
 function registerProcess(input: OwnedLaunch,
-  { exit, startup, child }: { exit: Promise<void>; startup: { connecting?: Promise<BrowserContext> }; child: ReturnType<typeof spawnOwnedChromium>["child"] },
+  { exit, startup, child, job }: { exit: Promise<void>; startup: { connecting?: Promise<BrowserContext> } } & Pick<ReturnType<typeof spawnOwnedChromium>, "child" | "job">,
   state: { exited: () => boolean; birthFailure: () => Error | undefined; processFailure: () => Error | undefined },
   prepareClose: (reject: (error: Error) => void) => ConnectOverCDPTransport) {
-  input.ownedProcess?.(Object.freeze({ exited: state.exited,
+  input.ownedProcess?.(Object.freeze({ exited: () => state.exited() && (!job || job.closed()),
     onExit(callback: () => void) { void exit.then(callback); },
     async stop(deadlineMs: number, graceful?: true) {
       let timer: ReturnType<typeof setTimeout> | undefined;
@@ -118,7 +129,9 @@ function registerProcess(input: OwnedLaunch,
               }
             } else if (!child.kill("SIGKILL")) throw new Error("DUO_SETUP_STOP_FAILED", state.processFailure() === undefined ? undefined : { cause: state.processFailure() });
           }
-          await exit; await Promise.allSettled([startup.connecting]);
+          await exit;
+          job?.reconcileExit();
+          await Promise.allSettled([startup.connecting]);
         })(), new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error("DUO_SETUP_STOP_FAILED")), deadlineMs); })]);
       } finally { clearTimeout(timer); }
     } }));
@@ -178,7 +191,7 @@ function chromiumTransport(writePipe: Writable, readPipe: Readable, failure: () 
 
 async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["launch"]>[0]): Promise<BrowserContext> {
   const { chromium } = await import("playwright").catch((cause: unknown) => { throw new ChromiumSpawnRefusedError(cause); });
-  const { child, timeoutMs } = spawnOwnedChromium(input, chromium);
+  const { child, timeoutMs, job } = spawnOwnedChromium(input, chromium);
   let exited = false, spawned = false, profileInUse = false, diagnosticTail = "";
   const closed = new Promise<void>(resolve => { child.once("close", () => resolve()); });
   child.stderr?.on("data", (data: Buffer) => {
@@ -193,7 +206,7 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     child.once("exit", () => { exited = true; resolve(); });
     child.once("close", () => { if (birthFailure !== undefined) { exited = true; resolve(); } });
   });
-  registerProcess(input, { exit, startup, child }, { exited: () => exited, birthFailure: () => birthFailure, processFailure: () => processFailure },
+  registerProcess(input, { exit, startup, child, job }, { exited: () => exited, birthFailure: () => birthFailure, processFailure: () => processFailure },
     reject => {
       closeRefused = reject;
       return transport;
@@ -219,7 +232,6 @@ async function launchOwnedChromium(input: Parameters<PersistentContextLauncher["
     throw error;
   } finally { clearTimeout(timer); }
 }
-
 
 export const DEFAULT_BROWSER_LAUNCHER: PersistentContextLauncher = {
   async launch(input) {

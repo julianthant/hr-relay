@@ -78,3 +78,26 @@ export function forceStop(child: Pick<ChildProcess, "pid" | "kill">, ops = syste
   }
   return failures;
 }
+
+export function forceWindowsStop(job: { child: ChildProcess; kill: () => boolean }): Failure[] {
+  if (job.kill()) return [];
+  job.child.kill();
+  return [{ code: "BROWSER_CLOSURE_UNPROVED", pid: job.child.pid! }];
+}
+
+export function reconcileBackendExit(child: ChildProcess, job?: { reconcileExit: () => void }) {
+  if (job) {
+    try {
+      job.reconcileExit();
+    } catch (error) {
+      return String(error);
+    }
+  } else {
+    try {
+      process.kill(-child.pid!, "SIGKILL");
+    } catch (error) {
+      if (!(error instanceof Error && "code" in error && error.code === "ESRCH")) throw error;
+    }
+  }
+  return undefined;
+}
