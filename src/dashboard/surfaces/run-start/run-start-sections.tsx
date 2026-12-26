@@ -74,9 +74,7 @@ function RepeatWarning({ view, stepLabel }: { view: RunDialogView; stepLabel: (k
   const { warning, stepsView: { snapshot } } = view;
   if (warning === null) return null;
   return <section aria-label="Repeat transaction warning" className="launch-section">
-    <Banner form="row" tone="warning" title="These transactions were already submitted">
-      Running them again may create duplicates.
-    </Banner>
+    <Banner form="row" tone="warning" title="Running these already submitted transactions again may create duplicates" />
     <RunList label="Already submitted">{warning.rerun.warnings.map((entry) => {
       const step = snapshot?.steps.find((candidate) => candidate.nodes.some((node) => node.nodeId === entry.nodeId));
       if (step === undefined) throw new Error("RERUN_WARNING_STEP_UNAVAILABLE");
@@ -108,7 +106,7 @@ function LaunchFieldRow({ field, view }: { field: RunDialogView["launchFields"][
 }
 
 function StartOptions({ view, actions }: { view: RunDialogView; actions: SectionActions }) {
-  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRunDescription, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
+  const { isRerun, customizeSteps, defaultStepKeys, priority, browserMode, supportsDryRun, dryRun, launchFields, input: { workflow, workflowId, sending } } = view;
   const { update, setCustomizeSteps } = actions;
   const changeCustomizeSteps = (next: boolean) => {
     setCustomizeSteps(next);
@@ -119,7 +117,7 @@ function StartOptions({ view, actions }: { view: RunDialogView; actions: Section
     browserMode={browserMode} onBrowserModeChange={next => update(current => launchOptions.changeBrowserMode(current, next))}
     flags={<>
       {!isRerun && <RunSwitchRow label="Customize steps" locked={sending} checked={customizeSteps} onChange={changeCustomizeSteps} />}
-      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" description={dryRunDescription} locked={sending} checked={dryRun}
+      {!isRerun && supportsDryRun && <RunSwitchRow label="Dry run" locked={sending} checked={dryRun}
         onChange={next => update(current => launchOptions.changeDryRun(current, next))} />}
       {launchFields.map(field => <LaunchFieldRow key={field.field} field={field} view={view} />)}
     </>} />;
@@ -159,7 +157,7 @@ export function RunStartNotice({ view, notice, onGoToQueue }: {
   if (!unanswered && error === null && planRefusal === null && notice === null) return null;
   const queue = planRefusal?.goesToQueue === true ? { label: "Go to queue", onClick: onGoToQueue } : undefined;
   return <div className="flex shrink-0 flex-col gap-2 px-5 py-4">
-    {unanswered && <Banner form="row" title="Relay has not answered yet.">Check the Queue before you start this again.</Banner>}
+    {unanswered && <Banner form="row" title="Check the Queue before starting again because Relay has not answered yet" />}
     {error !== null && <FailureNotice form="row" sentence={error} />}
     {planRefusal !== null && <FailureNotice form="row" sentence={planRefusal.sentence} {...(queue === undefined ? {} : { action: queue })} />}
     {notice !== null && <FailureNotice form="row" {...notice} />}

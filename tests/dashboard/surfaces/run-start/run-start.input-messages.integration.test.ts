@@ -96,6 +96,17 @@ describe("typed input refusals read as one plain sentence and keep their parsed 
     }
   });
 
+  it("keeps Next off for an ambiguous paste until each person is separate", async () => {
+    const dialog = await open("person-lookup");
+    await dialog.type("10000001, Bad!!, 12");
+    assert.doesNotMatch(dialog.text(), /Correct the marked entry/u);
+    assert.equal(dialog.disabled("Next"), true);
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Separate people with a new line or semicolon");
+    await dialog.type("10000001\nRivera, Ana");
+    assert.equal(dialog.disabled("Next"), false);
+    assert.match(dialog.text(), /Parsed input2 runs/u);
+  });
+
   it("shows the semicolon separator by example in Person Lookup", async () => {
     const dialog = await open("person-lookup");
     const box = dialog.typedInput();

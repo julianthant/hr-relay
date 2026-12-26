@@ -59,7 +59,7 @@ describe("Run dialog footer and priority wording", () => {
     await dialog.press("Start run");
     const rows = [...document.querySelectorAll('[role="alert"][data-notice]')];
     assert.equal(rows.length, 1);
-    assert.match(rows[0]?.textContent ?? "", /already has a run in progress\.Go to queue$/u);
+    assert.match(rows[0]?.textContent ?? "", /already has a run in progressGo to queue$/u);
     assert.equal(dialog.disabled("Start run"), true);
     await dialog.press("Go to queue");
     assert.equal(h.closed.at(-1), false);

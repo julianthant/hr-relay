@@ -13,6 +13,16 @@ export interface RunInputPreview {
   readonly dateProblems?: Readonly<Record<string, string>>;
 }
 
+function parseEntries(parser: InputParserSpec, text: string) {
+  const entries = parseInputRunText(parser, text);
+  for (const { fields, sourceText } of entries) {
+    if (sourceText.includes(",") && fields.some(({ field }) => field === "name") && !/^[^\d,]+,[^\d,]+$/u.test(sourceText)) {
+      throw new Error("Separate people with a new line or semicolon");
+    }
+  }
+  return entries;
+}
+
 function parseTypedEntries(surface: TypedInputSurface, text: string, draft: TypedInputDraft): readonly JsonValue[] {
   const mode = requireMode(surface, draft);
   const options = { ...Object.fromEntries(mode.defaults.map(({ field }) => [field, draft[field]])), ...typedDates(surface, mode.value, draft) };
@@ -21,7 +31,7 @@ function parseTypedEntries(surface: TypedInputSurface, text: string, draft: Type
     if (options[control.field] === true && !typedControlAvailable(surface, draft, control.field)) throw new Error(`${control.label} requires its declared mode and options`);
   }
   const parser = mode.parser;
-  if (parser.kind === "entries") return parseInputRunText(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
+  if (parser.kind === "entries") return parseEntries(parser.spec, text).map(entry => JsonValueSchema.parse({ ...toRawSubmission(entry), ...named, ...options }));
   return tupleEntries(text, parser.delimiter).map(entry => parseNameTupleEntry(parser, entry, named, options));
 }
 
@@ -54,7 +64,7 @@ function previewTyped(declaration: TypedInputSurface, text: string, draft: Typed
 }
 
 function previewPlain(parser: InputParserSpec, text: string): RunInputPreview {
-  const parsed = parseInputRunText(parser, text);
+  const parsed = parseEntries(parser, text);
   const keys = parsed.map(entry => JSON.stringify(toRawSubmission(entry)));
   const entries = parsed.filter((_, index) => keys.indexOf(keys[index] ?? "") === index).map((entry, index) => ({ ...entry, index }));
   return { entries, submissions: entries.map(entry => JsonValueSchema.parse(toRawSubmission(entry))), problem: null };
@@ -84,7 +94,7 @@ function refusedInput(surface: InputRunSurface, text: string, draft: TypedInputD
 function failedRowIndexes(parser: InputParserSpec, rows: RunInputPreview["entries"]): number[] {
   return rows.flatMap(row => {
     try {
-      parseInputRunText(parser, row.sourceText);
+      parseEntries(parser, row.sourceText);
       return [];
     } catch {
       return [row.index];

@@ -108,7 +108,7 @@ function checksHarness(workflowId: string, { failingCheck = "config.valid", befo
   return { client, clock, observations, reports, requests, scope };
 }
 
-const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.textContent === "Check again");
+const checksUnavailable = () => [...document.querySelectorAll("button")].some(button => button.getAttribute("aria-label") === "Retry");
 
 function Checks({ client, workflowId, requiresOcr, prepare = true, onCommit }: {
   client: DashboardClient;
@@ -307,7 +307,7 @@ it("reads sample readiness instead of sending an earlier retry", async () => {
     launchSettings: async () => { throw new Error("Synthetic unavailable settings"); },
   };
   await mount(client, "emergency-contact");
-  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  const recheck = [...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Retry");
   assert.ok(recheck);
   sample = true;
   await act(async () => { recheck.click(); });
@@ -383,7 +383,7 @@ it.each(Object.entries(WorkflowSourcePolicySchema.parse(workflowSources)).filter
   },
 );
 
-it.each([false, true])("Check again executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
+it.each([false, true])("Retry executes new exact-scope detectors with OCR required = %s", async requiresOcr => {
   const h = checksHarness("emergency-contact", { failingCheck: false });
   let scopesUnavailable = true;
   const checkChatGptAccount: DashboardClient["checkChatGptAccount"] = async (_signal, options) => {
@@ -398,7 +398,7 @@ it.each([false, true])("Check again executes new exact-scope detectors with OCR 
     return h.client.preflightScopes();
   } };
   await mount(client, "emergency-contact", requiresOcr);
-  const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+  const recheck = [...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Retry");
   assert.ok(recheck, document.body.textContent ?? "");
   assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
   scopesUnavailable = false;
@@ -529,7 +529,7 @@ it("bounds a stalled rerun response, ignores its late completion and permits an 
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);
     assert.ok(document.body.textContent?.includes("Checking"));
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    const recheck = [...document.querySelectorAll("button")].find(button => button.textContent === "Check again");
+    const recheck = [...document.querySelectorAll("button")].find(button => button.getAttribute("aria-label") === "Retry");
     assert.ok(recheck, document.body.textContent ?? "");
     assert.ok(checksUnavailable());
     assert.equal(document.querySelector<HTMLButtonElement>("[data-checks-start]")?.disabled, true);

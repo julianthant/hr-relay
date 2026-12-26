@@ -130,7 +130,7 @@ export function TypedInput({ surface, workflowId, text, onText, preview, inputRe
         <Textarea key={workflowId} ref={inputRef} autoFocus rows={4} value={text} disabled={locked} aria-label={inputLabel}
           aria-invalid={inputErrorId !== undefined || undefined} aria-describedby={inputErrorId}
           placeholder={typedPlaceholder(surface, mode, inputLabel)} onChange={event => onText(event.target.value)} onBlur={normalize} />
-        {inputError !== null && <p id={inputErrorId} role="alert" className="m-0 text-caption text-ui-danger">{inputError}</p>}
+        {inputError !== null && <div id={inputErrorId}><FailureNotice form="row" sentence={inputError} /></div>}
       </RunSection>
       : <>{rows.input}{preview.problem !== null && !rows.ownNotice && <FailureNotice form="row" sentence={preview.problem} />}</>}
     {rows === undefined && <ParsedInput preview={preview} editable={editableParser !== undefined} locked={locked} onRemove={removeEntry} />}

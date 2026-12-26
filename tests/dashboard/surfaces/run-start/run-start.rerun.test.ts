@@ -273,7 +273,7 @@ describe("what a rerun keeps of its source", () => {
     assert.ok(descriptor?.surfaces.inputRun);
     const { dialog, plans } = await openOneClick({}, { source: dry, workflow: { ...typed, inputRun: { state: "present", surface: { ...descriptor.surfaces.inputRun, supportsDryRun: false } } } });
     await settleLong();
-    assert.match(dialog.text(), /No dry run here; use Start run\./u);
+    assert.match(dialog.text(), /Use Start run to start without a dry run/u);
     assert.equal(dialog.disabled("Start run"), true);
     assert.deepEqual(plans, []);
   });

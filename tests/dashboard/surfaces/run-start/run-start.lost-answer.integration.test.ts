@@ -21,7 +21,7 @@ const START = "Start dry run";
 const EDITED_START = "Start live run";
 const WAIT = { timeout: 10_000 };
 const MESSAGE = /not confirmed|readback|Replay|previous submission|Run not started/iu;
-const UNANSWERED = "Relay has not answered yet. Check the Queue before you start this again.";
+const UNANSWERED = "Check the Queue before starting again because Relay has not answered yet";
 const says = () => [...document.querySelectorAll('[role="dialog"] [role="status"]')].some(node => node.textContent === UNANSWERED);
 const typed = () => {
   const box = document.querySelector("textarea");

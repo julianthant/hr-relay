@@ -1,7 +1,7 @@
 import { createElement, memo, useLayoutEffect, useMemo, useRef } from "react";
-import { SearchInput, Tooltip } from "../../ds/ui.js";
-import { dsFg, dsFocus, dsText } from "../../ds/theme/tokens.js";
-import { cn } from "../../lib/class-names.js";
+import { Search } from "lucide-react";
+import { EmptyState, SearchInput, Tooltip } from "../../ds/ui.js";
+import { dsFocus } from "../../ds/theme/tokens.js";
 import type { WorkflowCatalogEntry } from "../workflows/workflow-catalog-model.js";
 import { runPickerGroups } from "./run-start-picker-model.js";
 import { categoryIcon } from "../shell/workflow-rail-model.js";
@@ -44,6 +44,6 @@ export const RunWorkflowPicker = memo(function RunWorkflowPicker({ catalog, valu
         <ul className="m-0 list-none p-0">{group.entries.flatMap(node => [node, ...node.members]).map(node =>
           <PickerEntry key={node.entry.id} node={node} selected={value === node.entry.id} locked={locked} reason={unavailable.get(node.entry.id)} onChange={onChange} />)}</ul>
       </section>)}</div></nav>
-      : <p role="status" className={cn("px-4", dsText.meta, dsFg.muted)}>No workflow matches “{query}”.</p>}
+      : <div role="status" className="flex flex-1 justify-center"><EmptyState icon={<Search aria-hidden />} title="No matches" /></div>}
   </aside>;
 });

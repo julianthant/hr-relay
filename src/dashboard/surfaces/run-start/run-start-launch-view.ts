@@ -23,7 +23,7 @@ function pdfNotice({ currentStage, pdfSurface, pdfInput, sending }: Lifecycle): 
 function launchNotice(lifecycle: Lifecycle, { rerunInputGone, dryRunGone }: Gates, spreadsheetsError: boolean): RunStartNoticeText | null {
   const { sending, spreadsheets: { library } } = lifecycle;
   if (rerunInputGone) return { sentence: RERUN_INPUT_GONE };
-  if (dryRunGone) return { sentence: "No dry run here; use Start run." };
+  if (dryRunGone) return { sentence: "Use Start run to start without a dry run" };
   if (spreadsheetsError) return { sentence: "Spreadsheets cannot be checked", ...(sending ? {} : { action: { label: "Retry", onClick: () => void library.adapter.refreshCatalog() } }) };
   return pdfNotice(lifecycle);
 }

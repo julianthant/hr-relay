@@ -42,7 +42,7 @@ function separationsPlan(omittedSteps?: readonly string[]): StartPlanResponse {
   });
 }
 
-it("keeps staging's dry-run sentence for a typed workflow", async () => {
+it("shows the Dry run switch without a helper sentence", async () => {
   onTestFinished(cleanup);
   const base = SEPARATIONS_WORKFLOWS.find(workflow => workflow.workflowId === "separations");
   assert.ok(base?.inputRun.state === "present");
@@ -59,7 +59,7 @@ it("keeps staging's dry-run sentence for a typed workflow", async () => {
   assert.equal(dialog.stage(), "Start");
   const row = [...document.querySelectorAll(".ds-run-row")].find(node => node.textContent?.includes("Dry run"));
   assert.ok(row, "the typed dry-run row is missing");
-  assert.match(row.textContent ?? "", /Fill and check every step without submitting\./u);
+  assert.equal(row.textContent, "Dry runDry run");
   assert.equal((row.textContent ?? "").includes("or saving"), false);
 });
 

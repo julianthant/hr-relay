@@ -73,18 +73,18 @@ type PlanRefusal = StartPlanWire["refused"][number];
 
 function refusedName(refused: StartPlanWire["refused"], entry: PlanRefusal, sources: RunInputPreview["entries"] | undefined): string {
   const source = sources?.find(candidate => candidate.index + 1 === entry.entry)?.sourceText;
-  return source ?? (refused.length > 1 || entry.entry > 1 ? `Entry ${String(entry.entry)}` : "This item");
+  return source ?? (refused.length > 1 || entry.entry > 1 ? `Entry ${String(entry.entry)}` : "this item");
 }
 
 function refusedSentence(entry: PlanRefusal, name: string, rerun: boolean): { sentence: string; goesToQueue: boolean } {
   if (entry.code === "active-run-exists") {
-    if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice. Remove the repeat.`, goesToQueue: false };
-    return { sentence: `${name} already has a run in progress.`, goesToQueue: true };
+    if (entry.message.includes("already in this plan")) return { sentence: `${name} is listed twice`, goesToQueue: false };
+    return { sentence: `${name} already has a run in progress`, goesToQueue: true };
   }
   if (rerun && entry.code === "input-invalid") return { sentence: formatErrorCatalogFailure(createErrorCatalogFailure("RERUN_SOURCE_INPUT_PROTECTED", {})).text, goesToQueue: false };
-  if (entry.code === "input-invalid") return { sentence: `Relay could not use ${name}. Fix it, then try again.`, goesToQueue: false };
-  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? "No dry run here; use Start run." : "No dry run here. Turn Dry run off.", goesToQueue: false };
-  return { sentence: entry.message, goesToQueue: false };
+  if (entry.code === "input-invalid") return { sentence: `Cannot use ${name}`, goesToQueue: false };
+  if (entry.code === "dry-run-unsupported") return { sentence: rerun ? "Use Start run to start without a dry run" : "Turn off Dry run for this workflow", goesToQueue: false };
+  return { sentence: entry.message.replace(/\.$/u, ""), goesToQueue: false };
 }
 
 export function submittedPreviewEntries(preview: RunInputPreview): RunInputPreview["entries"] {

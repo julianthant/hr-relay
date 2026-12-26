@@ -10,6 +10,11 @@ import { DESCRIPTORS } from "../../../../src/backend/app/registries/workflow-reg
 describe("canonical Person Lookup launch input", () => {
   const surface = DESCRIPTORS.find(workflow => workflow.id === "person-lookup")?.surfaces.inputRun;
   assert.ok(surface);
+  it.each(["10000001, Bad!!, 12", "10000001, 10000002", "Rivera, Ana, Chen, Lee", "Rivera, Ana\n10000001, Chen"])("refuses an ambiguous list in Search: %s", text => {
+    const preview = previewRunInput(surface, text);
+    assert.equal(preview.problem, "Separate people with a new line or semicolon");
+    assert.deepEqual(preview.submissions, []);
+  });
   it("merges duplicate Search people and retains selected CRM options", () => {
     const preview = previewRunInput(surface, "10000001; 10000001\nExample, Person", { mode: "search", crmCheck: true, includeCrmDates: true });
     assert.equal(preview.problem, null);
@@ -223,17 +228,17 @@ describe("planRefusalNotice", () => {
   const refused = (code: string) => [{ entry: 1, code, message: "" }] as unknown as Parameters<typeof planRefusalNotice>[0];
   it("sends a rerun with a protected input or no dry run to Start run", () => {
     assert.equal(planRefusalNotice(refused("input-invalid"), undefined, true)?.sentence, "The original input cannot be reused; use Start run.");
-    assert.equal(planRefusalNotice(refused("dry-run-unsupported"), undefined, true)?.sentence, "No dry run here; use Start run.");
-    assert.equal(planRefusalNotice(refused("input-invalid"))?.sentence, "Relay could not use This item. Fix it, then try again.");
-    assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "No dry run here. Turn Dry run off.");
+    assert.equal(planRefusalNotice(refused("dry-run-unsupported"), undefined, true)?.sentence, "Use Start run to start without a dry run");
+    assert.equal(planRefusalNotice(refused("input-invalid"))?.sentence, "Cannot use this item");
+    assert.equal(planRefusalNotice(refused("dry-run-unsupported"))?.sentence, "Turn off Dry run for this workflow");
   });
   it("leaves a failed check to its row in Checks, and names the served reason otherwise", () => {
     const message = "The worker pool is paused.";
     const served = [{ entry: 1, code: "preflight-failed", message }] as unknown as Parameters<typeof planRefusalNotice>[0];
     assert.equal(planRefusalNotice(served, undefined, false, true), null);
-    assert.equal(planRefusalNotice(served)?.sentence, message);
+    assert.equal(planRefusalNotice(served)?.sentence, "The worker pool is paused");
     const unavailable = [{ entry: 1, code: "capability-unavailable", message }] as unknown as Parameters<typeof planRefusalNotice>[0];
-    assert.equal(planRefusalNotice(unavailable, undefined, false, true)?.sentence, message);
+    assert.equal(planRefusalNotice(unavailable, undefined, false, true)?.sentence, "The worker pool is paused");
   });
   it("leaves the other codes the same on rerun", () => {
     for (const code of ["preflight-failed", "other"]) assert.deepEqual(planRefusalNotice(refused(code), undefined, true), planRefusalNotice(refused(code)));
