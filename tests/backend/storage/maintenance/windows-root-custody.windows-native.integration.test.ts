@@ -205,7 +205,9 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
     else assert.throws(() => run(() => assert.fail()), { message: mode === "busy" ? "windows-root-busy" : "windows-root-unproved" });
   });
 
-  it.each(["same", "changed"])("checks an exited process with a %s creation time", async identity => {
+  it.each(["same", "changed", "mapped same", "mapped changed", "mapped final same"])("checks an exited process with a %s creation time", async identity => {
+    const mapped = identity.startsWith("mapped");
+    const same = identity.endsWith("same");
     await using resources = new AsyncDisposableStack();
     const { run } = await setup(resources);
     const query = profileProcessQuery.spawnSync;
@@ -215,45 +217,44 @@ describe.skipIf(process.platform !== "win32")("Windows stopped root custody", ()
       const script = args?.at(-1);
       assert.ok(args && script);
       const hooked = script.replace("public static class CommandReader {", "$&\n    public static System.Diagnostics.Process Child;")
-        .replace("long before, after;", `
+        .replace(mapped ? identity === "mapped final same" ? "Stage = 52;" : "Stage = 51;" : "long before, after;", `$&
             if (Child != null && Child.Id == id) {
                 Child.StandardInput.WriteLine("exit 0");
                 Child.StandardInput.Close();
                 if (!Child.WaitForExit(3000)) throw new TimeoutException();
                 Child.Dispose();
                 Child = null;
-            }
-            long before, after;`);
+            }`);
       const changed = hooked.replace("foreach ($p in (Get-CimInstance", String.raw`
 Initialize-CommandReader
 $start = New-Object Diagnostics.ProcessStartInfo
-$start.FileName = "C:\Windows\SysWOW64\cmd.exe"
+$start.FileName = "${mapped ? "C:\\Windows\\System32\\cmd.exe" : "C:\\Windows\\SysWOW64\\cmd.exe"}"
 $start.Arguments = "/d /q"
 $start.UseShellExecute = $false
 $start.RedirectStandardInput = $true
 $start.RedirectStandardOutput = $true
 $child = [Diagnostics.Process]::Start($start)
 $listed = [pscustomobject]@{
-  ProcessId = $child.Id
-  SessionId = $session
-  Name = "cmd.exe"
-  CreationDate = $child.StartTime.AddMilliseconds(${identity === "same" ? 0 : 1})
+  ProcessId = $child.Id; SessionId = $session; Name = "cmd.exe"
+  CreationDate = $child.StartTime.AddMilliseconds(${same ? 0 : 1})
   CommandLine = $null
 }
 $line = [CommandReader]::Read($child.Id, $child.StartTime.ToFileTimeUtc())
 if (!$line -or !$line.Contains("/d /q") -or [CommandReader]::Failure) { exit 40 }
 [CommandReader]::Child = $child
-foreach ($p in @($listed) + (Get-CimInstance`);
+${mapped ? `try { if ([CommandReader]::Mapped($child.Id, $listed.CreationDate.ToFileTimeUtc(), $root)) { exit 45 } } catch { if ([CommandReader]::Failure -ne "ProcessIdentity:-1") { exit 40 }; exit ([CommandReader]::Stage) }
+if ([CommandReader]::Child -or ![CommandReader]::Exited) { exit 40 }
+foreach ($p in (Get-CimInstance` : "foreach ($p in @($listed) + (Get-CimInstance"}`);
       assert.notEqual(changed, hooked);
-      const result = query(command, [...args.slice(0, -1), changed], options);
-      assert.equal(result.status, identity === "same" ? 0 : 38);
-      return result;
+      return query(command, [...args.slice(0, -1), changed], options);
     });
     const step = vi.fn(() => undefined);
-    if (identity === "same") run(step);
+    if (same) run(step);
     else assert.throws(() => run(step), { message: "windows-root-unproved" });
-    assert.ok(calls.mock.calls.length > 0);
-    assert.equal(step.mock.calls.length, identity === "same" ? 1 : 0);
+    assert.ok(calls.mock.calls.length >= (same ? 4 : 1));
+    assert.ok(calls.mock.results[0].type === "return");
+    assert.equal(calls.mock.results[0].value.status, same ? 0 : mapped ? 51 : 38);
+    assert.equal(step.mock.calls.length, same ? 1 : 0);
   });
 
   it.each(["match", "reused", "unreadable"])("checks a hidden command against its process identity for %s", async scenario => {
@@ -317,7 +318,9 @@ foreach ($p in @($listed) + (Get-CimInstance`);
     assert.equal(calls.mock.calls.length, mode === "command" ? 1 : 5);
     lifetime.assertRuntimeAvailable();
     await visitor.stop();
+    calls.mockClear();
     run(step);
+    assert.ok(calls.mock.calls.length >= 4);
     assert.equal(step.mock.calls.length, 1);
   });
 
