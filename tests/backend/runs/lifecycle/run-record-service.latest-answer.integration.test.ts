@@ -223,6 +223,7 @@ it.each(["queued", "validating", "running"] as const)("refuses a %s claim replay
   assert.deepEqual(replay(), { state: "refused", refusal: { reason: "none-eligible" } });
   assert.deepEqual(h.database.authority.runs.get(runId), before);
   assert.deepEqual(h.world.events, []);
+  if (state !== "queued") assert.equal(recoverInterruptedTestRun(h.database, h.clock, runId, h.profile.lifetime).lifecycle.state, "parked-write");
 });
 
 it.each(["shutdown", "stop"] as const)("keeps a conflicting answer intact on %s recovery", async path => {
@@ -259,6 +260,7 @@ it("reads save owners once across selection and claim in an unchanged transactio
   } finally {
     prepare.mockRestore();
   }
+  assert.equal(recoverInterruptedTestRun(h.database, h.clock, runId, h.profile.lifetime).lifecycle.state, "parked-write");
 });
 
 it("seeks both run and attempt on a cold claim and holds a conflicting cross-run check", async () => {
