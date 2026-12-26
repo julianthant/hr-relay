@@ -14,6 +14,7 @@ import { sha256Hex } from "../../../../rules/validation/sha256.js";
 import { deriveWriteAuthorityReason } from "../../../../rules/write-safety/write-authority-reason.js";
 import { RuntimeLifetimeLock } from "../../admission/lifetime-lock.js";
 import { RunLifecycleCommandAuditRecordSchema } from "../../../../rules/commands/commands.js";
+import { crashRecoveryReads } from "../migrations.js";
 import { commandFromRow } from "../command-record-row.js";
 import { RunContinuationRefusedError } from "../run-continuation.js";
 import { WriteFenceRecordsSchema } from "../write-commit-contracts.js";
@@ -135,9 +136,7 @@ function parkLostAttempt(port: Pick<RecoveryRepository, "parkAttempt">, intent: 
 }
 
 function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
-  const rows = connection.prepare(`SELECT a.payload_json, c.outcome_json FROM command_audits a JOIN commands c ON c.id=a.command_id
-    WHERE a.command_id=? AND a.id=json_extract(a.payload_json,'$.auditId') AND a.created_at=json_extract(a.payload_json,'$.completedAt')
-    LIMIT 2`).all(commandId);
+  const rows = crashRecoveryReads.commandAudits(connection, commandId);
   const row = rows[0];
   if (rows.length !== 1 || typeof row?.payload_json !== "string" || row.payload_json !== row.outcome_json) return undefined;
   const audit = RunLifecycleCommandAuditRecordSchema.parse(JSON.parse(row.payload_json));
@@ -145,11 +144,7 @@ function appliedAudit(connection: CrashRecoveryConnection, commandId: string) {
 }
 
 function crashRequest(connection: CrashRecoveryConnection, run: RunRecord) {
-  const row = connection.prepare(`SELECT * FROM commands WHERE family='run-lifecycle' AND target_id=?
-    AND json_extract(request_json,'$.operation')='recover-crash'
-    AND json_extract(outcome_json,'$.result.kind')='run' AND json_type(outcome_json,'$.result.terminal') IS NULL
-    AND json_extract(outcome_json,'$.result.appliedVersion')<=?
-    ORDER BY json_extract(outcome_json,'$.result.appliedVersion') DESC LIMIT 1`).get(run.envelope.runId, run.version);
+  const row = crashRecoveryReads.latestCrash(connection, run.envelope.runId, run.version);
   if (row === undefined) return undefined;
   const command = commandFromRow(row);
   if (!("kind" in command) || command.kind !== "run-lifecycle" || command.operation !== "recover-crash") return undefined;
@@ -165,13 +160,7 @@ function crashRequest(connection: CrashRecoveryConnection, run: RunRecord) {
 
 function presentationOnly(connection: CrashRecoveryConnection, request: RecoveryRequest, version: number) {
   const applied = request.expectedVersion + 1;
-  const later = connection.prepare(`SELECT count(*) AS total,
-    count(DISTINCT CASE WHEN json_extract(request_json,'$.operation')='transition'
-    AND json_type(request_json,'$.request.displayName') IS NOT NULL AND json_extract(outcome_json,'$.result.runId')=?
-    AND json_extract(request_json,'$.request.expectedVersion')=json_extract(outcome_json,'$.result.appliedVersion')-1
-    THEN json_extract(outcome_json,'$.result.appliedVersion') END) AS versions
-    FROM commands WHERE family='run-lifecycle' AND target_id=? AND json_extract(outcome_json,'$.result.appliedVersion') BETWEEN ? AND ?`)
-    .get(request.runId, request.runId, applied + 1, version);
+  const later = crashRecoveryReads.renameCounts(connection, request.runId, applied + 1, version);
   return later?.versions === version - applied && later.total === later.versions;
 }
 
