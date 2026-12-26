@@ -50,17 +50,19 @@ const BANNER = {
     render: () => <StoryFrame><LateNotice sticky tone="warning" title="Person Lookup has no worker, open Sessions" /></StoryFrame> },
 } satisfies Record<Banner, Story>;
 
-type QueueSlot = "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
+type QueueSlot = "dismiss-failed" | "failed" | "deletion-withdrawn" | "loading" | "invalid-date" | "no-workflows" | "workflow-unavailable";
 const slot = (title: string, body: () => React.ReactNode, extra: Partial<Story> = {}): Story => ({ title,
   render: () => <StoryFrame><main className="flex min-h-0 flex-1 flex-col"><div className="dashboard-panel-columns"><div className="dashboard-queue-column">
     <h1 className="sr-only">Person Lookup queue</h1>{body()}</div><div className="dashboard-log-column" /></div></main></StoryFrame>, ...extra });
 const emptyPanel = (icon: ReactNode, title: string) => <Panel className="min-h-0">
   <PanelBody className="grid place-items-center p-[var(--ds-space-page)]"><EmptyState icon={icon} title={title} /></PanelBody></Panel>;
 const QUEUE_SLOT = {
+  "dismiss-failed": slot("Dismissal failed", () => <FailureNotice form="row" sentence="Could not dismiss the notice" action={{ label: "Retry", onClick: noop }} />),
   failed: slot("The queue could not be loaded", () => <Panel className="min-h-0"><PanelBody className="grid place-items-center p-[var(--ds-space-page)]">
     <FailureNotice empty sentence="Could not load the queue" action={{ label: "Retry", onClick: noop }} /></PanelBody></Panel>, { ready: 'text="Could not load the queue"' }),
   "deletion-withdrawn": slot("An account deletion that did not finish", () => <Panel className="min-h-0"><PanelBody className="p-[var(--ds-space-page)]">
-    <FailureNotice {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>, { ready: 'text="Account not deleted: disk full."' }),
+    <FailureNotice form="row" {...deletionNoticeText({ noticeId: "00000000-0000-4000-8000-000000000001", reason: "storage-full", assistant: "unconfirmed" })} onDismiss={noop} /></PanelBody></Panel>,
+    { ready: 'text="Could not delete account · disk full"' }),
   loading: slot("The queue loading", () => <QueueSkeleton />, { slowFetch: { region: '[aria-label="Queue"]' } }),
   "invalid-date": slot("A date that is not a date", () => emptyPanel(<CalendarDays aria-hidden />, "Choose a valid date")),
   "no-workflows": slot("A server with no workflows", () => emptyPanel(<TriangleAlert aria-hidden />, "No workflows available")),
@@ -83,7 +85,7 @@ const RAIL = {
   "start-focus": rail("The sidebar with keyboard focus on a workflow's Start run +", SHELL_STORY_COUNTS_IDLE, false, page => page.locator(".workflow-rail-start").first().focus()),
 } satisfies Record<RailState, Story>;
 
-type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open" | "date-open" | "status-open";
+type HeaderState = "kept-day" | "closed" | "options-open" | "options-changed" | "options-changed-open" | "date-open" | "status-open" | "sort-open" | "group-open";
 const header = (title: string, changed: boolean, play?: Story["play"], { ready, dayMark }: { ready?: string; dayMark?: ReactNode } = {}): Story => ({
   title, ready: ready ?? '[aria-label="Queue header"]', ...(play === undefined ? {} : { play }),
   render: () => <StoryFrame><QueueHeader title="Person Lookup" startId="story-start-run" onStartRun={noop}
@@ -101,6 +103,8 @@ const submenu = (name: string): Story["play"] => async page => {
   await page.getByRole("menuitem", { name: new RegExp("^" + name) }).press("ArrowRight");
 };
 const HEADER = {
+  "sort-open": header("Sort choices", false, submenu("Sort by"), { ready: '[aria-label="Sort by"]' }),
+  "group-open": header("Grouping choices", false, submenu("Group by"), { ready: '[aria-label="Group by"]' }),
   "date-open": header("Date choices", false, submenu("Date"), { ready: ".queue-date-today" }),
   "status-open": header("Status choices", false, submenu("Status"), { ready: '[aria-label="Filter by status"]' }),
   "kept-day": header("The queue header over a kept day, the spinner beside Options once the read is slow", false, undefined, { ready: '[data-queue-stale] [role="status"]', dayMark: <KeptDayMark /> }),
@@ -143,7 +147,11 @@ const TOGGLE = {
 } satisfies Record<ToggleState, Story>;
 
 function searchStory(title: string, data: keyof typeof SEARCH_STORY_DATA, play: Story["play"], ready = 'input[aria-label="Search Relay"]'): Story {
-  return { title, ready, play, knownFailures: PALETTE_FOCUS_BREAK, render: () => <StoryFrame><aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions"><RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop} onResult={noop} /></div></div></aside></StoryFrame> };
+  return { title, ready, play, knownFailures: PALETTE_FOCUS_BREAK, render: () => <StoryFrame>
+    <aside className="workspace-rail"><div className="workspace-rail-header"><div className="workspace-rail-actions">
+      <RailSearch data={SEARCH_STORY_DATA[data]} workflows={SEARCH_STORY_WORKFLOWS} startKey="N" onAction={noop} onWorkflow={noop}
+        onResult={(_run, _opened, refuse) => refuse("Could not open this run")} />
+    </div></div></aside></StoryFrame> };
 }
 const opening: Story["play"] = page => page.getByRole("button", { name: "Search", exact: true }).click();
 const FILTER_LABEL = Object.fromEntries(PALETTE_FILTERS.map(({ id, label }) => [id, label])) as Record<PaletteFilter, string>;
@@ -154,6 +162,22 @@ const filterStory = (filter: PaletteFilter): Story => searchStory(`Search narrow
 const SEARCH_FILTER = {
   all: filterStory("all"), actions: filterStory("actions"), runs: filterStory("runs"), workflows: filterStory("workflows"), spreadsheets: filterStory("spreadsheets"),
 } satisfies Record<PaletteFilter, Story>;
+
+const SEARCH_FILTER_STATES = {
+  "runs-unavailable": searchStory("Only runs, unavailable", "unavailable", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+  }, ".search-palette-empty"),
+  "sheets-unavailable": searchStory("Only spreadsheets, unavailable", "sheets-unavailable", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Spreadsheets", exact: true }).click();
+  }, ".search-palette-empty"),
+  refused: searchStory("A run that could not open", "results", async page => {
+    await opening(page);
+    await page.getByRole("button", { name: "Runs", exact: true }).click();
+    await page.getByRole("option").first().click();
+  }, ".search-palette-notice"),
+} satisfies Record<string, Story>;
 
 type SearchAnswer = keyof typeof SEARCH_STORY_DATA | "no-match";
 const SEARCH_ANSWER = {
@@ -172,4 +196,4 @@ const DIALOG = {
 } satisfies Record<ShellDialog, Story>;
 
 export const SHELL_STORIES = defineSurface("shell", { startup: STARTUP, banner: BANNER, queue: QUEUE_SLOT, rail: RAIL, header: HEADER, launcher: LAUNCHER,
-  toggle: TOGGLE, filter: SEARCH_FILTER, search: SEARCH_ANSWER, dialog: DIALOG });
+  toggle: TOGGLE, filter: SEARCH_FILTER, "filtered-search": SEARCH_FILTER_STATES, search: SEARCH_ANSWER, dialog: DIALOG });
