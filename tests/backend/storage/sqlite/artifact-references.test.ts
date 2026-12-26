@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { it, vi } from "vitest";
 import { ArtifactRefSchema } from "../../../../src/models/artifacts/artifacts.js";
+import { DiagnosticAttachmentSchema } from "../../../../src/models/trust/diagnostic.js";
 import { artifactReferencesIn, deletionArtifactReferenceMatcher } from "../../../../src/backend/storage/sqlite/artifact-references.js";
 
 const ref = (digit: string) => ArtifactRefSchema.parse({ id: `${digit.repeat(8)}-0000-4000-8000-000000000000`, sha256: digit.repeat(64), bytes: 1, mediaType: "application/pdf" });
@@ -37,4 +38,25 @@ it("tries the reference schemas only on nodes that carry a string sha256 or dige
     artifactReferencesIn({ rows: [{ a: 1 }, { b: { c: [{ d: 2 }] } }], file: ref("1"), digestless: { artifactId: "x" } });
     assert.equal(full.mock.calls.length, 1);
   } finally { full.mockRestore(); }
+});
+
+it("observes conflicting screenshot identities only at valid digest fields outside __proto__", () => {
+  const original = { ...ref("1"), mediaType: "image/png" };
+  const replacement = { ...original, id: ref("2").id };
+  const screenshot = { kind: "screenshot", artifactId: original.id, mediaType: original.mediaType, digest: original.sha256,
+    byteLength: original.bytes, width: 1, height: 1, sensitivity: "restricted" };
+  const value = { screenshot, replacement, invalid: { sha256: 7, digest: null } };
+  Object.defineProperty(value, "__proto__", { value: ref("3"), enumerable: true });
+  const observed: unknown[] = [];
+  const full = vi.spyOn(ArtifactRefSchema, "safeParse");
+  const attachments = vi.spyOn(DiagnosticAttachmentSchema, "safeParse");
+  try {
+    artifactReferencesIn(value, { stages: [replacement], observe: found => observed.push(found) });
+    assert.deepEqual(observed, [original, replacement]);
+    assert.equal(full.mock.calls.length, 1);
+    assert.equal(attachments.mock.calls.length, 1);
+  } finally {
+    full.mockRestore();
+    attachments.mockRestore();
+  }
 });
