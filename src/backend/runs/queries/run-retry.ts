@@ -86,17 +86,18 @@ export function batchMemberRetryAvailable(repositories: AuthorityRepositories, r
   return batch.groupInQueue;
 }
 
-export function cancelledReadingRetryAvailable(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
-  run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined): boolean {
+export function standaloneReadingRecovery(repositories: AuthorityRepositories, reader: Pick<RunRecordService, "read">,
+  run: RunRecord, resolve: (workflowId: string) => AnyWorkflowDescriptor | undefined) {
   const { envelope, lifecycle } = run;
-  if (envelope.parent !== undefined || lifecycle.state !== "terminal" || lifecycle.outcome !== "cancelled") return false;
+  if (envelope.parent !== undefined || lifecycle.state !== "terminal" || !["failed", "cancelled"].includes(lifecycle.outcome)) return;
   const descriptor = resolve(envelope.workflow);
   if (descriptor?.canonicalInput !== StandaloneOcrCanonicalInput || !matchesRunDescriptor(run, descriptor)
-    || repositories.runs.admission().state !== "open") return false;
+    || repositories.runs.admission().state !== "open") return;
   const source = reader.read(envelope.runId);
-  return source.state === "present" && source.disposition === "live" && source.run.version === run.version
-    && (descriptor.enqueue !== "reject-active" || activeRunsForItem(repositories, envelope.workflow, envelope.itemId).length === 0)
-    && standaloneOcrRetryRefusal(repositories, source.run, resolve) === undefined;
+  if (source.state !== "present" || source.disposition !== "live" || source.run.version !== run.version
+    || descriptor.enqueue === "reject-active" && activeRunsForItem(repositories, envelope.workflow, envelope.itemId).length > 0) return;
+  const refusal = standaloneOcrRetryRefusal(repositories, source.run, resolve);
+  return { retry: refusal === undefined, message: refusal?.reason === "illegal-transition" ? refusal.message : undefined };
 }
 
 function matchesRunDescriptor(run: RunRecord, descriptor: AnyWorkflowDescriptor) {
