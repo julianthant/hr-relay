@@ -24,11 +24,12 @@ async function waiting() {
     runVersion: run.version, writeIntentId: intent.writeIntentId, intentGeneration: intent.generation, intentVersion: intent.version,
     writeAttemptId: intent.currentAttemptId, occurrenceKeyDigest: intent.idempotencyKeyDigest, bindingProofDigest: intent.bindingProofDigest,
     workerId: WRITE_FIXTURE_WORKER_ID, expectedVersion: 1, lifetimeId: randomUUID(), installationId: randomUUID(), profileId: randomUUID() };
-  const check = (owner: string = runId) => {
+  const check = (owner: string = runId, expired = false) => {
     const checked = { ...target, runId: owner };
     const commandId = randomUUID(), requestedBy = "local-operator";
-    const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: WRITE_FIXTURE_NOW, target: checked };
+    const request = { family: "worker-browser", type: "check-parked-write", source: "run-detail", commandId, requestedBy, requestedAt: expired ? "2026-08-03T08:58:00.000Z" : WRITE_FIXTURE_NOW, target: checked };
     h.database.authority.commands.insert(request);
+    if (expired) return;
     h.database.authority.commandAudits.insert({ request, auditId: randomUUID(), completedAt: WRITE_FIXTURE_NOW,
       result: { state: "applied", commandId, affectedTargets: [{ family: "worker-browser", workerId: target.workerId }, { family: "run", runId: owner }] },
       parkedWriteCheck: { result: { commandId, requestedBy, target: checked, observedAt: WRITE_FIXTURE_NOW, held: true,
@@ -87,6 +88,31 @@ it("reads after an earlier Check again but holds a later check for the same atte
   assert.deepEqual((await h.resume()).outcomes, []);
   assert.deepEqual(h.world.events, ["probe"]);
   assert.deepEqual(parkedIntent(h.database), before);
+});
+
+it.each(["present", "missing"] as const)("checks %s closure proof for an expired Check again across generations", async proof => {
+  const { h, runId, check } = await waiting();
+  check(runId, true);
+  assert.equal(answerParkedSave(h, runId, "resolve-write-absent").state, "applied");
+  const first = parkedIntent(h.database);
+  assert.ok(first.status === "parked" && first.recheck);
+  const { commandId } = first.recheck;
+  h.world.probeResults.push(absentProbeEvidence(WRITE_FIXTURE_NOW));
+  assert.equal((await h.resume()).outcomes[0]?.state, "parked-write");
+  assert.equal(parkedSaveOf(h.database, runId).intent.generation, first.generation + 1);
+  assert.equal(answerParkedSave(h, runId, "recheck-write").state, "applied");
+  if (proof === "missing") editOpenStore(DatabaseSync, h, raw => {
+    editStoredProof(raw, "command_audits_retained", "DELETE FROM command_audits WHERE command_id=?", [commandId]);
+    editStoredProof(raw, undefined, "DELETE FROM commands WHERE id=?", [commandId]);
+  });
+  h.world.events.length = 0;
+  const before = parkedIntent(h.database);
+  const claim = claimAnsweredRun({ database: h.database, lifecycle: testRunService(h.database, h.clock) }, runId);
+  if (proof === "missing") {
+    assert.deepEqual(claim, { state: "refused", refusal: { reason: "none-eligible" } });
+    assert.deepEqual(parkedIntent(h.database), before);
+  } else assert.equal(claim.state, "applied");
+  assert.deepEqual(h.world.events, []);
 });
 
 it("accepts an earlier Check again only for the proved generation before a retry", async () => {
