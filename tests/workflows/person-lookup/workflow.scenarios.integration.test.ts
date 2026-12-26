@@ -1,3 +1,4 @@
+import { assertCrmReopenFailure } from "../../support/helpers/backend/person-lookup-reference-world.js";
 import { createContentAddressedArtifactWriter } from "../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createDiagnosticCaptureService } from "../../../src/backend/logs/diagnostics/diagnostic-capture.js";
 import { createRunBrowserScreenshotCapture } from "../../../src/backend/logs/diagnostics/run-diagnostic-capture.js";
@@ -337,8 +338,7 @@ describe("approved Person Lookup scenarios", () => {
     const taskNotes = createNoteTimelineWriter({ repository: database.authority.timelineEvents, clock, pid: 4242 });
     const result = await executeClaimedRun({ ...harness.deps, taskNotes }, { ...claimed, signal: world.SIGNAL });
     assert.equal(result.state, "failed");
-    assert.equal(database.authority.failures.listByRun(queued.envelope.runId)[0]?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
-    assert.equal(database.authority.runResults.get(queued.envelope.runId), undefined);
+    assert.equal(assertCrmReopenFailure(database.authority, queued.envelope.runId), result.failureId);
     const actions = readFixtureTimeline(database).flatMap(event => event.payload.kind === "note" && event.payload.note.action !== undefined ? [event.payload.note.action.targetId] : []);
     assert.equal(actions.filter(id => id === "ucpath.person-org.search-button").length, 1);
     assert.equal(actions.at(-1), "crm.onboarding.record");
@@ -380,7 +380,7 @@ describe("approved Person Lookup scenarios", () => {
     assert.ok(child.outcome.state === "failed");
     const authority = f.database.authority;
     assert.equal(authority.failures.get(child.outcome.failureId)?.code, "PERSON_LOOKUP_CRM_CHECK_FAILED");
-    assert.equal(authority.runResults.get(child.run.envelope.runId), undefined);
+    assert.equal(assertCrmReopenFailure(authority, child.run.envelope.runId), child.outcome.failureId);
     await f.canonical.execute(f.run, signal);
     const review = authority.ocrReviews.latest(f.run.envelope.runId);
     assert.ok(review);
