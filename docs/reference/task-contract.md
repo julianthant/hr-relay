@@ -372,7 +372,10 @@ Ambiguity remains an explicit selection outcome.
 
 The pending check keeps its transaction key, probe and verifier for stored receipts. The browser
 holds pending terminations for review. The filing probe repeats the check even when the operator
-skips the pending step. After submission, the verifier checks the saved filing independently.
+skips the pending step. An unfamiliar Pending or Pushed Back action stops filing on any date.
+Before staging a new filing, the probe reads Job Summary as of the termination effective date
+and checks the approved employee, record and position. Manual selection retains the observed job status.
+After submission, the verifier checks the saved filing independently.
 `driver/transaction-findings-operation.ts` binds the server-returned employee ID and name on each
 result row to that row's stable transaction ID, then verifies the ID and name on its detail page.
 `ucpath/read-transaction-findings` retains those facts, the detail's actual Requested text and explicit
@@ -381,7 +384,9 @@ The shared scan reads every reported row; 300 results remain incomplete. Operati
 only complete findings, and unreadable or capped scans grant no settlement authority. Candidate
 findings selectors retain unconfirmed live match counts and visibility until a read-only verification pass.
 `isUcpathTerminationAction` accepts the supported `TER` and termination-label forms.
-Run Detail marks an unrecognized action on the requested date as ambiguous.
+Run Detail marks an unrecognized action on the requested date as ambiguous. The same holds
+for unfamiliar pending actions on other dates. Stored sweep partitions still recognize the older
+`Terminate` label. That label cannot prove a successful filing.
 
 ### 2.13 UCPath emergency contacts
 

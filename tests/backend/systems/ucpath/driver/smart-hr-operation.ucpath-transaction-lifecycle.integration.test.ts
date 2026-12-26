@@ -76,7 +76,13 @@ describe("SS Smart HR transaction scan", () => {
           async isVisible() { return false; },
         };
         await scanTerminationTransactionsOnPage(() => undefined, {
-          async goto() {}, getByRole() { return { ...locator, async isChecked() { checkedCase = true; return false; } }; },
+          async goto() {},
+          getByRole(role, options) {
+            return { ...locator, async isChecked() {
+              checkedCase = role === "checkbox" && options.name === "Case Sensitive";
+              return false;
+            } };
+          },
           locator(selector) { return { ...locator,
             async inputValue() { return selector.endsWith("EMPLID") ? "10800000" : selector.includes("$op") ? "2" : ""; },
             locator() { return { async innerText() { return "Equals"; } }; },

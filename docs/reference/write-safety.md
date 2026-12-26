@@ -129,13 +129,17 @@ These declarations live in `src/models/systems/ucpath/{create-hire,create-termin
 
 Separations reads the checklist, heading, employee and controls inside one Kuali Action dialog.
 Only a single Task 1 instruction permits staging. Relay checks the same dialog, document, employee
-and Save control at edit and click dispatch and before forwarding the request. Task 2 requires independent review even when it shows
+and Save control at edit and click dispatch and before forwarding the request. The Save button
+must retain its text and inline label. A name supplied by another element stops the click.
+Task 2 requires independent review even when it shows
 a transaction number and prior Task 1 values.
 
 The employee search clears other criteria and verifies the employee ID and Equals before Search
 and after each return from detail. A complete empty search proves absence. Filing also requires
-the selected record’s position from Job Summary, including after manual identity entry.
-The filing probe holds Pending and Pushed Back terminations on any date. A readable different date needs no job drill-in. An unreadable
+a fresh Job Summary read for the employee and selected record on the termination effective date.
+The position must match the one approved during automatic or manual identity review.
+The filing probe holds Pending and Pushed Back actions on any date unless UCPath identifies a
+hire, rehire or transfer. A readable different date needs no transaction job drill-in. An unreadable
 date or an unknown action on the requested date stops filing. A same-date termination needs one
 subject, the same transaction number, employee, record, position, effective date and both comments.
 An inaccessible job form cannot prove a match. An uncertain submission stays parked.
@@ -814,7 +818,7 @@ The pending sweep is a separate transaction before filing. It admits only the ob
 
 Transactions in Progress has no verified stable ID that links a row to the transaction detail.
 Relay leaves every checkbox untouched and refuses Delete Selected. An empty eligible set can
-proceed. Existing sweep receipts still require selected IDs to be absent and protected rows
+proceed only when no unclassified pending action remains. Existing sweep receipts still require selected IDs to be absent and protected rows
 unchanged. An empty set has a different key from a later nonempty set.
 
 Before Kuali finalization, `ucpath/verify-termination-filing-present` always re-runs and finds exactly the receipt's stable T ID with matching EID, date, name, action, admissible status, employment record, position and both comments. Missing or changed filing stops before Kuali staging. It does not re-file as repair and does not promote an asserted receipt into controlled-filing evidence.

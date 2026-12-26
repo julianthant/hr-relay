@@ -28,7 +28,8 @@ export const matchExistingTerminationTask = defineTask(ucpathDriver, UcpathMatch
         { subject: input.emplId },
       );
     }
-    const hold = scan.state === "read" && scan.rows.some(holdsTerminationFiling)
+    const pending = scan.state === "read" ? scan.rows.some(holdsTerminationFiling) : scan.reason === "PENDING_TERMINATIONS";
+    const hold = pending
       ? "PENDING_TERMINATIONS" : input.positionNumber === undefined ? "TERMINATION_POSITION_UNPROVEN" : undefined;
     let verdict = hold === undefined ? ucpathTerminationVerdict(input, scan)
       : { state: "unknown" as const, reason: hold, observedAt: scan.observedAt };

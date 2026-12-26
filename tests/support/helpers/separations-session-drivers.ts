@@ -12,6 +12,8 @@ import { FINALIZATION_JOB_SUMMARY_READ, FINALIZATION_NAME_SEARCH_OUTPUT } from "
 import { COMPOSITION_ACTION_ID, COMPOSITION_DOCUMENT, COMPOSITION_DOCUMENT_NAME, COMPOSITION_EID, COMPOSITION_LAST_DAY_WORKED, COMPOSITION_RECEIPT,
   COMPOSITION_SEPARATION_DATE, COMPOSITION_UCPATH_NAME } from "./separations-composition-data.js";
 
+const EFFECTIVE_DAY = "2026-06-20";
+
 export const KRONOS_DONE_BY_HAND = { step: "kronos-timecard", facts: { lastDayWorked: COMPOSITION_LAST_DAY_WORKED, separationDate: COMPOSITION_SEPARATION_DATE } };
 
 function separationDocument(documentEid: string) {
@@ -37,7 +39,7 @@ export function createSeparationsSessionDrivers(clock: Clock, documentEid: strin
       return { ...person,
         async readJobSummary(input: Parameters<typeof person.readJobSummary>[0]) {
           const read = await person.readJobSummary(input);
-          if (input.asOf === "2026-06-20" && read.state === "read") {
+          if (input.asOf === EFFECTIVE_DAY && read.state === "read") {
             for (const job of read.summary.jobRows) job.positionNumber = { state: "present", value: ucpath.effectivePosition };
           }
           return read;
@@ -71,14 +73,10 @@ export function referenceUcpathDriver(drivers: ReturnType<typeof createSeparatio
       throw new Error("Synthetic lost UCPath submission");
     },
     readJobSummary: async (input: Parameters<typeof driver.readJobSummary>[0]) => {
-      if (options.personMissing?.() === true) {
+      if (options.personMissing?.() === true || (input.asOf === EFFECTIVE_DAY && options.missingEffectiveJob)) {
         return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
       }
-      if (input.asOf === "2026-06-20") {
-        if (options.missingEffectiveJob) return { state: "employee-not-found" as const, emplId: input.emplId, observedMarker: "No matching values were found." };
-        return driver.readJobSummary(input);
-      }
-      const title = options.onJobSummary?.();
+      const title = input.asOf === EFFECTIVE_DAY ? undefined : options.onJobSummary?.();
       const read = await driver.readJobSummary(input);
       if (title === undefined || read.state !== "read") return read;
       return { ...read, summary: { ...read.summary, jobRows: read.summary.jobRows.map(row => ({ ...row, jobTitle: { state: "present" as const, value: title } })) } };

@@ -11,7 +11,7 @@ ucpathTerminationVerdict,
 import {
 ucpathPendingTransactionSetDigest
 } from "../../../../src/models/systems/ucpath/delete-pending-terminations.js";
-import { isUcpathTerminationAction, UcpathPendingSweepTargetSchema, UcpathPendingSweepSettlementProofSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
+import { holdsTerminationFiling, isUcpathTerminationAction, UcpathPendingSweepTargetSchema, UcpathPendingSweepSettlementProofSchema } from "../../../../src/models/ui/ucpath-smart-hr-termination.js";
 import type {
 UcpathTerminationEmploymentRecordObservation,
 UcpathTransactionRow,
@@ -172,6 +172,12 @@ describe("ucpath termination verdicts", () => {
       { ...identified, pendingGridIds: [pending.transactionId] },
     );
     assert.equal(dirty.state, "absent");
+  });
+
+  it.each(["HIR", "Hire", "REH", "Rehire", "XFR", "Transfer"])("recognizes %s as unrelated but holds unfamiliar pending labels", action => {
+    assert.equal(holdsTerminationFiling(row({ action })), false);
+    assert.equal(holdsTerminationFiling(row({ action: action + " unknown" })), true);
+    assert.equal(ucpathTerminationVerdict(TARGET, scan([row({ action })])).state, "absent");
   });
 
   it("opens a stored Terminate sweep and receipt without accepting the label as filing proof", () => {
