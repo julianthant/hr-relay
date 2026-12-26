@@ -3,11 +3,12 @@ import { appendFileSync, linkSync, lstatSync, readFileSync, readdirSync, renameS
 import { join } from "node:path";
 import * as identity from "../../../../src/backend/storage/file-identity.js";
 import { afterEach, it, vi } from "vitest";
-import { createContentAddressedArtifactWriter, pendingDiagnosticArtifacts } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
+import { createContentAddressedArtifactWriter, pendingDiagnosticArtifacts, reclaimDiagnosticStages } from "../../../../src/backend/storage/artifacts/content-addressed-artifact-writer.js";
 import { createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
 const interleave = vi.hoisted(() => ({
   root: "",
+  failSync: false,
   afterList: undefined as (() => void) | undefined,
   beforePathStatus: undefined as ((path: string) => void) | undefined,
 }));
@@ -15,6 +16,10 @@ const interleave = vi.hoisted(() => ({
 vi.mock("node:fs", async () => {
   const actual = await vi.importActual<typeof import("node:fs")>("node:fs");
   return { ...actual,
+    fsyncSync: (fd: number) => {
+      if (interleave.failSync) throw new Error("directory sync failed");
+      actual.fsyncSync(fd);
+    },
     readdirSync: (...args: Parameters<typeof actual.readdirSync>) => {
       const names: unknown = Reflect.apply(actual.readdirSync, actual, args);
       if (String(args[0]) === interleave.root) { const hook = interleave.afterList; interleave.afterList = undefined; hook?.(); }
@@ -27,6 +32,60 @@ vi.mock("node:fs", async () => {
 });
 
 afterEach(() => { interleave.root = ""; interleave.afterList = undefined; interleave.beforePathStatus = undefined; });
+
+it("preserves the last referenced screenshot until its publication is restored and then reclaims eligible stages", async () => {
+  const profile = await createBoundProfileFixture();
+  const { admission } = profile;
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const metadata = { mediaType: "image/png" };
+    const stage = await writer.stageDiagnostic(Buffer.from("retained screenshot"), metadata, "ordinary");
+    const ref = stage.publish();
+    stage.release();
+    const published = join(admission.artifactRoot, `${ref.sha256}.artifact`);
+    const stored = readFileSync(published);
+    unlinkSync(published);
+    const name = readdirSync(admission.artifactRoot).find(entry => entry.endsWith(".diagnostic.tmp"));
+    assert.ok(name);
+    const remaining = join(admission.artifactRoot, name);
+    const reclaim = () => reclaimDiagnosticStages(admission, candidate => candidate.sha256 === ref.sha256);
+    assert.throws(reclaim, /diagnostic-stage-referenced-publication-missing/u);
+    assert.deepEqual(readFileSync(remaining), stored);
+    linkSync(remaining, published);
+    interleave.failSync = true;
+    try {
+      assert.throws(reclaim, /directory sync failed/u);
+      assert.deepEqual(readFileSync(remaining), stored);
+    } finally {
+      interleave.failSync = false;
+    }
+    const orphan = await writer.stageDiagnostic(Buffer.from("unused screenshot"), metadata, "ordinary");
+    orphan.release();
+    assert.equal(reclaim(), 2);
+    assert.deepEqual(pendingDiagnosticArtifacts(admission), []);
+    assert.deepEqual(readFileSync(published), stored);
+  } finally {
+    await profile.close();
+  }
+});
+
+it("rechecks a referenced publication that disappears during the inventory", async () => {
+  const profile = await createBoundProfileFixture();
+  const { admission } = profile;
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const stage = await writer.stageDiagnostic(Buffer.from("lost during inventory"), { mediaType: "image/png" }, "ordinary");
+    const ref = stage.publish();
+    stage.release();
+    assert.throws(() => reclaimDiagnosticStages(admission, candidate => {
+      unlinkSync(join(admission.artifactRoot, `${candidate.sha256}.artifact`));
+      return true;
+    }), { code: "ENOENT" });
+    assert.deepEqual(pendingDiagnosticArtifacts(admission), [ref]);
+  } finally {
+    await profile.close();
+  }
+});
 
 it("omits a stage another capture disposes between listing and opening it", async () => {
   const profile = await createBoundProfileFixture();

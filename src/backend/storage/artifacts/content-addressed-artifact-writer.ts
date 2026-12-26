@@ -103,8 +103,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   try { names = readdirSync(admission.artifactRoot); }
   catch (error) { if (error instanceof Error && "code" in error && error.code === "ENOENT") return 0; throw error; }
   if (admission.readInstallationContext() === undefined) throw new Error("diagnostic-stage-cleanup-installation-required");
-  const stages = names.filter(name => name.endsWith(".diagnostic.tmp"))
-    .map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
+  const stages = names.filter(name => name.endsWith(".diagnostic.tmp")).map(name => inspectDiagnosticStage(admission, join(admission.artifactRoot, name), "stage"));
   const pinnedDigests = new Set(stages.filter(stage => stage.retention === "pinned").map(stage => stage.ref.sha256));
   const inventory = stages.map(stage => {
     const finalPath = join(admission.artifactRoot, `${stage.ref.sha256}.artifact`);
@@ -112,6 +111,7 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
     try { final = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim"); }
     catch (error) { if (!(error instanceof Error && "code" in error && error.code === "ENOENT")) throw error; }
     const retained = referenced(final?.ref ?? stage.ref);
+    if (retained && final === undefined) throw new Error("diagnostic-stage-referenced-publication-missing");
     const protectedPending = !retained && pinnedDigests.has(stage.ref.sha256);
     if (final !== undefined && !retained && !protectedPending && !stages.some(owner => owner.device === final.device
       && owner.inode === final.inode && owner.storedDigest === final.storedDigest)) {
@@ -124,12 +124,15 @@ export function reclaimDiagnosticStages(admission: RuntimeAdmission, referenced:
   let removed = 0;
   for (const { stage, final, finalPath, retained, protectedPending } of inventory) {
     if (protectedPending) continue;
-    if (final !== undefined && !retained && !removedFinals.has(finalPath)) {
+    if (final !== undefined && !removedFinals.has(finalPath)) {
       const current = inspectStoredFile(admission, finalPath, stage.ref.sha256, "reclaim");
       if (current.device !== final.device || current.inode !== final.inode || current.storedDigest !== final.storedDigest) throw new Error("diagnostic-final-custody-changed");
       assertOwner();
-      unlinkSync(finalPath);
-      removedFinals.add(finalPath);
+      if (retained) syncArtifactDirectory(admission.artifactRoot);
+      else {
+        unlinkSync(finalPath);
+        removedFinals.add(finalPath);
+      }
     }
     assertDiagnosticStage(admission, stage);
     assertOwner();
