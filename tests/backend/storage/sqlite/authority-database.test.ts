@@ -21,7 +21,7 @@ import { OcrPageInputSchema } from "../../../../src/models/workflows/ocr/source-
 
 const retainedFixtureOwners: unknown[] = [];
 
-it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while reclaiming stopped diagnostic stages", async binding => {
+it.each(["unbound-source", "source-bound", "conflicting IDs", "conflicting sizes"] as const)("retains %s OCR bytes while reclaiming stopped diagnostic stages", async binding => {
   const profile = await createBoundProfileFixture();
   const admission = profile.admission, clock = manualClock(new Date("2026-01-01T12:00:00.000Z"));
   try {
@@ -38,18 +38,24 @@ it.each(["unbound-source", "source-bound"] as const)("retains %s OCR bytes while
     }
     let stored;
     try {
-      if (binding === "source-bound") stored = database.authority.ocrExtractions.insert(reading).record;
-      else stored = storeUnbound();
+      if (binding === "unbound-source") stored = storeUnbound();
+      else stored = database.authority.ocrExtractions.insert(reading).record;
+      if (binding === "conflicting IDs" || binding === "conflicting sizes") {
+        const image = binding === "conflicting IDs" ? { ...input.image, id: sourceFixture(1).inputs[0].image.id } : { ...input.image, bytes: input.image.bytes + 1 };
+        database.authority.ocrExtractions.insert(donePage({ ...input, image }).output);
+      }
     } finally { database.close(); }
     const path = join(admission.artifactRoot, `${shared.ref.sha256}.artifact`), before = readFileSync(path);
     const databaseBytes = readFileSync(profile.path);
     const report = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission,
       { stateRoot: admission.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, { clock, restore: operation }));
-    assert.deepEqual(report.diagnostics, { reclaimedStages: 2, retainedStages: 0, capacityWarning: false });
+    assert.deepEqual(report.diagnostics, binding === "source-bound"
+      ? { reclaimedStages: 2, retainedStages: 0, capacityWarning: false }
+      : { reclaimedStages: 1, retainedStages: 1, capacityWarning: true });
     assert.deepEqual(readFileSync(path), before);
     assert.deepEqual(readFileSync(profile.path), databaseBytes);
     assert.equal(existsSync(join(admission.artifactRoot, `${unrelated.ref.sha256}.artifact`)), false);
-    assert.deepEqual(pendingDiagnosticArtifacts(admission), []);
+    assert.deepEqual(pendingDiagnosticArtifacts(admission), binding === "source-bound" ? [] : [shared.ref]);
     const reopened = AuthorityDatabase.open(admission, { path: profile.path, busyTimeoutMs: 250, migrationOwner: "ocr-retention-proof" }, { clock, credentials: boundProfileCredentials(admission) });
     try { assert.deepEqual(reopened.authority.ocrExtractions.get(stored.extractionId), stored); }
     finally { reopened.close(); }
