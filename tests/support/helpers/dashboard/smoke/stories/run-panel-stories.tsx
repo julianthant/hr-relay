@@ -277,8 +277,8 @@ const REVIEW_NOTICE = {
       </DashboardClientProvider></StoryFrame>;
     },
   },
-const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 } satisfies Record<"fullscreen" | "refresh-failed" | "check-result" | "loading" | "unavailable" | "record-unavailable", Story>;
+const stageNames = ["Kuali extraction", "Identity check", "Kronos timecard", "Identity approval", "Pending terminations", "UCPath transaction", "Kuali finalization"];
 const TIMELINE = {
   "seven-steps": panel("Seven steps including two identity stages", { steps: [], timeline: stageNames.map(label => ({ id: label, label, state: "pending", substeps: [] })) }),
   "hover-card": panel("A running step with substeps, and a step with none", { steps: readingSteps, timeline: reading.map((stage, index) => index === 4 ? { ...stage, substeps: [] } : stage) }),
