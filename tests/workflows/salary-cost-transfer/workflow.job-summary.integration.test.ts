@@ -1,15 +1,39 @@
 import { afterEach, expect, it, vi } from "vitest";
+import { createOperatorProjection, createOperatorRunDetail } from "../../../src/backend/app/composition/dashboard/operator.js";
+import { readRunPanel } from "../../../src/backend/runs/queries/run-detail.js";
+import { createReceiptService } from "../../../src/backend/runs/trust/receipt-service.js";
+import { createTransactionHistory } from "../../../src/backend/storage/sqlite/transaction-history.js";
 import { BrowserLoginError } from "../../../src/backend/systems/browser-shared/login-contract.js";
 import { UcpathReadJobSummary } from "../../../src/models/systems/ucpath/read-job-summary.js";
 import { UCPATH_PUBLIC_ORIGIN } from "../../../src/models/trust/sign-in-registry.js";
 import { SCT_INPUT_EXAMPLE } from "../../../src/models/workflows/salary-cost-transfer/input.js";
 import { TaskError } from "../../../src/workflow-kit/errors.js";
 import { syntheticTransferDescriptor, sctDriver } from "../../support/fixtures/salary-cost-transfer/driver.js";
+import { testRunService } from "../../support/fixtures/run-lifecycle-fixtures.js";
+import { boundProfileAdmission } from "../../support/helpers/admission-fixture.js";
+import { bindFixtureLogFiles } from "../../support/helpers/storage/captured-logs.js";
 import { createReferenceCheckWriteWorld } from "../../support/helpers/backend/reference-check-write-world.js";
 import { ManualScheduler, sessionFactoryHarness } from "../../support/helpers/phase1f-executor-harness.js";
 
 const world = createReferenceCheckWriteWorld();
 afterEach(world.cleanup);
+
+async function servedLogs(h: Awaited<ReturnType<typeof world.fixture>>, runId: string) {
+  const { database, clock, path, stateRoot } = h;
+  using files = bindFixtureLogFiles(database, { path, stateRoot, admission: boundProfileAdmission(path) }, true);
+  const timeline = { ...database.authority.timelineEvents, ...files.reader };
+  const reader = testRunService(database, clock);
+  const descriptors = { resolve: (id: string) => id === syntheticTransferDescriptor.id ? syntheticTransferDescriptor : undefined };
+  const projection = createOperatorProjection({ database, timeline, stateRoot, clock, reader, descriptors,
+    appVersion: "0.1.0", descriptorSetHash: syntheticTransferDescriptor.contractFingerprint, ledger: createTransactionHistory(database.authority) });
+  projection.ingestFromTimeline();
+  const trust = createReceiptService({ database, runReader: reader, descriptors: [syntheticTransferDescriptor] });
+  const deps = createOperatorRunDetail({ database, timeline, stateRoot, projection, runReader: reader, trust, canonical: { database, reader, descriptors } });
+  const panel = await readRunPanel(deps, runId, new AbortController().signal);
+  expect(panel.logs.runId).toBe(runId);
+  expect(panel.sections).toContainEqual(expect.objectContaining({ section: "failure", payload: expect.objectContaining({ state: "available" }) }));
+  return { panel, records: files.reader.page({ runId }) };
+}
 
 async function preview(...errors: Error[]) {
   const { driver, events } = sctDriver();
@@ -29,7 +53,7 @@ async function preview(...errors: Error[]) {
   expect(h.database.authority.writeIntents.listByRun(id)).toEqual([]);
   const failures = h.database.authority.failures.listByRun(id);
   expect(JSON.stringify(failures)).not.toContain("PrivateLookupMarker");
-  return { attempts, events, failures, lifecycle: run.lifecycle, logs: () => h.events(run) };
+  return { attempts, events, failures, lifecycle: run.lifecycle, logs: () => servedLogs(h, id) };
 }
 
 function loginFailure() {
@@ -54,7 +78,9 @@ it("retains registered sign-in evidence through a bounded transfer probe refusal
   expect(failures).toMatchObject([{ writeAuthorityReason: { code: "prewrite-probe-exception" },
     debug: { signInRefusal: { system: "ucpath", step: "verify-landing", check: "positive-evidence",
       pageOrigin: UCPATH_PUBLIC_ORIGIN, pagePath: "/psc/ucphrprd/EMPLOYEE/HRMS/" } } }]);
-  expect(JSON.stringify([failures, h.events(run)])).not.toContain("PrivateLookupMarker");
+  const logs = await servedLogs(h, run.envelope.runId);
+  expect(logs.panel.logs.rows.length).toBeGreaterThan(0);
+  expect(JSON.stringify([failures, logs])).not.toContain("PrivateLookupMarker");
 });
 
 it("keeps the UCPath sign-in code when transfer Job Summary loses its session", async () => {
@@ -104,8 +130,42 @@ it("discards an unregistered nested Job Summary code from diagnostics and served
   expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE",
     summary: expect.stringContaining("Job Summary lookup failed."),
     debug: { stack: expect.stringContaining("Job Summary lookup failed."), causes: [] } }]);
-  const logs = result.logs();
-  expect(logs.length).toBeGreaterThan(0);
+  const logs = await result.logs();
+  expect(logs.records.length).toBeGreaterThan(0);
   expect(JSON.stringify([result.failures, logs])).not.toMatch(/PRIVATE_LOOKUP_MARKER|PrivateLookupMarker/u);
+  expect(result.events).toEqual([]);
+});
+
+it("stops after one Job Summary read when an ordinary error wraps a transient task failure", async () => {
+  const result = await preview(new Error("PrivateLookupMarker wrapper", { cause: transientFailure() }));
+  expect(result.attempts).toBe(1);
+  expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(result.failures).toMatchObject([{ code: "UNEXPECTED_PAGE_STATE", transient: false, debug: { causes: [] } }]);
+  expect(result.events).toEqual([]);
+});
+
+it.each([
+  { kind: "foreign", earlierWriteIntentId: "eeeeeeee-0001-4000-8000-000000000001", code: "unexpected-page-state" },
+  { kind: "malformed", earlierWriteIntentId: "PrivateLookupMarker intent", code: "PRIVATE_LOOKUP_MARKER" },
+])("discards a $kind driver intent when recording a Job Summary failure", async ({ earlierWriteIntentId, code }) => {
+  const error = new TaskError(UcpathReadJobSummary.id, code, "PrivateLookupMarker detail", { earlierWriteIntentId });
+  const result = await preview(error);
+  expect(result.attempts).toBe(1);
+  expect(result.lifecycle).toMatchObject({ state: "terminal", outcome: "failed" });
+  expect(result.failures).toMatchObject([{ nodeId: "job", code: "UNEXPECTED_PAGE_STATE", transient: false }]);
+  expect(result.failures[0]).not.toHaveProperty("earlierWriteIntentId");
+  const evidence = JSON.stringify([result.failures, await result.logs()]);
+  expect(evidence).not.toContain(earlierWriteIntentId);
+  expect(evidence).not.toMatch(/PRIVATE_LOOKUP_MARKER|PrivateLookupMarker/u);
+  expect(result.events).toEqual([]);
+});
+
+it("records a fixed Job Summary failure for a cyclic driver cause", async () => {
+  const error = new Error("PrivateLookupMarker cycle");
+  error.cause = error;
+  const result = await preview(error);
+  expect(result.attempts).toBe(1);
+  expect(result.failures).toMatchObject([{ code: "UNEXPECTED_PAGE_STATE", transient: false,
+    summary: expect.stringContaining("Job Summary lookup failed."), debug: { causes: [] } }]);
   expect(result.events).toEqual([]);
 });
