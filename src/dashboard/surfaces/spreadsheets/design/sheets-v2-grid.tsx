@@ -1,6 +1,6 @@
-import { Tooltip } from "../../../ds/ui.js";
+import { EmptyState, Tooltip } from "../../../ds/ui.js";
 import { useId, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { ChevronDown } from 'lucide-react';
+import { ChevronDown, Search } from 'lucide-react';
 import { dsFocus, dsIcon, dsLayer } from '../../../ds/theme/tokens.js';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuLabel, DropdownMenuTrigger } from '../../../ds/primitives/dropdown-menu.js';
 import { DropdownMenuRadioGroup, DropdownMenuRadioItem } from '../../../ds/primitives/dropdown-menu-selection.js';
@@ -75,10 +75,11 @@ function GridRow({ grid: { windowed, columns, marked, dataset, viewport, pick, q
 }
 function GridTable({ grid }: { grid: GridView }) {
   const { dataset, windowed, rowCount, columnWidth, columns, rows, query } = grid;
+  if (!rowCount) return <EmptyState className="min-h-48" icon={<Search aria-hidden />} title={query ? 'No rows match' : 'No rows yet'} />;
   const columnCount = dataset.headers.length, headers = dataset.headers.slice(columns.start, columns.end);
   const bodyWidth = 1 + headers.length + Number(columns.before > 0) + Number(columns.after > 0);
   return <table aria-label="Worksheet table"
-    {...windowed && { 'aria-rowcount': Math.max(1, rowCount) + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
+    {...windowed && { 'aria-rowcount': rowCount + 1, 'aria-colcount': columnCount + 1, style: { width: PREVIEW_GUTTER_WIDTH + columnCount * columnWidth } }}
     className={`sv2-grid select-none ds-text-body ${windowed ? 'min-w-full table-fixed border-separate border-spacing-0' : 'w-full border-collapse'}`}>
     {windowed && <colgroup><col style={{ width: PREVIEW_GUTTER_WIDTH }} />
       {columns.before > 0 && <col style={{ width: columns.before }} />}
@@ -87,9 +88,6 @@ function GridTable({ grid }: { grid: GridView }) {
     </colgroup>}
     <GridHead grid={grid} headers={headers} />
     <tbody>
-      {rowCount === 0 && <tr aria-rowindex={windowed ? 2 : undefined}><td /><td colSpan={Math.max(bodyWidth - 1, 1)} className="px-2.5 py-2 text-ui-muted">
-        <span className={windowed ? 'sticky left-2.5 inline-block whitespace-nowrap' : undefined}>{query ? 'No rows match' : 'No rows yet'}</span>
-      </td></tr>}
       <SpacerRow height={rows.before} columns={bodyWidth} />
       {Array.from({ length: rows.end - rows.start }, (_, offset) => {
         const r = rows.start + offset, i = grid.rowIndex(r);

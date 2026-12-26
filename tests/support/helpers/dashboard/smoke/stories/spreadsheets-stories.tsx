@@ -20,6 +20,7 @@ function scene(title: string, input: Scene = {}): Story {
     ...(input.play === undefined ? {} : { play: input.play }), ...input.story };
 }
 
+const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const SHEET = "Onboarding list.xlsx";
 const TAGLESS = "Imported contacts.xlsx";
 const click = (name: string | RegExp, role: "button" | "menuitem" | "link" = "button") => async (page: Page): Promise<void> => {
@@ -72,11 +73,12 @@ type Outcome = "cloned" | "clone-refused" | "renamed" | "tagged" | "linked" | "d
 const done = (...steps: readonly ((page: Page) => Promise<void>)[]) => then(...steps);
 const OUTCOME = {
   cloned: scene("A clone added", { play: done(menu("Clone"), click("Clone", "button")), story: { ready: 'text=/Cloned/' } }),
-  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still), story: { ready: 'text="The saved workbook was not found."' } }),
+  "clone-refused": scene("A clone the library refused", { server: { add: "refused" }, play: done(menu("Clone"), click("Clone", "button"), still),
+    story: { ready: 'text="The saved workbook was not found"' } }),
   renamed: scene("A spreadsheet renamed", { play: done(menu("Rename"), fill("Name", "Onboarding 2026.xlsx"), click("Rename")), story: { ready: 'text="Onboarding 2026.xlsx"' } }),
   tagged: scene("A tag created from a row's tag menu", { play: done(tagMenu(TAGLESS), fill("Find or create a tag", "Priority"), async page => { await page.getByLabel("Find or create a tag", { exact: true }).press("Enter"); }),
     story: { ready: `li[aria-label="${TAGLESS}"] >> text="Priority" >> visible=true` } }),
-  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), async page => { await page.getByPlaceholder("https://…sharepoint.com/…").fill("https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx"); }, click("Link")), story: { ready: 'text=/Linked/' } }),
+  linked: scene("A SharePoint link added", { play: done(menu("Link to SharePoint…"), fill("Workbook link", LINK), click("Link")), story: { ready: 'text=/Linked/' } }),
   deleted: scene("A spreadsheet deleted", { play: done(menu("Delete"), click("Delete spreadsheet")), story: { ready: 'ul[aria-label="Spreadsheets"]' } }),
   refused: scene("A change the library refused", { server: { action: "refused" }, play: done(pin()), story: { ready: 'text=/Could not save the change/' } }),
   pending: scene("A change whose result is not yet known", { server: { action: "lost" }, play: done(pin()), story: { ready: 'text=/Change to Onboarding list.xlsx is not confirmed yet/' } }),
@@ -125,7 +127,6 @@ const pickCsv = (csv: string) => then(loaded, async page => {
 });
 const pickFile = pickCsv(CSV);
 const importSharePoint = (link: string) => then(loaded, click("Import"), click(/SharePoint link/, "menuitem"), fill("Workbook link", link), fill("Name", "Roster.xlsx"), click("Add"));
-const LINK = "https://relay-audit-fixture-two-1.sharepoint.com/sites/people/Roster.xlsx";
 const IMPORT = {
   menu: scene("The Import menu", { play: then(loaded, click("Import")), story: { ready: 'role=menu' } }),
   draft: scene("A picked file as a draft page", { play: pickFile, story: { ready: '[aria-label="Preview"]' } }),
@@ -222,11 +223,35 @@ const RECORDS = {
   )),
 } satisfies Record<RecordsState, Story>;
 
+const lastRow = (page: Page) => page.locator("li[data-sheet]").last();
+const interactions = {
+  "last-focus": scene("Keyboard focus on the last workbook", { play: then(loaded, async page => {
+    await page.keyboard.press("Tab");
+    await lastRow(page).focus();
+  }), story: { ready: "li[data-sheet]:focus" } }),
+  hover: scene("Last workbook hovered", { play: then(loaded, async page => lastRow(page).hover()) }),
+  actions: scene("Workbook actions", { play: then(loaded, click(`Actions for ${SHEET}`)), story: { ready: "role=menu" } }),
+  "pin-label": scene("Pin label", { play: then(loaded, async page => page.getByRole("button", { name: `Pin ${SHEET}` }).hover()), story: { ready: "role=tooltip" } }),
+  "empty-search": scene("No worksheet rows match", { ...OPEN(then(loaded, openRow(SHEET), fill("Search this sheet", "nomatch"))), story: { ready: 'text="No rows match"' } }),
+  "worksheet-filter": scene("Filtered worksheet list", { sample: true, server: { seed: "many" },
+    ...OPEN(then(loaded, openRow(SHEET), openWorksheets, async page => page.getByRole("menu").locator("input").fill("2"))), story: { ready: "role=menu" } }),
+  "back-unsaved": scene("Back with unsaved column changes", { server: { save: "refused" },
+    ...OPEN(then(loaded, openRow(TAGLESS), pickColumn, async page => page.locator("[data-column-save]").waitFor(), backToLibrary)), story: { ready: "role=dialog" } }),
+  "disabled-export": { ...RECORDS.empty, title: "Disabled Export label", ready: "role=tooltip",
+    play: async (page: Page) => page.getByRole("group", { name: "No records yet" }).hover() },
+  "record-focus": recordsScene("loaded", "tbody button:focus", async page => page.locator("tbody button").first().focus()),
+  dates: recordsScene("loaded", "role=menu", click(/ Dates$/u)),
+  custom: recordsScene("loaded", 'button[aria-label^="Choose end date"]', then(click(/ Dates$/u), click("Custom date", "menuitemradio"))),
+  workflows: recordsScene("loaded", "role=menu", click("All workflows Workflow")),
+  results: recordsScene("loaded", "role=menu", click("All results Result")),
+  export: recordsScene("loaded", "role=menu", click("Export")),
+} satisfies Record<string, Story>;
+
 const KNOWN_BREAKS = {
   "detail/mapping-menu": ["named-and-focusable"],
   "import/menu": ["named-and-focusable"],
 } as const;
 
 export const SPREADSHEETS_STORIES = withKnownBreaks(
-  defineSurface("spreadsheets", { catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS }),
+  defineSurface("spreadsheets", { interactions, catalog: CATALOG, table: TABLE, row: ROW, outcome: OUTCOME, detail: DETAIL, import: IMPORT, records: RECORDS }),
   "spreadsheets", AUDIT_FIXES, KNOWN_BREAKS);

@@ -54,7 +54,10 @@ function assertSharePointDescription(title: string) {
   const dialog = document.body.querySelector('[role="dialog"]');
   assert.ok(dialog);
   assert.equal(document.getElementById(dialog.getAttribute('aria-labelledby') ?? '')?.textContent, title);
-  assert.equal(document.getElementById(dialog.getAttribute('aria-describedby') ?? '')?.textContent, SHAREPOINT_GUIDANCE);
+  const field = dialog.querySelector<HTMLInputElement>('input[aria-label="Workbook link"]');
+  assert.equal(field?.getAttribute('aria-description'), SHAREPOINT_GUIDANCE);
+  assert.equal(field?.placeholder, 'Direct .xlsx or .csv link');
+  assert.equal(dialog.hasAttribute('aria-describedby'), false);
 }
 const type = (input: Element | null | undefined, value: string) => act(async () => {
   assert.ok(input);
@@ -128,7 +131,7 @@ it('keeps the Clone dialog open and says why when the name is refused', async ()
   await render();
   await openMenu('Keys.xlsx'); await click(byText('[role="menuitem"]', 'Clone'));
   await click(byText('button', 'Clone'));
-  assert.match(document.body.textContent ?? '', /already exists/u);
+  assert.equal(document.querySelector('[role="dialog"] [role="alert"][data-notice]')?.textContent, 'A spreadsheet named Keys 2 already exists');
 });
 
 it('offers From this computer and SharePoint link from the Import menu, with no import dialog', async () => {

@@ -50,8 +50,9 @@ const LOAD = {
     story: { ready: 'button:has-text("Retry")', expects: [{ pattern: /500|Failed to load resource|DASHBOARD_READ_FAILED/i, reason: "The read answers 500 on purpose." }] } }),
 } satisfies Record<ExplorerWiringState["state"], Story>;
 
-type LoadCombo = "workflow-missing";
+type LoadCombo = "workflow-missing" | "picker";
 const LOAD_COMBO = {
+  picker: scene("Workflow picker", { play: async page => page.getByRole("combobox").first().click(), story: { ready: "role=listbox" } }),
   "workflow-missing": scene("The served list no longer holds the workflow", { server: { read: "empty" }, story: { ready: 'text="Workflow unavailable"' } }),
 } satisfies Record<LoadCombo, Story>;
 

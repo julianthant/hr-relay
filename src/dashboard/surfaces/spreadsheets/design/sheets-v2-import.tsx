@@ -7,7 +7,7 @@ import { dsIcon } from '../../../ds/theme/tokens.js';
 import type { EditableWorkbook } from '../../../../rules/spreadsheets/workbook-io.js';
 import { copyColumnMapping } from '../../../../rules/spreadsheets/column-mapping.js';
 import { LibraryLink, SheetDetailGridSkeleton, WorkbookGrid } from './sheets-v2-detail.js';
-import { SpreadsheetDialog } from './sheets-v2-dialogs.js';
+import { SpreadsheetDialog, WorkbookLink } from './sheets-v2-dialogs.js';
 import type { Field, ImportDraft } from './sheets-v2-model.js';
 import { withSheetMapping } from './sheets-v2-dataset-model.js';
 import { Tag, TagMenu, V2Button } from './sheets-v2-ui.js';
@@ -105,10 +105,10 @@ export function SharePointImport({ onClose, onAdd }: {
   };
   const footer = <><V2Button onClick={close}>Cancel</V2Button><V2Button look="primary" disabled={working || !name.trim() || !/^https:\/\//u.test(link.trim())}
     onClick={() => void add()}>Add</V2Button></>;
-  return <SpreadsheetDialog title="Add a SharePoint link" sharePoint onClose={close} footer={footer}>
+  return <SpreadsheetDialog title="Add a SharePoint link" onClose={close} footer={footer}>
     <div ref={active} className="grid gap-3">
       {problem !== undefined && <FailureNotice form="row" sentence={problem} />}
-      <FormField label="Workbook link"><Input aria-label="Workbook link" placeholder="https://…sharepoint.com/…" value={link} onChange={event => setLink(event.target.value)} /></FormField>
+      <WorkbookLink value={link} onChange={setLink} />
       <FormField label="Name"><Input aria-label="Name" value={name} onChange={event => setName(event.target.value)} /></FormField>
     </div>
   </SpreadsheetDialog>;

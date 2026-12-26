@@ -58,8 +58,12 @@ const CONTENTS = {
   incomplete: scene("A report with no times or evidence", { report: { scenario: "incomplete" }, story: { ready: 'text="Runs"' } }),
 } satisfies Record<ReportContents, Story>;
 
-type View = "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
+type View = "dates" | "custom" | "workflows" | "focus" | "range-30d" | "range-90d" | "range-refused" | "period-updating" | "one-workflow" | "workflow-details";
 const PICK = {
+  dates: scene("Date presets", { play: click(/ Dates$/u), story: { ready: "role=menu" } }),
+  custom: scene("Custom date fields", { play: period("Custom date"), story: { ready: 'button[aria-label^="Choose end date"]' } }),
+  workflows: scene("Workflow menu", { play: click("All workflows"), story: { ready: "role=menu" } }),
+  focus: scene("Focused workflow", { play: async page => page.getByRole("button", { name: "Show Separations details" }).focus(), story: { ready: "tbody button:focus" } }),
   "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
   "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
   "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose a valid date range"' } }),
