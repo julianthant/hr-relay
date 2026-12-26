@@ -29,7 +29,7 @@ import { changeLogHighWater, readAuthorityChanges } from "./authority-change-adm
 import { readIntPragma } from "./authority-connection.js";
 import type { RunAdmissionFact, RunStateFact } from "./run-state-facts.js";
 import { checkHistoryIdentities } from "./isolated-history-identities.js";
-import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion } from "./history-archive-admission.js";
+import { archiveFormat, ArchiveHeaderSchema, assertArchiveFile, readArchiveVersion, upgradeArchivedWorkbooks } from "./history-archive-admission.js";
 import { copySeedCheckpointRow } from "./copy-history-seed-checkpoints.js";
 export { historyArchivePath, readPreviewArchive } from "./history-archive-admission.js";
 
@@ -400,7 +400,7 @@ export const ARCHIVE_UPGRADES: Readonly<Record<number, (archive: DatabaseSync, f
   },
   57: () => undefined, 58: () => undefined,
   59: archive => archive.exec(RUN_PAUSE_ORIGIN_BACKFILL_SQL),
-  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings, 63: () => undefined,
+  60: () => undefined, 61: () => undefined, 62: upgradeArchivedSettings, 63: () => undefined, 64: upgradeArchivedWorkbooks,
 };
 function archiveIsCurrent(native: DatabaseSync, path: string, binding: ProfileDatabaseBinding): boolean {
   const probe = new DatabaseSync(path, { readOnly: true });

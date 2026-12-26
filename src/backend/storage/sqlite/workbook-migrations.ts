@@ -7,6 +7,7 @@ import { deepFreeze } from "../../../rules/validation/immutability.js";
 import { WorkbookLibraryError } from "../../workbooks/workbook-library-error.js";
 import { WORKBOOK_NO_VERSIONS_SCHEMA_VERSION, WORKBOOK_RUN_VERSIONS_SCHEMA_VERSION } from "../../../models/config/authority-schema-versions.js";
 import { ASSISTANT_APPLIED_EDITS_STATEMENTS } from "./assistant-applied-edits.js";
+import { validateRunWorkbookVersions, validateWorkbookPayload } from "./workbook-library-upgrade.js";
 import { changeLogTriggers } from "./authority-change-log.js";
 import { availableVersionName, parseWorkbookRow, payloadJson, stored, versionNames } from "./workbook-storage-shared.js";
 
@@ -216,7 +217,7 @@ export const WORKBOOK_RUN_VERSIONS_MIGRATION = deepFreeze({ version: WORKBOOK_RU
   `SELECT '${WORKBOOK_RUN_VERSIONS_CONVERSION_ID}'`,
 ] });
 
-export const WORKBOOK_GUARDS_MIGRATION = deepFreeze({ version: 65, statements: [
+export const WORKBOOK_GUARDS_MIGRATION = deepFreeze({ version: 65, upgradeArchive: upgradeArchivedWorkbooks, statements: [
   "CREATE TEMP TABLE workbook_payload_capture AS SELECT digest,payload_json FROM workbook_payloads",
   "CREATE TEMP TABLE workbook_version_capture AS SELECT id,payload_json FROM workbook_run_versions",
   "DROP TABLE workbook_payloads",
@@ -242,3 +243,9 @@ export const WORKBOOK_GUARDS_MIGRATION = deepFreeze({ version: 65, statements: [
   ...changeLogTriggers({ workbook: "workbook_payloads" }),
   ...changeLogTriggers({ workbook: "workbook_run_versions" }),
 ] });
+
+function upgradeArchivedWorkbooks(archive: DatabaseSync): void {
+  for (const row of archive.prepare("SELECT digest,payload_json FROM workbook_payloads").iterate()) validateWorkbookPayload(row);
+  validateRunWorkbookVersions(archive);
+  for (const statement of WORKBOOK_GUARDS_MIGRATION.statements) archive.exec(statement);
+}

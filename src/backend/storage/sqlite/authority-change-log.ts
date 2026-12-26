@@ -167,8 +167,10 @@ export function sourceRowWhere(table: RunReferenceSource): string {
 function captureTriggers(table: CapturedTable, updateColumns?: KeyColumns): readonly [string, string, string] {
   const keys = (image: Image) => [...TABLE_KEYS[table](image), ...(isRunReferenceSource(table) ? [sourceKey(table, image)] : [])];
   const updateKeys = updateColumns === undefined ? keys : all(keys, columns(updateColumns));
+  const capturedKey = (image: Image) => table === "workbook_run_versions" && updateColumns !== undefined
+    ? `json_array(${image}.id||'')` : rowKey(table, image);
   const entry = (op: "insert" | "update" | "delete", image: Image, keySql: readonly string[]) =>
-    `INSERT INTO ${CHANGE_LOG_TABLE}(table_name,row_key,op,keys_json) VALUES('${table}',${rowKey(table, image)},'${op}',json_array(${keySql.join(",")}))`;
+    `INSERT INTO ${CHANGE_LOG_TABLE}(table_name,row_key,op,keys_json) VALUES('${table}',${capturedKey(image)},'${op}',json_array(${keySql.join(",")}))`;
   return [
     `CREATE TRIGGER ${table}_change_insert AFTER INSERT ON ${table} BEGIN ${entry("insert", "NEW", keys("NEW"))}; END`,
     `CREATE TRIGGER ${table}_change_update AFTER UPDATE ON ${table} BEGIN ${entry("update", "NEW", [...updateKeys("OLD"), ...updateKeys("NEW")])}; END`,

@@ -910,6 +910,10 @@ stopped upgrades still validate all retained versions and payloads. A reused pay
 its digest and canonical bytes. SQLite and the decoded version must agree on the digest and
 library ID, regardless of field order. New versions must name each of those fields exactly once.
 
+Isolated history normally carries workbook operation receipts only. If an archive also contains
+retained workbook tables, its schema 65 upgrade validates the payloads and versions and rebuilds
+both tables before advancing the archive header.
+
 When another connection changes the database without advancing the log, the reader checks the
 whole store. A contiguous log still permits scoped checks. If a writer bypasses capture for some
 changes and logs others between reads, the log alone cannot identify the omitted changes.
