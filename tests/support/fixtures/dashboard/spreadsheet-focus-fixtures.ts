@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { expect, type Page } from "@playwright/test";
 
 export function mappingFocusCsv(wide: boolean): string {
   const extraColumns = wide ? 78 : 0;
@@ -31,4 +31,23 @@ export async function failMappingReadback(page: Page, allow: (pattern: RegExp, r
     await save.abort("failed");
   });
   return { readback: readback.promise, release: release.resolve };
+}
+
+export async function selectFilteredRows(page: Page) {
+  const search = page.getByRole("searchbox", { name: "Search this sheet" });
+  const grid = page.getByRole("region", { name: "Worksheet cells" });
+  await search.fill("2 x");
+  await expect(grid.locator('[data-cell="0:0"]')).toHaveText("10000002");
+  await search.press("Tab");
+  await expect(grid).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Shift+ArrowDown");
+  const active = grid.locator('[data-cell="1:0"]');
+  await expect(active).toBeFocused();
+  await expect(active).toBeInViewport();
+  await expect(grid.locator("td[data-selected]")).toHaveText(["10000002", "10000012"]);
+  await expect(page.locator('section[aria-label="Preview"] [aria-live="polite"]')).toHaveText("A2 to A12 selected");
+  await expect(page.getByRole("button", { name: "Copy", exact: true })).toBeEnabled();
+  await search.clear();
+  await expect(grid.locator("td[data-selected]")).toHaveCount(0);
 }
