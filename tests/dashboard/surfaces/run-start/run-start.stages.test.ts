@@ -108,11 +108,11 @@ describe("the Run dialog has no Confirm stage", () => {
       submitStartPlan: async () => refusedPlan as ReturnType<typeof h.planResponse>,
       executeCommand: async () => h.APPLIED,
     }));
-    await dialog.type(`${h.TYPED}\n10873699`);
+    await dialog.type(`${h.TYPED}\n10000002`);
     await dialog.press("Next");
     await dialog.press("Start run");
     assert.equal(dialog.stage(), "Start", "a stopped plan stays on the last stage");
-    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Cannot use 10873699");
+    assert.equal(document.querySelector('[data-notice][role="alert"]')?.textContent, "Cannot use 10000002");
     assert.equal(dialog.disabled("Start run"), true);
     assert.ok(!dialog.text().includes("No such person."), "the server message is not shown");
     assert.ok(!dialog.text().includes(versionTag(h.WORKFLOWS[0].version)), "the version line is retired");
