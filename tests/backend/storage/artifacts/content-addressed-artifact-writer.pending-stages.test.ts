@@ -9,6 +9,9 @@ import { rebuildRuntimeIsolation } from "../../../../src/backend/app/config/runt
 import { upgradeStorage } from "../../../../src/backend/storage/maintenance/upgrade.js";
 import { AuthorityDatabase } from "../../../../src/backend/storage/sqlite/authority-database.js";
 import { manualClock } from "../../../../src/rules/time/clock.js";
+import type { JsonValue } from "../../../../src/rules/validation/canonical-json.js";
+import { CONFIG_SNAPSHOT } from "../../../support/fixtures/phase1c-contract-fixtures.js";
+import { runRecordOf } from "../../../support/helpers/backend/dashboard-run-seeds.js";
 import { donePage, sourceFixture } from "../../../support/fixtures/ocr/source-pages.js";
 import { boundProfileCredentials, withOfflineMaintenance, createBoundProfileFixture } from "../../../support/helpers/admission-fixture.js";
 
@@ -95,7 +98,55 @@ it("preserves the last referenced screenshot until its publication is restored a
     await profile.close();
   }
 });
+it.each([
+  ["ID only", "first"], ["ID only", "last"], ["nested", "first"], ["nested", "last"],
+  ["ID and sha256", "first"], ["ID and sha256", "last"],
+] as const)("checks a pinned sibling (%s) with the shared winner stored %s", checkPinnedSibling);
+it("removes both leftover stages when only the shared winner is named", () => checkPinnedSibling("unnamed", "first"));
 
+async function checkPinnedSibling(kind: string, order: string) {
+  const profile = await createBoundProfileFixture();
+  const { admission, path } = profile;
+  const clock = manualClock(new Date("2026-11-01T12:00:00.000Z"));
+  try {
+    const writer = createContentAddressedArtifactWriter({ admission });
+    const bytes = Buffer.from("identical screenshots");
+    const original = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, "pinned");
+    const ref = original.publish();
+    original.release();
+    const final = join(admission.artifactRoot, `${ref.sha256}.artifact`);
+    const stored = readFileSync(final);
+    const stage = readdirSync(admission.artifactRoot).find(entry => entry.endsWith(".diagnostic.tmp"));
+    assert.ok(stage);
+    unlinkSync(final);
+    const replacement = await writer.stageDiagnostic(bytes, { mediaType: "image/png" }, "ordinary");
+    const winner = replacement.publish();
+    replacement.release();
+    assert.notEqual(winner.id, ref.id);
+    const action = { artifactId: ref.id };
+    const rows: JsonValue[] = [winner];
+    if (kind === "ID only") rows.push(action);
+    if (kind === "nested") rows.push({ preparationJson: JSON.stringify({ actions: [action] }) });
+    if (kind === "ID and sha256") rows.push({ ...action, sha256: ref.sha256 });
+    if (order === "last") rows.reverse();
+    const database = AuthorityDatabase.open(admission, { path, busyTimeoutMs: 250, migrationOwner: "stage-reclaim" }, { clock, credentials: boundProfileCredentials(admission) });
+    try {
+      database.authority.runtimeConfig.initialize(CONFIG_SNAPSHOT);
+      for (const [index, raw] of rows.entries()) {
+        const run = runRecordOf({ seed: index + 1 });
+        assert.equal(database.authority.runs.enqueue({ ...run, input: { ...run.input, raw } }).state, "inserted");
+      }
+    } finally { database.close(); }
+    const result = await withOfflineMaintenance(admission, operation => upgradeStorage(profileBrowserClosure, admission,
+      { stateRoot: admission.stateRoot, processLockRoot: join(profile.workspace, rebuildRuntimeIsolation.processLockRoot), plan: false }, { clock, restore: operation }));
+    assert.deepEqual(new Set(pendingDiagnosticArtifacts(admission)), new Set(kind === "unnamed" ? [] : [ref, winner]));
+    if (kind === "unnamed") assert.deepEqual(result.diagnostics, { reclaimedStages: 2, retainedStages: 0, capacityWarning: false });
+    else {
+      assert.deepEqual(result.diagnostics, { reclaimedStages: 0, retainedStages: 2, capacityWarning: true });
+      assert.deepEqual(readFileSync(join(admission.artifactRoot, stage)), stored);
+    }
+  } finally { await profile.close(); }
+}
 it.each([
   ["ordinary", "original"], ["ordinary", "replacement"], ["pinned", "original"], ["pinned", "replacement"],
 ] as const)("protects the %s authority stage with the %s listed first until its exact publication returns", async (retention, first) => {
