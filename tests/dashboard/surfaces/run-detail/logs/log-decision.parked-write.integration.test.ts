@@ -35,6 +35,19 @@ async function runWithLostSubmit(lost: LostSubmit) {
   return { ...relay, runId, termination: () => relay.stored.writes().find(write => write.task === "ucpath/create-termination") };
 }
 
+async function openStatuses() {
+  const options = document.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
+  assert.ok(options);
+  await act(async () => { options.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
+  const status = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Status"));
+  assert.ok(status);
+  await act(async () => {
+    status.focus();
+    status.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
+  });
+  return (label: string) => [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent?.startsWith(label));
+}
+
 describe("a termination whose Submit did not confirm", () => {
   it("shows a damaged Mark as failed record under Needs you without offering Cancel or filing again", async () => {
     const relay = await runWithLostSubmit("not-landed");
@@ -53,16 +66,8 @@ describe("a termination whose Submit did not confirm", () => {
     assert.match(menu.textContent ?? "", /Copy logs/u);
     assert.doesNotMatch(menu.textContent ?? "", /Cancel/u);
     await act(async () => { menu.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })); });
-    const options = document.querySelector('header[aria-label="Queue header"] button[aria-label^="Options"]');
-    assert.ok(options);
-    await act(async () => { options.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowDown" })); });
-    const status = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item => item.textContent?.startsWith("Status"));
-    assert.ok(status);
-    await act(async () => {
-      status.focus();
-      status.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "ArrowRight" }));
-    });
-    const needsYou = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(item => item.textContent?.startsWith("Needs you or failed"));
+    const option = await openStatuses();
+    const needsYou = option("Needs you or failed");
     assert.ok(needsYou);
     await act(async () => { needsYou.click(); });
     assert.equal(needsYou.getAttribute("aria-checked"), "true");
@@ -116,6 +121,41 @@ describe("a termination whose Submit did not confirm", () => {
     assert.deepEqual(relay.ucpath.clicks(), [...FILED_ONCE, String(UCPATH_SMART_HR_SAVE_AND_SUBMIT_BUTTON)]);
     assert.deepEqual(relay.ucpath.transactions(), [COMPOSITION_RECEIPT]);
     assert.deepEqual(relay.termination(), { task: "ucpath/create-termination", status: "committed", tries: 2 });
+  }, 180_000);
+
+  it("counts a cancelled save until the operator answers it in Logs without reloading", async () => {
+    const relay = await runWithLostSubmit("landed");
+    const row = () => document.querySelector(`[data-demo-row-id="${relay.runId}"]`);
+    const hidden = () => document.querySelector<HTMLButtonElement>(".queue-decisions");
+    await relay.press(saveCard, /^Cancel run$/u);
+    await relay.ends(relay.runId, "cancelled");
+    await relay.waitFor(() => row()?.textContent?.includes("Save unclear") || undefined, "the cancelled save in Queue");
+    const option = await openStatuses();
+    assert.equal(option("Needs you or failed")?.textContent, "Needs you or failed1");
+    assert.equal(option("Cancelled")?.textContent, "Cancelled1");
+    const done = option("Done");
+    assert.ok(done);
+    await act(async () => { done.click(); });
+    await act(async () => { done.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "Escape" })); });
+    const button = await relay.waitFor(hidden, "the hidden save question");
+    assert.equal(button.textContent, "1 needs you");
+    assert.ok(!row());
+    await act(async () => { button.click(); });
+    await relay.waitFor(row, "the filtered cancelled run");
+    assert.equal(document.querySelector('[data-queue-band="cancelled"]')?.textContent, "Cancelled1");
+    assert.ok(!hidden());
+    await relay.waitFor(saveCard, "the save question after Cancel");
+    await relay.type(saveCard, "Transaction number", COMPOSITION_RECEIPT);
+    await relay.press(saveCard, /^Confirm$/u);
+    await relay.press(confirmDialog, /^It saved$/u);
+    await relay.waitFor(() => relay.termination()?.status === "committed" || undefined, "the original save to settle");
+    await relay.waitFor(() => !row() || undefined, "the answered run to leave the filter");
+    const after = await openStatuses();
+    assert.equal(after("Needs you or failed")?.textContent, "Needs you or failed0");
+    assert.equal(after("Cancelled")?.textContent, "Cancelled1");
+    assert.ok(!hidden());
+    assert.deepEqual(relay.stored.runs(), [{ runId: relay.runId, state: "terminal", outcome: "cancelled" }]);
+    assert.deepEqual(relay.ucpath.clicks(), FILED_ONCE);
   }, 180_000);
 
   it.each(["landed", "not-landed"] as const)("answers a %s save after Cancel without resuming or submitting", async lost => {

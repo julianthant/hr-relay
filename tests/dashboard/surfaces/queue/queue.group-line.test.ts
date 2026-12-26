@@ -61,6 +61,8 @@ it.each([
   { shape: "retry after failure", rows: [run(8, "Ann", "failed"), run(7, "Ann", "done", { itemId: uuid(8), attempt: 2 })], matches: ["done", "failed", "needsYou"] },
   { shape: "partial", rows: [run(9, "Ann", "partial")], matches: ["partial"] },
   { shape: "cancelled", rows: [run(10, "Ann", "cancelled")], matches: ["cancelled"] },
+  { shape: "two open saves in one cancelled batch", rows: [run(12, "Ann", "cancelled", { session, needsSaveAnswer: true }),
+    run(13, "Ben", "cancelled", { session, needsSaveAnswer: true })], matches: ["cancelled", "needsYou"], waiting: true },
   { shape: "interrupted", rows: [run(11, "Ann", "interrupted")], matches: ["interrupted", "needsYou"] },
 ])("counts exactly the cards each filter shows for $shape", ({ rows, matches, waiting }) => {
   const cards = queueCards(rows);
