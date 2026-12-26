@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { afterEach, expect, it } from "vitest";
+import { readQueueRecordMembers } from "../../../src/backend/runs/queries/ocr-record-members.js";
+import { dryRunPreviewForLogs } from "../../../src/backend/runs/queries/run-logs-dry-run.js";
 import { workflowModuleOf } from "../../../src/backend/app/registries/workflow-registry.js";
 import { deriveTerminalFailureDigest, readRunPreviewResult, RunDelegatedDryRunPreviewResultSchema, terminalEvidenceResult } from "../../../src/models/run/result.js";
 import { CrmOathWitnessSchema, type CrmReadOathWitness } from "../../../src/models/systems/crm/read-oath-witness.js";
@@ -27,13 +29,19 @@ function signerForEid(emplId: Eid) {
   return signer;
 }
 
-function previewSessions(conflicts: readonly string[], now: () => string) {
+type Skip = "not-signed" | "no-record";
+
+function previewSessions(conflicts: readonly string[], now: () => string, skip?: Skip) {
   return sessionFactoryHarness({
     servicenow: () => { throw new Error("The signer preview must never open ServiceNow"); },
     crm: () => ({ ...healthyCrmDriver(), async readOathWitness({ emplId }: z.output<typeof CrmReadOathWitness.input>) {
       const signer = signerForEid(emplId);
-      return { binding: CrmSubjectBindingSchema.parse({ state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID, expectedEid: emplId, observedEid: signer.emplId }),
-        output: CrmOathWitnessSchema.parse({ ...OATH_WITNESS, recordId: `fixture-oath-${signer.emplId}`, emplId: signer.emplId, displayedName: signer.expectedName }) };
+      return { binding: CrmSubjectBindingSchema.parse(skip === "no-record" && emplId === "10000002"
+        ? { state: "absent-query", expectedEid: emplId, queriedEid: emplId }
+        : { state: "displayed-record", observationId: CRM_ONBOARDING_DISPLAYED_EID, expectedEid: emplId, observedEid: signer.emplId }),
+        output: CrmOathWitnessSchema.parse(skip && emplId === "10000002"
+          ? skip === "no-record" ? { state: skip, emplId } : { state: skip, emplId, displayedName: signer.expectedName, employmentDate: "2026-10-01" }
+          : { ...OATH_WITNESS, recordId: `fixture-oath-${signer.emplId}`, emplId: signer.emplId, displayedName: signer.expectedName }) };
     } }),
     ucpath: (): UcpathStoreDriver => {
       const base = healthyUcpathDriver();
@@ -73,9 +81,9 @@ function previewSessions(conflicts: readonly string[], now: () => string) {
   });
 }
 
-async function release(conflicts: readonly string[] = []) {
+async function release(conflicts: readonly string[] = [], skip?: Skip) {
   let now: () => string = () => OATH_PROFILE.observedAt;
-  const sessions = previewSessions(conflicts, () => now());
+  const sessions = previewSessions(conflicts, () => now(), skip);
   const f = await world.fixture({ parent: workflowModuleOf("oath-upload"), member: workflowModuleOf("oath-signature"),
     formType: "oath", release: true, record: true, operatorEvidence: true, dryRun: true, sessions,
     pageCount: signers.length, lookupNames: signers.map(signer => signer.expectedName),
@@ -234,4 +242,27 @@ it("fails a two-signer preview when one signer is cancelled after dispatch", asy
   await settleSignersAndParent(f);
   expect(signerOutcomes(f)).toEqual([["10000001", "done", true], ["10000002", "cancelled", false]]);
   expectStopped(f, "DELEGATION_OUTCOME_POLICY_UNSATISFIED", "members");
+});
+
+it.each([
+  ["not-signed", "Oath not signed in CRM"],
+  ["no-record", "No CRM record"],
+] as const)("shows the skipped signer in Queue and Logs for %s", async (skip, skipReason) => {
+  const f = await release([], skip);
+  await dispatchSigners(f);
+  await settleSignersAndParent(f);
+  expectStopped(f, "DELEGATION_OUTCOME_POLICY_UNSATISFIED", "members");
+  const parent = f.authority.runs.get(f.id);
+  assert.ok(parent);
+  const rows = readQueueRecordMembers({ repositories: f.authority, reader: f.canonical.lifecycle }, parent, f.authority.runs.listChildren(f.id), f.resolve);
+  expect(rows?.members).toMatchObject([{ statusLabel: "Previewed" }, { statusLabel: "Skipped", skipReason }]);
+  assert.ok(rows);
+  const child = f.authority.runs.get(rows.members[1].target.runId);
+  assert.ok(child);
+  expect(OathSignatureInputSchema.parse(child.input.parsed.value).emplId).toBe("10000002");
+  const logs = dryRunPreviewForLogs({ canonical: { database: f.database, descriptors: { resolve: f.resolve } },
+    authority: { getRun: id => f.authority.runs.get(id) } }, child, undefined);
+  assert.ok(logs?.state === "available");
+  expect(logs.stages.find(stage => stage.id === "signature-save")).toMatchObject({ state: "skipped", detail: skipReason });
+  expect(logs.stages.map(stage => stage.detail).join(" ")).not.toMatch(/condition-false|branch-not-selected/u);
 });

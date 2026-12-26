@@ -170,7 +170,8 @@ describe("offline missing run.queued recovery", () => {
     }
     assert.equal(appended.pid, process.pid);
     assert.equal(appended.repair.priorCursor, before.at(-1)?.cursor ?? 0);
-    assert.equal(appended.title, f.plan.planned[0]?.title);
+    assert.equal(appended.title, "Run queued");
+    assert.equal(appended.subtitle, undefined);
     const replay=await f.service.repair({ runId:f.run.envelope.runId }, f.issueOperation());
     assert.equal(replay.state,"already-repaired");assert.deepEqual(read(),after);
 

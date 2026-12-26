@@ -111,6 +111,15 @@ describe('compact run headers', () => {
       assert.equal(useRunWiring.mock.calls.length, 1);
     } finally { window.history.replaceState(null, '', locationBefore); }
   });
+  it.each([["oath-upload", "Oath Upload", "Reed.pdf"], ["oath-signature", "Oath Signature", "10000001"]])("keeps the %s subject out of the Logs heading", (workflowId, workflowLabel, title) => {
+    useRunWiring.mockReturnValue({ state: "loading" });
+    const run: MockRun = { id: "header-fixture", workflowId: "person-lookup", title, subject: title, draft: initialMockDraft("person-lookup"), approved: true, seeded: true };
+    const row = QueueSurfaceWireSchema.parse({ ...mockQueueSurface(run, "2026-08-03T16:10:00.000Z"), workflowId, title });
+    const host = document.createElement("div");
+    host.innerHTML = renderToStaticMarkup(sample({ selection: { row, workflowLabel } }));
+    assert.equal(host.querySelector("h2")?.textContent, workflowLabel);
+  });
+
   it('shows a refusal that retrying cannot fix as one sentence with no Retry', () => {
     useRunWiring.mockReturnValue({ state: 'failed', retryable: false, error: "These logs don't match this run." });
     const run: MockRun = { id: 'header-fixture', workflowId: 'person-lookup', title: 'Jordan', subject: 'Jordan', draft: initialMockDraft('person-lookup'), approved: true, seeded: true };

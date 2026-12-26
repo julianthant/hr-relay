@@ -77,3 +77,28 @@ it("searches both sections of a parked stage without dimming the question", asyn
   assert.equal(tools?.position, 1);
   assert.ok(document.activeElement === field);
 });
+
+it("downloads logs with a fixed name independent of the subject", async () => {
+  let tools: LogTools | undefined;
+  const steps = [{ id: "step", time, title: "Read", entries: [note("a")] }];
+  await mount(createElement(TooltipProvider, null, createElement(LogFeed, { steps, navigation: (_, next) => {
+    tools = next;
+    return null;
+  } })));
+  let name: string | undefined;
+  const clicked = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    name = this.download;
+  });
+  vi.stubGlobal("URL", class extends URL {
+    static override createObjectURL() { return "blob:sample"; }
+    static override revokeObjectURL() { return undefined; }
+  });
+  try {
+    assert.ok(tools);
+    tools.download();
+    assert.equal(name, "Relay logs.txt");
+  } finally {
+    clicked.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

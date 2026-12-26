@@ -249,12 +249,14 @@ it("rejects a prepared live Start command after the receipt reader is withdrawn"
       submissions: [{ ...inquiryExample, readingId: OCR_INPUT_EXAMPLE.readingId, roster: null, reading: { kind: "subscription" } }],
       workbookReferences: [{ entry: 1, libraryId: roster.libraryId, sheetId: "people", expectedVersion: workbooks.read(roster.libraryId).version }] });
     expect(plan.refused).toEqual([]);
+    expect(plan.planned[0].title).toBe(inquiryExample.fileName);
+    expect(plan.planned[0].subtitle).toBeUndefined();
     const response = f.canonical.kernel.execute({ commandId: randomUUID(), family: "start", type: "start-run", source: "dashboard",
       requestedBy: "local-operator", requestedAt: clock.now().toISOString(), target: { workflowId: root.descriptor.id,
         startPlanId: plan.startPlanId, expectedVersion: plan.expectedVersion }, payload: plan.fingerprints });
     assert.ok(response.state === "rejected");
     expect(response.code).toBe("RUN_START_READINESS_BLOCKED");
-    expect(response.message).toBe("Oath Upload is dry run only until Relay can check the PDF in ServiceNow");
+    expect(response.message).toBe("Oath Upload requires a dry run");
     expect(database.authority.runs.listByWorkflow("oath-upload")).toEqual([]);
     expect(database.authority.runs.listByWorkflow("oath-signature")).toEqual([]);
     expect(f.harness.sessions.opens()).toBe(0);

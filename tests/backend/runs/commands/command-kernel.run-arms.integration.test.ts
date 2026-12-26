@@ -345,11 +345,9 @@ describe("protected subject recovery publication", () => {
         assert.ok(queued.kind === "span" && queued.event.t === "run.queued");
         const event = queued.event;
         const expectedTitle = protection === "subject" ? "Protected test subject" : protection === "timekeeper" ? "Separation 12345678" : SYNTHETIC_EID;
-        assert.equal(event.title, expectedTitle);
-        if (protection === "subject") {
-          assert.equal(event.subtitle, undefined);
-          assert.equal(JSON.stringify(rows).includes(SYNTHETIC_EID), false);
-        }
+        assert.equal(event.title, "Run queued");
+        assert.equal(event.subtitle, undefined);
+        assert.equal(JSON.stringify(rows).includes(SYNTHETIC_EID), false);
         const world = await makeWorld({ profileFixture: profileFixtures.create, reader: sqliteRunReader(harness.database, harness.clock),
           runStateFacts: harness.database.authority.runStateFacts,
           timeline: harness.database.authority.timelineEvents,

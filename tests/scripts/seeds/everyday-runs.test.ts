@@ -63,7 +63,9 @@ it("plans an Oath Upload PDF preview without a ticket write or an approved signe
   const preview = previewSeedPlan(demoPlan(planCopySeed({ ...seed, modules, inputFor: demoRunInput })));
   expect(preview.runs.length).toBeGreaterThan(0);
   expect(preview.readOnlyWorkflows).not.toContain("oath-upload");
-  for (const { run, write } of preview.runs) {
+  for (const { run, write, events } of preview.runs) {
+    expect(run.lifecycle).not.toMatchObject({ state: "terminal", outcome: "done" });
+    expect(events.some(event => event.t === "span.started" && event.name === "File the HR inquiry")).toBe(false);
     expect(run.envelope.dryRun).toBe(true);
     expect(write).toBeUndefined();
     expect(run.input.parsed.value).toMatchObject({ fileName: "Oaths.pdf", roster: null, reading: { kind: "subscription" } });
