@@ -62,7 +62,7 @@ type View = "range-30d" | "range-90d" | "range-refused" | "period-updating" | "o
 const PICK = {
   "range-30d": scene("The last 30 days", { play: period("Last 30 days"), story: { ready: 'text="Runs"' } }),
   "range-90d": scene("The last 90 days", { play: period("Last 90 days"), story: { ready: 'text="Runs"' } }),
-  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose a valid date range."' } }),
+  "range-refused": scene("An address with a date range that is not valid", { range: "later..earlier", story: { ready: 'text="Choose a valid date range"' } }),
   "period-updating": scene("The next period read while the last one stays", { range: "2026-08-28..2026-09-26", report: { held: true }, story: { ready: '[data-analytics-reading] > *' } }),
   "one-workflow": scene("One workflow chosen", { play: then(click("All workflows"), click("Separations", "menuitemradio")), story: { ready: 'button:has-text("Separations")' } }),
   "workflow-details": scene("A workflow row opened", { play: click("Show Separations details"), story: { ready: 'text="Open runs"' } }),
@@ -77,17 +77,17 @@ const METRIC = {
 
 const LIST = {
   loaded: drill("A page of runs", { workflow: "sample-person-lookup" }, '[aria-label="Search runs"]'),
-  unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period."'),
+  unavailable: drill("A workflow with no runs in the period", { workflow: "nowhere" }, 'text="This workflow has no runs in the selected period"'),
 } satisfies Record<ActivityDrilldownData["state"], Story>;
 
 type Browse = "search" | "search-none" | "ordered" | "second-page" | "run-open" | "run-missing" | "page-missing" | "reading" | "outstanding-status";
 const BROWSE = {
   search: drill("A search that matches some runs", { query: "morgan" }, 'text=/ of \\d+ runs/'),
-  "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search."'),
+  "search-none": drill("A search that matches nothing", { query: "zzz" }, 'text="No runs match your search"'),
   ordered: drill("Runs ordered by duration, longest first", { sort: { column: "duration", direction: "descending" } }, '[aria-label="Run order"]'),
   "second-page": drill("The second page of runs", { page: 1 }, 'text=/21–\\d+ of/'),
   "run-open": drill("One run's logs", { workflow: "sample-person-lookup", run: "activity-sample-29" }, 'text="Run input"'),
-  "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result."'),
+  "run-missing": drill("A run that is not in the result", { run: "nowhere" }, 'text="This run is not part of the selected Analytics result"'),
   "page-missing": scene("A page past the last one", { browse: browse({ page: 9 }), story: { ready: 'text="This list is gone"' } }),
   reading: scene("A list being read", { browse: browse({}), report: { browsePending: true }, story: { ready: '[aria-label="Loading Analytics runs"]', slowFetch: { region: '[aria-label="Loading Analytics runs"]' } } }),
   "outstanding-status": drill("Outstanding runs show their status", { metric: "outstanding" }, 'text="Status"'),

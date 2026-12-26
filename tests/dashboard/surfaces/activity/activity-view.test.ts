@@ -153,7 +153,7 @@ it('a bad range keeps the period control and never echoes the raw value', async 
   await render();
   await act(async () => root?.render(createElement(ActivityReport, { useReport: useActivitySampleReport, today: ACTIVITY_SAMPLE_TODAY, range: 'not-a-range', onRange() {} })));
   assert.doesNotMatch(document.body.textContent, /not-a-range/);
-  assert.match(document.body.textContent, /Choose a valid date range\./);
+  assert.equal(document.querySelector('[role="alert"]')?.textContent, 'Choose a valid date range');
   assert(document.querySelector('button[aria-label="Custom date Dates"]'));
 });
 

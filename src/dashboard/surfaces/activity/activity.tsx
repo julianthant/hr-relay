@@ -3,7 +3,7 @@ import { useActivityWiring, type ActivityClient } from "../../state/activity-wir
 import { WORKFLOW_SOURCES, type WorkflowSourcePolicy } from "../../app/workflow-sources.js";
 import { ERROR_CATALOG } from "../../../models/failures/error-catalog.js";
 import { useCallback, useMemo, useState } from "react";
-import { PageHeading } from "../../ds/ui.js";
+import { FailureNotice, PageHeading } from "../../ds/ui.js";
 import { activityRangeValue, parseActivityRange, type ActivityDateRange } from "./activity-model.js";
 import { ActivityView } from "./activity-view.js";
 import { useViewNavigation, useViewState } from '../../app/navigation/view-route-model.js';
@@ -52,11 +52,11 @@ export function ActivityReport({ range, onRange, client, today = "", useReport =
       link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
     }, error => setNotice({ scope, text: exportFailureText(error) }));
   };
-  const badRange = { state: "unavailable" as const, reason: "Choose a valid date range." };
+  const badRange = { state: "unavailable" as const, reason: "Choose a valid date range" };
   if (resolved.refusal && parseActivityRange("", today).refusal) {
     return <section aria-label="Analytics report" className="flex min-w-0 flex-col gap-[var(--ds-space-page-heading-content)] settings-reference-page settings-data-section">
       <PageHeading title="Analytics" />
-      <p role="alert" className="text-body text-ui-danger">Choose a valid date range.</p>
+      <FailureNotice form="row" sentence={badRange.reason} />
     </section>;
   }
   const period = { range: resolved, today, onRange: (next: ActivityDateRange) => { setNotice(undefined); setSelection(null); onRange(activityRangeValue(next)); } };

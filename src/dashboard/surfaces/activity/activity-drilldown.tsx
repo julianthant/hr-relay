@@ -1,8 +1,8 @@
 import { LoadingRegion, SettingsRowsSkeleton } from "../shared/loading/loading.js";
 import { dsStatusOf } from "../shared/status/status-model.js";
 import { useLayoutEffect, useMemo, type MouseEventHandler, type Ref, type ReactNode } from 'react';
-import { ArrowDownUp } from 'lucide-react';
-import { Button, ButtonLink, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus, Tooltip } from '../../ds/ui.js';
+import { ArrowDownUp, Search } from 'lucide-react';
+import { Button, ButtonLink, EmptyState, FailureNotice, PageBreadcrumbs, SearchInput, Select, TBody, TD, TH, THead, TR, Table, TableStatus, Tooltip } from '../../ds/ui.js';
 import { DS_STATUS, statusExplanation } from '../../ds/primitives/status-model.js';
 import { dsFocus, dsIcon, dsText } from '../../ds/theme/tokens.js';
 import { LogPanel } from '../run-detail/log-panel.js';
@@ -77,17 +77,17 @@ function RunsList({ result, selection, onSelection, title, locked }: RunsTablePr
         {ACTIVITY_RUN_ORDERS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
       </Select>
     </div>
-    <div>
+    {!result.rows.length ? <EmptyState className="min-h-[60vh]" icon={<Search aria-hidden />}
+      title={searching ? 'No runs match your search' : 'No matching runs in this period'} /> : <div>
       <RunsTable result={result} selection={selection} onSelection={onSelection} title={title} locked={locked} />
-      {!result.rows.length && <p className="m-0 py-6 text-center text-body text-ui-secondary">{searching ? 'No runs match your search.' : 'No matching runs in this period.'}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2 py-2 text-body text-ui-muted">
-        <span>{result.totalMatches ? `${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}` : '0 runs'}</span>
+        <span>{`${result.start + 1}–${Math.min(result.totalMatches, result.start + ACTIVITY_RUN_PAGE_SIZE)} of ${result.totalMatches}`}</span>
         <span className="flex gap-2">
           <Button size="sm" variant="ghost" aria-disabled={locked || undefined} disabled={selection.page === 0} onClick={() => page(-1)}>Previous</Button>
           <Button size="sm" variant="ghost" aria-disabled={locked || undefined} disabled={result.start + ACTIVITY_RUN_PAGE_SIZE >= result.totalMatches} onClick={() => page(1)}>Next</Button>
         </span>
       </div>
-    </div>
+    </div>}
   </>;
 }
 
@@ -98,10 +98,10 @@ function DrilldownBody({ result, onRetry, retryAction, logs, locked, ...list }: 
   const action = onRetry ? { label: 'Retry', onClick: onRetry, ref: retryAction } : undefined;
   if (result.state === 'unavailable') return result.outsideResult
     ? <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="This list is gone" action={{ label: 'Back to Analytics', onClick: () => list.onSelection(null) }} />
-    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason} action={action} />;
+    : <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence={result.reason.replace(/\.$/u, '')} action={action} />;
   const { run } = result;
   if (run && (run.steps === undefined || run.timeline === undefined)) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]"
-    sentence="Run details are unavailable for this report." action={action} />;
+    sentence="Run details are unavailable for this report" action={action} />;
   if (run?.steps !== undefined && run.timeline !== undefined) {
     return <div className="mt-3 flex h-[calc(var(--ds-space-base)*72)] min-w-0 flex-col">
       <LogPanel

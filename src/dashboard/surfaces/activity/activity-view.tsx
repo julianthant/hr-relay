@@ -26,7 +26,7 @@ function ReportPopulation({ data, range, workflow, held, blocked, browsing, refu
   refused: boolean; attachReport: Ref<HTMLDivElement>; retryAction?: Ref<HTMLButtonElement>; onRetry?: MouseEventHandler<HTMLButtonElement>;
 }) {
   if (data.state === "loading") return <ActivitySkeleton />;
-  if (data.state !== "loaded" && !onRetry) return <p role="alert" className="m-0 text-body text-ui-danger">{data.reason}</p>;
+  if (data.state !== "loaded" && !onRetry) return <FailureNotice form="row" sentence={data.reason} />;
   if (data.state !== "loaded" || refused) return <FailureNotice empty className="min-h-[calc(100vh-14rem)]" sentence="Could not load Analytics"
     {...(onRetry === undefined ? {} : { action: { label: "Retry", onClick: onRetry, ref: retryAction } })} />;
   if (noRuns(data.report.analytics)) return <EmptyState className="min-h-[60vh]" icon={<BarChart3 aria-hidden />} title="No runs in this period" description={held ? analyticsPeriodLabel(data.report.range) : undefined} />;
