@@ -290,6 +290,7 @@ it.each([
   assert.ok(runActionButton(trigger).disabled);
   assert.equal(document.querySelector('[role="dialog"]') === null, true);
   await click(staleSubmit);
+  assert.deepEqual([...writes], []);
   await vi.waitFor(() => assert.equal(document.activeElement === document.getElementById(DASHBOARD_MAIN_REGION_ID), true));
 
   await act(async () => {
